@@ -1872,6 +1872,7 @@ async fn eavesdropper(
             auth_key: room.auth_key(),
             proof: room.prove(&challenge),
             watch: None,
+            ticket: None,
         },
     };
     ws.send(text(open.to_json())).await.unwrap();
@@ -4545,4 +4546,301 @@ async fn a_full_channel_says_how_many_members_it_has() {
     root.send(Command::Remove(lobby.clone()));
     root.send(Command::AddChannel("Lobby".into()));
     root.wait(|e| *e == Event::Secured(lobby.clone())).await;
+}
+
+/// Makes an invite link to `channel` as `terms` say, and gives it with
+/// what the app says of it.
+async fn invite_link(
+    client: &mut Client,
+    channel: &str,
+    terms: engine::LinkTerms,
+) -> (String, String) {
+    client.send(Command::CreateChannelLink {
+        channel: channel.into(),
+        terms,
+    });
+    match client
+        .wait(|e| matches!(e, Event::ChannelLink { .. }))
+        .await
+    {
+        Event::ChannelLink {
+            link,
+            private,
+            about,
+            ..
+        } => {
+            assert!(private);
+            (link, about)
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// The open invite links to `channel` that the server lists for this
+/// account.
+async fn invite_links(client: &mut Client, channel: &str) -> Vec<heimdall_proto::TicketInfo> {
+    client.send(Command::ChannelLinks(channel.into()));
+    match client
+        .wait(|e| matches!(e, Event::ChannelLinks { .. }))
+        .await
+    {
+        Event::ChannelLinks { links, lines, .. } => {
+            // A heading, then a line for each link, and never a link.
+            assert_eq!(lines.len(), links.len() + 1, "{lines:?}");
+            assert!(
+                lines.iter().all(|l| !l.contains("heimdall://")),
+                "{lines:?}"
+            );
+            links
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invite_link_lets_in_as_many_people_as_it_says() {
+    use engine::LinkTerms;
+    // Over the WebSocket, where a server that is gone shows at once.
+    let mut server = start_server_with("example.org", false, false).await;
+    // Keys kept, so each comes back as the same device.
+    let dir = tempfile::tempdir().unwrap();
+    let mut kim = Client::with_keys(&server, "Kim", &dir.path().join("kim.db")).await;
+    let mut sam = Client::with_keys(&server, "Sam", &dir.path().join("sam.db")).await;
+    let mut bo = Client::with_keys(&server, "Bo", &dir.path().join("bo.db")).await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+
+    // A link for one person, with a label.
+    let (link, about) = invite_link(
+        &mut kim,
+        "Den",
+        LinkTerms {
+            expires_in: Some(3600),
+            uses: Some(1),
+            label: Some("Choir".into()),
+        },
+    )
+    .await;
+    assert_eq!(about, "It lasts 1 hour and lets 1 person in.");
+    // The key and the ticket are after the #, which no server is sent.
+    let (address, secret) = link.split_once('#').unwrap();
+    let (key, ticket) = secret.split_once('.').expect("a ticket after the key");
+    assert!(!ticket.is_empty());
+    let links = invite_links(&mut kim, "Den").await;
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].label.as_deref(), Some("Choir"));
+    assert_eq!((links[0].uses_left, links[0].used), (Some(1), 0));
+
+    sam.send(Command::JoinLink(link.clone()));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    // Used up, it is no longer open, and lets nobody else in: the
+    // channel does not stay in Bo's list.
+    assert!(invite_links(&mut kim, "Den").await.is_empty());
+    bo.send(Command::JoinLink(link.clone()));
+    bo.wait_say("This invite link has been used up. Ask one of the admins of Den for a new one.")
+        .await;
+
+    // The key alone, as links were before, lets nobody in either.
+    bo.send(Command::JoinLink(format!("{address}#{key}")));
+    bo.wait_say("This invite link is from before invite links had tickets, and lets nobody in. Ask one of the admins of Den for a new one.")
+        .await;
+
+    // One that has ended says so.
+    let (short, _) = invite_link(
+        &mut kim,
+        "Den",
+        LinkTerms {
+            expires_in: Some(1),
+            uses: None,
+            label: None,
+        },
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    bo.send(Command::JoinLink(short));
+    bo.wait_say("This invite link has expired. Ask one of the admins of Den for a new one.")
+        .await;
+
+    // A member opens the channel again without a ticket: Sam's is spent.
+    server.kill();
+    sam.wait(|e| *e == Event::Reconnecting).await;
+    server.start_again().await;
+    for client in [&mut kim, &mut sam] {
+        client
+            .wait_up_to(Duration::from_secs(60), |e| {
+                assert!(
+                    !matches!(e, Event::Say(t) if t.contains("invite")),
+                    "a member was asked for an invite: {e:?}"
+                );
+                matches!(e, Event::Say(t) if t == engine::RECONNECTED)
+            })
+            .await;
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    sam.send(Command::TalkStart(den.clone()));
+    kim.wait_say("Sam talking in Den").await;
+    sam.send(Command::TalkStop);
+    // And a new link brings Bo in.
+    bo.wait_up_to(
+        Duration::from_secs(60),
+        |e| matches!(e, Event::Say(t) if t == engine::RECONNECTED),
+    )
+    .await;
+    let (link, about) = invite_link(&mut kim, "Den", LinkTerms::default()).await;
+    assert_eq!(about, "It lasts 7 days and lets 25 people in.");
+    bo.send(Command::JoinLink(link));
+    bo.wait(|e| *e == Event::Secured(den.clone())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invite_links_are_listed_and_revoked() {
+    use engine::LinkTerms;
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    assert!(invite_links(&mut kim, "Den").await.is_empty());
+
+    let (first, _) = invite_link(&mut kim, "Den", LinkTerms::default()).await;
+    sam.send(Command::JoinLink(first.clone()));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    // A member makes links too, sees those they made, and revokes them.
+    let (sams, _) = invite_link(&mut sam, "Den", LinkTerms::default()).await;
+    let mine = invite_links(&mut sam, "Den").await;
+    assert_eq!(mine.len(), 1);
+    assert!(mine[0].by.starts_with("sam@"), "{:?}", mine[0]);
+    // An owner sees them all.
+    let all = invite_links(&mut kim, "Den").await;
+    assert_eq!(all.len(), 2);
+    let kims = all.iter().find(|l| l.by.starts_with("kim@")).unwrap();
+    assert_eq!((kims.uses_left, kims.used), (Some(24), 1));
+
+    // A member revokes no link of someone else, and not all of them.
+    sam.send(Command::RevokeChannelLink {
+        channel: "Den".into(),
+        link: kims.id,
+    });
+    sam.wait_say("This channel has no such invite link that you can revoke.")
+        .await;
+    sam.send(Command::RevokeChannelLinks("Den".into()));
+    sam.wait_say("Only admins and owners of Den can revoke all its invite links.")
+        .await;
+    sam.send(Command::RevokeChannelLink {
+        channel: "Den".into(),
+        link: mine[0].id,
+    });
+    sam.wait_say("Revoked that invite link to Den. Nobody can join with it now. Those who joined with it stay.")
+        .await;
+    bo.send(Command::JoinLink(sams));
+    bo.wait_say("This invite link no longer works. Ask one of the admins of Den for a new one.")
+        .await;
+
+    // Revoking all ends Kim's, and one more made since. Sam stays in.
+    invite_link(&mut kim, "Den", LinkTerms::default()).await;
+    kim.send(Command::RevokeChannelLinks("Den".into()));
+    kim.wait_say("Revoked 2 invite links to Den. Its key did not change, nobody is banned, and its members stay.")
+        .await;
+    assert!(invite_links(&mut kim, "Den").await.is_empty());
+    bo.send(Command::JoinLink(first));
+    bo.wait_say("This invite link no longer works.").await;
+    sam.send(Command::TalkStart(den.clone()));
+    kim.wait_say("Sam talking in Den").await;
+    sam.send(Command::TalkStop);
+
+    // A public channel has no such links.
+    kim.send(Command::CreateChannel("Lobby".into()));
+    kim.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    kim.send(Command::ChannelLinks("Lobby".into()));
+    kim.wait_say("Lobby is a public channel").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitation_carries_a_ticket_for_one_and_members_invite_unless_the_rules_say_not() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    befriend(&mut kim, &mut sam).await;
+    sam.send(Command::AddContact("Bo@example.org".into()));
+    bo.wait_say("sam@example.org wants to add you as a contact")
+        .await;
+    bo.send(Command::AddContact("Sam".into()));
+    sam.wait(|e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Bo" && c.mutual && c.online)))
+        .await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+
+    // The invitation's ticket is for one account, and is spent when
+    // Sam joins.
+    kim.send(Command::InviteToChannel {
+        channel: "Den".into(),
+        who: "Sam".into(),
+    });
+    kim.wait_say("Invited Sam to Den").await;
+    sam.wait_say("Kim invites you to the invite-only channel Den")
+        .await;
+    let open = invite_links(&mut kim, "Den").await;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].label.as_deref(), Some("Invitation"));
+    assert_eq!(open[0].uses_left, Some(1));
+    assert!(open[0].expires_at.is_some());
+    accept_invitation(&mut sam, "Den").await;
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    assert!(invite_links(&mut kim, "Den").await.is_empty());
+
+    // Only the channel's admins change who can invite.
+    sam.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::MemberInvites(false),
+    });
+    sam.wait_say("Only Den's owners, admins and moderators can do that.")
+        .await;
+    kim.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::MemberInvites(false),
+    });
+    kim.wait_say("Only the staff of Den can invite people to it now. Invite links that members made before keep working until they end or are revoked.")
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    sam.send(Command::ChannelLink("Den".into()));
+    sam.wait_say("Only Den's staff can invite people to it.")
+        .await;
+    sam.send(Command::InviteToChannel {
+        channel: "Den".into(),
+        who: "Bo".into(),
+    });
+    sam.wait_say("Only Den's staff can invite people to it.")
+        .await;
+    kim.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::Show,
+    });
+    kim.wait_say("Invite-only: only its staff invite others")
+        .await;
+    // The staff still do.
+    invite_link(&mut kim, "Den", engine::LinkTerms::default()).await;
+
+    // Allowed again, a member's invitation brings Bo in.
+    kim.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::MemberInvites(true),
+    });
+    kim.wait_say("Members of Den can invite people to it.")
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    sam.send(Command::InviteToChannel {
+        channel: "Den".into(),
+        who: "Bo".into(),
+    });
+    sam.wait_say("Invited Bo to Den").await;
+    bo.wait_say("Sam invites you to the invite-only channel Den")
+        .await;
+    accept_invitation(&mut bo, "Den").await;
+    bo.wait(|e| *e == Event::Secured(den.clone())).await;
 }

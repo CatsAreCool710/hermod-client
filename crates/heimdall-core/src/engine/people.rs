@@ -459,6 +459,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 c.hub.as_deref().unwrap_or(&self.domain),
                 None,
                 Some(&share),
+                None,
             ) {
                 Ok(data) => out.push(room(RoomRequest::Deliver { to: address, data })),
                 Err(e) => tracing::warn!("passing on the new profile key: {e:#}"),

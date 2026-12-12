@@ -1994,3 +1994,62 @@ async fn a_server_is_said_the_first_time_and_when_names_clash() {
         (None, "Kim in Lobby: five".into())
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invite_link_brings_someone_on_another_server_in_once() {
+    use heimdall_core::engine::LinkTerms;
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut bo = Client::logged_in(&servers[1], "Bo").await;
+    sam.send(Command::CreatePrivateChannel("Den".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
+        .await;
+    sam.send(Command::CreateChannelLink {
+        channel: "Den".into(),
+        terms: LinkTerms {
+            expires_in: Some(3600),
+            uses: Some(1),
+            label: None,
+        },
+    });
+    let Event::ChannelLink { link, private, .. } =
+        sam.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(private);
+    assert!(link.contains(ORG), "{link}");
+
+    // The channel's server takes the ticket from an account of the
+    // other server, once.
+    let there = Target::Channel(chan("Den", ORG));
+    kim.send(Command::JoinLink(link.clone()));
+    kim.wait(|e| *e == Event::Secured(there.clone())).await;
+    bo.send(Command::JoinLink(link));
+    bo.wait_say(&format!(
+        "This invite link has been used up. Ask one of the admins of Den on {ORG} for a new one."
+    ))
+    .await;
+
+    // Kim, a member there now, makes a link of her own, which the
+    // channel's server keeps and Bo comes in with.
+    kim.send(Command::ChannelLink(chan("Den", ORG)));
+    let Event::ChannelLink { link, about, .. } =
+        kim.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(about, "It lasts 7 days and lets 25 people in.");
+    bo.send(Command::JoinLink(link));
+    bo.wait(|e| *e == Event::Secured(there.clone())).await;
+    sam.send(Command::ChannelLinks("Den".into()));
+    let Event::ChannelLinks { links, .. } =
+        sam.wait(|e| matches!(e, Event::ChannelLinks { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].by, at("kim", NET));
+    assert_eq!((links[0].uses_left, links[0].used), (Some(24), 1));
+}

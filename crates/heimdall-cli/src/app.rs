@@ -2070,6 +2070,7 @@ pub(crate) fn on_event(
         | Event::Warning(_)
         | Event::Say(_)
         | Event::ChannelLink { .. }
+        | Event::ChannelLinks { .. }
         | Event::Retention { .. }
         | Event::RecoveryKey { .. }
         | Event::LinkRequested

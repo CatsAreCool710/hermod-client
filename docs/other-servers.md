@@ -143,6 +143,11 @@ on example.org" in the conversations list and in what the app says.
 - When you invite someone to a channel, or copy its link, the invite
   and the link name the channel's own server. Someone on a third
   server can join with them if their server talks to that server.
+- An invite link or invitation to an invite-only channel holds a join
+  ticket. The server that hosts the channel checks it, for accounts of
+  any server. Your own server passes the ticket on when you join and
+  does not keep it. It learns that your account joined a channel it
+  knows by a number, not the channel's name.
 
 The channel's staff and rules are those of the channel, whatever server
 each person is on.

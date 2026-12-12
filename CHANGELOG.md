@@ -6,6 +6,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Breaking changes
 
+- Invite links and invitations to invite-only channels made before this version let nobody new in. An invite-only channel now takes a new member only with a join ticket, which older links and invitations do not hold. The app says "This invite link is from before invite links had tickets, and lets nobody in." Members who are in a channel already stay in.
 - `server set members-per-channel` is gone. Use `server set public-members-per-channel` and `server set private-members-per-channel`: public and invite-only channels now have separate member limits.
 - A channel on another server is now written `#Name@domain`, as in `#General@example.org`. Type it that way in **Conversations > Join channel...** and in `channel join`. `General@example.org` without the number sign is refused: "A channel's address starts with #. If you mean the channel, type #General@example.org." The app still says such a channel as "General on example.org". Channel names can no longer start with `#`.
 - The apps need a Heimdall server of the same release. Before version 1.0, the protocol changes between releases while its version on the wire stays 1, so an older server or app may refuse to connect, or work only in part.
@@ -15,12 +16,16 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Upgrading
 
+- After updating, make new invite links for your invite-only channels and share those: **Conversations > Copy invite link...**, or `channel link` in the terminal apps. Send invitations again that nobody had answered. Anyone who had not opened an invite-only channel in the 30 days before the server was updated needs a new link to open it again.
 - A server now keeps a limit on invite-only channels for each account, 25 unless its owners change it, and a new server lets only its staff create public channels. If creating a channel is refused, the message says why: "Only server staff can create public channels here." or "You have 25 invite-only channels, the most this server allows one account. Deleting one frees a slot."
 - Channels on other servers that are in your lists already were kept the old way, as `General@example.org`, and do not open after this change. Leave each one and join it again by its new address, such as `#General@example.org`. Channels on your own server are not affected.
 - Update the server first, then the apps. Settings and sound packs are kept. Before 1.0, an update may still mean logging in again, linking a device again, or losing the history kept on it.
 
 ### Added
 
+- Invite links to an invite-only channel have limits. **Conversations > Copy invite link...** asks how long the link lasts (1 hour, 1 day, 7 days or without end; 7 days by default), how many people it lets in (1, 5, 25 or any number; 25 by default), and for an optional label. **Conversations > Invite links...** lists the open links with their uses left and when they end, and revokes one or, for admins and owners, all of them. Revoking does not change the channel's key, ban anyone or remove members. In the terminal apps: `channel link`, `channel link create`, `channel link list`, `channel link revoke N` and `channel link revoke-all`.
+- An invitation to an invite-only channel lets one account in and lasts 30 days.
+- A channel's admins choose whether any member can invite people to an invite-only channel or only its staff: **Who can invite...** in **Channel settings...**, and `channel member-invites on` or `off`. Any member can, by default.
 - Separate member limits for owners to set: **Most members of a public channel** and **Most members of an invite-only channel** in **Server settings**, and `server set public-members-per-channel N` and `server set private-members-per-channel N` in the terminal apps. A new server allows 1,000 and 100.
 - The staff's list of channels shows a channel's own member limit where the server's admins gave it one, as in "12 members of at most 40".
 - How many channels you have and can have: the **New channel** dialog of the desktop app ends each choice under **Who can join** with it, as in "Private channels: 2 of 25 used.", and `channel limits` says it in the terminal apps. Private channels are the invite-only ones, counted apart from public ones. Only channels you created on your own server count, and deleting one frees its slot.

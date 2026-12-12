@@ -1564,6 +1564,12 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
             button(&dialog, &row, "R&eports to the admins..."),
             crate::ID_CH_TAKE_REPORTS,
         ));
+        if c.private {
+            actions.push((
+                button(&dialog, &row, "Who &can invite..."),
+                crate::ID_CH_MEMBER_INVITES,
+            ));
+        }
         // Which servers the channel takes people from.
         let row = button_row(&dialog, &sizer);
         actions.push((

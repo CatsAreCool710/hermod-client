@@ -362,6 +362,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Ok(found) => found,
             Err(out) => return out,
         };
+        // An invite-only channel takes them only with a join ticket:
+        // one for one account goes in the invitation.
+        let Ok(ticket) = self.invitation_ticket(channel) else {
+            return Vec::new();
+        };
         let Some(secret) = self.keys.secret() else {
             return Vec::new();
         };
@@ -378,16 +383,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             &hub,
             Some(local),
             self.vault.profile.share.as_ref(),
+            ticket.as_ref(),
         ) {
             Ok(data) => {
-                self.say(if trust == Trust::Stranger {
+                let said = if trust == Trust::Stranger {
                     format!(
                         "Invited {who} to {channel}. {who} is not in your contacts, so the invite went to keys nobody has verified: if the server gave the wrong ones, someone else could join. Add {who} and compare safety words to be sure."
                     )
                 } else {
                     format!("Invited {who} to {channel}.")
-                });
-                vec![room(RoomRequest::Deliver { to: address, data })]
+                };
+                match ticket {
+                    // Sent once the channel's server has taken the ticket.
+                    Some(ticket) => self.invite_with_ticket(channel, &ticket, address, data, said),
+                    None => {
+                        self.say(said);
+                        vec![room(RoomRequest::Deliver { to: address, data })]
+                    }
+                }
             }
             Err(e) => {
                 self.say(format!("Could not invite {who}: {e}."));
@@ -448,7 +461,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let hub = self.elsewhere(&format!("@{}", invite.hub));
         if self.vault.auto_join && contact && trust == Trust::Verified {
             self.speaker.tone(Tone::Invitation);
-            return self.join_channel(&channel, bytes, Some(from), hub.as_deref());
+            let ticket = super::links::PendingTicket::new(invite.ticket.as_ref(), true);
+            return self.join_channel(&channel, bytes, Some(from), hub.as_deref(), Some(ticket));
         }
         let public = RoomKey::for_channel(&channel, hub.as_deref().unwrap_or(&self.domain))
             .to_bytes()
@@ -479,6 +493,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             identity: to_b64(&invite.identity.identity_key),
             at: invite.time,
             hub,
+            ticket: invite.ticket.as_ref().map(|t| t.to_text()),
         };
         self.edit(move |v| {
             v.invitations.retain(|i| i.key != invitation.key);
@@ -754,6 +769,7 @@ pub(super) fn same_channel(a: &str, b: &str) -> bool {
 /// its key, the admins trusted for it and its newest rules version, so a
 /// different channel given the same name later starts afresh.
 pub(super) fn forget_channel(v: &mut super::Vault, name: &str, room: &str) {
+    v.join_tickets.remove(room);
     let k = heimdall_proto::channel_key(name);
     v.channels.retain(|c| heimdall_proto::channel_key(c) != k);
     v.private_channels.remove(&k);
@@ -840,6 +856,9 @@ pub(super) struct Invitation {
     /// this account's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hub: Option<String>,
+    /// The join ticket it carries for an invite-only channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ticket: Option<String>,
 }
 
 impl Invitation {
@@ -1213,6 +1232,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         key: [u8; 32],
         from: Option<&str>,
         hub: Option<&str>,
+        ticket: Option<super::links::PendingTicket>,
     ) -> Vec<Out> {
         let channel = one_line(channel, 64);
         if channel.is_empty() {
@@ -1236,6 +1256,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .iter()
             .any(|c| self.channel_room(c).id() == id)
         {
+            // One that did not open because this account is no longer a
+            // member is tried again with the new ticket.
+            let closed = !self.rooms.get(&id).is_some_and(|r| r.opened);
+            if let Some(ticket) = ticket.filter(|t| closed && !t.ticket.is_empty()) {
+                self.say(format!(
+                    "{channel} is already in your channels. Trying it again with this invite."
+                ));
+                self.ticket_said.remove(&id);
+                let room = id.clone();
+                let mut out = self.edit(move |v| {
+                    drop_invites(v);
+                    v.join_tickets.insert(room.clone(), ticket.clone());
+                });
+                out.extend(self.open_room(&id));
+                return out;
+            }
             self.say(format!("{channel} is already in your channels."));
             return self.edit(drop_invites);
         }
@@ -1295,6 +1331,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             if !public {
                 v.private_channels.insert(k.clone(), room_key.clone());
+                if let Some(ticket) = &ticket {
+                    v.join_tickets.insert(id.clone(), ticket.clone());
+                }
             }
             v.channels.push(name.clone());
         })
@@ -1357,7 +1396,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 decline(v, &room);
             });
         }
-        self.join_channel(&invite.channel, key, None, invite.hub.as_deref())
+        let ticket = super::links::PendingTicket {
+            ticket: invite.ticket.clone().unwrap_or_default(),
+            invited: true,
+        };
+        self.join_channel(
+            &invite.channel,
+            key,
+            None,
+            invite.hub.as_deref(),
+            Some(ticket),
+        )
     }
 
     /// Joins a channel from a link someone shared.
@@ -1390,28 +1439,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let key = link.key.unwrap_or_else(|| {
             RoomKey::for_channel(&name, hub.as_deref().unwrap_or(&self.domain)).to_bytes()
         });
-        self.join_channel(&name, key, None, hub.as_deref())
-    }
-
-    /// A link to a channel, for the user to share.
-    pub(super) fn channel_link(&mut self, channel: &str) {
-        if !self.has_channel(channel) {
-            self.say(format!("{channel} is not in your channels."));
-            return;
-        }
-        let (local, hub) = super::channel_parts(channel);
-        let link = ChannelLink {
-            domain: hub.map_or_else(|| self.domain.clone(), str::to_ascii_lowercase),
-            name: local.to_string(),
-            key: self
-                .is_private(channel)
-                .then(|| self.channel_room(channel).to_bytes()),
-        };
-        self.emit(super::Event::ChannelLink {
-            channel: channel.to_string(),
-            private: link.key.is_some(),
-            link: link.to_string(),
-        });
+        // An invite-only channel's link carries a join ticket, which is
+        // kept until the channel has opened.
+        let ticket = link
+            .key
+            .map(|_| super::links::PendingTicket::new(link.ticket.as_ref(), false));
+        self.join_channel(&name, key, None, hub.as_deref(), ticket)
     }
 
     /// Joins the channels the server has everyone join, each once: one

@@ -377,7 +377,8 @@ These act on the selected channel.
 |------|----------|--------------|
 | Channel info | Ctrl+I | Says its staff (owners, admins and moderators), rules, welcome message and bans, and the most history the server lets channels keep. |
 | Invite someone... | Ctrl+Shift+I | Invites a contact, or `name@server`. They choose whether to join. |
-| Copy invite link | | Copies the channel's invite link, to share. Pasting it in Join channel joins it. |
+| Copy invite link... | | Copies a link to the channel, to share. Pasting it in Join channel joins it. For an invite-only channel it first asks how long the link lasts and how many people it lets in: see [invite links to an invite-only channel](#invite-links-to-an-invite-only-channel). |
+| Invite links... | | For an invite-only channel: lists its open invite links, to revoke them. |
 | Report someone... | | For a contact, opens the Report dialog about them. For a channel, asks who, then opens it. You choose what happened and what is sent, and read the report before it goes. See [reporting](reporting.md). |
 | Report this channel... | | Opens the Report dialog about the selected channel. Its welcome message goes with the report if this computer has it. |
 | Channel settings... | | Only for the channel's staff: see below. |
@@ -408,6 +409,7 @@ the server allows), the staff list with each one's level, and buttons:
 | Voice quality... | Admins | The lowest and highest voice quality members may send in this channel, or no limit. Their apps follow it. |
 | Welcome message... | Admins | What people joining are told. It is encrypted, for members only. |
 | Reports to the admins... | Admins | Whether a member who reports someone in the channel can send the same words to the channel's admins too. Members can, to start with. |
+| Who can invite... | Admins | Only in an invite-only channel: whether any member can invite people, or only the channel's staff. Any member can, to start with. |
 | Add to staff... | Admins | Asks who, then their level. Admins add moderators; owners add anyone. |
 | Change level... | Admins | For the person selected in the staff list: admins change moderators only. |
 | Remove from staff... | Admins | Takes the selected person off the staff, after asking; they stay a member. |
@@ -419,6 +421,83 @@ list. The staff list follows changes as they come. Staff act under their
 own account's keys. There is no channel password, someone removed from
 the staff loses all staff rights at once, and a channel always keeps an
 owner.
+
+#### Invite links to an invite-only channel
+
+An invite-only channel takes a new member only with an invite link or
+an invitation. Each holds two secrets: the channel's key, and a join
+ticket. The key lets an app read and hear the channel. The ticket is
+what the channel's server checks before it lets a new account in. Both
+are in the part of the link after the number sign, which no app sends
+to a server when the link is opened.
+
+**Conversations > Copy invite link...** opens a dialog with three
+controls:
+
+| Control | Choices | Default |
+|---------|---------|---------|
+| **The link lasts** | 1 hour, 1 day, 7 days, Does not end | 7 days |
+| **The link lets in** | 1 person, 5 people, 25 people, Any number of people | 25 people |
+| **Label** | A note of at most 64 characters, shown in the list of invite links. The server can read it. | Empty |
+
+**Copy link** copies the link and says, for example, "Copied an invite
+link to Den. It lasts 7 days and lets 25 people in." **Cancel** makes
+no link. A channel can have 100 open invite links at a time.
+
+**Conversations > Invite someone...** sends an invitation instead. It
+carries its own ticket, which lets one account in and lasts 30 days.
+
+**Conversations > Invite links...** lists the open links: yours, or
+everyone's if you are an admin or owner of the channel. Each line reads
+like "Link 12: made by kim@example.org, label Choir, ends in 6 days, 3
+uses left, used 2 times." Invitations that nobody has answered yet are
+in the list too, with the label Invitation. The list never shows a link
+itself: a link is shown once, when it is made.
+
+- **Revoke** ends the selected link, after asking. You can revoke a
+  link you made. Admins and owners can revoke any link.
+- **Revoke all**, for admins and owners, ends every link, after asking.
+  The channel's key does not change, nobody is banned, and the members
+  stay.
+
+What the channel's server knows about a link: a fingerprint of the
+ticket, which channel it is for, who made it, its label, when it ends,
+and how many times it was used. It does not know the channel's name or
+its key, and it never has the ticket itself until someone joins with
+it.
+
+Once you are in the channel you do not need a ticket again, on any of
+your devices. A member who has not opened the channel for 365 days
+needs a new link. The channel then stays in the list, closed, and the
+app says "Den did not open: this account is no longer one of its
+members. Ask one of its admins for a new invite link, and join with
+it."
+
+When a link does not let you in, the app says which it is and takes the
+channel off your list:
+
+- "This invite link has expired. Ask one of the admins of Den for a new
+  one."
+- "This invite link has been used up. Ask one of the admins of Den for
+  a new one."
+- "This invite link no longer works. Ask one of the admins of Den for a
+  new one.": it was revoked, or the channel has a new key.
+- "This invite link is from before invite links had tickets, and lets
+  nobody in. Ask one of the admins of Den for a new one.": it was made
+  by an older version of the app.
+
+For an invitation the messages say "This invite" in place of "This
+invite link".
+
+A channel's admins can keep inviting to its staff: **Who can invite...**
+in **Channel settings...**. A member who then tries is told "Only Den's
+staff can invite people to it." Links that members made before keep
+working until they end or are revoked.
+
+When a channel's key changes, every invite link and unanswered
+invitation to it stops working.
+
+A public channel's link has no key and no ticket, and does not end.
 
 #### When a channel's key changes
 

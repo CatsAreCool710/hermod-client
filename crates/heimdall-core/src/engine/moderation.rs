@@ -86,6 +86,9 @@ pub(super) enum RuleChange {
     AnyServer,
     /// Whether members may send reports to the channel's staff.
     Reports(bool),
+    /// Whether members who are not on the staff may invite people to
+    /// an invite-only channel.
+    MemberInvites(bool),
 }
 
 /// Puts `domain` on a list of servers, in lower case, once.
@@ -157,6 +160,7 @@ impl RuleChange {
             }
             RuleChange::AnyServer => p.servers.clear(),
             RuleChange::Reports(taken) => p.no_reports = !taken,
+            RuleChange::MemberInvites(may) => p.no_member_invites = !may,
         }
     }
 }
@@ -220,6 +224,9 @@ pub enum Moderate {
     AnyServer,
     /// Whether members may send reports to the channel's staff.
     Reports(bool),
+    /// Whether members who are not on the staff may invite people to
+    /// an invite-only channel.
+    MemberInvites(bool),
     /// Say who the admins are and what the rules are.
     Show,
 }
@@ -240,6 +247,7 @@ impl Moderate {
             | Moderate::RemoveServer(_)
             | Moderate::AnyServer
             | Moderate::Reports(_)
+            | Moderate::MemberInvites(_)
             | Moderate::Staff(..) => Level::Admin,
             Moderate::MakePrivate | Moderate::MakePublic | Moderate::Close => Level::Owner,
         }
@@ -984,6 +992,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 });
                 self.publish(&id, RuleChange::Reports(taken))
             }
+            Moderate::MemberInvites(_) if !self.is_private(channel) => {
+                self.say(format!(
+                    "{channel} is a public channel: anyone can join it, so there is nobody to invite."
+                ));
+                Vec::new()
+            }
+            Moderate::MemberInvites(may) => {
+                self.say(if may {
+                    format!("Members of {channel} can invite people to it.")
+                } else {
+                    format!(
+                        "Only the staff of {channel} can invite people to it now. Invite links that members made before keep working until they end or are revoked."
+                    )
+                });
+                self.publish(&id, RuleChange::MemberInvites(may))
+            }
             Moderate::MakePrivate if self.is_private(channel) => {
                 self.say(format!("{channel} is invite-only already."));
                 Vec::new()
@@ -1469,7 +1493,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if self.is_private(channel) {
             parts.push(
-                "Invite-only: members invite others, and the server does not know its name.".into(),
+                if info.rules.as_ref().is_some_and(|r| r.no_member_invites) {
+                    "Invite-only: only its staff invite others, and the server does not know its name."
+                } else {
+                    "Invite-only: members invite others, and the server does not know its name."
+                }
+                .into(),
             );
         }
         let kept = self.rooms.get(id).map(|r| r.retention);

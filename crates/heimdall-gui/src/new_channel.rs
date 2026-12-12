@@ -37,7 +37,7 @@ fn kinds(limits: Option<&crate::ChannelLimits>) -> [String; 2] {
 }
 
 /// A label, then its choice, so screen readers pair them.
-fn choice(dialog: &Dialog, sizer: &BoxSizer, label: &str, choices: &[&str]) -> Choice {
+pub(crate) fn choice(dialog: &Dialog, sizer: &BoxSizer, label: &str, choices: &[&str]) -> Choice {
     let gap = dialog.from_dip_int(crate::GAP);
     let text = StaticText::builder(dialog).with_label(label).build();
     sizer.add(

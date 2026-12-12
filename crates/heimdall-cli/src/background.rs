@@ -142,6 +142,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
                     event,
                     Event::Say(_)
                         | Event::ChannelLink { .. }
+                        | Event::ChannelLinks { .. }
                         | Event::History { .. }
                         | Event::SafetyWords { .. }
                         | Event::OwnStatus(_)

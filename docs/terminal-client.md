@@ -221,14 +221,17 @@ unless you name one. Type the group's name alone for a hint.
 | `channel volume here PERCENT`, `channel volume here account` | This computer's own volume for the channel, counted instead of the account's; `account` follows the account's again. |
 | `channel info` | Its staff (owners, admins and moderators), rules and welcome message, and the most history the server lets channels keep. |
 | `channel report [in CHANNEL]` | Reports the channel to your server's admins: the selected one, or the one you name. Its welcome message goes with the report if this computer has it. The app shows the report, and sends it only when you type `yes`. To report someone in the channel, use `history report` or `contact report`. See [reporting](reporting.md). |
-| `channel share` | The channel's invite link. For an invite-only channel, anyone with it can join until the channel's key changes. |
+| `channel link` (or `channel share`) | Makes a link to the channel and shows it. For an invite-only channel the link lasts 7 days and lets 25 people in. See [invite links](#invite-links-to-an-invite-only-channel). |
+| `channel link create [expires TIME] [uses N] [label NOTE]` | Makes an invite link with its own limits. `expires` takes `1h`, `1d`, `7d`, any number of minutes, hours or days up to 366 days, or `never`; the default is `7d`. `uses` takes a number from 1 to 100000, or `unlimited`; the default is 25. `label` takes a note of at most 64 characters, which comes last and which the server can read. |
+| `channel link list` | Lists the channel's open invite links: yours, or everyone's if you are an admin or owner. |
+| `channel link revoke N` | Revokes link N of that list: one you made, or any as an admin or owner. |
 | `channel invite NAME` | Invites a contact. |
 | `channel invitations` (or `channel invites`) | Lists invites waiting. `join N` or `decline N` answers one; `auto on` joins those from verified contacts automatically, `auto off` has them wait. |
 
 End a command with `in CHANNEL` for another than the selected one, as in
-`channel who in Lobby`. `who`, `hear`, `info`, `share`, `mute`, `unmute`,
-`private`, `public` and `delete` (or `close`) also take the channel's name
-straight after.
+`channel who in Lobby`. `who`, `hear`, `info`, `share`, `link`, `mute`,
+`unmute`, `private`, `public` and `delete` (or `close`) also take the
+channel's name straight after.
 
 A channel's staff are its owners, admins and moderators. Each level may
 do what the levels below it may. Nobody kicks or bans someone at their
@@ -253,6 +256,8 @@ owner out first changes that person's level with `channel staff`.
 | `channel welcome TEXT`, `channel welcome off` | Admins | Sets or clears the selected channel's welcome message. |
 | `channel reports`, `channel reports N`, `channel reports delete N` | Moderators | Lists the reports members sent to the channel's admins, reads report N, or deletes it from this device after asking. This device keeps them. See [reports to a channel's admins](reporting.md#reports-to-a-channels-admins). |
 | `channel reports off`, `channel reports on` | Admins | Says whether the channel takes reports to its admins. It takes them to start with. |
+| `channel link revoke-all` | Admins | Revokes every invite link to an invite-only channel, after asking. The channel's key does not change, nobody is banned, and the members stay. |
+| `channel member-invites off`, `channel member-invites on` | Admins | In an invite-only channel: `off` lets only the channel's staff invite people, `on` lets any member. Any member can, to start with. |
 | `channel mod NAME`, `channel unstaff NAME` | Admins | Makes someone a moderator, or removes them from the staff. Admins choose only moderators. |
 | `channel admin NAME`, `channel owner NAME` | Owners | Makes someone an admin or an owner. |
 | `channel staff NAME LEVEL` | Admins, owners | Sets someone's level: `owner`, `admin`, `moderator` or `none`. |
@@ -270,6 +275,38 @@ A message you write in those seconds waits, for 10 seconds at most,
 and the program says "Waiting to send to Lobby: the channel changed
 its key, and its people are joining again." See
 [when a channel's key changes](desktop-app.md#when-a-channels-key-changes).
+
+#### Invite links to an invite-only channel
+
+An invite-only channel takes a new member only with an invite link or
+an invitation. Each holds the channel's key and a join ticket, both
+after the number sign, which the program sends to no server when the
+link is opened. The channel's server checks the ticket before it lets a
+new account in. It keeps a fingerprint of the ticket, who made it, its
+label, when it ends and how many times it was used. It does not know
+the channel's name or key.
+
+`channel link create expires 1d uses 5 label Choir` answers with one
+line: "Invite link to Den:", the link, and "It lasts 1 day and lets 5
+people in." The link is shown once.
+`channel invite NAME` sends an invitation with its own ticket, which
+lets one account in and lasts 30 days. A channel can have 100 open
+invite links at a time.
+
+`channel link list` reads like "Den has 2 open invite links:" and then
+"Link 12: made by kim@example.org, label Choir, ends in 6 days, 3 uses
+left, used 2 times." for each. Invitations that nobody has answered yet
+are listed with the label Invitation.
+
+Once you are in the channel you do not need a ticket again. A member
+who has not opened the channel for 365 days needs a new link. When a
+link does not let you in, the program says "This invite link has
+expired.", "This invite link has been used up.", "This invite link no
+longer works." or "This invite link is from before invite links had
+tickets, and lets nobody in.", each followed by "Ask one of the admins
+of Den for a new one." When a channel's key changes, every invite link
+to it stops working. The desktop app's guide has
+[the same in full](desktop-app.md#invite-links-to-an-invite-only-channel).
 
 ### `contact`
 

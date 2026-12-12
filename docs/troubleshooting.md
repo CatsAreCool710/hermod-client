@@ -172,10 +172,34 @@ If the message ends with "there", as in "An admin of example.net keeps
 your account out of public channels there.", it is the staff of another
 server, and it holds only for the public channels that server hosts.
 
+### "This invite link has expired." or "This invite link has been used up."
+
+An invite link to an invite-only channel lasts for a set time and lets
+a set number of people in. The person who made it chose both. Ask one
+of the channel's admins, or whoever sent the link, for a new one. The
+channel is not added to your list.
+
+"This invite link no longer works." means the link was revoked, or the
+channel has a new key since it was made. "This invite link is from
+before invite links had tickets, and lets nobody in." means it was made
+by an older version of the app. A new link fixes both.
+
+### "Den did not open: this account is no longer one of its members."
+
+You were in this invite-only channel, and have not opened it for 365
+days. The channel stays in your list with its history. Ask one of its
+admins for a new invite link and join with it: the channel then opens
+again.
+
+### "Only Den's staff can invite people to it."
+
+The channel's admins let only its owners, admins and moderators invite
+people. Ask one of them to invite the person.
+
 ### "General is full: it has 100 members, the most this server allows."
 
 The channel has as many members as its server allows one channel, and
-you are not one of them. A channel's members are the accounts that
+you are not one of them. The members counted are the accounts that
 opened it in the last 30 days. A new server allows 100 in an invite-only
 channel and 1,000 in a public one; its owners can change both, and its
 admins can give one channel its own number. For a channel on another

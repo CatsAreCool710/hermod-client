@@ -42,12 +42,14 @@ pub use crate::secret::Hidden;
 use crate::transport::{self, Frame, QuicDoc};
 
 mod channels;
+mod links;
 mod messages;
 mod moderation;
 mod outbox;
 mod people;
 mod reporting;
 mod split;
+pub use links::{LINK_LASTS, LINK_USES, LinkTerms, link_lines, link_terms_words};
 pub use moderation::Moderate;
 pub use reporting::{
     AccountAct, CHANNEL_REPORT_CAUTION, ChannelReportAct, ChannelReportShown, ReportAct,
@@ -466,8 +468,25 @@ pub enum Command {
     ListBlocked,
     /// Add a channel from a link someone shared.
     JoinLink(String),
-    /// Make a link to a channel, to share: [`Event::ChannelLink`].
+    /// Make a link to a channel, to share: [`Event::ChannelLink`]. For
+    /// an invite-only channel it lasts 7 days and lets 25 people in.
     ChannelLink(String),
+    /// Make a link to a channel that lasts and lets in what `terms`
+    /// say. A public channel's link has no such limits.
+    CreateChannelLink {
+        channel: String,
+        terms: LinkTerms,
+    },
+    /// List an invite-only channel's open invite links:
+    /// [`Event::ChannelLinks`].
+    ChannelLinks(String),
+    /// Revoke one invite link, by the number the list gives it.
+    RevokeChannelLink {
+        channel: String,
+        link: u64,
+    },
+    /// Revoke every invite link of a channel, as one of its admins.
+    RevokeChannelLinks(String),
     /// Add someone as a contact, or add back someone who added us.
     AddContact(String),
     /// Take a channel or contact off the list. A contact's conversation is
@@ -1130,12 +1149,22 @@ pub enum Event {
         account: SortOrder,
         here: Option<SortOrder>,
     },
-    /// A link to a channel, to copy or show. For an invite-only channel it
-    /// lets whoever holds it join, until the channel moves to a new key.
+    /// A link to a channel, to copy or show. For an invite-only channel
+    /// it holds the channel's key and a join ticket, and `about` says
+    /// how long it lasts and how many people it lets in.
     ChannelLink {
         channel: String,
         link: String,
         private: bool,
+        about: String,
+    },
+    /// An invite-only channel's open invite links, with `lines` to say
+    /// or show: all of them for one of its admins or owners, otherwise
+    /// those this account made. Never a link itself.
+    ChannelLinks {
+        channel: String,
+        links: Vec<heimdall_proto::TicketInfo>,
+        lines: Vec<String>,
     },
     /// Something to tell the user, shown in the activity log and spoken.
     Say(String),
@@ -1912,6 +1941,11 @@ struct Vault {
     /// Invitations to channels waiting for an answer.
     #[serde(default)]
     invitations: Vec<channels::Invitation>,
+    /// The join tickets this account joined invite-only channels with,
+    /// by room, each kept until the room opens or the ticket is
+    /// refused.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    join_tickets: std::collections::BTreeMap<String, links::PendingTicket>,
     /// Invitations from verified contacts join at once.
     #[serde(default)]
     auto_join: bool,
@@ -2328,6 +2362,15 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The channels that were full when this account opened them, by
     /// room: said once, not at every connection while it lasts.
     full_said: HashSet<String>,
+    /// The rooms of the channels that did not open because this account
+    /// is no longer a member: said once.
+    ticket_said: HashSet<String>,
+    /// Join tickets whose hashes went to a channel's server, by hash,
+    /// with what happens when the server has taken each.
+    pending_links: HashMap<Vec<u8>, links::PendingLink>,
+    /// The rooms whose invite links this device asked to revoke all at
+    /// once, so the answer is worded for that.
+    revoking_all: HashSet<String>,
     /// Copies of reports on their way to a channel's staff, until the
     /// directory has answered about each of them.
     staff_notes: Vec<reporting::StaffNote>,
@@ -3488,6 +3531,9 @@ async fn session<M: Mic, S: Speaker>(
         restricted_said: HashMap::new(),
         suspended_said: HashSet::new(),
         full_said: HashSet::new(),
+        ticket_said: HashSet::new(),
+        pending_links: HashMap::new(),
+        revoking_all: HashSet::new(),
         staff_notes: Vec::new(),
         staff_reports_said: HashMap::new(),
         held_reports: Vec::new(),
@@ -4687,6 +4733,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             auth_key: key.auth_key(),
             proof,
             watch,
+            // The join ticket this account came with, until it is in.
+            ticket: self
+                .vault
+                .join_tickets
+                .get(&key.id())
+                .and_then(|t| heimdall_proto::JoinTicket::from_text(&t.ticket)),
         }))
     }
 
@@ -6137,6 +6189,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             &self.domain,
             None,
             self.vault.profile.share.as_ref(),
+            None,
         ) {
             Ok(sealed) => sealed,
             Err(e) => {
@@ -7684,6 +7737,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 who: person(who)?,
             },
             Command::ChannelLink(channel) => Command::ChannelLink(self.typed_channel(&channel)?),
+            Command::CreateChannelLink { channel, terms } => Command::CreateChannelLink {
+                channel: self.typed_channel(&channel)?,
+                terms,
+            },
+            Command::ChannelLinks(channel) => Command::ChannelLinks(self.typed_channel(&channel)?),
+            Command::RevokeChannelLink { channel, link } => Command::RevokeChannelLink {
+                channel: self.typed_channel(&channel)?,
+                link,
+            },
+            Command::RevokeChannelLinks(channel) => {
+                Command::RevokeChannelLinks(self.typed_channel(&channel)?)
+            }
             Command::ChannelStaff(channel) => Command::ChannelStaff(self.typed_channel(&channel)?),
             Command::Who(channel) => Command::Who(self.typed_channel(&channel)?),
             Command::ChannelReports { channel, act } => Command::ChannelReports {
@@ -7816,10 +7881,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::DeclineInvitation(id) => self.answer_invitation(&id, false),
             Command::SetAutoJoin(on) => self.set_auto_join(on),
             Command::JoinLink(text) => self.join_link(&text),
-            Command::ChannelLink(channel) => {
-                self.channel_link(&channel);
-                Vec::new()
-            }
+            Command::ChannelLink(channel) => self.create_link(&channel, LinkTerms::default()),
+            Command::CreateChannelLink { channel, terms } => self.create_link(&channel, terms),
+            Command::ChannelLinks(channel) => self.list_links(&channel),
+            Command::RevokeChannelLink { channel, link } => self.revoke_link(&channel, link),
+            Command::RevokeChannelLinks(channel) => self.revoke_links(&channel),
             Command::CreateChannel(name) => self.create_channel(name, &[]),
             Command::NewChannel(new) => self.new_channel(new),
             Command::AddContact(name) => self.add_contact(&name),
@@ -8890,6 +8956,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let mut back = None;
                 self.suspended_said.remove(&id);
                 self.full_said.remove(&id);
+                self.ticket_said.remove(&id);
+                // The ticket it came in with has done its work.
+                if self.vault.join_tickets.contains_key(&id) {
+                    let room = id.clone();
+                    out.extend(self.edit(move |v| {
+                        v.join_tickets.remove(&room);
+                    }));
+                }
                 if let Some(r) = self.rooms.get_mut(&id) {
                     r.opened = true;
                     r.subs = others.into_iter().map(|s| (s, None)).collect();
@@ -8966,6 +9040,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.channel_suspended(&id, &server);
             }
             RoomEvent::ChannelFull { room: id, members } => self.channel_full(&id, members),
+            RoomEvent::TicketRefused { room: id, why } => {
+                out.extend(self.ticket_refused(&id, why));
+            }
+            RoomEvent::TicketCreated { hash, .. } => out.extend(self.ticket_created(&hash)),
+            RoomEvent::Tickets { room: id, tickets } => self.links_listed(&id, tickets),
+            RoomEvent::TicketsRevoked { room: id, count } => self.links_revoked(&id, count),
             RoomEvent::Joined { room: id, sub } => {
                 if let Some(r) = self.rooms.get_mut(&id) {
                     r.subs.insert(sub, None);
@@ -9219,6 +9299,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             } => {
                 let message = one_line(&message, MAX_SERVER_TEXT);
                 tracing::warn!(?id, ?request, "room error: {message}");
+                if let (Some(id), Some("create_ticket")) = (&id, request.as_deref()) {
+                    self.ticket_not_created(id);
+                }
                 // A refusal of something this device did in the background,
                 // such as moving a channel or sealing its welcome message
                 // again, is dealt with there rather than said as it is.

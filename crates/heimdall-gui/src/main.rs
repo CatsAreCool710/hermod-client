@@ -29,6 +29,7 @@ mod account;
 mod autostart;
 mod compose;
 mod global_key;
+mod invite_links;
 mod new_channel;
 mod notifications;
 #[cfg(target_os = "linux")]
@@ -156,6 +157,8 @@ const ID_SENT_REPORTS: i32 = 1112;
 const ID_CH_REPORTS: i32 = 1113;
 const ID_CH_TAKE_REPORTS: i32 = 1114;
 const ID_REPORT_DRAFTS: i32 = 1115;
+const ID_CH_LINKS: i32 = 1116;
+const ID_CH_MEMBER_INVITES: i32 = 1117;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -1612,16 +1615,17 @@ impl App {
                 channel,
                 link,
                 private,
+                about,
             } => {
                 Clipboard::get().set_text(&link);
                 self.say(&if private {
-                    format!(
-                        "Copied a link to {channel}. Anyone with it can join until the channel's key changes."
-                    )
+                    format!("Copied an invite link to {channel}. {about}")
                 } else {
                     format!("Copied a link to {channel}.")
                 });
             }
+            // The list of invite links opens on the main window.
+            event @ Event::ChannelLinks { .. } => return Some(event),
             Event::Talking { on, to, scripted } => {
                 // Follows the engine, so a turn a script starts or stops
                 // shows here too, with where it talks.
@@ -2570,7 +2574,24 @@ fn action(app: &Shared, id: i32) {
         ID_CH_LINK => {
             let selected = app.borrow().selected().cloned();
             match selected {
+                // An invite-only channel's link has an end and a number
+                // of people it lets in, which the person chooses.
+                Some(Item::Channel(c)) if c.private => {
+                    if let Some(terms) = invite_links::ask_terms(&frame, &c.name) {
+                        app.borrow().send(Command::CreateChannelLink {
+                            channel: c.name,
+                            terms,
+                        });
+                    }
+                }
                 Some(Item::Channel(c)) => app.borrow().send(Command::ChannelLink(c.name)),
+                _ => app.borrow_mut().say("Select a channel first."),
+            }
+        }
+        ID_CH_LINKS => {
+            let selected = app.borrow().selected().cloned();
+            match selected {
+                Some(Item::Channel(c)) => app.borrow().send(Command::ChannelLinks(c.name)),
                 _ => app.borrow_mut().say("Select a channel first."),
             }
         }
@@ -3095,6 +3116,19 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             0,
         )
         .map(|chosen| Moderate::Reports(chosen == 0)),
+        ID_CH_MEMBER_INVITES => choose(
+            frame,
+            &format!(
+                "Who can invite people to {channel}, with an invite link or an invitation. Links that members made before keep working until they end or are revoked:"
+            ),
+            "Who can invite",
+            &[
+                format!("Any member of {channel}"),
+                format!("Only {channel}'s owners, admins and moderators"),
+            ],
+            0,
+        )
+        .map(|chosen| Moderate::MemberInvites(chosen == 0)),
         ID_CH_WELCOME => ask_with(
             frame,
             &format!("What people joining {channel} are shown. Leave it empty for none:"),
@@ -4189,8 +4223,13 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_item(
             ID_CH_LINK,
-            "Copy invite &link",
-            "Copy a link to the selected channel, to share",
+            "Copy invite &link...",
+            "Copy a link to the selected channel, to share; for an invite-only channel, choose how long it lasts and how many people it lets in",
+        )
+        .append_item(
+            ID_CH_LINKS,
+            "Invite lin&ks...",
+            "The open invite links to the selected invite-only channel, to revoke them",
         )
         .append_item(
             ID_REPORT_PERSON,
@@ -5209,6 +5248,13 @@ fn main() {
                             Some(Event::Closed(_)) => {
                                 show_soon(move || account::signup_again(&app))
                             }
+                            Some(Event::ChannelLinks {
+                                channel,
+                                links,
+                                lines,
+                            }) => show_soon(move || {
+                                invite_links::show(&app, &channel, &links, &lines)
+                            }),
                             _ => {}
                         }
                     }
