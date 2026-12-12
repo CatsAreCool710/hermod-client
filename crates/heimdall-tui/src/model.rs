@@ -1834,7 +1834,8 @@ impl Model {
             | Event::Secured(_)
             | Event::Linked
             | Event::TalkTargets { .. }
-            | Event::Listening { .. } => {}
+            | Event::Listening { .. }
+            | Event::ServerLists { .. } => {}
             // The connection is down; the engine has said so, and gets it
             // back by itself. The status line shows it meanwhile.
             Event::Reconnecting => {

@@ -152,8 +152,10 @@ servers.
   to it.
 - Nothing of it is sent to another server.
 
-To create a channel that is open to other servers, choose **People on
-other servers too** under **Open to** in the **New channel** dialog. In
+To create a channel that is open to other servers, choose **Public**
+under **Kind of channel** in the **New channel** dialog. For a private
+channel, choose **Other servers too** under **A private channel takes
+people from**. In
 the terminal clients, type `channel create open NAME`, or `channel
 create private open NAME` for an invite-only one. Typing the number
 sign does the same, as in `channel create #General`. The app says

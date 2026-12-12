@@ -711,7 +711,7 @@ pub(crate) fn full_address(who: &str, own: &str) -> String {
 
 /// Whether `address` is one of this account's contacts in `items`, the
 /// conversation lists. `own` is this account's server.
-fn is_contact(items: &[Vec<Item>; 2], address: &str, own: &str) -> bool {
+fn is_contact(items: &[Vec<Item>; 6], address: &str, own: &str) -> bool {
     items.iter().flatten().any(|i| {
         matches!(i, Item::Contact(c)
             if heimdall_proto::same_address(&full_address(&c.name, own), address))
@@ -1821,6 +1821,7 @@ impl App {
         for said in said {
             self.say(&said);
         }
+        self.fill_reports();
     }
 
     /// The reports this account sent came: for the Reports you sent

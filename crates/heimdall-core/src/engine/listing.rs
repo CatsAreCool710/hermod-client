@@ -187,7 +187,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             })
             .collect();
         if domain.is_none() {
+            let local = channels.iter().any(|c| c.local);
+            let was = self.public_list.as_ref().map(|l| l.iter().any(|c| c.local));
             self.public_list = Some(channels.clone());
+            if was != Some(local) {
+                self.emit(Event::ServerLists { local });
+            }
         }
         if !asked {
             return;

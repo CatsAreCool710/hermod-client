@@ -23,6 +23,7 @@ use heimdall_core::engine::{
 use heimdall_core::history::{HistoryItem, ItemKind, Placed};
 use heimdall_core::links;
 use heimdall_core::logs;
+use heimdall_core::sections::{self, Pane, Request, Section, Shown};
 use heimdall_core::sounds;
 mod account;
 #[cfg(any(windows, target_os = "linux"))]
@@ -176,6 +177,13 @@ const ID_TALK_BACK: i32 = 1129;
 const ID_SCAN_LIST: i32 = 1130;
 const ID_CONNECT_ALL: i32 = 1131;
 const ID_DISCONNECT_ALL: i32 = 1132;
+/// Go to a section: this and the five after it, in the sections' order.
+const ID_SECTION: i32 = 1133;
+const ID_SECTION_NEXT: i32 = 1139;
+const ID_SECTION_PREVIOUS: i32 = 1140;
+const ID_PANE_NEXT: i32 = 1141;
+const ID_PANE_PREVIOUS: i32 = 1142;
+const ID_REQUEST_ANSWER: i32 = 1143;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -214,15 +222,15 @@ const QUIT_ARGUMENT: &str = "--quit";
 /// The keys help, after the line about the push-to-talk key.
 const KEYS_HELP: &str = "Ctrl+T starts talking, and Ctrl+T again stops, from anywhere in the window.\n\
 Ctrl+E selects Echo, the test contact that plays back what you say.\n\
-Ctrl+N creates a new channel, public or invite-only. Ctrl+Shift+A joins an existing channel. Ctrl+K adds a contact. Ctrl+Shift+I invites a contact to the selected channel. Ctrl+Shift+J shows contact requests and invites waiting.\n\
-Ctrl+D leaves the selected channel or removes the selected contact. Ctrl+W announces who is online in the selected channel. Ctrl+Shift+W lists who can hear the selected conversation, from its encryption, and whether each is verified. Ctrl+Shift+U mutes or unmutes its notifications (messages and nudges); Conversations, Mute voice mutes its voice. Ctrl+Shift+T pins it to the top of the list. Conversations, Conversation settings also sets how loud it plays, whether its messages are read aloud, and its pin and volume on this computer only. Ctrl+Shift+D deafens you: you hear no one until you press it again. Ctrl+Shift+H turns voice activity on or off: talking starts when you speak and stops when you go quiet. The Applications key or Shift+F10 on the conversation list opens its menu. Channels and contacts are on two tabs; Ctrl+Tab and Ctrl+Shift+Tab move between them, and the selected row of the tab shown is the one you talk to.\n\
+Ctrl+N creates a new channel: private, public or local. Ctrl+Shift+A joins an existing channel. Ctrl+K adds a contact. Ctrl+Shift+I invites a contact to the selected channel. Ctrl+Shift+J shows contact requests and invites waiting.\n\
+Ctrl+D leaves the selected channel or removes the selected contact. Ctrl+W announces who is online in the selected channel. Ctrl+Shift+W lists who can hear the selected conversation, from its encryption, and whether each is verified. Ctrl+Shift+U mutes or unmutes its notifications (messages and nudges); Conversations, Mute voice mutes its voice. Ctrl+Shift+T pins it to the top of the list. Conversations, Conversation settings also sets how loud it plays, whether its messages are read aloud, and its pin and volume on this computer only. Ctrl+Shift+D deafens you: you hear no one until you press it again. Ctrl+Shift+H turns voice activity on or off: talking starts when you speak and stops when you go quiet. The Applications key or Shift+F10 on the conversation list opens its menu. Your conversations are in the sections of the sidebar: Contacts, Private channels, Public channels and Local channels. Requests holds what waits for your answer, and Reports is for the server's staff. Ctrl+1 to Ctrl+6 go to a section. Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous section. F6 and Shift+F6 move between the sections, the list of the section shown and the history. Each section keeps its own selected row, and the selected row of the conversation section shown last is the one you talk to.\n\
 Ctrl+Shift+V shows the safety words to compare with the selected contact, to verify them.\n\
 Ctrl+M writes a message to the selected conversation. Ctrl+G nudges the selected contact, or the selected channel for its staff.\n\
 Ctrl+P plays the missed voice messages of the selected conversation; Ctrl+Shift+P plays the last one again; Ctrl+Shift+X stops playing. Ctrl+Shift+R reads the newest unread message.\n\
 The history list below the conversations shows what this computer saved of the selected one. Enter plays a voice message or replies to a message, Escape stops playing, and the Applications key or Shift+F10 opens its menu. A reply says which message it answers, and reads as \"replying to\" with the start of that message; Ctrl+O on a reply goes to the message it answers. With a mouse, double-click an item for what Enter does, and right-click a list for its menu.\n\
 Ctrl+Shift+L links a new device to your account, with the code it shows.\n\
 Ctrl+Shift+K opens the Heimdall link on the clipboard: a channel link joins the channel, a login link logs in after asking, and an invite link is for creating a new account.\n\
-Ctrl+1, Ctrl+2, Ctrl+3 and Ctrl+4 set your status to Available, Away, Busy or Invisible. Ctrl+Shift+M sets a status message.\n\
+Ctrl+Shift+1, Ctrl+Shift+2, Ctrl+Shift+3 and Ctrl+Shift+4 set your status to Available, Away, Busy or Invisible. Ctrl+Shift+M sets a status message.\n\
 Ctrl+comma opens Settings, for this computer. File, Account holds your display name, status and security.\n\
 Ctrl+Shift+S turns spoken announcements on or off. Ctrl+L logs out. Ctrl+Q quits.\n\
 Talking stops by itself when the window loses focus, such as when you switch to another window or a dialog opens.\n\
@@ -362,8 +370,10 @@ pub(crate) struct TraySettings {
 }
 
 /// The conversation tabs, in order.
-const CHANNELS: usize = 0;
-const CONTACTS: usize = 1;
+/// The Contacts section's place among the lists, and the Requests
+/// section's.
+const CONTACTS: usize = Section::Contacts.index();
+const REQUESTS: usize = Section::Requests.index();
 
 /// What the server's staff see of it, as far as their role lets them.
 #[derive(Default)]
@@ -396,11 +406,15 @@ struct Widgets {
     login_status: StaticText,
     /// The login page, laid out again when its status line changes.
     login_page: Panel,
-    /// The Channels and Contacts lists' labels, which name the talk key.
-    list_labels: [StaticText; 2],
-    /// The Channels and Contacts tabs, and their lists.
-    tabs: Notebook,
-    lists: [ListBox; 2],
+    /// The sidebar: a row for each section shown, with what waits there.
+    sidebar: ListBox,
+    /// A page for each section, all six, one shown at a time.
+    pages: SimpleBook,
+    /// Each section's list label; a conversation section's names the
+    /// talk key.
+    list_labels: [StaticText; 6],
+    /// Each section's list, by [`Section::index`].
+    lists: [ListBox; 6],
     /// What this computer kept of the selected conversation.
     history: ListBox,
     talk_button: Button,
@@ -423,8 +437,20 @@ struct App {
     /// Counts sessions: events carry the number of the one they are from.
     session: u64,
     events_tx: mpsc::Sender<(u64, Event)>,
-    /// The rows of each tab: [`CHANNELS`] and [`CONTACTS`].
-    items: [Vec<Item>; 2],
+    /// The rows of each conversation section, by [`Section::index`].
+    /// Requests and Reports have none here.
+    items: [Vec<Item>; 6],
+    /// The rows of the Requests section.
+    requests: Vec<Request>,
+    /// The sections in the sidebar, in order.
+    sections: Vec<Section>,
+    /// The section shown.
+    section: Section,
+    /// The conversation section shown last: its selected row is the
+    /// selected conversation, also while Requests or Reports is shown.
+    conversations: Section,
+    /// The server's public list has a channel of this server only.
+    server_local: bool,
     /// In a talk turn, as far as the UI knows: set at once on a press,
     /// before the engine answers.
     talking: bool,
@@ -702,6 +728,7 @@ impl App {
         }
         self.role = role;
         self.refresh_menus();
+        self.fill_reports();
         if role.is_some() {
             self.send_msg(ClientMessage::Admin(AdminRequest::State));
         }
@@ -711,7 +738,7 @@ impl App {
     /// it may delete anyone's message there for everyone.
     fn history_staff(&self) -> bool {
         matches!(&self.history_of, Some(Target::Channel(name))
-            if self.items[CHANNELS].iter().any(|i| matches!(i, Item::Channel(c) if &c.name == name && c.level.is_some())))
+            if self.items.iter().flatten().any(|i| matches!(i, Item::Channel(c) if &c.name == name && c.level.is_some())))
     }
 
     fn selected_channel_level(&self) -> Option<Level> {
@@ -764,17 +791,153 @@ impl App {
         self.engine.is_some() && !self.address.is_empty()
     }
 
-    /// The tab shown: [`CHANNELS`] or [`CONTACTS`].
+    /// The conversation section whose selected row is the selected
+    /// conversation: the one shown, or the one shown last while
+    /// Requests or Reports is.
     fn tab(&self) -> usize {
-        match self.w.tabs.selection() {
-            1 => CONTACTS,
-            _ => CHANNELS,
+        self.conversations.index()
+    }
+
+    /// That section's list.
+    fn list(&self) -> ListBox {
+        self.w.lists[self.tab()]
+    }
+
+    /// What the sidebar counts, and what decides the sections it shows.
+    fn shown(&self) -> Shown {
+        let mut shown = Shown::count(&self.items, &self.unread, &self.missed);
+        shown.requests = self.requests.iter().map(Request::count).sum();
+        shown.role = self.role;
+        shown.reports = self
+            .admin
+            .as_ref()
+            .map_or(0, |a| a.reports.len() as u32 + a.more_reports);
+        shown.server_local = self.server_local;
+        shown
+    }
+
+    /// The sidebar follows what waits: a row for each section shown,
+    /// with its count. Rows change in place, so a screen reader is not
+    /// thrown back to the top.
+    fn refresh_sidebar(&mut self) {
+        let shown = self.shown();
+        let sections = shown.sections();
+        let labels: Vec<String> = sections.iter().map(|s| shown.label(*s)).collect();
+        set_rows(&self.w.sidebar, &labels);
+        self.sections = sections;
+        if !self.sections.contains(&self.section) {
+            // The section shown went away: the first one takes its place.
+            let first = self.sections.first().copied().unwrap_or(Section::Contacts);
+            self.section = first;
+            self.w.pages.change_selection(first.index());
+            if first.holds_conversations() {
+                self.conversations = first;
+            }
+        }
+        if let Some(row) = self.sections.iter().position(|s| *s == self.section)
+            && self.w.sidebar.get_selection() != Some(row as u32)
+        {
+            self.w.sidebar.set_selection(row as u32, true);
         }
     }
 
-    /// The list of the tab shown.
-    fn list(&self) -> ListBox {
-        self.w.lists[self.tab()]
+    /// Shows a section: its page, and its row in the sidebar. Says why
+    /// not if the section is not in the sidebar.
+    fn show_section(&mut self, section: Section) -> bool {
+        let Some(row) = self.sections.iter().position(|s| *s == section) else {
+            self.say(section.hidden_words());
+            return false;
+        };
+        if self.w.sidebar.get_selection() != Some(row as u32) {
+            self.w.sidebar.set_selection(row as u32, true);
+        }
+        if self.section != section {
+            self.section = section;
+            self.w.pages.change_selection(section.index());
+        }
+        if section.holds_conversations() && self.conversations != section {
+            self.conversations = section;
+            self.selection_changed();
+        }
+        true
+    }
+
+    /// Another row of the sidebar was selected.
+    fn sidebar_changed(&mut self) {
+        let chosen = self
+            .w
+            .sidebar
+            .get_selection()
+            .and_then(|i| self.sections.get(i as usize).copied());
+        if let Some(section) = chosen {
+            self.show_section(section);
+        }
+    }
+
+    /// The part of the window that has the focus, if it is one of the
+    /// three F6 moves between.
+    fn pane(&self) -> Option<Pane> {
+        if self.w.sidebar.has_focus() {
+            Some(Pane::Sidebar)
+        } else if self.w.lists.iter().any(|l| l.has_focus()) {
+            Some(Pane::List)
+        } else if self.w.history.has_focus() {
+            Some(Pane::Conversation)
+        } else {
+            None
+        }
+    }
+
+    fn focus_pane(&mut self, pane: Pane) {
+        match pane {
+            Pane::Sidebar => self.w.sidebar.set_focus(),
+            Pane::List => self.w.lists[self.section.index()].set_focus(),
+            Pane::Conversation => self.w.history.set_focus(),
+        }
+        self.speech.focus_moved();
+    }
+
+    /// The Requests section's rows: contact requests, channel invites,
+    /// and the channels where people ask to join.
+    fn fill_requests(&mut self) {
+        let channels: Vec<ChannelInfo> = self
+            .items
+            .iter()
+            .flatten()
+            .filter_map(|i| match i {
+                Item::Channel(c) => Some(c.clone()),
+                Item::Contact(_) => None,
+            })
+            .collect();
+        self.requests = sections::requests(&self.contact_requests, &self.invitations, &channels);
+        let mut rows: Vec<String> = self.requests.iter().map(Request::label).collect();
+        if rows.is_empty() {
+            rows.push(Section::Requests.empty_words().to_string());
+        }
+        set_rows(&self.w.lists[REQUESTS], &rows);
+        self.refresh_sidebar();
+    }
+
+    /// The Reports section's rows: the reports that wait for the
+    /// server's staff, as the Reports dialog lists them.
+    fn fill_reports(&mut self) {
+        let mut rows = match &self.admin {
+            Some(admin) => {
+                let own = engine::domain_of(&self.address).unwrap_or_default();
+                let mut rows =
+                    commands::all_report_lines(&admin.reports, &admin.report_numbers, &own);
+                if admin.more_reports > 0 {
+                    rows.push(staff::more_reports_words(admin.more_reports));
+                }
+                rows
+            }
+            None => Vec::new(),
+        };
+        if rows.is_empty() {
+            rows.push(Section::Reports.empty_words().to_string());
+        }
+        set_rows(&self.w.lists[Section::Reports.index()], &rows);
+        self.refresh_sidebar();
     }
 
     fn selected(&self) -> Option<&Item> {
@@ -783,11 +946,10 @@ impl App {
             .and_then(|i| self.items[self.tab()].get(i as usize))
     }
 
-    /// Shows a tab, as switching to it would.
+    /// Shows the section of that index, as going to it would.
     fn show_tab(&mut self, tab: usize) {
-        if self.tab() != tab {
-            self.w.tabs.change_selection(tab);
-            self.selection_changed();
+        if let Some(section) = Section::at(tab) {
+            self.show_section(section);
         }
     }
 
@@ -862,18 +1024,19 @@ impl App {
         }
     }
 
-    /// Selects a conversation a script chose, as if picked here.
-    fn select_target(&mut self, target: &Target) {
-        for tab in [CHANNELS, CONTACTS] {
+    /// Selects a conversation a script chose, as if picked here: its
+    /// section is shown. Says whether the lists have it.
+    fn select_target(&mut self, target: &Target) -> bool {
+        for section in Section::ALL {
+            let tab = section.index();
             if let Some(i) = self.items[tab].iter().position(|i| i.target() == *target) {
-                if self.tab() != tab {
-                    self.w.tabs.change_selection(tab);
-                }
                 self.w.lists[tab].set_selection(i as u32, true);
+                self.show_section(section);
                 self.selection_changed();
-                return;
+                return true;
             }
         }
+        false
     }
 
     fn talk_to_target(&mut self, target: Target) {
@@ -1649,9 +1812,13 @@ impl App {
                 self.invitations = waiting;
                 self.auto_join = auto_join;
                 self.invites_from = from;
+                self.fill_requests();
             }
             Event::Blocked { people, domains } => self.blocked = (people, domains),
-            Event::ContactRequests { waiting } => self.contact_requests = waiting,
+            Event::ContactRequests { waiting } => {
+                self.contact_requests = waiting;
+                self.fill_requests();
+            }
             Event::Deafened(on) => {
                 self.deafened = on;
                 if let Some(bar) = self.w.frame.get_menu_bar() {
@@ -1667,6 +1834,10 @@ impl App {
             Event::Sort { account, here } => {
                 self.sort = account;
                 self.sort_here = here;
+            }
+            Event::ServerLists { local } => {
+                self.server_local = local;
+                self.refresh_sidebar();
             }
             Event::ChannelLink {
                 channel,
@@ -1862,6 +2033,9 @@ impl App {
             items.clear();
             list.clear();
         }
+        self.requests.clear();
+        self.server_local = false;
+        self.refresh_sidebar();
         self.status = Status::default();
         self.display_name.clear();
         self.refresh_menus();
@@ -1883,8 +2057,8 @@ impl App {
         label
     }
 
-    /// Updates the rows whose counts changed.
-    fn relabel(&self) {
+    /// Updates the rows whose counts changed, and the sidebar's.
+    fn relabel(&mut self) {
         for (items, list) in self.items.iter().zip(self.w.lists) {
             for (i, item) in items.iter().enumerate() {
                 let label = self.row_label(item);
@@ -1893,6 +2067,7 @@ impl App {
                 }
             }
         }
+        self.refresh_sidebar();
     }
 
     /// The history list shows the selected conversation.
@@ -1980,17 +2155,20 @@ impl App {
 
     fn fill_lists(&mut self, channels: Vec<ChannelInfo>, contacts: Vec<ContactInfo>) {
         let keep = self.selected().map(Item::target);
-        let first = self.items.iter().all(Vec::is_empty);
-        self.fill(CHANNELS, channels.into_iter().map(Item::Channel).collect());
-        self.fill(CONTACTS, contacts.into_iter().map(Item::Contact).collect());
-        // First fill: Contacts, with Echo, if there are no channels yet.
-        if first && self.items[CHANNELS].is_empty() {
-            self.show_tab(CONTACTS);
+        // Each conversation goes to its section.
+        for (tab, items) in sections::split(channels, contacts).into_iter().enumerate() {
+            if Section::at(tab).is_some_and(Section::holds_conversations) {
+                self.fill(tab, items);
+            }
         }
+        // Who asks to join comes with the channels.
+        self.fill_requests();
         let Some(keep) = keep else {
             return;
         };
-        if self.selected().map(Item::target).as_ref() != Some(&keep) {
+        // A channel that changed its kind is in another section now: the
+        // selection goes with it.
+        if self.selected().map(Item::target).as_ref() != Some(&keep) && !self.select_target(&keep) {
             // What was selected is gone. Selecting another row instead
             // could send the next talk somewhere unexpected, such as a
             // whole channel, so nothing is selected.
@@ -2002,30 +2180,20 @@ impl App {
         }
     }
 
-    /// Sets one tab's rows, keeping its selection where it can.
+    /// Sets one section's rows, keeping its selection where it can. A
+    /// section with none says so in its list.
     fn fill(&mut self, tab: usize, items: Vec<Item>) {
         let list = self.w.lists[tab];
         let keep = list
             .get_selection()
             .and_then(|i| self.items[tab].get(i as usize))
             .map(Item::target);
-        let labels: Vec<String> = items.iter().map(|i| self.row_label(i)).collect();
+        let mut labels: Vec<String> = items.iter().map(|i| self.row_label(i)).collect();
+        if let Some(section) = Section::at(tab).filter(|_| labels.is_empty()) {
+            labels.push(section.empty_words().to_string());
+        }
         self.items[tab] = items;
-        // Change rows in place where possible so the screen reader is not
-        // thrown back to the top of the list on every update.
-        let count = list.get_count() as usize;
-        for (i, label) in labels.iter().enumerate() {
-            if i < count {
-                if list.get_string(i as u32).as_deref() != Some(label.as_str()) {
-                    list.set_string(i as u32, label);
-                }
-            } else {
-                list.append(label);
-            }
-        }
-        for i in (labels.len()..count).rev() {
-            list.delete(i as u32);
-        }
+        set_rows(&list, &labels);
         let found = keep
             .as_ref()
             .and_then(|t| self.items[tab].iter().position(|i| i.target() == *t));
@@ -2509,7 +2677,9 @@ fn action(app: &Shared, id: i32) {
                 })
                 .collect();
             let limits = app.borrow().channel_limits.clone();
-            if let Some(new) = new_channel::ask(&frame, &contacts, limits.as_ref()) {
+            // The kind of the section shown is offered first.
+            let kind = new_channel::Kind::first(app.borrow().section, limits.as_ref());
+            if let Some(new) = new_channel::ask(&frame, &contacts, limits.as_ref(), kind) {
                 app.borrow().send(Command::NewChannel(new));
             }
         }
@@ -2542,6 +2712,43 @@ fn action(app: &Shared, id: i32) {
                 }
             }
         }
+        id if (ID_SECTION..ID_SECTION + 6).contains(&id) => {
+            let mut a = app.borrow_mut();
+            if !a.logged_in() {
+                return;
+            }
+            if let Some(section) = Section::at((id - ID_SECTION) as usize)
+                && a.show_section(section)
+            {
+                a.focus_pane(Pane::List);
+            }
+        }
+        ID_SECTION_NEXT | ID_SECTION_PREVIOUS => {
+            let mut a = app.borrow_mut();
+            if !a.logged_in() {
+                return;
+            }
+            let next = a.shown().step(a.section, id == ID_SECTION_NEXT);
+            // From the sidebar the focus stays there, on the new row.
+            let in_sidebar = a.w.sidebar.has_focus();
+            if a.show_section(next) && !in_sidebar {
+                a.focus_pane(Pane::List);
+            }
+        }
+        ID_PANE_NEXT | ID_PANE_PREVIOUS => {
+            let mut a = app.borrow_mut();
+            if !a.logged_in() {
+                return;
+            }
+            let forward = id == ID_PANE_NEXT;
+            let next = match a.pane() {
+                Some(pane) => pane.step(forward),
+                None if forward => Pane::Sidebar,
+                None => Pane::Conversation,
+            };
+            a.focus_pane(next);
+        }
+        ID_REQUEST_ANSWER => answer_request(app),
         ID_INVITATIONS => {
             let (requests, waiting) = {
                 let app = app.borrow();
@@ -2567,45 +2774,9 @@ fn action(app: &Shared, id: i32) {
                 return;
             };
             if let Some(request) = requests.get(n) {
-                let answers = [
-                    "Accept".to_string(),
-                    "Decline".to_string(),
-                    "Block".to_string(),
-                ];
-                let question = format!(
-                    "Accept {}'s contact request? Declining and blocking do not tell them.",
-                    request.address
-                );
-                match choose(&frame, &question, "Contact request", &answers, 0) {
-                    Some(0) => app
-                        .borrow()
-                        .send(Command::AddContact(request.address.clone())),
-                    Some(1) => app
-                        .borrow()
-                        .send(Command::DeclineContact(request.address.clone())),
-                    Some(_) => block_sender(app, &frame, &request.address),
-                    None => {}
-                }
-                return;
-            }
-            let Some(invitation) = waiting.get(n - requests.len()) else {
-                return;
-            };
-            // Someone who is not a contact can be blocked from here.
-            let mut answers = vec!["Join".to_string(), "Decline".to_string()];
-            if !invitation.contact && !invitation.address.is_empty() {
-                answers.push("Block".to_string());
-            }
-            let question = engine::invitation_text(invitation);
-            match choose(&frame, &question, "Invite", &answers, 0) {
-                Some(0) => app
-                    .borrow()
-                    .send(Command::AcceptInvitation(invitation.id.clone())),
-                Some(1) => app
-                    .borrow()
-                    .send(Command::DeclineInvitation(invitation.id.clone())),
-                Some(_) => block_sender(app, &frame, &invitation.address),
-                None => {}
+                answer_contact_request(app, &frame, request);
+            } else if let Some(invitation) = waiting.get(n - requests.len()) {
+                answer_invitation(app, &frame, invitation);
             }
         }
         ID_BLOCKED => {
@@ -2779,8 +2950,10 @@ fn action(app: &Shared, id: i32) {
         ID_SCAN_LIST => {
             let (now, channels) = {
                 let a = app.borrow();
-                let channels: Vec<(String, String)> = a.items[CHANNELS]
+                let channels: Vec<(String, String)> = a
+                    .items
                     .iter()
+                    .flatten()
                     .filter_map(|i| match i {
                         Item::Channel(c) => {
                             Some((c.name.clone(), heimdall_core::commands::channel_spoken(c)))
@@ -2800,8 +2973,11 @@ fn action(app: &Shared, id: i32) {
         }
         ID_CONNECT_ALL => app.borrow().send(Command::SetAllConnected(true)),
         ID_DISCONNECT_ALL => {
-            let connected = app.borrow().items[CHANNELS]
+            let connected = app
+                .borrow()
+                .items
                 .iter()
+                .flatten()
                 .filter(|i| matches!(i, Item::Channel(c) if !c.disconnected))
                 .count();
             if connected == 0 {
@@ -3963,12 +4139,132 @@ fn talk_key_name(code: i32) -> String {
 /// A conversation list's label: what is in it, and the talk key. The
 /// screen reader reads it as the list's name.
 fn list_label_text(tab: usize, code: i32) -> String {
-    let what = if tab == CHANNELS {
-        "Channels"
-    } else {
-        "Contacts"
+    match Section::at(tab) {
+        Some(Section::Requests) => "Requests that wait for your answer".to_string(),
+        Some(Section::Reports) => "Reports that wait for the server's staff".to_string(),
+        Some(section) => format!("{} (hold {} to talk)", section.title(), talk_key_name(code)),
+        None => String::new(),
+    }
+}
+
+/// Sets a list's rows in place where possible, so that a screen reader
+/// is not thrown back to the top of the list on every update.
+fn set_rows(list: &ListBox, labels: &[String]) {
+    let count = list.get_count() as usize;
+    for (i, label) in labels.iter().enumerate() {
+        if i < count {
+            if list.get_string(i as u32).as_deref() != Some(label.as_str()) {
+                list.set_string(i as u32, label);
+            }
+        } else {
+            list.append(label);
+        }
+    }
+    for i in (labels.len()..count).rev() {
+        list.delete(i as u32);
+    }
+}
+
+/// The buttons under a section's list: what to do with its selected
+/// row, and how to find or make a row for it.
+fn buttons_of(section: Section) -> &'static [(&'static str, i32)] {
+    match section {
+        Section::Contacts => &[
+            ("Add contact...", ID_ADD_CONTACT),
+            ("Remove contact", ID_REMOVE),
+        ],
+        Section::Private => &[
+            ("New channel...", ID_NEW_CHANNEL),
+            ("Join channel...", ID_ADD_CHANNEL),
+            ("Invite someone...", ID_CH_INVITE),
+            ("Who is online", ID_WHO),
+            ("Leave channel", ID_REMOVE),
+        ],
+        Section::Public => &[
+            ("Find public channels...", ID_PUBLIC_CHANNELS),
+            ("Join channel...", ID_ADD_CHANNEL),
+            ("New channel...", ID_NEW_CHANNEL),
+            ("Who is online", ID_WHO),
+            ("Leave channel", ID_REMOVE),
+        ],
+        Section::Local => &[
+            ("Find local channels...", ID_PUBLIC_CHANNELS),
+            ("Join channel...", ID_ADD_CHANNEL),
+            ("New channel...", ID_NEW_CHANNEL),
+            ("Who is online", ID_WHO),
+            ("Leave channel", ID_REMOVE),
+        ],
+        Section::Requests => &[
+            ("Answer...", ID_REQUEST_ANSWER),
+            ("Blocked people and servers...", ID_BLOCKED),
+        ],
+        Section::Reports => &[("Open reports...", ID_ADMIN_REPORTS)],
+    }
+}
+
+/// Asks what to do with a contact request, and does it.
+fn answer_contact_request(app: &Shared, frame: &Frame, request: &ContactRequestInfo) {
+    let answers = [
+        "Accept".to_string(),
+        "Decline".to_string(),
+        "Block".to_string(),
+    ];
+    let question = format!(
+        "Accept {}'s contact request? Declining and blocking do not tell them.",
+        request.address
+    );
+    match choose(frame, &question, "Contact request", &answers, 0) {
+        Some(0) => app
+            .borrow()
+            .send(Command::AddContact(request.address.clone())),
+        Some(1) => app
+            .borrow()
+            .send(Command::DeclineContact(request.address.clone())),
+        Some(_) => block_sender(app, frame, &request.address),
+        None => {}
+    }
+}
+
+/// Asks what to do with an invitation to a channel, and does it.
+fn answer_invitation(app: &Shared, frame: &Frame, invitation: &InvitationInfo) {
+    // Someone who is not a contact can be blocked from here.
+    let mut answers = vec!["Join".to_string(), "Decline".to_string()];
+    if !invitation.contact && !invitation.address.is_empty() {
+        answers.push("Block".to_string());
+    }
+    let question = engine::invitation_text(invitation);
+    match choose(frame, &question, "Invite", &answers, 0) {
+        Some(0) => app
+            .borrow()
+            .send(Command::AcceptInvitation(invitation.id.clone())),
+        Some(1) => app
+            .borrow()
+            .send(Command::DeclineInvitation(invitation.id.clone())),
+        Some(_) => block_sender(app, frame, &invitation.address),
+        None => {}
+    }
+}
+
+/// Answers the row selected in the Requests section. Requests to join a
+/// channel open that channel's own list of them.
+fn answer_request(app: &Shared) {
+    let frame = app.borrow().w.frame;
+    let request = {
+        let a = app.borrow();
+        a.w.lists[REQUESTS]
+            .get_selection()
+            .and_then(|i| a.requests.get(i as usize).cloned())
     };
-    format!("{what} (hold {} to talk)", talk_key_name(code))
+    match request {
+        Some(Request::Contact(request)) => answer_contact_request(app, &frame, &request),
+        Some(Request::Invitation(invitation)) => answer_invitation(app, &frame, &invitation),
+        Some(Request::Join { channel }) => {
+            app.borrow().send(Command::JoinRequests(channel.name));
+        }
+        None => app
+            .borrow_mut()
+            .say("Select a request in the Requests section first."),
+    }
 }
 
 /// Asks for a new talk key: the next key pressed, unless it is one the
@@ -4661,21 +4957,65 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_item(ID_CLEAR, "C&lear activity log", "Empty the activity log")
         .build();
+    // The sections of the sidebar, each with its key, and the keys that
+    // move between them and between the parts of the window.
+    let sections_menu = Section::ALL
+        .into_iter()
+        .fold(Menu::builder(), |menu, section| {
+            menu.append_item(
+                ID_SECTION + section.index() as i32,
+                &format!("{}\tCtrl+{}", section.title(), section.index() + 1),
+                &format!("Go to the {} section", section.title()),
+            )
+        })
+        .append_separator()
+        .append_item(
+            ID_SECTION_NEXT,
+            "&Next section\tCtrl+Tab",
+            "Go to the next section of the sidebar",
+        )
+        .append_item(
+            ID_SECTION_PREVIOUS,
+            "&Previous section\tCtrl+Shift+Tab",
+            "Go to the previous section of the sidebar",
+        )
+        .append_separator()
+        .append_item(
+            ID_PANE_NEXT,
+            "Next part of the &window\tF6",
+            "Move from the sections to the list of the section shown, to the history, and round again",
+        )
+        .append_item(
+            ID_PANE_PREVIOUS,
+            "Previous part of the w&indow\tShift+F6",
+            "Move the other way between the sections, the list and the history",
+        )
+        .build();
+    lists.append_separator();
+    lists.append_submenu(
+        sections_menu,
+        "&Sections",
+        "The sections of the sidebar, and moving between the parts of the window",
+    );
     let status_menu = Menu::builder()
         .append_check_item(
             ID_AVAILABLE,
-            "&Available\tCtrl+1",
+            "&Available\tCtrl+Shift+1",
             "Show your contacts you are available",
         )
-        .append_check_item(ID_AWAY, "A&way\tCtrl+2", "Show your contacts you are away")
+        .append_check_item(
+            ID_AWAY,
+            "A&way\tCtrl+Shift+2",
+            "Show your contacts you are away",
+        )
         .append_check_item(
             ID_BUSY,
-            "&Busy, do not disturb\tCtrl+3",
+            "&Busy, do not disturb\tCtrl+Shift+3",
             "Show your contacts you are busy",
         )
         .append_check_item(
             ID_INVISIBLE,
-            "&Invisible\tCtrl+4",
+            "&Invisible\tCtrl+Shift+4",
             settings::INVISIBLE_HIDES,
         )
         .append_separator()
@@ -5285,26 +5625,33 @@ fn main() {
         let main_page = Panel::builder(&book).build();
         let ms = BoxSizer::builder(Orientation::Vertical).build();
         let lists = BoxSizer::builder(Orientation::Horizontal).build();
-        let left = BoxSizer::builder(Orientation::Vertical).build();
-        let list_label = StaticText::builder(&main_page)
-            .with_label("Con&versations")
+        let left = BoxSizer::builder(Orientation::Horizontal).build();
+        // The sidebar: a row for each section shown, with what waits
+        // there. Its label is made just before it, so the screen reader
+        // names the list with it.
+        let side = BoxSizer::builder(Orientation::Vertical).build();
+        let sidebar_label = StaticText::builder(&main_page)
+            .with_label("Sect&ions")
             .build();
-        left.add(
-            &list_label,
+        side.add(
+            &sidebar_label,
             0,
             SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
             gap,
         );
-        // A tab for channels and one for contacts; Ctrl+Tab moves
-        // between them.
-        let tabs = Notebook::builder(&main_page).build();
-        let pages = [CHANNELS, CONTACTS].map(|tab| {
-            let panel = Panel::builder(&tabs).build();
+        let sidebar = ListBox::builder(&main_page).build();
+        side.add(&sidebar, 1, SizerFlag::Expand | SizerFlag::All, gap);
+        left.add_sizer(&side, 2, SizerFlag::Expand, 0);
+        // A page for each section, one shown at a time: the sidebar, or
+        // Ctrl+1 to Ctrl+6, chooses which.
+        let pages = SimpleBook::builder(&main_page).build();
+        let built = Section::ALL.map(|section| {
+            let panel = Panel::builder(&pages).build();
             let sizer = BoxSizer::builder(Orientation::Vertical).build();
             // Made just before its list, so the screen reader names the
             // list with it.
             let label = StaticText::builder(&panel)
-                .with_label(&list_label_text(tab, talk_key))
+                .with_label(&list_label_text(section.index(), talk_key))
                 .build();
             sizer.add(
                 &label,
@@ -5314,25 +5661,10 @@ fn main() {
             );
             let list = ListBox::builder(&panel).build();
             sizer.add(&list, 1, SizerFlag::Expand | SizerFlag::Top, gap / 2);
-            // What each tab's own buttons do, under its list. They wrap
-            // onto another row when the window is narrow.
+            // What each section's own buttons do, under its list. They
+            // wrap onto another row when the window is narrow.
             let row = WrapSizer::builder(Orientation::Horizontal).build();
-            let defs: &[(&str, i32)] = if tab == CHANNELS {
-                &[
-                    ("New channel...", ID_NEW_CHANNEL),
-                    ("Join channel...", ID_ADD_CHANNEL),
-                    ("Invite someone...", ID_CH_INVITE),
-                    ("Who is online", ID_WHO),
-                    ("Leave channel", ID_REMOVE),
-                ]
-            } else {
-                &[
-                    ("Add contact...", ID_ADD_CONTACT),
-                    ("Invites and requests...", ID_INVITATIONS),
-                    ("Remove contact", ID_REMOVE),
-                ]
-            };
-            let buttons: Vec<(Button, i32)> = defs
+            let buttons: Vec<(Button, i32)> = buttons_of(section)
                 .iter()
                 .map(|&(label, id)| {
                     let b = Button::builder(&panel).with_label(label).build();
@@ -5342,21 +5674,14 @@ fn main() {
                 .collect();
             sizer.add_sizer(&row, 0, SizerFlag::Expand, 0);
             panel.set_sizer(sizer, true);
-            let name = if tab == CHANNELS {
-                "Channels"
-            } else {
-                "Contacts"
-            };
-            tabs.add_page(&panel, name, tab == CHANNELS, None);
+            pages.add_page(&panel, section.title(), section == Section::Contacts, None);
             (label, list, buttons)
         });
-        let [
-            (channels_label, channels_list, channel_buttons),
-            (contacts_label, contacts_list, contact_buttons),
-        ] = pages;
-        let list_labels = [channels_label, contacts_label];
-        let conversation_lists = [channels_list, contacts_list];
-        left.add(&tabs, 1, SizerFlag::Expand | SizerFlag::All, gap);
+        let list_labels = built.each_ref().map(|page| page.0);
+        let conversation_lists = built.each_ref().map(|page| page.1);
+        let section_buttons: Vec<(Button, i32)> =
+            built.into_iter().flat_map(|page| page.2).collect();
+        left.add(&pages, 3, SizerFlag::Expand | SizerFlag::All, gap);
         let right = BoxSizer::builder(Orientation::Vertical).build();
         let history = labelled(
             &main_page,
@@ -5386,15 +5711,14 @@ fn main() {
             button("Nudge", ID_NUDGE),
             button("Conversation settings...", ID_CONVERSATION_SWITCHES),
         ];
-        others.extend(channel_buttons);
-        others.extend(contact_buttons);
+        others.extend(section_buttons);
         right.add_sizer(
             &buttons,
             0,
             SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right,
             gap / 2,
         );
-        lists.add_sizer(&left, 2, SizerFlag::Expand, 0);
+        lists.add_sizer(&left, 3, SizerFlag::Expand, 0);
         lists.add_sizer(&right, 3, SizerFlag::Expand, 0);
         ms.add_sizer(&lists, 3, SizerFlag::Expand | SizerFlag::Top, gap / 2);
         let activity = labelled(
@@ -5424,8 +5748,9 @@ fn main() {
             login_button,
             login_status,
             login_page,
+            sidebar,
+            pages,
             list_labels,
-            tabs,
             lists: conversation_lists,
             history,
             talk_button: talk_button.0,
@@ -5438,7 +5763,12 @@ fn main() {
             engine: None,
             session: 0,
             events_tx,
-            items: [Vec::new(), Vec::new()],
+            items: Default::default(),
+            requests: Vec::new(),
+            sections: Vec::new(),
+            section: Section::Contacts,
+            conversations: Section::Contacts,
+            server_local: false,
             talking: false,
             engine_talking: false,
             talk_scripted: false,
@@ -5663,23 +5993,44 @@ fn main() {
 
         // The Channel menu follows the selection: admin commands only for
         // a channel this device administers.
-        for list in conversation_lists {
-            let changed = app.clone();
-            list.on_selection_changed(move |_| {
-                if let Ok(mut a) = changed.try_borrow_mut() {
-                    a.selection_changed();
-                }
-            });
-            list.on_mouse_right_up(|_| account::soon(conversation_menu));
+        for (tab, list) in conversation_lists.into_iter().enumerate() {
+            if Section::at(tab).is_some_and(Section::holds_conversations) {
+                let changed = app.clone();
+                list.on_selection_changed(move |_| {
+                    if let Ok(mut a) = changed.try_borrow_mut() {
+                        a.selection_changed();
+                    }
+                });
+                list.on_mouse_right_up(|_| account::soon(conversation_menu));
+            } else {
+                // A request is answered, and the reports are opened, with
+                // Enter or a double-click.
+                let id = if tab == REQUESTS {
+                    ID_REQUEST_ANSWER
+                } else {
+                    ID_ADMIN_REPORTS
+                };
+                list.on_item_double_clicked(move |_| {
+                    account::soon(move |app| action(app, id));
+                });
+            }
             release_talk_on(&list, &app);
         }
-        // Another tab is another selected conversation: its history and
-        // menus follow.
+        // Another row of the sidebar is another section: its page is
+        // shown, and for a conversation section the history and menus
+        // follow its selected conversation.
         {
             let app = app.clone();
-            tabs.on_page_changed(move |_| with_app(&app, App::selection_changed));
+            sidebar.on_selection_changed(move |_| {
+                if let Ok(mut a) = app.try_borrow_mut() {
+                    a.sidebar_changed();
+                }
+            });
         }
-        release_talk_on(&tabs, &app);
+        release_talk_on(&sidebar, &app);
+        release_talk_on(&pages, &app);
+        // The sidebar starts with the sections every account has.
+        app.borrow_mut().refresh_sidebar();
 
         // The mouse does what the keys do: a double-click in the history
         // list is Enter, and a right-click on either list opens the menu
@@ -5764,9 +6115,47 @@ fn main() {
                     }
                     return; // swallow key repeat while held
                 }
+                // Ctrl+Tab and F6, where the menu's own keys did not
+                // take them first.
+                if a.logged_in() && !key.alt_down() {
+                    let id = match code {
+                        Some(WXK_TAB) if key.control_down() => Some(if key.shift_down() {
+                            ID_SECTION_PREVIOUS
+                        } else {
+                            ID_SECTION_NEXT
+                        }),
+                        Some(WXK_F6) if !key.control_down() => Some(if key.shift_down() {
+                            ID_PANE_PREVIOUS
+                        } else {
+                            ID_PANE_NEXT
+                        }),
+                        _ => None,
+                    };
+                    if let Some(id) = id {
+                        drop(a);
+                        account::soon(move |app| action(app, id));
+                        return;
+                    }
+                }
+                // Enter answers the selected request, or opens the
+                // reports.
+                if code == Some(WXK_RETURN)
+                    && !a.section.holds_conversations()
+                    && a.w.lists[a.section.index()].has_focus()
+                {
+                    let id = if a.section == Section::Requests {
+                        ID_REQUEST_ANSWER
+                    } else {
+                        ID_ADMIN_REPORTS
+                    };
+                    drop(a);
+                    account::soon(move |app| action(app, id));
+                    return;
+                }
                 // The conversation list's menu: the Applications key or
                 // Shift+F10.
-                if a.w.lists.iter().any(|l| l.has_focus())
+                if a.section.holds_conversations()
+                    && a.w.lists[a.section.index()].has_focus()
                     && (code == Some(WXK_WINDOWS_MENU)
                         || (code == Some(WXK_F10) && key.shift_down()))
                 {

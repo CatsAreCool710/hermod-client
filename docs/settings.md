@@ -43,7 +43,7 @@ Settings:
 | Lists | How the conversation lists are sorted on this computer, or the same as your account. |
 | Window | Whether closing, minimizing or starting puts Heimdall in the notification area (all off by default). |
 
-The Status menu (Ctrl+1 to Ctrl+4, Ctrl+Shift+M) and the Conversations
+The Status menu (Ctrl+Shift+1 to Ctrl+Shift+4, Ctrl+Shift+M) and the Conversations
 menu's Mute notifications (Ctrl+Shift+U), Mute voice, Pin to the top (Ctrl+Shift+T) and Conversation
 settings are shortcuts to the same settings.
 

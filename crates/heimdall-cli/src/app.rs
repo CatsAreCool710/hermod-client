@@ -2014,7 +2014,7 @@ pub(crate) fn on_event(
         say(line);
     }
     match event {
-        Event::TalkTargets { .. } | Event::Listening { .. } => {}
+        Event::TalkTargets { .. } | Event::Listening { .. } | Event::ServerLists { .. } => {}
         // Kept by the State's tokens.
         Event::DeviceToken(_) | Event::PasswordChanged => {}
         // The connection is down; the engine has said so, and gets it

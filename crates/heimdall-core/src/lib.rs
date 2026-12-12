@@ -18,6 +18,7 @@ pub mod oauth;
 pub mod ogg_opus;
 pub mod report;
 pub mod secret;
+pub mod sections;
 pub mod settings;
 pub mod sound_styles;
 pub mod sounds;

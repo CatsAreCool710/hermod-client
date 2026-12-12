@@ -1312,6 +1312,11 @@ pub enum Event {
         more: bool,
         lines: Vec<String>,
     },
+    /// What this account's own server lists, as its public list last
+    /// came: `local` says it has a channel of this server only. An app
+    /// shows its Local channels section then, though the account is in
+    /// none ([`crate::sections::Shown::server_local`]).
+    ServerLists { local: bool },
     /// The engine did not do what a command asked, and asks first:
     /// `question` is put to the user, and `command` is sent if they say
     /// yes. Nothing is sent otherwise. An invite-only channel whose name

@@ -25,6 +25,8 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Added
 
+- Desktop app: the **Requests** section answers contact requests and channel invites, and opens the requests to join a channel you help run. The **Reports** section lists the reports that wait for the server's staff.
+- Desktop app: a sidebar of sections in place of the Channels and Contacts tabs: **Contacts**, **Private channels**, **Public channels**, **Local channels**, **Requests** and **Reports**. Each row reads the section's name and what waits there, as in "Private channels, 3 unread" and "Requests, 2". Ctrl+1 to Ctrl+6 go to a section, Ctrl+Tab and Ctrl+Shift+Tab to the next and the previous one, and F6 and Shift+F6 move between the sidebar, the list and the history. Local channels is left out while the server lists none and you are in none, and Reports is for the server's staff. **Conversations > Sections** lists the keys.
 - **Connect all channels** and **Disconnect all channels...** in **Talk > Listening**, and `channel connect all` and `channel disconnect all`.
 - **Talk back to the last channel heard**, off by default: while you listen to all channels, the push-to-talk key talks to the channel a voice came from for the hold time (4 seconds to start with, 0 to 30), then to the selected conversation again. Scanning holds the push-to-talk key the same way. Each move is said, as in "To General." and "Back to Lobby.", or plays a sound, or is silent.
 - Listening modes for channels, kept for your account: **All channels** (the default), **One channel at a time**, which plays only the selected channel live and keeps the voice of the others as missed voice messages, and **Scan**, which plays the channels of a scan list one voice at a time, with a priority channel whose voice cuts in. They are in **Talk > Listening**, and `listen all`, `listen one`, `listen scan` and `scan add`, `remove`, `priority`, `hold` and `announce` in the terminal clients.
@@ -94,6 +96,9 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Changed
 
+- Desktop app: the window opens on Contacts, the first section. It opened on Channels before, when you had one.
+- Desktop app: **New channel** asks the kind first, **Private**, **Public** or **Local**, each with the most members it takes and how many you have created and can have. **Open to** is now **A private channel takes people from**, and applies to a private channel only: a public channel is open to other servers, and a local one is not.
+- Desktop app: the Status menu's keys moved from Ctrl+1, Ctrl+2, Ctrl+3 and Ctrl+4 to Ctrl+Shift+1, Ctrl+Shift+2, Ctrl+Shift+3 and Ctrl+Shift+4. Ctrl+1 to Ctrl+6 now go to the sections. Alt+V no longer goes to the conversations: Alt+I goes to the sections. Every other key is as it was.
 - Who can hear leaves out a member who is in the channel now and listens to another channel, and names them: "Sam listens to another channel now. What is said here is kept for them as a missed voice message."
 - Solo is for contacts only. With a channel it says "Solo is for contacts. To stop hearing General, disconnect it or mute its voice." Disconnect the channel, or mute its voice, instead.
 - Joining a channel from a link always asks first, in every app. As one command, `heimdall-cli --yes channel join LINK` answers yes.

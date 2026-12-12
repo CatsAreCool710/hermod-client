@@ -58,19 +58,17 @@ Once logged in, the window has, from top to bottom:
 
 1. **The menu bar**: File, Talk, Conversations, Channel, Status, Admin
    (for the server's admins only) and Help.
-2. **Conversations beside their history.** On the left, "Conversations"
-   (Alt+V), with two tabs: Channels and Contacts. Each has a list labeled
-   "Channels (hold ` to talk)" or "Contacts (hold ` to talk)", naming your
-   push-to-talk key. Ctrl+Tab and Ctrl+Shift+Tab move between them;
-   the selected row of the tab shown is the conversation you talk to. It
-   starts on Contacts, with Echo, until you have a channel. Under each
-   list are its tab's own buttons: on Channels, New channel, Join channel,
-   Invite someone and Leave channel; on Contacts, Add contact, Invites and
-   requests, Who is online and Remove contact. On the right, "History
-   of the selected conversation", the wider one, and under it what to do
-   in that conversation: Talk (in bold), Message, Nudge and Conversation
-   settings. Buttons wrap onto another row in a narrow window. Each does
-   what the menu item of the same name does.
+2. **The sections, the list of the section shown, and the history.**
+   On the left, "Sections" (Alt+I), a list with a row for each section:
+   Contacts, Private channels, Public channels, Local channels, Requests
+   and Reports. Beside it is the list of the section shown, labeled with
+   the section's name and your push-to-talk key, as in "Private channels
+   (hold ` to talk)", and under that list the section's own buttons. On
+   the right, "History of the selected conversation", the wider one, and
+   under it what to do in that conversation: Talk (in bold), Message,
+   Nudge and Conversation settings. Buttons wrap onto another row in a
+   narrow window. Each does what the menu item of the same name does.
+   See [the sections](#the-sections).
 3. **Activity**, a read-only text box that keeps a line for everything
    the app announced, newest at the bottom.
 4. **The status bar**, in two parts: on the left who you are logged in as
@@ -93,17 +91,103 @@ counted in one sentence, as in "2 contacts online.", with no sound; Echo
 counts while it is on your list. After
 that, each contact coming online or going is said, with a sound.
 
-Tab goes through them in that order: the conversation list and its
-buttons, the history and its buttons, activity. Alt+V goes to the conversations, Alt+Y to the history and
-Alt+A to the activity log.
+Tab goes through them in that order: the sections, the list of the
+section shown and its buttons, the history and its buttons, activity.
+Alt+I goes to the sections, Alt+Y to the history and Alt+A to the
+activity log. F6 moves from the sections to the list, from the list to
+the history, and from the history to the sections again. Shift+F6 goes
+the other way.
 
 Everything the app says through your screen reader is also written in
 the activity log, so nothing is only spoken or only a sound.
 
+### The sections
+
+The sidebar has a row for each section. A conversation is in one
+section only.
+
+| Section | Key | What is in it |
+|---------|-----|---------------|
+| Contacts | Ctrl+1 | Your contacts, with Echo. |
+| Private channels | Ctrl+2 | The invite-only channels you are in, on your server or another. |
+| Public channels | Ctrl+3 | The public channels you are in that other servers can reach, written `#General`, on your server or another. |
+| Local channels | Ctrl+4 | The public channels you are in that are on your server only, written `&General`. |
+| Requests | Ctrl+5 | What waits for your answer: contact requests, invites to channels, and, for a channel's admins and owners, the channels where people ask to join. |
+| Reports | Ctrl+6 | The reports that wait for the server's staff. |
+
+A row of the sidebar reads the section's name and what waits there:
+
+- `Private channels, 3 unread` counts the messages not read aloud in the
+  section's conversations. `, 1 missed` is added for voice messages not
+  heard.
+- `Requests, 2` counts the answers that wait. Requests to join count
+  one each.
+- `Reports, 4` counts the reports that wait.
+- A section where nothing waits reads its name alone.
+
+The counts change in place. A change of count is not announced by
+itself: what arrives is announced as before, by the message, the voice
+or the request itself.
+
+Two sections are left out of the sidebar when they are always empty for
+your account:
+
+- **Local channels** is left out while your server's public list has no
+  local channel and you are in none. It appears when either changes.
+- **Reports** is shown only to the server's staff.
+
+The other four are always shown. A section with no rows says so in its
+list, as in "No local channels yet.", and its buttons find or create
+one.
+
+Keys:
+
+- Ctrl+1 to Ctrl+6 go to a section and put the focus in its list. For a
+  section that is left out, the app says why, as in "Reports is for the
+  server's staff."
+- Ctrl+Tab goes to the next section and Ctrl+Shift+Tab to the previous
+  one, round at the ends. From the sidebar, the focus stays in the
+  sidebar. From anywhere else, it goes to the section's list.
+- F6 and Shift+F6 move between the sidebar, the list of the section
+  shown and the history.
+- In the sidebar, the arrow keys move between the sections, and the
+  section's page follows.
+
+Each section remembers its own selected row. The selected conversation,
+the one you talk and write to, is the selected row of the conversation
+section you showed last. It stays the selected conversation while
+Requests or Reports is shown.
+
+The buttons under each list:
+
+| Section | Buttons |
+|---------|---------|
+| Contacts | **Add contact...**, **Remove contact** |
+| Private channels | **New channel...**, **Join channel...**, **Invite someone...**, **Who is online**, **Leave channel** |
+| Public channels | **Find public channels...**, **Join channel...**, **New channel...**, **Who is online**, **Leave channel** |
+| Local channels | **Find local channels...**, **Join channel...**, **New channel...**, **Who is online**, **Leave channel** |
+| Requests | **Answer...**, **Blocked people and servers...** |
+| Reports | **Open reports...** |
+
+**New channel...** offers the kind of the section shown first.
+**Find public channels...** and **Find local channels...** open your
+server's public list.
+
+In **Requests**, Enter, a double-click or **Answer...** answers the
+selected row. A contact request can be accepted, declined or blocked. An
+invite can be joined or declined, and its sender blocked when they are
+not a contact. A row such as `General, private: 2 requests to join`
+opens that channel's requests to join. Declining and blocking do not
+tell the other person.
+
+In **Reports**, Enter, a double-click or **Open reports...** opens the
+Reports dialog, where a report is read, resolved, passed on or deleted.
+
 ### The conversation list
 
-Channels come first, then contacts. Echo, a test contact that plays back
-what you say, is in your list by default. Remove it like any contact
+Each conversation section lists its conversations in the order your
+sorting setting gives. Echo, a test contact that plays back
+what you say, is in your contacts by default. Remove it like any contact
 (Ctrl+D), and
 add a contact named echo to bring it back. A row reads like:
 
@@ -387,11 +471,11 @@ The **Listening** submenu:
 
 | Item | Shortcut | What it does |
 |------|----------|--------------|
-| New channel... | Ctrl+N | One dialog: its name; who can join, anyone on the server (they find it by name; the server can see who is in it) or only people its members invite (the server does not know its name), and each of the two choices ends with how many channels of that kind you have created on this server and how many you can have, as in "Private channels: 2 of 25 used.", once the server has said; where only the server's staff create public channels, the choice reads "Public channels: you cannot create them on this server." and the invite-only choice is selected; **Open to**, which is **This server only** to start with, or **People on other servers too** (see [channels on your server only](other-servers.md#channels-on-your-server-only)); the talk time limit; how much history the server keeps for offline members; a welcome message for people who join; and contacts to invite. Everything but the name can be left as it is and changed later in Channel, Channel settings. Its rules are set, and then the invites sent, as soon as the channel is created. |
+| New channel... | Ctrl+N | One dialog. **Kind of channel** comes first, with three choices. **Private**: only people with an invite can join, and the server does not know its name. **Public**: anyone finds it by its name and joins, people on other servers too. **Local**: anyone on your server finds it by its name and joins, and it stays on your server. Only the server's staff create public and local channels, unless its owners let everyone. Each choice says the most members such a channel takes as a server starts, 100 for a private channel and 1000 for the others, and ends with how many channels of that kind you have created on this server and how many you can have, as in "Private channels: 2 of 25 used.", once the server has said. Public and local channels are counted together. Where you cannot create a kind, its choice reads "Public channels: you cannot create them on this server." The kind of the section shown is selected first; from Contacts, Requests or Reports it is Local, or Private where only the staff create the others. Then come the name; **A private channel takes people from**, which is **This server only** to start with, or **Other servers too**, and applies to a private channel only (see [channels on your server only](other-servers.md#channels-on-your-server-only)); the talk time limit; how much history the server keeps for offline members; a welcome message for people who join; and contacts to invite. Everything but the kind and the name can be left as it is and changed later in Channel, Channel settings. Its rules are set, and then the invites sent, as soon as the channel is created. |
 | Join channel... | Ctrl+Shift+A | Joins an existing channel by its name, or by a link to it. Before it joins from a link, the app asks, and says what the channel is and who made it, as in "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels." or "Join test? One of example.org's public channels." A channel on another server is typed by its address, as in `#Lobby@example.org`; see [people on other servers](other-servers.md#channels-on-other-servers). On your own server, `Lobby` finds a channel of either kind, `&Lobby` only one that is on your server only, and `#Lobby` only one that is open to other servers. |
 | Public channels... | | Opens the list of channels on your server's public list: its public channels, and the invite-only channels their owners put there. **Join** joins a public channel, **Ask to join** asks the admins of an invite-only one to let you in, and **Another server...** shows another server's list. See [the public list and asking to join](#the-public-list-and-asking-to-join). |
 | Add contact... | Ctrl+K | Adds a person by name or address, as in `kim` or `kim@example.org`. You can talk once they accept. Someone on another server needs their whole address; see [people on other servers](other-servers.md). |
-| Invites and requests... | Ctrl+Shift+J | Lists contact requests and the channel invites waiting for you. Accept, decline or block a contact request; join or decline an invite, or block its sender when they are not a contact. Block asks whether to block the person or everyone on their server. Declining and blocking do not tell them. |
+| Invites and requests... | Ctrl+Shift+J | Lists contact requests and the channel invites waiting for you, in a dialog. The Requests section holds the same, and the requests to join your channels. Accept, decline or block a contact request; join or decline an invite, or block its sender when they are not a contact. Block asks whether to block the person or everyone on their server. Declining and blocking do not tell them. |
 | Blocked people and servers... | | Lists the people and servers whose contact requests and channel invites do not reach you. What people on a blocked server say or write is also not played, shown or kept. Block someone adds one; choosing an entry unblocks it, after asking. See [blocking](other-servers.md#blocking). |
 | Leave or remove... | Ctrl+D | Leaves the selected channel, or removes the selected contact, after asking. Removing a contact closes the conversation for both of you. Removing Echo, the test contact, takes it off every device until a contact named echo is added again. |
 | Verify contact... | Ctrl+Shift+V | Shows the safety words to compare with the selected contact. See [verifying](#verifying-a-contact). |
@@ -404,6 +488,22 @@ The **Listening** submenu:
 | Pin to the top | Ctrl+Shift+T | A check box: the selected conversation stays at the top of its list. This computer's own pin changes if it has one, otherwise the account's. See [pinning and sorting](settings.md#pinning-and-sorting). |
 | Conversation settings... | | Pinned on every device of your account; pinned on this computer: the same as the account's, pinned here, or not pinned here; Mute notifications; Mute voice; the volume, a slider from 0% to 200%, and whether it applies to all your devices or this device only (only while volumes are synced, in Settings, Output); and whether its messages are read aloud: on, off, or the app's setting. A contact's volume is their voice everywhere, channels included; in a channel, its volume and the talker's multiply. |
 | Clear activity log | | Empties the activity log. |
+| Sections | | A submenu: the sections of the sidebar and the keys that move between the parts of the window. See the next table and [the sections](#the-sections). |
+
+The **Sections** submenu:
+
+| Item | Shortcut | What it does |
+|------|----------|--------------|
+| Contacts | Ctrl+1 | Goes to the Contacts section and its list. |
+| Private channels | Ctrl+2 | Goes to the Private channels section. |
+| Public channels | Ctrl+3 | Goes to the Public channels section. |
+| Local channels | Ctrl+4 | Goes to the Local channels section. While it is left out, the app says "Local channels is not shown: this server lists no local channels, and you are in none." |
+| Requests | Ctrl+5 | Goes to the Requests section. |
+| Reports | Ctrl+6 | Goes to the Reports section. For everyone but the server's staff, the app says "Reports is for the server's staff." |
+| Next section | Ctrl+Tab | Goes to the next section in the sidebar; from the last, to the first. |
+| Previous section | Ctrl+Shift+Tab | Goes to the previous section; from the first, to the last. |
+| Next part of the window | F6 | Moves from the sections to the list of the section shown, then to the history, then to the sections again. |
+| Previous part of the window | Shift+F6 | Moves the other way. |
 
 Pins, Mute notifications, Mute voice, volume and read aloud go to every device of your
 account; the pin and volume for this device only stay on this device.
@@ -701,10 +801,10 @@ There is no setting for this.
 
 | Item | Shortcut | What your contacts see |
 |------|----------|------------------------|
-| Available | Ctrl+1 | |
-| Away | Ctrl+2 | |
-| Busy, do not disturb | Ctrl+3 | |
-| Invisible | Ctrl+4 | Offline, with no status message. |
+| Available | Ctrl+Shift+1 | |
+| Away | Ctrl+Shift+2 | |
+| Busy, do not disturb | Ctrl+Shift+3 | |
+| Invisible | Ctrl+Shift+4 | Offline, with no status message. |
 | Away when idle... | | Away, while your status is available and nobody has used this computer for the time you choose: 5, 10 (the default), 15, 30 or 60 minutes, or never. |
 | Status message... | Ctrl+Shift+M | A short message, up to 100 characters; empty for none. |
 
