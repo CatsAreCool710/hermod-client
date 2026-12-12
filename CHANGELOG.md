@@ -69,6 +69,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Changed
 
+- Taking back a report now reaches a copy that was passed on. When you take back a report that your server's admins had passed on to another server, your server tells that server, which deletes what its copy held. Before, the copy stayed there. A copy that server's admins have already resolved stays as it is.
 - A channel's staff kick and ban only those below them. An admin can no longer kick or ban another admin, and an owner can no longer kick or ban another owner: "Kim is an owner of General, like you. You can act only on those below you." The same holds for banning a whole server, or taking a server off a channel's list, when someone at your level is on it. The server refuses these too. An owner who wants another owner out first changes that person's level in the staff list.
 - Every built-in sound, in every style, plays equally loud.
 

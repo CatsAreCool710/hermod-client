@@ -371,8 +371,12 @@ You can take back a report that reads "received". In the desktop app,
 select it and choose **Withdraw...**. In the terminal clients, type
 `account reports withdraw N`, with its number in the list. Both ask
 first. The app then says "Report taken back. What it held is deleted
-from example.org." A copy that was already passed on to another server
-stays there.
+from example.org." If your server's admins had passed the report on to
+another server, your server tells that server that you took it back.
+That server then deletes what its copy held, unless its admins have
+already resolved it. If that server cannot be reached, your server
+tries again every five minutes. You are not told whether a report was
+passed on, so the app says the same in both cases.
 
 Your device keeps no copy of a report after it is sent.
 

@@ -580,8 +580,9 @@ server hosts, is not asked about and is never passed on.
 Your choice only allows. A staff member of your server decides whether to
 pass the report on, and it is passed on once. You are not told when
 that happens. The other server's admins cannot pass it on again.
-Taking a report back deletes it from your server; a copy that was
-already passed on stays on the other server.
+Taking a report back deletes what it held from your server. If the
+report was passed on, your server tells the other server, which deletes
+what its copy held too, unless its admins have already resolved it.
 
 [Reporting to your server's admins](reporting.md) has the whole
 dialog, every command, and what a report holds.
