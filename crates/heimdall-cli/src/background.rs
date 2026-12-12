@@ -356,9 +356,10 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
         | Input::Original(_)
         | Input::React { .. }
         | Input::ReportItems { .. }
+        | Input::PlayItem(_)
         | Input::DeleteItem { .. } => fail(
             &mut code,
-            "history reply, history original, history react, history report and history delete work on the history shown: start heimdall-cli or heimdall-tui, type history, then the command.",
+            "history reply, history original, history react, history report, history play and history delete work on the history shown: start heimdall-cli or heimdall-tui, type history, then the command.",
         ),
         Input::Engine(command) | Input::Confirm(command, _) if !control::allowed(&command) => fail(
             &mut code,

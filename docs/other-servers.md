@@ -481,7 +481,7 @@ What a block of a server does not do:
   what you send, and they see you there. To keep them out of a channel,
   ask the channel's admins.
 - It does not remove them from the lists. They still show in a channel's
-  **Who is here**, and a contact on that server stays in your contacts.
+  **Who can hear**, and a contact on that server stays in your contacts.
   You can still write and talk to them; you do not get what they answer.
 - It does not bring back what they sent while the block stood. After you
   unblock the server, you get what they send from then on.
