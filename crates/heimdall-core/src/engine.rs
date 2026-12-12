@@ -2081,6 +2081,8 @@ struct Session<'a, M: Mic, S: Speaker> {
     devices: Vec<DeviceCert>,
     /// The challenge that opens rooms, sent right after login.
     challenge: Option<Vec<u8>>,
+    /// The last time signed for another server ([`Self::sign_time`]).
+    signed_at: std::cell::Cell<u64>,
     /// Waiting to be linked: our side, with the code shown.
     link: Option<Link>,
     /// Linking another device: the code typed.
@@ -3199,6 +3201,7 @@ async fn session<M: Mic, S: Speaker>(
         identity: None,
         devices: Vec::new(),
         challenge: None,
+        signed_at: std::cell::Cell::new(0),
         link: None,
         linking: None,
         vault: Vault::default(),
@@ -4230,6 +4233,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.open_request(&r.key, r.hub.as_deref(), self.watch_id(id))
     }
 
+    /// The time to sign something for another server with: the clock's,
+    /// but never the same twice. That server takes each signature once,
+    /// and two made in one second for the same thing would be the same.
+    pub(super) fn sign_time(&self) -> u64 {
+        let at = unix_now().max(self.signed_at.get() + 1);
+        self.signed_at.set(at);
+        at
+    }
+
     /// The request that opens the room of `key`. One that the server of
     /// `hub` hosts is opened through this account's own server, with a
     /// proof made for that server, this account and this moment.
@@ -4237,7 +4249,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let challenge = self.challenge.as_ref()?;
         let (at, proof) = match hub {
             Some(hub) => {
-                let at = unix_now();
+                let at = self.sign_time();
                 (
                     Some(at),
                     key.prove_remote(challenge, hub, &self.address, at),

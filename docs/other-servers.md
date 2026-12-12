@@ -103,11 +103,48 @@ on example.org" in the conversations list and in what the app says.
   and the link name the channel's own server. Someone on a third
   server can join with them if their server talks to that server.
 
-The channel's staff and rules are those of the channel. A ban names an
-address, so it holds whatever server the person is on. Staff actions
-from another server, such as kicking, banning and changing the rules,
-are not supported yet: the staff of a channel act from the channel's
-own server.
+The channel's staff and rules are those of the channel, whatever server
+each person is on.
+
+## Channel staff on other servers
+
+The staff of a channel can be on any server. An owner of `Lobby` on
+`example.org` can make `kim@example.net` a moderator, an admin or an
+owner, and Kim then does from her own server everything that role
+allows:
+
+- kick and ban people, and lift a ban;
+- set the talk time limit, how long the server keeps the channel's
+  history, the voice quality and the welcome message;
+- take over from whoever is talking, nudge the whole channel and delete
+  someone else's message or voice message for everyone;
+- as an owner, choose the staff, make the channel invite-only or public,
+  and delete it.
+
+The channel stays on the server that hosts it. When an owner on another
+server makes it invite-only or public again, it gets its new key there.
+
+A ban names a whole address, such as `kim@example.net`, so it holds
+whatever server the person is on. To ban everyone on a server, type an
+at sign and its domain where the app asks whom to ban:
+
+- In the desktop app, choose **Ban someone...** in the channel's
+  settings and type `@example.net`. The app asks "Ban everyone on
+  example.net from Lobby? They are removed and cannot rejoin." and then
+  says "Banned everyone on example.net from Lobby."
+- In the terminal clients, type `channel ban @example.net`.
+- To lift it, choose **Unban someone...** and type `@example.net`, or
+  type `channel unban @example.net`. The app says "Unbanned everyone on
+  example.net from Lobby: they can join again."
+- **Channel info** (Ctrl+I) lists it as "Banned: everyone on
+  example.net."
+- You cannot ban your own server. The app says "You cannot ban your own
+  server."
+
+Someone banned, or on a banned server, is kept out by the server that
+hosts the channel and by their own server. Their app says "You are not
+allowed in Lobby@example.org: banned, or your server is not allowed
+there. It was taken off your channels."
 
 ## Talking across servers
 

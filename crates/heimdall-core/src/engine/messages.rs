@@ -1241,7 +1241,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             if found.seq > 0 {
                 let token = found.own.then(|| self.deletion_token(&id, &found.uid));
                 let admin = (!found.own)
-                    .then(|| self.admin_signature(&id, &format!("remove {}", found.seq)))
+                    .then(|| self.remove_signature(&id, found.seq))
                     .flatten();
                 out.push(room(RoomRequest::Remove {
                     room: id.clone(),

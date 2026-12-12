@@ -2046,11 +2046,19 @@ fn confirm_moderation(channel: &str, what: &Moderate, ctx: &Context) -> Option<S
         Moderate::MakePublic => format!(
             "Make {channel} public? The server learns its name, and anyone on the server can find and join it by name."
         ),
-        Moderate::Ban(who) if is_private(channel, ctx) => format!(
-            "Ban {who} from {channel}? They are removed and cannot rejoin, and the channel gets a new key."
-        ),
         Moderate::Ban(who) => {
-            format!("Ban {who} from {channel}? They are removed and cannot rejoin.")
+            // A whole server is an at sign and its domain.
+            let who = match who.trim().strip_prefix('@') {
+                Some(server) => format!("everyone on {server}"),
+                None => who.clone(),
+            };
+            if is_private(channel, ctx) {
+                format!(
+                    "Ban {who} from {channel}? They are removed and cannot rejoin, and the channel gets a new key."
+                )
+            } else {
+                format!("Ban {who} from {channel}? They are removed and cannot rejoin.")
+            }
         }
         Moderate::Close => format!(
             "Delete {channel} for everyone? Its history and settings are deleted on the server, and this cannot be undone."

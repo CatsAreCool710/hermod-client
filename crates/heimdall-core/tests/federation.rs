@@ -663,3 +663,148 @@ async fn people_on_three_servers_talk_in_a_channel() {
         .await;
     assert!(bo.played().len() > before, "{:?}", bo.played());
 }
+
+/// Waits until `client`'s history of `of` has, or no longer has, `text`.
+async fn wait_text(client: &mut Client, of: &Target, text: &str, there: bool) {
+    for _ in 0..100 {
+        if texts(client, of).await.iter().any(|t| t == text) == there {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{text:?} in the history: expected {there}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channels_staff_on_another_server() {
+    use heimdall_proto::moderation::Level;
+    let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut bo = Client::logged_in(&servers[2], "Bo").await;
+    // Another Sam, on the third server.
+    let mut other = Client::logged_in(&servers[2], "Sam").await;
+    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    let here = Target::Channel("Lobby".into());
+    let there = Target::Channel(at("Lobby", ORG));
+    for client in [&mut kim, &mut bo, &mut other] {
+        client.send(Command::AddChannel(at("Lobby", ORG)));
+        client.wait(|e| *e == Event::Secured(there.clone())).await;
+    }
+    sam.wait_online("Lobby", 3).await;
+    kim.wait_online(&at("Lobby", ORG), 3).await;
+    let at_home = |what| Command::Moderate {
+        channel: "Lobby".into(),
+        what,
+    };
+    let from_afar = |what| Command::Moderate {
+        channel: at("Lobby", ORG),
+        what,
+    };
+
+    // The owner puts Kim, on another server, on the channel's staff.
+    let staff = |level| Moderate::Staff(at("Kim", NET), Some(level));
+    sam.send(at_home(staff(Level::Admin)));
+    let said = sam
+        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an admin") || t.contains("Looking up")))
+        .await;
+    if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sam.send(at_home(staff(Level::Admin)));
+        sam.wait_say("is now an admin").await;
+    }
+    kim.wait_say(&format!("You are now an admin of Lobby@{ORG}"))
+        .await;
+
+    // What she changes from there holds on every server.
+    kim.send(from_afar(Moderate::TalkLimit(7)));
+    sam.wait_say("is now 7 seconds").await;
+    bo.wait_say("is now 7 seconds").await;
+    kim.send(from_afar(Moderate::Welcome("Be kind.".into())));
+    kim.wait_say("are now told: Be kind.").await;
+    sam.wait_say("Be kind.").await;
+    bo.wait_say("Be kind.").await;
+
+    // She takes the floor from whoever has it.
+    bo.send(Command::TalkStart(there.clone()));
+    kim.wait_say(&format!("Bo ({EDU}) talking in Lobby on {ORG}."))
+        .await;
+    kim.send(Command::TalkStart(there.clone()));
+    bo.wait_say("channel staff interrupted you").await;
+    sam.wait_say(&format!("Kim ({NET}) talking in Lobby."))
+        .await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("done").await;
+
+    // She deletes what someone else wrote, for everyone.
+    write(&bo, &there, "oops");
+    wait_text(&mut sam, &here, "oops", true).await;
+    wait_text(&mut kim, &there, "oops", true).await;
+    kim.send(Command::History(there.clone()));
+    let Event::History { items, .. } = kim.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let oops = items
+        .iter()
+        .find(|i| {
+            !i.own && i.seq > 0 && matches!(&i.kind, ItemKind::Text { text } if text == "oops")
+        })
+        .expect("Bo's message, numbered by Kim's server");
+    kim.send(Command::DeleteItem {
+        conversation: there.clone(),
+        id: oops.id,
+        everywhere: true,
+    });
+    wait_text(&mut sam, &here, "oops", false).await;
+    wait_text(&mut bo, &there, "oops", false).await;
+
+    // She kicks someone, and bans a whole server.
+    kim.send(from_afar(Moderate::Kick(at("Sam", EDU))));
+    other
+        .wait_say(&format!("You were kicked from Lobby@{ORG}."))
+        .await;
+    kim.send(from_afar(Moderate::Ban(format!("@{NET}"))));
+    kim.wait_say("You cannot ban your own server.").await;
+    kim.send(from_afar(Moderate::Ban(format!("@{EDU}"))));
+    kim.wait_say(&format!("Banned everyone on {EDU} from Lobby@{ORG}."))
+        .await;
+    bo.wait_say(&format!("You are not allowed in Lobby@{ORG}: banned"))
+        .await;
+    bo.wait_lists(|channels, _| channels.is_empty()).await;
+    kim.send(from_afar(Moderate::Show));
+    kim.wait_say(&format!("Banned: everyone on {EDU}.")).await;
+
+    // Made an owner, she makes the channel invite-only and public
+    // again. It stays on the server that hosts it, and both follow.
+    sam.send(at_home(staff(Level::Owner)));
+    kim.wait_say(&format!("You are now an owner of Lobby@{ORG}"))
+        .await;
+    kim.send(from_afar(Moderate::MakePrivate));
+    kim.wait_say(&format!("Lobby@{ORG} is invite-only now"))
+        .await;
+    sam.wait_say("Lobby is invite-only now").await;
+    // The group starts afresh in the new room: once both are in it,
+    // they read each other.
+    kim.wait_online(&at("Lobby", ORG), 1).await;
+    sam.wait_online("Lobby", 1).await;
+    write(&kim, &there, "behind the door");
+    assert_eq!(next_message(&mut sam).await.2, "behind the door");
+    write(&sam, &here, "heard");
+    assert_eq!(next_message(&mut kim).await.2, "heard");
+    kim.send(from_afar(Moderate::MakePublic));
+    kim.wait_say(&format!("Lobby@{ORG} is public now")).await;
+    sam.wait_say("Lobby is public now").await;
+    kim.wait_online(&at("Lobby", ORG), 1).await;
+    sam.wait_online("Lobby", 1).await;
+    write(&sam, &here, "open again");
+    assert_eq!(next_message(&mut kim).await.2, "open again");
+
+    // And deletes it for everyone.
+    kim.send(from_afar(Moderate::Close));
+    sam.wait_say("Lobby was deleted.").await;
+    sam.wait_lists(|channels, _| channels.is_empty()).await;
+    kim.wait_lists(|channels, _| channels.is_empty()).await;
+}

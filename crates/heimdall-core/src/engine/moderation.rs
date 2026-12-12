@@ -79,7 +79,8 @@ impl RuleChange {
                 if !p.banned.iter().any(|b| same_address(b, address)) {
                     p.banned.push(address.clone());
                 }
-                admins.retain(|a| !same_address(&a.address, address));
+                // A ban of a whole server takes its people off the staff.
+                admins.retain(|a| !heimdall_proto::moderation::ban_covers(address, &a.address));
             }
             RuleChange::Unban(address) => p.banned.retain(|b| !same_address(b, address)),
             RuleChange::SetStaff(admin) => {
@@ -261,7 +262,43 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     pub(super) fn admin_signature(&self, id: &str, action: &str) -> Option<Vec<u8>> {
         let secret = self.acting_admin(id)?;
         let challenge = self.challenge.as_ref()?;
-        Some(secret.sign_admin_action(challenge, id, action))
+        Some(self.staff_signature(&secret, challenge, id, action))
+    }
+
+    /// `admin`'s signature on `action` in room `id`, as its server
+    /// takes it. For a channel that another server hosts it also covers
+    /// that server, this account's address and the time, so this
+    /// account's own server, which passes it on, can use it for nothing
+    /// else.
+    pub(super) fn staff_signature(
+        &self,
+        admin: &AccountSecret,
+        challenge: &[u8],
+        id: &str,
+        action: &str,
+    ) -> Vec<u8> {
+        match self.rooms.get(id).and_then(|r| r.hub.as_deref()) {
+            Some(hub) => admin.sign_remote_admin_action(
+                challenge,
+                id,
+                (&hub.to_ascii_lowercase(), &self.address),
+                self.sign_time(),
+                action,
+            ),
+            None => admin.sign_admin_action(challenge, id, action),
+        }
+    }
+
+    /// This account's admin signature for deleting the stored item `seq`
+    /// of room `id`. The server that hosts a channel elsewhere numbers
+    /// the item itself, so for it the item is not part of what is signed.
+    pub(super) fn remove_signature(&self, id: &str, seq: u64) -> Option<Vec<u8>> {
+        let elsewhere = self.rooms.get(id).is_some_and(|r| r.hub.is_some());
+        if elsewhere {
+            self.admin_signature(id, "remove")
+        } else {
+            self.admin_signature(id, &format!("remove {seq}"))
+        }
     }
 
     /// The first roster of a channel made in `room`, naming this account
@@ -705,6 +742,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say("Still connecting for conversations. Try again in a moment.");
             return Vec::new();
         };
+        // A whole server, written as an at sign and its domain.
+        if let Moderate::Ban(name) | Moderate::Unban(name) = &what
+            && let Some(server) = name.trim().strip_prefix('@')
+        {
+            let ban = matches!(what, Moderate::Ban(_));
+            return self.ban_server(channel, &id, server, ban, mine, (&admin, &challenge));
+        }
         let me = self.address.clone();
         match what {
             Moderate::Show => unreachable!(),
@@ -759,7 +803,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.say(format!("Deleting {channel} for everyone."));
                 vec![room(RoomRequest::CloseChannel {
                     room: id.clone(),
-                    signature: admin.sign_admin_action(&challenge, &id, "close"),
+                    signature: self.staff_signature(&admin, &challenge, &id, "close"),
                 })]
             }
             Moderate::History(retention) => {
@@ -798,6 +842,81 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.start_move(&id, channel, true)
             }
         }
+    }
+
+    /// Bans everyone on the server of domain `server` from `channel`, or
+    /// lifts that ban: one entry in the rules, an at sign and the domain.
+    fn ban_server(
+        &mut self,
+        channel: &str,
+        id: &str,
+        server: &str,
+        ban: bool,
+        mine: Level,
+        (admin, challenge): (&AccountSecret, &[u8]),
+    ) -> Vec<Out> {
+        let Ok(domain) = heimdall_proto::validate_domain(server) else {
+            self.say(format!(
+                "{server} is not a server's domain. To ban a whole server, type an at sign and its domain, like @example.org."
+            ));
+            return Vec::new();
+        };
+        let entry = format!("@{domain}");
+        if !ban {
+            self.say(format!(
+                "Unbanned everyone on {domain} from {channel}: they can join again."
+            ));
+            return self.publish(id, RuleChange::Unban(entry));
+        }
+        if domain.eq_ignore_ascii_case(&self.domain) {
+            self.say("You cannot ban your own server.");
+            return Vec::new();
+        }
+        let covers = |address: &str| heimdall_proto::moderation::ban_covers(&entry, address);
+        // Nobody acts on someone above them.
+        if let Some(above) = self
+            .channel_admins(channel)
+            .into_iter()
+            .find(|a| a.level > mine && covers(&a.address))
+        {
+            self.say(format!(
+                "{} is {} of {channel}, above you.",
+                self.display(&above.address),
+                article(Some(above.level))
+            ));
+            return Vec::new();
+        }
+        // Everyone from there who is in the channel goes.
+        let mut people: Vec<String> = self
+            .keys
+            .members(id)
+            .iter()
+            .map(|m| m.address.clone())
+            .chain(
+                self.rooms
+                    .get(id)
+                    .into_iter()
+                    .flat_map(|r| r.subs.values().flatten().cloned()),
+            )
+            .filter(|address| covers(address))
+            .collect();
+        people.sort();
+        people.dedup();
+        let mut out = self.publish(id, RuleChange::Ban(entry));
+        for address in people {
+            out.extend(self.put_out(id, &address, admin, challenge));
+        }
+        out.extend(self.tidy(id));
+        if self.is_private(channel) {
+            // They may still hold the key: the channel moves on.
+            self.say(format!(
+                "Banned everyone on {domain} from {channel}. The channel's key changes, so they cannot rejoin with the old key or a link."
+            ));
+            out.extend(self.start_move(id, channel, false));
+        } else {
+            self.say(format!("Banned everyone on {domain} from {channel}."));
+        }
+        out
     }
 
     /// Puts `name` on `channel`'s staff at `level`, changes theirs, or
@@ -911,7 +1030,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 room(RoomRequest::Kick {
                     room: id.to_string(),
                     sub: *sub,
-                    signature: admin.sign_admin_action(challenge, id, &format!("kick {sub}")),
+                    signature: self.staff_signature(admin, challenge, id, &format!("kick {sub}")),
                 })
             })
             .collect();
@@ -996,7 +1115,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let Some(r) = &info.rules
             && !r.banned.is_empty()
         {
-            let names: Vec<String> = r.banned.iter().map(|a| self.display(a)).collect();
+            let names: Vec<String> = r
+                .banned
+                .iter()
+                .map(|a| match a.strip_prefix('@') {
+                    Some(server) => format!("everyone on {server}"),
+                    None => self.display(a),
+                })
+                .collect();
             parts.push(format!("Banned: {}.", names.join(", ")));
         }
         if let Some(range) = info.rules.as_ref().and_then(|r| r.quality) {

@@ -33,11 +33,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .and_then(|k| from_b64(k))
             .and_then(|k| <[u8; 32]>::try_from(k).ok())
             .map(RoomKey::from_bytes)
-            .unwrap_or_else(|| {
-                // One on another server is kept as "name@domain".
-                let (local, domain) = heimdall_proto::split_address(name);
-                RoomKey::for_channel(local, domain.unwrap_or(&self.domain))
-            })
+            .unwrap_or_else(|| self.public_room(name))
+    }
+
+    /// The room key a channel's name gives, on the server that hosts it:
+    /// the one it has while it is public. One on another server is kept
+    /// as "name@domain".
+    pub(super) fn public_room(&self, name: &str) -> RoomKey {
+        let (local, domain) = heimdall_proto::split_address(name);
+        RoomKey::for_channel(local, domain.unwrap_or(&self.domain))
     }
 
     /// Whether a channel in the lists is invite-only.
@@ -522,7 +526,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             room: id.to_string(),
             epoch,
             data,
-            admin: Some(admin.sign_admin_action(challenge, id, "welcome")),
+            admin: Some(self.staff_signature(admin, challenge, id, "welcome")),
         }));
         out
     }
@@ -844,7 +848,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// lost connection, by whichever of the account's devices is on.
     pub(super) fn start_move(&mut self, id: &str, channel: &str, public: bool) -> Vec<Out> {
         let key = if public {
-            RoomKey::for_channel(channel, &self.domain)
+            self.public_room(channel)
         } else {
             RoomKey::random()
         };
@@ -877,7 +881,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return Vec::new();
             };
             let key = if public {
-                RoomKey::for_channel(&name, &self.domain)
+                self.public_room(&name)
             } else {
                 RoomKey::random()
             };
@@ -961,13 +965,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             room: id.to_string(),
             new_room: new_room.clone(),
             auth_key: key.auth_key(),
-            name: public.then_some(name),
+            // The server that hosts it knows it by its name there.
+            name: public.then(|| heimdall_proto::split_address(&name).0.to_string()),
             policy,
             version,
             move_signature: admin.sign_move(id, &new_room, version),
             epoch,
             data,
-            signature: admin.sign_admin_action(&challenge, id, &format!("move {new_room}")),
+            signature: self.staff_signature(&admin, &challenge, id, &format!("move {new_room}")),
         })]
     }
 
@@ -1127,7 +1132,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn follow_move(&mut self, id: &str, name: &str, new_room: &str, key: [u8; 32]) -> Vec<Out> {
         self.moves.remove(id);
         let was_private = self.is_private(name);
-        let public = RoomKey::for_channel(name, &self.domain).to_bytes() == key;
+        let public = self.public_room(name).to_bytes() == key;
         if let Err(e) = self.history.move_room(id, new_room) {
             tracing::warn!("moving a channel's history: {e:#}");
         }

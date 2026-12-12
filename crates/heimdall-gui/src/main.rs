@@ -2978,12 +2978,20 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         )
         .map(Moderate::Kick),
         ID_CH_BAN => person(
-            &format!("Who to ban from {channel}? Their name, or name@server."),
+            &format!(
+                "Who to ban from {channel}? Their name, or name@server. For everyone on a server, an at sign and its domain, like @example.org."
+            ),
             "Ban",
         )
         .map(Moderate::Ban),
         ID_CH_UNBAN => {
-            person(&format!("Who to unban from {channel}?"), "Unban").map(Moderate::Unban)
+            person(
+                &format!(
+                    "Who to unban from {channel}? Their name, or name@server. For a server, an at sign and its domain."
+                ),
+                "Unban",
+            )
+            .map(Moderate::Unban)
         }
         ID_CH_KEEP => retention_dialog(frame, &channel).map(Moderate::History),
         ID_CH_QUALITY => quality_dialog(frame, &channel).map(Moderate::Quality),
