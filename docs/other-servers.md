@@ -343,6 +343,14 @@ server. It is encrypted when it goes, not before.
   example.org stayed here." The message stays in the history list and
   reads "You, 14:03, not sent: on my way". It is not sent later. To send
   it, write it again.
+- If a channel changes its key while your message waits, the message
+  goes to the channel as it is then, and only to the people still in
+  it. If the channel was invite-only when you wrote and is made public
+  meanwhile, the message is not sent: you wrote it for the people of an
+  invite-only channel. The app plays the busy sound and says "Not sent:
+  Lobby@example.org was invite-only when you wrote, and is public now.
+  Your message to Lobby@example.org stayed here." To send it to the
+  public channel, write it again.
 - To stop a waiting message from going, delete it from the history:
   **Delete from this computer** in the desktop app, `history delete N`
   in the terminal clients.
