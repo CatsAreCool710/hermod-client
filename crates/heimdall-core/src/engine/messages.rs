@@ -141,7 +141,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// A text message or deletion as sealed: the note, stamped with the
     /// time. MLS signs it with this device's key and pads it.
-    fn text_plain(note: &Note) -> Option<Vec<u8>> {
+    pub(super) fn text_plain(note: &Note) -> Option<Vec<u8>> {
         serde_json::to_vec(&Stamped {
             at: unix_now(),
             note: note.clone(),
@@ -331,7 +331,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         item
     }
 
-    fn conversation_of(&self, id: &str) -> Option<Target> {
+    pub(super) fn conversation_of(&self, id: &str) -> Option<Target> {
         self.rooms.get(id).map(|r| r.conversation.clone())
     }
 
@@ -370,7 +370,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// Tells the UI about an item, new or changed.
-    fn item_changed(&mut self, id: &str, item: HistoryItem, live: bool) {
+    pub(super) fn item_changed(&mut self, id: &str, item: HistoryItem, live: bool) {
         if let Some(conversation) = self.conversation_of(id) {
             self.emit(Event::Item {
                 conversation,
@@ -963,8 +963,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     // --- sending ----------------------------------------------------------
 
-    /// The room of a conversation that can take messages now, or why not.
-    fn ready_room(&mut self, to: &Target) -> Result<String, String> {
+    /// The room of a conversation that messages may be written to,
+    /// whether or not it can take them now, or why not.
+    fn known_room(&mut self, to: &Target) -> Result<String, String> {
         let name = super::target_name(to).to_string();
         let Some(id) = self.room_of(to) else {
             return Err(format!("{name} is not in your lists."));
@@ -981,6 +982,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ));
             }
         }
+        Ok(id)
+    }
+
+    /// The room of a conversation that can take messages now, or why not.
+    pub(super) fn ready_room(&mut self, to: &Target) -> Result<String, String> {
+        let name = super::target_name(to).to_string();
+        let id = self.known_room(to)?;
         if let Some(why) = self.unreachable_why(&id) {
             return Err(format!("Can't send to {}: {why}.", self.said_name(to)));
         }
@@ -1019,13 +1027,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
             return Vec::new();
         }
-        let id = match self.ready_room(&to) {
-            Ok(id) => id,
-            Err(why) => {
-                self.speaker.tone(Tone::Busy);
-                self.say(why);
-                return Vec::new();
-            }
+        // The server that hosts the conversation does not answer: the
+        // message waits on this device until it does.
+        let held = match self.known_room(&to) {
+            Ok(id) => self.unreachable_why(&id).map(|why| (id, why)),
+            Err(_) => None,
+        };
+        let id = match &held {
+            Some((id, _)) => id.clone(),
+            None => match self.ready_room(&to) {
+                Ok(id) => id,
+                Err(why) => {
+                    self.speaker.tone(Tone::Busy);
+                    self.say(why);
+                    return Vec::new();
+                }
+            },
         };
         // What it answers: an item of this conversation still kept here.
         // One that is gone (deleted meanwhile, say) is not pointed at; the
@@ -1041,6 +1058,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say("The message you are answering is no longer on this computer, so yours is sent as a message of its own.");
         }
         let reply_uid = answered.map(|found| found.uid);
+        if let Some((_, why)) = held {
+            self.hold_message(&to, &id, &text, reply_uid.as_deref(), &why);
+            return Vec::new();
+        }
         let uid = uuid::Uuid::now_v7().to_string();
         let note = Note::Text {
             id: uid.clone(),

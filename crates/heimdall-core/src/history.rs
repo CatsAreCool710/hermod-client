@@ -53,6 +53,43 @@ pub enum ItemKind {
     },
 }
 
+/// Where a message of one's own stands while it has not gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unsent {
+    /// It waits on this device: the server that hosts its conversation
+    /// does not answer. It goes when that server is back.
+    Waiting,
+    /// This device gave up on it.
+    NotSent,
+}
+
+impl Unsent {
+    fn number(unsent: Option<Unsent>) -> i64 {
+        match unsent {
+            None => 0,
+            Some(Unsent::Waiting) => 1,
+            Some(Unsent::NotSent) => 2,
+        }
+    }
+
+    fn of(number: i64) -> Option<Unsent> {
+        match number {
+            1 => Some(Unsent::Waiting),
+            2 => Some(Unsent::NotSent),
+            _ => None,
+        }
+    }
+
+    /// How an item's line says it: "waiting to send" or "not sent".
+    pub fn words(self) -> &'static str {
+        match self {
+            Unsent::Waiting => "waiting to send",
+            Unsent::NotSent => "not sent",
+        }
+    }
+}
+
 /// The message a reply answers, as far as this device knows it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Original {
@@ -206,6 +243,10 @@ pub struct HistoryItem {
     /// Reactions to it, in the order they came.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<Reaction>,
+    /// For a message of one's own that has not gone: whether it waits or
+    /// was given up on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsent: Option<Unsent>,
 }
 
 impl HistoryItem {
@@ -263,9 +304,10 @@ impl HistoryItem {
     }
 
     /// How it reads in a list: "Kim, 14:02: on my way", "Kim, 14:02,
-    /// replying to Sam, "where are you": on my way", or "Kim, 14:02,
-    /// voice, 8 seconds, missed"; then its reactions, if any: "Kim,
-    /// 14:02: on my way. Reactions: 👍 from Sam".
+    /// replying to Sam, "where are you": on my way", "You, 14:03, waiting
+    /// to send: on my way" or "Kim, 14:02, voice, 8 seconds, missed"; then
+    /// its reactions, if any: "Kim, 14:02: on my way. Reactions: 👍 from
+    /// Sam".
     pub fn line(&self) -> String {
         let line = self.bare_line();
         match self.reactions_words() {
@@ -277,10 +319,18 @@ impl HistoryItem {
     fn bare_line(&self) -> String {
         let when = when(self.at);
         match &self.kind {
-            ItemKind::Text { text } => match &self.reply {
-                Some(reply) => format!("{}, {when}, {}: {text}", self.name, reply.lead_in()),
-                None => format!("{}, {when}: {text}", self.name),
-            },
+            ItemKind::Text { text } => {
+                let mut line = format!("{}, {when}", self.name);
+                if let Some(unsent) = self.unsent {
+                    line.push_str(", ");
+                    line.push_str(unsent.words());
+                }
+                if let Some(reply) = &self.reply {
+                    line.push_str(", ");
+                    line.push_str(&reply.lead_in());
+                }
+                format!("{line}: {text}")
+            }
             ItemKind::Voice {
                 millis,
                 heard,
@@ -836,11 +886,42 @@ impl History {
                 original: Original::Unknown,
             }),
             reactions,
+            unsent: Unsent::of(row.get("unsent")),
         })
     }
 
     const COLUMNS: &str =
-        "id, room, seq, uid, at, kind, own, who, body, millis, heard, reply, reactions";
+        "id, room, seq, uid, at, kind, own, who, body, millis, heard, reply, reactions, unsent";
+
+    /// Says where a message of this device's own stands: waiting to be
+    /// sent, given up on, or (`None`) gone. Returns the item as it is
+    /// now, if it is still kept.
+    pub fn set_unsent(
+        &mut self,
+        id: i64,
+        unsent: Option<Unsent>,
+    ) -> anyhow::Result<Option<HistoryItem>> {
+        block(
+            sqlx::query("UPDATE items SET unsent = ? WHERE id = ?")
+                .bind(Unsent::number(unsent))
+                .bind(id)
+                .execute(&mut self.conn),
+        )?;
+        self.item(id)
+    }
+
+    /// The messages that wait to be sent, oldest first.
+    pub fn waiting(&mut self) -> anyhow::Result<Vec<HistoryItem>> {
+        let rows = block(
+            sqlx::query(&format!(
+                "SELECT {} FROM items WHERE unsent = 1 ORDER BY id",
+                Self::COLUMNS
+            ))
+            .fetch_all(&mut self.conn),
+        )?;
+        let items: Vec<HistoryItem> = rows.iter().filter_map(|r| self.row_item(r)).collect();
+        Ok(items.into_iter().map(|i| self.resolved(i)).collect())
+    }
 
     /// An item's reactions as kept: who and what, sealed together.
     fn open_reactions(&self, room: &str, uid: &str, sealed: Option<Vec<u8>>) -> Vec<Reaction> {
@@ -1508,6 +1589,77 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_message_waits_to_be_sent_goes_or_is_given_up_on() {
+        let mut h = open().await;
+        let write = |h: &mut History, uid: &str, text: &str| {
+            let kept = h
+                .add(NewItem {
+                    room: "room-a",
+                    seq: 0,
+                    at: 60,
+                    from: "kim@example.org",
+                    own: true,
+                    uid,
+                    reply_to: None,
+                    content: NewContent::Text(text),
+                })
+                .unwrap();
+            let Kept::New(item) = kept else {
+                panic!("not kept")
+            };
+            item
+        };
+        let first = write(&mut h, "uid-1", "on my way");
+        let second = write(&mut h, "uid-2", "nearly there");
+        assert_eq!(first.unsent, None);
+        assert!(h.waiting().unwrap().is_empty());
+
+        // Waiting: it says so where it is listed, and is found again,
+        // oldest first, by a later session too.
+        let held = h
+            .set_unsent(first.id, Some(Unsent::Waiting))
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.unsent, Some(Unsent::Waiting));
+        assert!(
+            held.line().ends_with(", waiting to send: on my way"),
+            "{}",
+            held.line()
+        );
+        h.set_unsent(second.id, Some(Unsent::Waiting)).unwrap();
+        let waiting: Vec<String> = h.waiting().unwrap().into_iter().map(|i| i.uid).collect();
+        assert_eq!(waiting, ["uid-1", "uid-2"]);
+
+        // Gone: it reads as any message. Given up on: it says so, and
+        // waits no more.
+        let gone = h.set_unsent(first.id, None).unwrap().unwrap();
+        assert_eq!(gone.unsent, None);
+        assert!(gone.line().ends_with(": on my way") && !gone.line().contains("waiting"));
+        let lost = h
+            .set_unsent(second.id, Some(Unsent::NotSent))
+            .unwrap()
+            .unwrap();
+        assert!(
+            lost.line().ends_with(", not sent: nearly there"),
+            "{}",
+            lost.line()
+        );
+        assert!(h.waiting().unwrap().is_empty());
+
+        // One deleted while it waits is not sent later.
+        let third = write(&mut h, "uid-3", "never mind");
+        h.set_unsent(third.id, Some(Unsent::Waiting)).unwrap();
+        h.remove(third.id).unwrap();
+        assert!(h.waiting().unwrap().is_empty());
+        assert_eq!(h.set_unsent(third.id, None).unwrap(), None);
+
+        // It is how the apps get it, and what an older one leaves out.
+        let json = serde_json::to_value(&held).unwrap();
+        assert_eq!(json["unsent"], "waiting");
+        assert!(serde_json::to_value(&gone).unwrap().get("unsent").is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_sent_message_is_known_again_once_by_its_sealed_bytes() {
         let mut h = open().await;
         h.keep_sent("room-a", &[1; 32], "uid-1").unwrap();
@@ -1903,6 +2055,7 @@ mod tests {
             kind: ItemKind::Text { text: "hi".into() },
             reply: None,
             reactions: vec![r("Sam", "👍"), r("Bo", "❤️"), r("You", "👍")],
+            unsent: None,
         };
         assert_eq!(
             item.reactions_words().unwrap(),

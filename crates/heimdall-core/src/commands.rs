@@ -3112,6 +3112,7 @@ mod tests {
             },
             reply: None,
             reactions: Vec::new(),
+            unsent: None,
         };
         let theirs = item(false);
         // The item's words, as a line: never the signed message.
@@ -3645,6 +3646,7 @@ mod tests {
             kind: ItemKind::Text { text: text.into() },
             reply,
             reactions: Vec::new(),
+            unsent: None,
         };
         let answers = |original| {
             Some(Reply {

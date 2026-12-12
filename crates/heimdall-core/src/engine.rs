@@ -44,6 +44,7 @@ use crate::transport::{self, Frame, QuicDoc};
 mod channels;
 mod messages;
 mod moderation;
+mod outbox;
 mod people;
 mod split;
 pub use moderation::Moderate;
@@ -2248,6 +2249,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     refreshing: HashSet<String>,
     /// Accounts to look up again, and when: see [`Session::recheck_due`].
     recheck: HashMap<String, tokio::time::Instant>,
+    /// The rooms with messages that wait to be sent, and when the oldest
+    /// of them is given up on: see [`Session::flush_outbox`].
+    outbox: HashSet<String>,
+    outbox_at: Option<tokio::time::Instant>,
     /// When to say again which group this device sees, where a split
     /// was seen: see [`Session::split_due`].
     split_check: Option<tokio::time::Instant>,
@@ -3323,6 +3328,8 @@ async fn session<M: Mic, S: Speaker>(
         refreshing: HashSet::new(),
         recheck: HashMap::new(),
         split_check: None,
+        outbox: HashSet::new(),
+        outbox_at: None,
         wipe: false,
         motd_now: None,
         early: Vec::new(),
@@ -3367,6 +3374,8 @@ async fn session<M: Mic, S: Speaker>(
         say_listeners: true,
     };
     s.load_people().await?;
+    // What an earlier session left waiting to be sent.
+    s.arm_outbox();
     // This device's settings, as the app gave them to an earlier
     // connection's session.
     for setting in s.kept.settings.clone() {
@@ -3421,6 +3430,11 @@ async fn session<M: Mic, S: Speaker>(
             _ = sleep_until(recheck_at) => s.recheck_due(),
 
             _ = sleep_until(s.split_check) => s.split_due(),
+
+            _ = sleep_until(s.outbox_at) => {
+                s.outbox_due();
+                Vec::new()
+            }
 
             _ = sleep_until(s.arrivals_due) => {
                 s.arrivals_counted();
@@ -4643,6 +4657,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             // Which group this device sees, once for each epoch.
             out.extend(self.mark_epoch(id, None, false));
+            // What waited for the room's server to answer goes now.
+            out.extend(self.flush_outbox(id));
             if became {
                 out.extend(self.check_welcome(id));
                 out.extend(self.try_move(id));
@@ -5088,7 +5104,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Counts something sent to a room, towards renewing this device's
     /// keys there.
-    fn count_sent(&mut self, id: &str) {
+    pub(super) fn count_sent(&mut self, id: &str) {
         let n = self.sent_since.entry(id.to_string()).or_default();
         *n = n.saturating_add(1);
         if *n >= RENEW_AFTER_SENDING {

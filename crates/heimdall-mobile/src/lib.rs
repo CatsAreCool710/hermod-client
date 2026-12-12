@@ -1166,6 +1166,7 @@ mod tests {
             },
             reply: None,
             reactions: Vec::new(),
+            unsent: None,
         };
         let lobby = heimdall_proto::Target::Channel("Lobby".into());
         let lines: Mutex<Vec<String>> = Mutex::new(Vec::new());

@@ -523,10 +523,24 @@ async fn a_server_that_hosts_a_conversation_goes_away_and_comes_back() {
     let sam_there = contacts.iter().find(|c| c.unreachable).unwrap();
     let label = heimdall_core::commands::Item::Contact(sam_there.clone()).label();
     assert!(label.contains("contact, cannot be reached"), "{label}");
-    // Nothing is sent there meanwhile, and the app says why.
+    // A message written meanwhile waits on the device, and reads so in
+    // the history. Talking is refused, and the app says why.
     write(&kim, &to_sam, "anyone there");
+    let waits = kim
+        .wait(|e| text_of(e).as_deref() == Some("anyone there"))
+        .await;
+    let Event::Item { item, live, .. } = waits else {
+        unreachable!()
+    };
+    assert!(!live);
+    assert_eq!(item.unsent, Some(heimdall_core::history::Unsent::Waiting));
+    assert!(
+        item.line().contains(", waiting to send: anyone there"),
+        "{}",
+        item.line()
+    );
     kim.wait_say(&format!(
-        "Can't send to Sam ({ORG}): {ORG} is not answering."
+        "Waiting to send to Sam ({ORG}): {ORG} is not answering."
     ))
     .await;
     kim.send(Command::TalkStart(to_sam.clone()));
@@ -542,9 +556,19 @@ async fn a_server_that_hosts_a_conversation_goes_away_and_comes_back() {
         |e| matches!(e, Event::Say(t) if *t == format!("Sam ({ORG}) is back.")),
     )
     .await;
+    // What waited goes by itself, and no longer reads as waiting.
+    let went = kim
+        .wait(|e| text_of(e).as_deref() == Some("anyone there"))
+        .await;
+    assert!(matches!(went, Event::Item { item, .. } if item.unsent.is_none()));
+    kim.wait_say(&format!("Sent your waiting message to Sam ({ORG})."))
+        .await;
+    assert!(kim.played().iter().any(|p| p == "tone MessageSent"));
     sam.send(Command::Quit);
     sam.wait(|e| matches!(e, Event::Closed(_))).await;
     let mut sam = Client::with_keys(&servers[0], "Sam", &store).await;
+    sam.wait(|e| text_of(e).as_deref() == Some("anyone there"))
+        .await;
     kim.wait_lists(|_, contacts| contacts.iter().any(|c| c.online && !c.unreachable))
         .await;
     sam.wait_lists(|_, contacts| contacts.iter().any(|c| c.online))

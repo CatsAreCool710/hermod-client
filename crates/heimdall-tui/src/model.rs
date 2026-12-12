@@ -2222,6 +2222,7 @@ mod tests {
             kind: ItemKind::Text { text: text.into() },
             reply: None,
             reactions: Vec::new(),
+            unsent: None,
         }
     }
 

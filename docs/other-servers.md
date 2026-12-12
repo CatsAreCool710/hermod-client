@@ -210,9 +210,12 @@ example.org. Your conversations there will come back when it does."
 Until it is back:
 
 - The conversation reads "cannot be reached" in the conversations list.
-- Sending a message or a nudge there says "Can't send to Lobby on
-  example.org: example.org is not answering." The message is not sent
-  later: write it again when the conversation is back.
+- A message you write there waits on your device. The app says
+  "Waiting to send to Lobby on example.org: example.org is not
+  answering." In the history list the message reads "You, 14:03, waiting
+  to send: on my way". See [messages that wait](#messages-that-wait).
+- A nudge or a reaction there says "Can't send to Lobby on example.org:
+  example.org is not answering." It is not sent later.
 - The push-to-talk key plays the busy sound, and the app says "Can't
   talk in Lobby on example.org: example.org is not answering."
 - The history already on your device stays readable.
@@ -221,6 +224,32 @@ Your server keeps trying. When the conversation opens again, the app
 plays the connected sound and says "Lobby on example.org is back.", or
 "Your conversations on example.org are back." You do not need to do
 anything.
+
+### Messages that wait
+
+A message that waits is kept in the history on your device, not on a
+server. It is encrypted when it goes, not before.
+
+- When the conversation is back, the app sends what waits, oldest
+  first, plays the message sent sound and says "Sent your waiting
+  message to Lobby on example.org." or "Sent your 3 waiting messages to
+  Lobby on example.org." The messages then read as any other.
+- A message waits for one hour. Then the app plays the busy sound and
+  says "Not sent: example.org did not answer. Your message to Lobby on
+  example.org stayed here." The message stays in the history list and
+  reads "You, 14:03, not sent: on my way". It is not sent later. To send
+  it, write it again.
+- To stop a waiting message from going, delete it from the history:
+  **Delete from this computer** in the desktop app, `history delete N`
+  in the terminal clients.
+- A waiting message survives closing the app. It goes the next time the
+  app is connected and the conversation is back, if less than one hour
+  passed since you wrote it.
+
+There is no setting for this. Messages wait only when the server that
+hosts the conversation does not answer. When your own server cannot be
+reached, the app is disconnected and says so, and nothing can be
+written.
 
 When the two servers do not talk to each other, the app says instead
 "Lobby on example.org cannot be opened: your server does not talk to
