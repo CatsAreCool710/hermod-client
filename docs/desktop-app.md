@@ -138,7 +138,8 @@ public, this server only: channel, you are a moderator, 4 can hear, 2
 online`. Rows come
 with `, 2 unread` and `, 1 missed` added for messages not read aloud and
 voice messages not heard, and `, pinned`, `, notifications muted` or
-`, voice muted` when those are on. "Can hear" counts everyone with a device in the
+`, voice muted` when those are on. A channel you disconnected reads
+`, disconnected` in place of the counts. "Can hear" counts everyone with a device in the
 conversation's encrypted group, online or not; see
 [who can hear](settings.md#who-can-hear).
 
@@ -151,9 +152,9 @@ conversation's menu: Talk, Write a message, Play missed voice messages,
 Who can hear, Mute notifications or Unmute notifications, Mute voice or
 Unmute voice, Pin to the top or Unpin, Conversation settings, Verify (a
 contact), Report to the server's admins (a contact) or Report
-someone to the server's admins (a channel), Report this channel to
-the server's admins (a channel), and Leave channel or Remove
-contact.
+someone to the server's admins (a channel), Disconnect or Connect again
+(a channel), Report this channel to the server's admins (a channel), and
+Leave channel or Remove contact.
 A right-click acts on the row that is selected, so select the row first.
 
 ### Talking
@@ -359,7 +360,7 @@ lists them.
 | Reply: talk to whoever talked last | Ctrl+R | Talks to the conversation you last heard; again stops. |
 | Reply mode: the push-to-talk key talks to whoever talked last | | A check box: the push-to-talk keys talk to whoever talked last. Off by default. |
 | Select Echo test | Ctrl+E | Selects Echo, which plays back what you say. |
-| Solo: hear only the selected conversation | Ctrl+Shift+O | A check box. While on, only that conversation is heard and only its messages are read aloud; the rest count as missed. |
+| Solo: hear only the selected contact | Ctrl+Shift+O | A check box. While on, only that contact is heard and only their messages are read aloud; the rest count as missed. Solo is for contacts. With a channel selected the app says "Solo is for contacts. Select a contact first. To stop hearing a channel, disconnect it or mute its voice." |
 | Deafen | Ctrl+Shift+D | A check box. While on, you hear no one, nor the sounds of others starting and stopping; who is talking is still announced, as in "Kim talking in General, not heard: you are deafened". The status bar says "Deafened". It stays on when Heimdall starts again, and holds for every Heimdall app on this computer. |
 | Voice activity | Ctrl+Shift+H | A check box. While on, talking starts when you speak and stops when you go quiet, with no key: see [voice activity](settings.md#voice-activity). If you start talking with the push-to-talk key, voice activity does not stop you. |
 | Write a message... | Ctrl+M | |
@@ -401,6 +402,7 @@ These act on the selected channel.
 | Item | Shortcut | What it does |
 |------|----------|--------------|
 | Channel info | Ctrl+I | Says its staff (owners, admins and moderators), rules, welcome message and bans, and the most history the server lets channels keep. |
+| Connect or disconnect | | Disconnects the selected channel on every device of your account, or connects it again. While it is disconnected you stay a member, nothing comes from it, and you do not count among those who can hear. See [connecting and disconnecting channels](settings.md#connecting-and-disconnecting-channels). |
 | Nickname... | | Asks for your own name for the channel, which is then said and shown before its real one. Only your own devices know it. See [the conversation list](#the-conversation-list). |
 | Invite someone... | Ctrl+Shift+I | Invites a contact, or `name@server`. They choose whether to join. The invitation says what the channel is and who made it, as in "Kim invites you to test. A private channel made by kim@example.org. It is not one of example.org's own channels." |
 | Copy invite link... | | Copies a link to the channel, to share. Pasting it in Join channel joins it. For an invite-only channel it first asks how long the link lasts and how many people it lets in: see [invite links to an invite-only channel](#invite-links-to-an-invite-only-channel). |

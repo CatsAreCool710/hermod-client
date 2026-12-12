@@ -985,6 +985,8 @@ pub(super) fn forget_channel(v: &mut super::Vault, name: &str, room: &str) {
     v.open_channels.remove(&k);
     v.channel_makers.remove(&k);
     v.nicknames.remove(&k);
+    v.disconnected.remove(&k);
+    v.connection_owed.remove(&k);
 }
 
 /// A channel declined or left: invitations to it sent before then are

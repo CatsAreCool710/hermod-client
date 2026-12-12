@@ -150,7 +150,7 @@ last heard: kim@example.org
 | `play again` | Replays the last one played. |
 | `play stop` | Stops playing. |
 | `missed` | Says which conversations have missed voice messages. |
-| `solo [NAME]` | Hears only that conversation; `solo off` hears them all again. |
+| `solo [NAME]` | Hears only that contact; `solo off` hears everyone again. Solo is for contacts: for a channel, use `channel disconnect` or `channel voice off`. |
 | `status available`, `away`, `busy` or `invisible` `[MESSAGE]` | Sets your status, with a message if you like. `back` is `status available`. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them. |
 | `help` (or `h`, `?`) | Lists the commands. Staff commands show only to those whose role on the server, or level on a channel's staff, lets them use them. |
 | `log off`, `normal` or `detailed` | Sets the diagnostic log's level; see [logs](troubleshooting.md#logs). |
@@ -216,6 +216,7 @@ unless you name one. Type the group's name alone for a hint.
 | `channel nickname TEXT`, `channel nickname off` | Gives the selected channel a name of your own, or takes it away. The nickname is said and shown before the channel's real name, as in "Friends (test, private, made by Kim, this server only)", and `go` and the other commands take it. It is kept with your account's encrypted settings: your other devices get it, and no server and no other member learns it. A channel has no nickname by default. |
 | `channel who` | Who is online in it. |
 | `channel hear` | Who can hear it, from its encrypted group: each with display name, address, devices and whether you verified them. |
+| `channel disconnect [CHANNEL]`, `channel connect [CHANNEL]` | Disconnects the channel on every device of your account, or connects it again. While it is disconnected you stay a member, no voice, messages or notifications come from it, and you do not count among those who can hear. Connecting brings what was said meanwhile from the channel's history. See [connecting and disconnecting channels](settings.md#connecting-and-disconnecting-channels). |
 | `channel mute`, `channel unmute` | Mutes or unmutes notifications: its messages and nudges make no sound and are not printed as they arrive. |
 | `channel read on`, `off` or `default` | Reads its messages aloud as they arrive, or not, whatever the app's setting. |
 | `channel pin`, `channel unpin` | Keeps the channel at the top of the lists, or not, on every device of your account. |

@@ -54,7 +54,10 @@ impl Item {
                 format!(
                     "{}: {kind}{staff}, {}{muted}{}{}",
                     channel_spoken(c),
-                    if c.unreachable {
+                    if c.disconnected {
+                        // Nothing comes from it, and nobody is counted.
+                        "disconnected".to_string()
+                    } else if c.unreachable {
                         "cannot be reached".to_string()
                     } else {
                         crate::engine::describe_audience(c.can_hear, c.online)
@@ -159,7 +162,14 @@ pub fn event_lines(event: &Event, attached: bool) -> Vec<String> {
             hearers,
             online,
             strangers,
-        } => vec![audience_lines(conversation, hearers, *online, strangers)],
+            disconnected,
+        } => vec![audience_lines(
+            conversation,
+            hearers,
+            *online,
+            strangers,
+            disconnected,
+        )],
         Event::ChannelLink {
             channel,
             link,
@@ -1642,11 +1652,12 @@ pub const HELP: &str = "\
 Talking: F1, or Enter on an empty line, starts talking to the selected conversation; press again to stop. stop also stops.
   talk NAME talks to a conversation; talk to NAME if it is called on, off or the like. talk on starts talking where talking goes; talk off stops; talk toggle does either. talk reply talks to whoever talked last. talk mode reply makes talking go to whoever talked last, talk mode selected to the selected conversation. talk status says whether you are talking and where talking goes.
 Everyday: list (or l) numbers the conversations; go NAME or go NUMBER selects one, and a name can be shortened. msg TEXT writes to the selected conversation, msg NAME: TEXT to another. nudge [NAME] gets a contact's attention, or a whole channel's if you are on its staff.
-  play [NAME] plays missed voice messages; play again repeats the last; play stop stops; missed says where they wait. solo [NAME] hears only that conversation; solo off hears them all. status available, away, busy or invisible, optionally followed by a status message. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them.
+  play [NAME] plays missed voice messages; play again repeats the last; play stop stops; missed says where they wait. solo [NAME] hears only that contact; solo off hears everyone again. Solo is for contacts: disconnect a channel, or mute its voice, to stop hearing it. status available, away, busy or invisible, optionally followed by a status message. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
 Channels: channel create NAME, or channel create private NAME for an invite-only one. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create private open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK; a link is asked about first, with what the channel is and who made it. channel leave [CHANNEL]. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their owners put there. channel ask NAME asks the admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
   channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel invite NAME. channel link (or share) makes a link to it; for an invite-only channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires 1h, 1d, 7d or never, uses 1, 5, 25 or unlimited, label NOTE, as in channel link create expires 1d uses 5 label Choir. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
   channel nickname TEXT gives the selected channel a name of your own, said and shown before its real one, as in Friends (test, private, made by Kim); channel nickname off takes it away. Only your own devices know it, and go and the other commands take it too. The list says each channel's kind: public or private, who made a private one, and this server only or the server it is on.
+  channel disconnect [CHANNEL] stops everything from a channel on all your devices while you stay a member: no voice, no messages and no notifications come from it, and you do not count among those who can hear. channel connect [CHANNEL] opens it again, and what was said meanwhile comes from its history.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
 Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server, and what they say or write in any channel is not played, shown or kept; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report [NAME] reports someone, by name or address, to your server's admins; channel report [in CHANNEL] reports a channel. history report shows them what was said. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. settings set sort added, name, online or recent orders the lists on every device; settings set sort-here does it on this device only, or account to follow the account's.
@@ -2430,6 +2441,7 @@ pub fn audience_lines(
     hearers: &[crate::engine::Hearer],
     online: u32,
     strangers: &[String],
+    disconnected: &[String],
 ) -> String {
     let name = crate::engine::target_name(conversation);
     let mut lines = vec![format!(
@@ -2447,7 +2459,30 @@ pub fn audience_lines(
             strangers.join(", ")
         ));
     }
+    if let Some(line) = disconnected_line(disconnected) {
+        lines.push(line);
+    }
     lines.join("\n")
+}
+
+/// The members of a channel who disconnected it, in a sentence: they
+/// are members, and hear nothing said there until they connect again.
+/// `None` when there are none.
+pub fn disconnected_line(disconnected: &[String]) -> Option<String> {
+    match disconnected {
+        [] => None,
+        [one] => Some(format!(
+            "{} disconnected this channel, and does not hear what is said in it now.",
+            crate::engine::printable(one)
+        )),
+        many => Some(format!(
+            "These members disconnected this channel, and do not hear what is said in it now: {}.",
+            many.iter()
+                .map(|name| crate::engine::printable(name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
 }
 
 /// `msg TEXT` for the chosen conversation, or `msg NAME: TEXT`. The name
@@ -2623,7 +2658,8 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
                 (
                     None,
                     "who" | "hear" | "info" | "show" | "rules" | "share" | "link" | "private"
-                    | "public" | "open" | "mute" | "unmute" | "close" | "delete",
+                    | "public" | "open" | "mute" | "unmute" | "close" | "delete" | "connect"
+                    | "disconnect",
                 ) if !args.is_empty() && !(sub == "link" && is_link_word(args)) => {
                     ("", Some(args))
                 }
@@ -2635,6 +2671,10 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
             };
             match sub.as_str() {
                 "who" => Input::Engine(Command::Who(channel)),
+                "connect" | "disconnect" => Input::Engine(Command::SetConnected(
+                    Target::Channel(channel),
+                    sub == "connect",
+                )),
                 "hear" => Input::Engine(Command::WhoCanHear(Target::Channel(channel))),
                 "mute" | "unmute" => {
                     Input::Engine(Command::SetMuted(Target::Channel(channel), sub == "mute"))
@@ -6129,6 +6169,49 @@ mod tests {
             "{}",
             far.label()
         );
+    }
+
+    /// A channel is connected and disconnected by name or as the one
+    /// selected, its row says when it is disconnected, and members who
+    /// disconnected a channel are named apart from those who can hear.
+    #[test]
+    fn channels_are_connected_and_disconnected() {
+        let lobby = Target::Channel("Lobby".into());
+        assert!(matches!(
+            run("channel disconnect", Some(&lobby)),
+            Input::Engine(Command::SetConnected(t, false)) if t == lobby
+        ));
+        assert!(matches!(
+            run("ch connect Lobby", None),
+            Input::Engine(Command::SetConnected(t, true)) if t == lobby
+        ));
+        assert!(matches!(run("channel disconnect", None), Input::Say(_)));
+        let row = Item::Channel(ChannelInfo {
+            name: "Lobby".into(),
+            local: true,
+            on: Some("example.org".into()),
+            disconnected: true,
+            can_hear: 3,
+            online: 2,
+            ..Default::default()
+        });
+        assert_eq!(
+            row.label(),
+            "Lobby, public, this server only: channel, disconnected"
+        );
+        assert_eq!(disconnected_line(&[]), None);
+        assert_eq!(
+            disconnected_line(&["Sam".into()]).as_deref(),
+            Some("Sam disconnected this channel, and does not hear what is said in it now.")
+        );
+        assert_eq!(
+            disconnected_line(&["Ana".into(), "Sam".into()]).as_deref(),
+            Some(
+                "These members disconnected this channel, and do not hear what is said in it now: Ana, Sam."
+            )
+        );
+        let lines = audience_lines(&lobby, &[], 0, &[], &["Sam".into()]);
+        assert!(lines.ends_with("in it now."), "{lines}");
     }
 
     /// A channel is always said and shown with its kind, so that two of

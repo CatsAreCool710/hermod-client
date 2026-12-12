@@ -100,6 +100,11 @@ enum Opened {
         on: bool,
         checked: Checked,
     },
+    /// The sender's account disconnected the channel, or connected it.
+    Connection {
+        connected: bool,
+        checked: Checked,
+    },
 }
 
 /// A reaction as it may be kept: one line, short, not empty.
@@ -225,6 +230,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     checked,
                 })
             }
+            Note::Connection { connected } => Some(Opened::Connection {
+                connected: *connected,
+                checked,
+            }),
             _ => None,
         }
     }
@@ -595,6 +604,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 let live = live && checked.at.abs_diff(unix_now()) <= NOTE_FRESH_SECONDS;
                 self.reaction(id, &uid, &emoji, on, &checked.member, live);
+                return None;
+            }
+            // Only someone who belongs says how their account stands.
+            Opened::Connection { connected, checked } => {
+                if self.policy(id).trusted(&checked.member) {
+                    let address = checked.member.address.clone();
+                    self.connection_said(id, &address, connected, checked.at);
+                }
                 return None;
             }
         };

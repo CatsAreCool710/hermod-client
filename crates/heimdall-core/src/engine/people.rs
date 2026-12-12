@@ -518,9 +518,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return;
         };
         let here = self.here(&id);
+        // Members who disconnected the channel do not hear it: named
+        // apart, and not counted.
+        let away = self.away(&id).clone();
+        let mut disconnected: Vec<String> = self
+            .listeners(&id)
+            .iter()
+            .filter(|l| away.contains_key(&l.address))
+            .map(|l| self.display(&l.address))
+            .collect();
+        disconnected.sort();
         let hearers = self
             .listeners(&id)
             .into_iter()
+            .filter(|l| !away.contains_key(&l.address))
             .map(|l| Hearer {
                 display_name: self.display_name_of(&l.address),
                 verified: self
@@ -541,6 +552,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             hearers,
             online,
             strangers,
+            disconnected,
         });
     }
 

@@ -5480,3 +5480,230 @@ async fn channels_of_one_name_are_told_apart() {
     );
     assert_eq!(channels[0].maker.as_deref(), Some("sam@example.org"));
 }
+
+/// A disconnected channel stays in the lists and the account stays a
+/// member, while nothing comes from it and nobody counts the account
+/// among those who can hear. Connected again, what was said comes from
+/// the channel's history.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnected_channel_brings_nothing_until_it_is_connected_again() {
+    use heimdall_core::commands::Item;
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    befriend(&mut kim, &mut sam).await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    kim.wait_say("Created the invite-only channel Den").await;
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    kim.send(Command::InviteToChannel {
+        channel: "Den".into(),
+        who: "Sam".into(),
+    });
+    kim.wait_say("Invited Sam to Den").await;
+    sam.wait_say("Kim invites you to Den").await;
+    accept_invitation(&mut sam, "Den").await;
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    sam.wait_online("Den", 1).await;
+    kim.wait_lists(|c, _| {
+        c.iter()
+            .any(|c| c.name == "Den" && c.can_hear == 1 && c.online == 1)
+    })
+    .await;
+
+    // A contact is not disconnected, and Solo is for contacts.
+    sam.send(Command::SetConnected(echo(), false));
+    sam.wait_say("Only channels are connected and disconnected.")
+        .await;
+    sam.send(Command::Solo(Some(den.clone())));
+    sam.wait_say("Solo is for contacts. To stop hearing Den, disconnect it or mute its voice.")
+        .await;
+    sam.send(Command::SetConnected(den.clone(), true));
+    sam.wait_say("Den is connected already.").await;
+
+    // Sam disconnects it. It stays in his lists, and says so.
+    sam.send(Command::SetConnected(den.clone(), false));
+    sam.wait_say("Disconnected Den. You stay a member.").await;
+    let (channels, _) = sam
+        .wait_lists(|c, _| c.iter().any(|c| c.disconnected))
+        .await;
+    let label = Item::Channel(channels[0].clone()).label();
+    assert!(label.contains(": channel, disconnected"), "{label}");
+    sam.send(Command::SetConnected(den.clone(), false));
+    sam.wait_say("Den is disconnected already.").await;
+
+    // Kim does not count him: not among those who can hear, and not as
+    // online there.
+    kim.wait_lists(|c, _| {
+        c.iter()
+            .any(|c| c.name == "Den" && c.can_hear == 0 && c.online == 0)
+    })
+    .await;
+    kim.send(Command::WhoCanHear(den.clone()));
+    let Event::Audience {
+        hearers,
+        disconnected,
+        ..
+    } = kim.wait(|e| matches!(e, Event::Audience { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(hearers.is_empty(), "{hearers:?}");
+    assert_eq!(disconnected.len(), 1, "{disconnected:?}");
+    assert!(disconnected[0].to_lowercase().contains("sam"));
+
+    // Kim writes and talks there. None of it reaches Sam, and what
+    // needs the channel open says that it is disconnected.
+    kim.send(Command::SendMessage {
+        to: den.clone(),
+        text: "anyone there".into(),
+        reply_to: None,
+    });
+    // Sam joined since Kim last talked there, so she is warned once.
+    kim.send(Command::TalkStart(den.clone()));
+    kim.wait(|e| matches!(e, Event::Warning(_))).await;
+    kim.send(Command::TalkStart(den.clone()));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    kim.send(Command::TalkStop);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    sam.send(Command::TalkStart(den.clone()));
+    let first = sam
+        .wait(|e| {
+            matches!(e, Event::Item { .. } | Event::Missed(_))
+                || matches!(e, Event::Say(t) if t.contains("is disconnected"))
+        })
+        .await;
+    assert_eq!(
+        first,
+        Event::Say("Den is disconnected. Connect it first.".into())
+    );
+    sam.send(Command::SendMessage {
+        to: den.clone(),
+        text: "hello".into(),
+        reply_to: None,
+    });
+    sam.wait_say("Den is disconnected. Connect it first.").await;
+    assert!(!sam.played().iter().any(|p| p == "frame 1"));
+
+    // Connected again, he is let in as the member he is, and what was
+    // said comes from the channel's history: the message, and the voice
+    // message as one he missed.
+    sam.send(Command::SetConnected(den.clone(), true));
+    sam.wait_say("Connected Den.").await;
+    let missed = den.clone();
+    sam.wait_all(&[
+        &|e| matches!(e, Event::Say(t) if t == "1 new message in Den."),
+        &|e| matches!(e, Event::Say(t) if t == "1 missed voice message in Den."),
+        &move |e| {
+            matches!(e, Event::Missed(counts) if counts.iter().any(|(t, n)| *t == missed && *n == 1))
+        },
+    ])
+    .await;
+    sam.send(Command::History(den.clone()));
+    let Event::History { items, .. } = sam.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(
+        items.iter().any(|i| i.line().ends_with("anyone there")),
+        "{items:?}"
+    );
+    let (channels, _) = sam
+        .wait_lists(|c, _| {
+            c.iter()
+                .any(|c| c.name == "Den" && !c.disconnected && c.can_hear == 1)
+        })
+        .await;
+    assert_eq!(channels.len(), 1);
+    // And Kim counts him again.
+    kim.wait_lists(|c, _| c.iter().any(|c| c.name == "Den" && c.can_hear == 1))
+        .await;
+    kim.send(Command::WhoCanHear(den));
+    let Event::Audience {
+        hearers,
+        disconnected,
+        ..
+    } = kim.wait(|e| matches!(e, Event::Audience { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(hearers.len(), 1);
+    assert!(disconnected.is_empty(), "{disconnected:?}");
+}
+
+/// Disconnecting a channel is the account's setting: every device of
+/// the account follows it.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_device_of_an_account_follows_a_disconnected_channel() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut laptop = Client::logged_in(&server, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut laptop, "Lobby").await;
+    let mut phone = Client::start(&server, "Sam", PASSWORD);
+    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    else {
+        unreachable!()
+    };
+    laptop.wait(|e| *e == Event::LinkRequested).await;
+    laptop.send(Command::LinkDevice(code));
+    phone.wait(|e| *e == Event::Linked).await;
+    phone.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    // Kim's device has the phone in the group, and has checked it.
+    loop {
+        kim.send(Command::WhoCanHear(lobby.clone()));
+        let Event::Audience { hearers, .. } =
+            kim.wait(|e| matches!(e, Event::Audience { .. })).await
+        else {
+            unreachable!()
+        };
+        if hearers.iter().any(|h| h.devices == 2) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    kim.wait_lists(|c, _| c.iter().any(|c| c.name == "Lobby" && c.can_hear == 1))
+        .await;
+
+    // Disconnected on the laptop, it is on the phone too: nothing comes
+    // to either.
+    laptop.send(Command::SetConnected(lobby.clone(), false));
+    laptop.wait_say("Disconnected Lobby.").await;
+    phone
+        .wait_lists(|c, _| c.iter().any(|c| c.name == "Lobby" && c.disconnected))
+        .await;
+    kim.wait_lists(|c, _| {
+        c.iter()
+            .any(|c| c.name == "Lobby" && c.can_hear == 0 && c.online == 0)
+    })
+    .await;
+    kim.send(Command::SendMessage {
+        to: lobby.clone(),
+        text: "anyone there".into(),
+        reply_to: None,
+    });
+    kim.wait(|e| matches!(e, Event::Item { item, .. } if item.own && item.seq > 0))
+        .await;
+    for device in [&mut laptop, &mut phone] {
+        device.send(Command::Who("Lobby".into()));
+        let first = device
+            .wait(|e| {
+                matches!(e, Event::Item { .. })
+                    || matches!(e, Event::Say(t) if t.contains("is disconnected"))
+            })
+            .await;
+        assert!(matches!(first, Event::Say(_)), "{first:?}");
+    }
+
+    // Connected on the phone, it is on the laptop too, and both get
+    // what was said.
+    phone.send(Command::SetConnected(lobby.clone(), true));
+    phone.wait_say("Connected Lobby.").await;
+    for device in [&mut phone, &mut laptop] {
+        device.wait_say("1 new message in Lobby.").await;
+        device
+            .wait_lists(|c, _| c.iter().any(|c| c.name == "Lobby" && !c.disconnected))
+            .await;
+    }
+    kim.wait_lists(|c, _| c.iter().any(|c| c.name == "Lobby" && c.can_hear == 1))
+        .await;
+}

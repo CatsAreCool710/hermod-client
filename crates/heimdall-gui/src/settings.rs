@@ -1623,6 +1623,7 @@ pub(crate) fn audience_dialog(
     hearers: Vec<Hearer>,
     online: u32,
     strangers: Vec<String>,
+    disconnected: Vec<String>,
 ) {
     let frame = app.borrow().w.frame;
     let name = engine::target_name(&conversation).to_string();
@@ -1645,6 +1646,12 @@ pub(crate) fn audience_dialog(
             .build();
         warn.wrap(dialog.from_dip_int(PAGE_WIDTH));
         sizer.add(&warn, 0, SizerFlag::Expand | SizerFlag::All, gap);
+    }
+    // Members who disconnected the channel are not in the list.
+    if let Some(line) = heimdall_core::commands::disconnected_line(&disconnected) {
+        let away = StaticText::builder(&dialog).with_label(&line).build();
+        away.wrap(dialog.from_dip_int(PAGE_WIDTH));
+        sizer.add(&away, 0, SizerFlag::Expand | SizerFlag::All, gap);
     }
     let label = StaticText::builder(&dialog)
         .with_label("&People who can hear")

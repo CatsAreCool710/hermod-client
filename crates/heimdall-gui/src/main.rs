@@ -167,6 +167,7 @@ const ID_CH_UNLIST: i32 = 1121;
 const ID_CH_ASK_TO_JOIN: i32 = 1122;
 const ID_CH_OPEN_SERVERS: i32 = 1123;
 const ID_CH_NICKNAME: i32 = 1124;
+const ID_CH_CONNECT: i32 = 1125;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -1523,8 +1524,16 @@ impl App {
                 hearers,
                 online,
                 strangers,
+                disconnected,
             } => account::soon(move |app| {
-                settings::audience_dialog(app, conversation, hearers, online, strangers)
+                settings::audience_dialog(
+                    app,
+                    conversation,
+                    hearers,
+                    online,
+                    strangers,
+                    disconnected,
+                )
             }),
             Event::Warning(text) => account::soon(move |app| settings::warning_box(app, &text)),
             // For phones: the desktop does not use push.
@@ -2683,11 +2692,21 @@ fn action(app: &Shared, id: i32) {
         }
         ID_CLEAR => app.borrow().w.activity.clear(),
         ID_SOLO => {
-            let selected = app.borrow().selected().map(Item::target);
+            // Solo is for contacts: a channel is disconnected instead.
+            let selected = app
+                .borrow()
+                .selected()
+                .map(Item::target)
+                .filter(|t| matches!(t, Target::Contact(_)));
             let mut a = app.borrow_mut();
             let target = if a.solo { None } else { selected };
             if !a.solo && target.is_none() {
-                a.say("Select a conversation first.");
+                if let Some(bar) = frame.get_menu_bar() {
+                    bar.check_item(ID_SOLO, false);
+                }
+                a.say(
+                    "Solo is for contacts. Select a contact first. To stop hearing a channel, disconnect it or mute its voice.",
+                );
                 return;
             }
             a.solo = target.is_some();
@@ -2698,6 +2717,17 @@ fn action(app: &Shared, id: i32) {
             a.send(Command::Solo(target));
         }
         ID_CH_INFO => channel_command(app, id),
+        ID_CH_CONNECT => {
+            let selected = app.borrow().selected().cloned();
+            let Some(Item::Channel(c)) = selected else {
+                app.borrow_mut().say("Select a channel first.");
+                return;
+            };
+            app.borrow().send(Command::SetConnected(
+                Target::Channel(c.name),
+                c.disconnected,
+            ));
+        }
         ID_CH_NICKNAME => {
             let selected = app.borrow().selected().cloned();
             let Some(Item::Channel(c)) = selected else {
@@ -3536,6 +3566,21 @@ fn conversation_menu(app: &Shared) {
             "Show the server's admins what someone did",
         );
     }
+    if let Item::Channel(c) = &item {
+        menu = menu.append_item(
+            ID_CH_CONNECT,
+            if c.disconnected {
+                "Connect &again"
+            } else {
+                "&Disconnect"
+            },
+            if c.disconnected {
+                "Open this channel again on all your devices; what was said meanwhile comes from its history"
+            } else {
+                "Nothing comes from this channel on any of your devices, and you stay a member"
+            },
+        );
+    }
     if matches!(item, Item::Channel(_)) {
         menu = menu.append_item(
             ID_REPORT_CHANNEL,
@@ -4276,8 +4321,8 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_check_item(
             ID_SOLO,
-            "&Solo: hear only the selected conversation\tCtrl+Shift+O",
-            "Hear only the selected conversation; again to hear them all",
+            "&Solo: hear only the selected contact\tCtrl+Shift+O",
+            "Hear only the selected contact; again to hear everyone",
         )
         .append_check_item(
             ID_DEAFEN,
@@ -4327,6 +4372,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         "Staff, rules and bans of the selected channel",
     );
     channel = channel
+        .append_item(
+            ID_CH_CONNECT,
+            "Co&nnect or disconnect",
+            "Disconnect the selected channel on all your devices: you stay a member, nothing comes from it, and you do not count among those who can hear. Again to connect it",
+        )
         .append_item(
             ID_CH_NICKNAME,
             "Nickna&me...",

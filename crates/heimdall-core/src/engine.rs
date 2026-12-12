@@ -42,6 +42,7 @@ pub use crate::secret::Hidden;
 use crate::transport::{self, Frame, QuicDoc};
 
 mod channels;
+mod connect;
 mod links;
 mod listing;
 mod messages;
@@ -662,8 +663,18 @@ pub enum Command {
         channel: String,
         what: Moderate,
     },
-    /// Hear only this conversation; `None` hears them all again.
+    /// Hear only this contact; `None` hears everyone again. A channel
+    /// is refused: channels are disconnected instead
+    /// ([`Command::SetConnected`]).
     Solo(Option<Target>),
+    /// Connect a channel, or disconnect it, for the whole account. A
+    /// disconnected channel stays in the lists and the account stays a
+    /// member; its devices do not open the channel, so nothing comes
+    /// from it live, no push wakes a device for it, and the account
+    /// does not count among those who can hear. What was said meanwhile
+    /// comes from the channel's history when it is connected again. A
+    /// contact is refused.
+    SetConnected(Target, bool),
     /// Get a contact's attention, or a channel's for its admins.
     Nudge(Target),
     /// Send a text message. With `reply_to`, it answers that item of the
@@ -1161,6 +1172,11 @@ pub enum Event {
         hearers: Vec<Hearer>,
         online: u32,
         strangers: Vec<String>,
+        /// Members of a channel who disconnected it, as the app calls
+        /// them: they are not among `hearers`, and hear nothing said
+        /// there until they connect it again.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        disconnected: Vec<String>,
     },
     /// Something important enough to stop and tell the user, as in a
     /// message box: someone who should not be is in a conversation, or
@@ -1954,6 +1970,12 @@ enum Note {
     /// short word, added (`on`) or taken back. Sealed like a message, so
     /// the server does not learn who reacted to what.
     React { id: String, emoji: String, on: bool },
+    /// The sender's account disconnected the channel, or connected it
+    /// again: sealed like a message, so only the members learn it, and
+    /// from the member's own device. A disconnected member's devices do
+    /// not open the room, so the others do not count the account among
+    /// those who can hear.
+    Connection { connected: bool },
 }
 
 fn is_opus(codec: &crate::audio::Codec) -> bool {
@@ -2127,6 +2149,16 @@ struct Vault {
     /// channel's name as [`heimdall_proto::channel_key`] folds it.
     #[serde(default)]
     nicknames: std::collections::BTreeMap<String, String>,
+    /// The channels this account disconnected, by the channel's name as
+    /// [`heimdall_proto::channel_key`] folds it: its devices do not open
+    /// their rooms, and the account stays a member.
+    #[serde(default)]
+    disconnected: std::collections::BTreeSet<String>,
+    /// The channels this account connected again whose members have not
+    /// been told yet, by the same key: a device of the account tells
+    /// them once it has the channel open.
+    #[serde(default)]
+    connection_owed: std::collections::BTreeSet<String>,
     /// The display name and the profile key.
     #[serde(default)]
     profile: people::OwnProfile,
@@ -2234,6 +2266,9 @@ struct Room {
     /// The domain of the server that hosts it, where that is not this
     /// account's own.
     hub: Option<String>,
+    /// This device does not follow the room: the account disconnected
+    /// the channel. Nothing is asked of the server about it.
+    closed: bool,
     /// The server said we are in.
     opened: bool,
     /// The server that hosts it cannot be asked, and why. Nothing is
@@ -2531,6 +2566,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// for an answer, oldest first: whether the user asked. The engine
     /// asks by itself as it logs in, and that answer is only kept.
     list_asks: std::collections::VecDeque<bool>,
+    /// The members of each channel who said they disconnected it, by
+    /// room, with when they said so: read from this device's store when
+    /// first asked for.
+    away: HashMap<String, std::collections::BTreeMap<String, u64>>,
     /// How the invite-only channels that are open stand on their
     /// server's public list, by room.
     listed: HashMap<String, heimdall_proto::Listing>,
@@ -3716,6 +3755,7 @@ async fn session<M: Mic, S: Speaker>(
         revoking_all: HashSet::new(),
         public_list: None,
         list_asks: std::collections::VecDeque::new(),
+        away: HashMap::new(),
         listed: HashMap::new(),
         join_requests: HashMap::new(),
         requests_said: HashSet::new(),
@@ -4501,7 +4541,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             let prefs = self.prefs(&Target::Channel(name.clone()));
             channels.push(ChannelInfo {
                 online: self.online_in(&id),
-                can_hear: self.hearing(&id).len() as u32,
+                can_hear: self.hearing_now(&id).len() as u32,
+                disconnected: self.disconnected(&name),
                 level: self.my_level(&name),
                 private: self.is_private(&name),
                 muted: prefs.muted,
@@ -4886,6 +4927,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     conversation,
                     closable,
                     hub,
+                    closed: false,
                     opened: false,
                     unreachable: None,
                     subs: HashMap::new(),
@@ -4909,13 +4951,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     split: None,
                 },
             );
-            out.extend(self.open_room(&id));
+            if self.follows(&id) {
+                out.extend(self.open_room(&id));
+            } else if let Some(r) = self.rooms.get_mut(&id) {
+                r.closed = true;
+            }
         }
+        // Channels the account disconnected stay, and are not followed.
+        out.extend(self.follow_connections());
         out
     }
 
     fn open_room(&self, id: &str) -> Option<Out> {
-        let r = self.rooms.get(id)?;
+        let r = self.rooms.get(id).filter(|r| !r.closed)?;
         self.open_request(&r.key, r.hub.as_deref(), self.watch_id(id))
     }
 
@@ -5266,6 +5314,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             out.extend(self.mark_epoch(id, None, false));
             // What waited for the room's server to answer goes now.
             out.extend(self.flush_outbox(id));
+            // So does the word that this account is connected again.
+            out.extend(self.pay_connection(id));
             if became {
                 out.extend(self.check_welcome(id));
                 out.extend(self.try_move(id));
@@ -5277,6 +5327,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Takes out who should not be there; also says whether everyone left
     /// checks out.
     fn tidy_room(&mut self, id: &str) -> (Vec<Out>, bool) {
+        // A room this device does not follow is left as it is: nothing
+        // goes to it, and nobody counts as hearing it.
+        if self.rooms.get(id).is_some_and(|r| r.closed) {
+            return (Vec::new(), false);
+        }
         if !self.keys.is_ready(id) || self.keys.is_waiting(id) {
             return (Vec::new(), false);
         }
@@ -7032,6 +7087,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let Some(id) = self.room_of(&to) else {
                     return refuse(self, format!("{name} is not in your lists."));
                 };
+                // A channel the account disconnected is not open.
+                if let Target::Channel(channel) = &to
+                    && self.disconnected(channel)
+                {
+                    return refuse(self, Self::closed_words(channel));
+                }
                 if let Target::Contact(_) = &to
                     && let Some(c) = self.contact(&name).cloned()
                 {
@@ -8100,6 +8161,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return Ok(Vec::new());
             }
         };
+        // A channel the account disconnected is not open: what needs it
+        // open says so.
+        if let Some(channel) = self.wants_closed_channel(&command) {
+            self.say(Self::closed_words(&channel));
+            return Ok(Vec::new());
+        }
         Ok(match command {
             Command::TalkStart(to) => self.talk_start(to, false),
             Command::Scripted(inner) => match *inner {
@@ -8225,6 +8292,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::Remove(Target::Channel(name)) => {
                 let id = self.channel_id(&name);
                 self.forget_history(&id);
+                self.forget_away(&id);
                 let private = self.is_private(&name);
                 self.say(if private {
                     format!("Left {name}. To rejoin, you need a new invite.")
@@ -8323,6 +8391,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.history.set_limits(limits);
                 Vec::new()
             }
+            // Solo is for contacts: a channel is disconnected, or its
+            // voice muted, instead.
+            Command::Solo(Some(Target::Channel(channel))) => {
+                self.say(format!(
+                    "Solo is for contacts. To stop hearing {}, disconnect it or mute its voice.",
+                    channel_words(&channel)
+                ));
+                Vec::new()
+            }
+            Command::SetConnected(to, connected) => self.set_connected(to, connected),
             Command::Solo(target) => {
                 match &target {
                     Some(t) => self.say(format!("Solo: only {} is heard.", target_words(t))),

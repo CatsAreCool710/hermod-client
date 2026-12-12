@@ -127,7 +127,9 @@ keys to what is said there, online or not, visible or not. While the app
 is still checking who is in a conversation, such as just after someone's
 keys changed, talking there waits and it says nobody can hear; the count
 comes back once the check is done, usually within a few seconds.
-**Online** is who is connected now.
+**Online** is who is connected now. A member who
+[disconnected the channel](#connecting-and-disconnecting-channels) is
+not counted, and Who can hear names them apart.
 
 - Who can hear (Ctrl+Shift+W; `channel hear`, `contact hear`) lists them
   with their display name, address, how many devices and whether you
@@ -306,6 +308,62 @@ the terminal clients: `contact pin`, `contact unpin`, `contact pin here`,
 `contact unpin here` and `contact pin here account` (and the same under
 `channel`), and `settings set sort` and `settings set sort-here`. Lists
 say ", pinned", ", pinned here" or ", not pinned here".
+
+## Connecting and disconnecting channels
+
+Every channel you join starts connected. **Disconnect** stops everything
+from one channel while you stay a member:
+
+- No voice comes from it, live or as a missed voice message.
+- No messages come from it.
+- No notification comes from it, on a phone either.
+- You do not count among those who can hear it, and you do not show as
+  online there. Its other members' apps say that you disconnected it.
+- You cannot talk or write there, and the app says "General is
+  disconnected. Connect it first."
+
+You keep your place in the channel, your level on its staff and its
+history on your devices. The channel stays in your list, and its row
+reads like "General, public, this server only: channel, disconnected".
+It keeps its place in the list.
+
+**Connect** opens the channel again. What was said while it was
+disconnected comes from the channel's history on the server, as it does
+after you were offline: the messages arrive, and the voice messages
+count as missed. A channel that keeps no history on the server has
+nothing to bring back.
+
+The setting belongs to your account. Every device of your account
+follows it.
+
+In the desktop app, select the channel and choose **Channel > Connect or
+disconnect**, or **Disconnect** or **Connect again** in the channel's
+own menu. In the terminal clients, type `channel disconnect` and
+`channel connect`, with the channel's name after either to act on a
+channel that is not selected.
+
+Disconnecting is not the same as Mute voice. With Mute voice on, the
+channel stays connected: its messages still arrive, its voice is still
+kept as missed voice messages, and you still count among those who can
+hear. Disconnecting stops all of that.
+
+Solo is for contacts only. To stop hearing a channel, disconnect it or
+mute its voice.
+
+What this reveals: the other members of the channel learn that you
+disconnected it and when you connected it again, from a note only
+members can read. The channel's server sees that your devices are not
+in the channel now, as it does when you are offline. It cannot read the
+note.
+
+Two limits to know about:
+
+- Your device tells the channel that you are disconnecting before it
+  stops. If the channel is not open on that device yet, the app says so
+  and the channel stays connected. Try again in a moment.
+- A member who was offline when you disconnected learns of it from the
+  channel's history. In a channel that keeps no messages on the server,
+  that member's app goes on counting you until you connect again.
 
 ## Mute notifications, Mute voice, volume and read aloud
 

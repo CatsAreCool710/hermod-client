@@ -106,6 +106,7 @@ pub fn allowed(command: &Command) -> bool {
             | Command::Who(_)
             | Command::Moderate { .. }
             | Command::Solo(_)
+            | Command::SetConnected(..)
             | Command::Nudge(_)
             | Command::SendMessage { .. }
             | Command::History(_)
