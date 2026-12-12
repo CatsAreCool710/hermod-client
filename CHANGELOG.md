@@ -6,6 +6,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Breaking changes
 
+- `server set members-per-channel` is gone. Use `server set public-members-per-channel` and `server set private-members-per-channel`: public and invite-only channels now have separate member limits.
 - A channel on another server is now written `#Name@domain`, as in `#General@example.org`. Type it that way in **Conversations > Join channel...** and in `channel join`. `General@example.org` without the number sign is refused: "A channel's address starts with #. If you mean the channel, type #General@example.org." The app still says such a channel as "General on example.org". Channel names can no longer start with `#`.
 - The apps need a Heimdall server of the same release. Before version 1.0, the protocol changes between releases while its version on the wire stays 1, so an older server or app may refuse to connect, or work only in part.
 - Contact requests and channel invites now name the server that hosts the conversation. Apps from before this change cannot read those from apps after it, or the other way around, and a request still waiting when you update is lost: send it again.
@@ -20,6 +21,8 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Added
 
+- Separate member limits for owners to set: **Most members of a public channel** and **Most members of an invite-only channel** in **Server settings**, and `server set public-members-per-channel N` and `server set private-members-per-channel N` in the terminal apps. A new server allows 1,000 and 100.
+- The staff's list of channels shows a channel's own member limit where the server's admins gave it one, as in "12 members of at most 40".
 - How many channels you have and can have: the **New channel** dialog of the desktop app ends each choice under **Who can join** with it, as in "Private channels: 2 of 25 used.", and `channel limits` says it in the terminal apps. Private channels are the invite-only ones, counted apart from public ones. Only channels you created on your own server count, and deleting one frees its slot.
 - Owners set the most invite-only channels one account can have: **Most invite-only channels one account can have** in **Server settings**, and `server set private-channels-per-account N` in the terminal apps.
 - Where you type a person's whole address, an at sign in front is taken too, as in `@kim@example.net`. The app never shows it. A channel typed where a person is expected, and a person typed where a channel is expected, each get a message that says what to type.
@@ -75,6 +78,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Changed
 
+- A channel that is full now says how many members it has: "General is full: it has 100 members, the most this server allows." For a channel on another server it names that server. The app says it once, and opens the channel at a later connection when there is room. Before, it said "This channel is full." each time.
 - **Most channels one account can create** in **Server settings** is now **Most public channels one account can have**, and `server set channels-per-account` counts public channels only. Invite-only channels have their own limit.
 - Where only the server's staff create public channels, the **New channel** dialog opens with the invite-only choice selected.
 - Taking back a report now reaches a copy that was passed on. When you take back a report that your server's admins had passed on to another server, your server tells that server, which deletes what its copy held. Before, the copy stayed there. A copy that server's admins have already resolved stays as it is.

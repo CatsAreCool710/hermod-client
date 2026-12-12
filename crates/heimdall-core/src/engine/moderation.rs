@@ -833,6 +833,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.say(super::channel_suspended_words(&name, &server));
     }
 
+    /// The channel has as many members as the server that hosts it
+    /// allows, and this account is not one of them: its room did not
+    /// open. The channel stays in the list, and opens at a later
+    /// connection once there is room.
+    pub(super) fn channel_full(&mut self, id: &str, members: u32) {
+        let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
+            return;
+        };
+        self.pending_rules.remove(id);
+        self.room_gone(id);
+        if let Some(r) = self.rooms.get_mut(id) {
+            r.opened = false;
+        }
+        if self.full_said.insert(id.to_string()) {
+            self.say(super::channel_full_words(&name, members));
+        }
+    }
+
     /// Runs a moderation command for `channel`.
     pub(super) fn moderate(&mut self, channel: &str, what: Moderate) -> Vec<Out> {
         let id = self.channel_id(channel);

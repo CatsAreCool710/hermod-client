@@ -1392,6 +1392,21 @@ pub fn restricted_words(server: &str, own: &str) -> String {
 
 /// What someone is told when the staff of `server`, which hosts the
 /// channel, suspended it.
+/// What someone is told who opens a channel that has as many members
+/// as the server that hosts it allows: `channel` as the vault has it,
+/// so one on another server names that server.
+pub fn channel_full_words(channel: &str, members: u32) -> String {
+    let (name, allows) = match channel_parts(channel) {
+        (_, Some(domain)) => (channel_words(channel), format!("{domain} allows")),
+        _ => (channel.to_string(), "this server allows".to_string()),
+    };
+    let members = match members {
+        1 => "1 member".to_string(),
+        n => format!("{n} members"),
+    };
+    format!("{name} is full: it has {members}, the most {allows}.")
+}
+
 pub fn channel_suspended_words(channel: &str, server: &str) -> String {
     format!(
         "An admin of {server} suspended {channel}. Nobody can open it until the suspension is lifted. It stays in your channels, with its history."
@@ -2310,6 +2325,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The rooms of the channels this account was told are suspended:
     /// it is said once, and again only after the channel has opened.
     suspended_said: HashSet<String>,
+    /// The channels that were full when this account opened them, by
+    /// room: said once, not at every connection while it lasts.
+    full_said: HashSet<String>,
     /// Copies of reports on their way to a channel's staff, until the
     /// directory has answered about each of them.
     staff_notes: Vec<reporting::StaffNote>,
@@ -3469,6 +3487,7 @@ async fn session<M: Mic, S: Speaker>(
         reports_out: HashMap::new(),
         restricted_said: HashMap::new(),
         suspended_said: HashSet::new(),
+        full_said: HashSet::new(),
         staff_notes: Vec::new(),
         staff_reports_said: HashMap::new(),
         held_reports: Vec::new(),
@@ -8870,6 +8889,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             } => {
                 let mut back = None;
                 self.suspended_said.remove(&id);
+                self.full_said.remove(&id);
                 if let Some(r) = self.rooms.get_mut(&id) {
                     r.opened = true;
                     r.subs = others.into_iter().map(|s| (s, None)).collect();
@@ -8945,6 +8965,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             RoomEvent::ChannelSuspended { room: id, server } => {
                 self.channel_suspended(&id, &server);
             }
+            RoomEvent::ChannelFull { room: id, members } => self.channel_full(&id, members),
             RoomEvent::Joined { room: id, sub } => {
                 if let Some(r) = self.rooms.get_mut(&id) {
                     r.subs.insert(sub, None);
@@ -9469,6 +9490,23 @@ impl Speaker for Option<crate::audio::Speakers> {
 #[cfg(test)]
 mod tests {
     use super::{gap_words, server_url};
+
+    #[test]
+    fn a_full_channel_names_the_server_that_sets_the_limit() {
+        use super::channel_full_words;
+        assert_eq!(
+            channel_full_words("General", 100),
+            "General is full: it has 100 members, the most this server allows."
+        );
+        assert_eq!(
+            channel_full_words("Den", 1),
+            "Den is full: it has 1 member, the most this server allows."
+        );
+        assert_eq!(
+            channel_full_words("#Lobby@example.net", 1000),
+            "Lobby on example.net is full: it has 1000 members, the most example.net allows."
+        );
+    }
 
     #[test]
     fn blocked_servers_are_kept_in_the_vault() {

@@ -172,6 +172,23 @@ If the message ends with "there", as in "An admin of example.net keeps
 your account out of public channels there.", it is the staff of another
 server, and it holds only for the public channels that server hosts.
 
+### "General is full: it has 100 members, the most this server allows."
+
+The channel has as many members as its server allows one channel, and
+you are not one of them. A channel's members are the accounts that
+opened it in the last 30 days. A new server allows 100 in an invite-only
+channel and 1,000 in a public one; its owners can change both, and its
+admins can give one channel its own number. For a channel on another
+server the message names that server, as in "Lobby on example.net is
+full: it has 1000 members, the most example.net allows.": the server
+that hosts a channel sets its limit.
+
+The channel stays in your channels. The app says the message once, tries
+again each time it connects, and opens the channel when there is room. If
+you are already a member, the limit does not keep you out. To get in
+sooner, ask one of the channel's staff, who can ask the server's admins
+for a higher number.
+
 ### "An admin of example.org suspended General. Nobody can open it until the suspension is lifted. It stays in your channels, with its history."
 
 The staff of the server that hosts the channel suspended the channel

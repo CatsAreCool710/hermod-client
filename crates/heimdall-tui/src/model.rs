@@ -3173,6 +3173,7 @@ mod tests {
             created_at: 0,
             owners: vec!["kim@example.org".into()],
             members: 2,
+            members_most: None,
             online: 1,
             removed: Vec::new(),
             suspended: false,

@@ -4492,3 +4492,57 @@ async fn an_account_sees_how_many_channels_it_has_and_can_have() {
     root.send(Command::CreateChannel("Lobby".into()));
     root.wait_say("Created Lobby.").await;
 }
+
+/// A channel with as many members as its server allows takes no new
+/// ones: the person is told how many it has, and gets in once there is
+/// room. Those who are members already come and go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_channel_says_how_many_members_it_has() {
+    let server = start_server_configured(
+        "example.org",
+        false,
+        true,
+        "\n[channels]\npublic = \"everyone\"\npublic_members = 2\nprivate_members = 1\n",
+    )
+    .await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut root = Client::logged_in(&server, "Root").await;
+    let lobby = Target::Channel("Lobby".into());
+    kim.send(Command::CreateChannel("Lobby".into()));
+    kim.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    sam.send(Command::AddChannel("Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    // The third is one too many, the server's owner like anyone.
+    root.send(Command::AddChannel("Lobby".into()));
+    root.wait_say("Lobby is full: it has 2 members, the most this server allows.")
+        .await;
+    // An invite-only channel has its own number: one, here.
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    kim.wait_say("Created the invite-only channel Den").await;
+    kim.wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
+        .await;
+    kim.send(Command::ChannelLink("Den".into()));
+    let Event::ChannelLink { link, .. } =
+        kim.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    sam.send(Command::JoinLink(link));
+    sam.wait_say("Den is full: it has 1 member, the most this server allows.")
+        .await;
+    // The owner makes room in public channels, and Root gets in at the
+    // next connection.
+    root.send(Command::Send(ClientMessage::Admin(
+        AdminRequest::SetSettings {
+            change: heimdall_proto::SettingsChange {
+                public_members_per_channel: Some(3),
+                ..Default::default()
+            },
+        },
+    )));
+    root.wait_say("Members per public channel: 3.").await;
+    root.send(Command::Remove(lobby.clone()));
+    root.send(Command::AddChannel("Lobby".into()));
+    root.wait(|e| *e == Event::Secured(lobby.clone())).await;
+}

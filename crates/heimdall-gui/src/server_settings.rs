@@ -209,11 +209,19 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
         0,
         heimdall_proto::MOST_CHANNEL_LIMIT,
     );
-    let per_channel = number(
+    let public_members = number(
         &dialog,
         &sizer,
-        "Most mem&bers per channel (0 for no limit)",
-        rules.members,
+        "Most mem&bers of a public channel (0 for no limit)",
+        rules.public_members,
+        0,
+        heimdall_proto::MOST_CHANNEL_LIMIT,
+    );
+    let private_members = number(
+        &dialog,
+        &sizer,
+        "Most m&embers of an invite-only channel (0 for no limit)",
+        rules.private_members,
         0,
         heimdall_proto::MOST_CHANNEL_LIMIT,
     );
@@ -287,7 +295,8 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
                 rules.private_per_account,
                 spun(&private_per_account),
             ),
-            members_per_channel: changed(rules.members, spun(&per_channel)),
+            public_members_per_channel: changed(rules.public_members, spun(&public_members)),
+            private_members_per_channel: changed(rules.private_members, spun(&private_members)),
             auto_join: Some(crate::staff::channel_names(&auto_join.get_value()))
                 .filter(|names| *names != rules.auto_join),
         };
