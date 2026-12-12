@@ -196,6 +196,28 @@ again.
 The channel's admins let only its owners, admins and moderators invite
 people. Ask one of them to invite the person.
 
+### "General is an invite-only channel. Ask to join it, and its admins can let you in."
+
+The name is that of an invite-only channel on the server's public list.
+Its name does not let anyone in. Choose **Conversations > Public
+channels...**, select the channel and choose **Ask to join**, or type
+`channel ask General` in the terminal clients. An admin of the channel
+then lets you in or declines.
+
+### "You cannot ask to join General right now. Try again later."
+
+One of the channel's admins answered a request of yours in the last 24
+hours, the channel has 100 requests waiting, or you asked to join
+channels too often in a short time. Wait and ask again, or ask a member
+for an invite link.
+
+### "Only server staff can put a channel on this server's public list."
+
+The server lets only its staff create public channels, and the same
+accounts put invite-only channels on its public list. A new server
+starts that way. Ask one of the server's staff, or share invite links
+instead.
+
 ### "General is full: it has 100 members, the most this server allows."
 
 The channel has as many members as its server allows one channel, and

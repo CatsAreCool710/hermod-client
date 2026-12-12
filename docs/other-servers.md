@@ -152,6 +152,39 @@ on example.org" in the conversations list and in what the app says.
 The channel's staff and rules are those of the channel, whatever server
 each person is on.
 
+### The public list of another server
+
+A server has a public list of channels: its public channels, and the
+invite-only channels their owners put there. You can read the list of
+any server that talks to yours.
+
+- In the desktop app, choose **Conversations > Public channels...** and
+  then **Another server...**, and type the domain. In the terminal
+  clients, type `channel browse example.org`.
+- **Join** joins a public channel there. **Ask to join**, or `channel
+  ask #General@example.org`, asks the admins of an invite-only channel
+  to let you in. The app says "Asked to join General on example.org."
+  and the rest as for a channel on your own server.
+- Your server passes the request to the channel's server, which keeps
+  your address and the time for the channel's admins. Your own server
+  learns that you asked to join that channel.
+- The answer comes from an admin's app to yours: an invitation, or
+  "Your request to join General on example.org was declined."
+- When the servers do not talk, the app says "Your server does not talk
+  to example.org, so its public list cannot be shown." or "example.org
+  does not talk to your server, so its public list cannot be shown."
+  When the server does not answer: "example.org could not be reached.
+  Try again later."
+- You put a channel on the list of its own server only, and only with
+  an account of that server: "Den on example.org is on another server:
+  only an account of example.org can put it on that server's public
+  list."
+
+With federation on, your server gives its public list to every server
+it talks to, and through them to their accounts: the names of its
+public channels, and the names and descriptions of the listed
+invite-only channels. Federation is off by default.
+
 ## Channel staff on other servers
 
 The staff of a channel can be on any server. An owner of `Lobby` on

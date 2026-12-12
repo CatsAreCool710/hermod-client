@@ -1569,6 +1569,10 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
                 button(&dialog, &row, "Who &can invite..."),
                 crate::ID_CH_MEMBER_INVITES,
             ));
+            actions.push((
+                button(&dialog, &row, "Requests to &join..."),
+                crate::ID_CH_ASK_TO_JOIN,
+            ));
         }
         // Which servers the channel takes people from.
         let row = button_row(&dialog, &sizer);
@@ -1598,6 +1602,22 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
                 crate::ID_CH_PRIVATE,
             )
         });
+        // An invite-only channel can be on the server's public list.
+        if c.private && c.listed.is_some() {
+            actions.push((
+                button(&dialog, &row, "Public list descriptio&n..."),
+                crate::ID_CH_LIST,
+            ));
+            actions.push((
+                button(&dialog, &row, "Take &off the public list..."),
+                crate::ID_CH_UNLIST,
+            ));
+        } else if c.private {
+            actions.push((
+                button(&dialog, &row, "Put &on the public list..."),
+                crate::ID_CH_LIST,
+            ));
+        }
         actions.push((
             button(&dialog, &row, "&Delete channel..."),
             crate::ID_CH_CLOSE,

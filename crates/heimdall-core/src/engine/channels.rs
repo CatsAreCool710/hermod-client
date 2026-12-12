@@ -451,18 +451,33 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let contact = self.contact(from).is_some_and(|c| c.added);
+        // This account asked to join the channel: the invitation is the
+        // answer, from whoever on the channel's staff sent it.
+        let asked = self.asked_of(&channel, &invite.hub);
         // From someone whose invites are not taken: dropped, and they are
         // not told.
-        if !self.takes_from(&address, contact) {
+        if !(self.takes_from(&address, contact) || asked && !self.is_blocked(&address)) {
             tracing::debug!("a channel invitation this account does not take");
             return Vec::new();
         }
+        let mut answered = if asked {
+            self.ask_answered(&channel, &invite.hub)
+        } else {
+            Vec::new()
+        };
         // The server the channel is on, if not this account's own.
         let hub = self.elsewhere(&format!("@{}", invite.hub));
         if self.vault.auto_join && contact && trust == Trust::Verified {
             self.speaker.tone(Tone::Invitation);
             let ticket = super::links::PendingTicket::new(invite.ticket.as_ref(), true);
-            return self.join_channel(&channel, bytes, Some(from), hub.as_deref(), Some(ticket));
+            answered.extend(self.join_channel(
+                &channel,
+                bytes,
+                Some(from),
+                hub.as_deref(),
+                Some(ticket),
+            ));
+            return answered;
         }
         let public = RoomKey::for_channel(&channel, hub.as_deref().unwrap_or(&self.domain))
             .to_bytes()
@@ -495,12 +510,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             hub,
             ticket: invite.ticket.as_ref().map(|t| t.to_text()),
         };
-        self.edit(move |v| {
+        answered.extend(self.edit(move |v| {
             v.invitations.retain(|i| i.key != invitation.key);
             v.invitations.push(invitation.clone());
             let over = v.invitations.len().saturating_sub(MOST_INVITATIONS);
             v.invitations.drain(..over);
-        })
+        }));
+        answered
     }
 
     // --- welcome messages ----------------------------------------------------

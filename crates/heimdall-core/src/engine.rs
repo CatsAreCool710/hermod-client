@@ -43,6 +43,7 @@ use crate::transport::{self, Frame, QuicDoc};
 
 mod channels;
 mod links;
+mod listing;
 mod messages;
 mod moderation;
 mod outbox;
@@ -50,6 +51,9 @@ mod people;
 mod reporting;
 mod split;
 pub use links::{LINK_LASTS, LINK_USES, LinkTerms, link_lines, link_terms_words};
+pub use listing::{
+    JoinRequestInfo, join_request_lines, listed_line, listing_notice, public_list_lines,
+};
 pub use moderation::Moderate;
 pub use reporting::{
     AccountAct, CHANNEL_REPORT_CAUTION, ChannelReportAct, ChannelReportShown, ReportAct,
@@ -487,6 +491,23 @@ pub enum Command {
     },
     /// Revoke every invite link of a channel, as one of its admins.
     RevokeChannelLinks(String),
+    /// Ask for a server's public list of channels: this account's own
+    /// server's, or that of the domain given. [`Event::PublicChannels`].
+    PublicChannels(Option<String>),
+    /// Ask the admins of an invite-only channel on a public list to let
+    /// this account in. They see its address.
+    AskToJoin(String),
+    /// Show who waits to join a channel, to one of its admins:
+    /// [`Event::JoinRequests`].
+    JoinRequests(String),
+    /// Answer someone's request to join a channel, as one of its admins:
+    /// let them in, with an invitation, or decline. `who` is their
+    /// address, from [`Event::JoinRequests`].
+    AnswerJoinRequest {
+        channel: String,
+        who: String,
+        let_in: bool,
+    },
     /// Add someone as a contact, or add back someone who added us.
     AddContact(String),
     /// Take a channel or contact off the list. A contact's conversation is
@@ -1165,6 +1186,29 @@ pub enum Event {
         channel: String,
         links: Vec<heimdall_proto::TicketInfo>,
         lines: Vec<String>,
+    },
+    /// A server's public list of channels, with `lines` to say or show:
+    /// this account's own server's when `domain` is `None`. A public
+    /// channel is joined by its name ([`Command::AddChannel`]); an
+    /// invite-only one that takes `requests` is asked for
+    /// ([`Command::AskToJoin`]). `more` says the server has more
+    /// channels than it lists at once.
+    PublicChannels {
+        domain: Option<String>,
+        channels: Vec<heimdall_proto::ListedChannel>,
+        more: bool,
+        lines: Vec<String>,
+    },
+    /// Who waits to join a channel this account is an admin or owner
+    /// of, with `lines` to say or show. Sent when it changes, and, with
+    /// `asked`, in answer to [`Command::JoinRequests`]. Each new
+    /// request is also said once ([`Event::Say`]).
+    JoinRequests {
+        channel: String,
+        waiting: Vec<JoinRequestInfo>,
+        lines: Vec<String>,
+        #[serde(default)]
+        asked: bool,
     },
     /// Something to tell the user, shown in the activity log and spoken.
     Say(String),
@@ -1946,6 +1990,10 @@ struct Vault {
     /// refused.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     join_tickets: std::collections::BTreeMap<String, links::PendingTicket>,
+    /// The listed invite-only channels this account asked to join and
+    /// has no answer about yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    asked: Vec<listing::Asked>,
     /// Invitations from verified contacts join at once.
     #[serde(default)]
     auto_join: bool,
@@ -2371,6 +2419,20 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The rooms whose invite links this device asked to revoke all at
     /// once, so the answer is worded for that.
     revoking_all: HashSet<String>,
+    /// This account's own server's public list, as it last gave it.
+    public_list: Option<Vec<heimdall_proto::ListedChannel>>,
+    /// How the invite-only channels that are open stand on their
+    /// server's public list, by room.
+    listed: HashMap<String, heimdall_proto::Listing>,
+    /// Who waits to join the channels this account is an admin of, by
+    /// room.
+    join_requests: HashMap<String, Vec<heimdall_proto::JoinRequest>>,
+    /// The requests to join that were said in this session: the room,
+    /// the asker's address and when they asked.
+    requests_said: HashSet<(String, String, u64)>,
+    /// The rooms whose place on the public list this device asked to
+    /// change, so the answer is said.
+    listing_asked: HashSet<String>,
     /// Copies of reports on their way to a channel's staff, until the
     /// directory has answered about each of them.
     staff_notes: Vec<reporting::StaffNote>,
@@ -3534,6 +3596,11 @@ async fn session<M: Mic, S: Speaker>(
         ticket_said: HashSet::new(),
         pending_links: HashMap::new(),
         revoking_all: HashSet::new(),
+        public_list: None,
+        listed: HashMap::new(),
+        join_requests: HashMap::new(),
+        requests_said: HashSet::new(),
+        listing_asked: HashSet::new(),
         staff_notes: Vec::new(),
         staff_reports_said: HashMap::new(),
         held_reports: Vec::new(),
@@ -4325,6 +4392,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 local_pinned: self.local_pin(&Target::Channel(name.clone())),
                 unreachable: self.rooms.get(&id).is_some_and(|r| r.unreachable.is_some()),
                 no_reports: self.channel_rules(&id).is_some_and(|r| r.no_reports),
+                listed: self.listed.get(&id).map(|l| l.name.clone()),
+                asking: self.join_requests.get(&id).map_or(0, |w| w.len() as u32),
+                no_join_requests: self.channel_rules(&id).is_some_and(|r| r.no_join_requests),
                 name,
             });
         }
@@ -6239,11 +6309,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 // One being looked into already: the server sends the
                 // inbox again after each login.
                 Ok(_) if self.invites.iter().any(|(id, _)| *id == item.id) => {}
+                // An invitation to a channel this account asked to join
+                // is taken from whoever on its staff sends it.
                 Ok(invite)
                     if heimdall_proto::split_address(&invite.from).1.is_some()
                         && !self.is_blocked(&invite.from)
                         && (self.vault.invites_from != InvitesFrom::Server
-                            || self.elsewhere(&invite.from).is_none()) =>
+                            || self.elsewhere(&invite.from).is_none()
+                            || invite
+                                .channel
+                                .as_ref()
+                                .is_some_and(|c| self.asked_of(c, &invite.hub))) =>
                 {
                     out.extend(self.lookup(&invite.from, true));
                     self.invites.push((item.id, invite));
@@ -6252,7 +6328,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 // or nothing this device keeps.
                 _ => match secret.open_channel_report(&item.data) {
                     Some(report) => out.extend(self.channel_report_arrived(item.id, report)),
-                    None => out.push(account(ClientMessage::InboxAck { id: item.id })),
+                    None => {
+                        // Or the answer to a request to join a channel.
+                        if let Some(note) = secret.open_join_declined(&item.data) {
+                            out.extend(self.join_declined(&note));
+                        }
+                        out.push(account(ClientMessage::InboxAck { id: item.id }));
+                    }
                 },
             }
         }
@@ -7749,6 +7831,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::RevokeChannelLinks(channel) => {
                 Command::RevokeChannelLinks(self.typed_channel(&channel)?)
             }
+            Command::AskToJoin(channel) => Command::AskToJoin(self.typed_channel(&channel)?),
+            Command::JoinRequests(channel) => Command::JoinRequests(self.typed_channel(&channel)?),
+            Command::AnswerJoinRequest {
+                channel,
+                who,
+                let_in,
+            } => Command::AnswerJoinRequest {
+                channel: self.typed_channel(&channel)?,
+                who: person(who)?,
+                let_in,
+            },
             Command::ChannelStaff(channel) => Command::ChannelStaff(self.typed_channel(&channel)?),
             Command::Who(channel) => Command::Who(self.typed_channel(&channel)?),
             Command::ChannelReports { channel, act } => Command::ChannelReports {
@@ -7886,6 +7979,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::ChannelLinks(channel) => self.list_links(&channel),
             Command::RevokeChannelLink { channel, link } => self.revoke_link(&channel, link),
             Command::RevokeChannelLinks(channel) => self.revoke_links(&channel),
+            Command::PublicChannels(domain) => self.public_channels(domain),
+            Command::AskToJoin(channel) => self.ask_to_join(&channel),
+            Command::JoinRequests(channel) => {
+                self.show_join_requests(&channel);
+                Vec::new()
+            }
+            Command::AnswerJoinRequest {
+                channel,
+                who,
+                let_in,
+            } => self.answer_join_request(&channel, &who, let_in),
             Command::CreateChannel(name) => self.create_channel(name, &[]),
             Command::NewChannel(new) => self.new_channel(new),
             Command::AddContact(name) => self.add_contact(&name),
@@ -8884,11 +8988,34 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.creating.remove(&query);
                 self.say(cannot_add_text(query.trim(), problem));
             }
+            // An invite-only channel on the public list: its name is
+            // found, and joining it takes an invitation.
+            RoomEvent::Channel {
+                query,
+                name: Some(name),
+                created: false,
+                invite_only: true,
+                problem: None,
+            } => {
+                let create = self.channel_asks.remove(&query).unwrap_or(false);
+                self.creating.remove(&query);
+                let shown = channel_words(&one_line(&name, 320));
+                self.say(if create {
+                    format!(
+                        "There is an invite-only channel called {shown} on the public list already. Choose another name."
+                    )
+                } else {
+                    format!(
+                        "{shown} is an invite-only channel. Ask to join it, and its admins can let you in."
+                    )
+                });
+            }
             RoomEvent::Channel {
                 query,
                 name,
                 created,
                 problem: None,
+                ..
             } => {
                 let create = self.channel_asks.remove(&query).unwrap_or(false);
                 match name {
@@ -8957,6 +9084,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.suspended_said.remove(&id);
                 self.full_said.remove(&id);
                 self.ticket_said.remove(&id);
+                self.listing_reset(&id);
                 // The ticket it came in with has done its work.
                 if self.vault.join_tickets.contains_key(&id) {
                     let room = id.clone();
@@ -9046,6 +9174,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             RoomEvent::TicketCreated { hash, .. } => out.extend(self.ticket_created(&hash)),
             RoomEvent::Tickets { room: id, tickets } => self.links_listed(&id, tickets),
             RoomEvent::TicketsRevoked { room: id, count } => self.links_revoked(&id, count),
+            RoomEvent::ChannelList {
+                domain,
+                channels,
+                more,
+                problem,
+            } => self.public_list_arrived(domain, channels, more, problem),
+            RoomEvent::Asked {
+                name,
+                result,
+                problem,
+            } => out.extend(self.asked(&name, result, problem)),
+            RoomEvent::ChannelListed { room: id, listing } => self.channel_listed(&id, listing),
+            RoomEvent::JoinRequests { room: id, waiting } => {
+                out.extend(self.join_requests_arrived(&id, waiting));
+            }
             RoomEvent::Joined { room: id, sub } => {
                 if let Some(r) = self.rooms.get_mut(&id) {
                     r.subs.insert(sub, None);
@@ -9301,6 +9444,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 tracing::warn!(?id, ?request, "room error: {message}");
                 if let (Some(id), Some("create_ticket")) = (&id, request.as_deref()) {
                     self.ticket_not_created(id);
+                }
+                if let (Some(id), Some("list_channel" | "unlist_channel")) =
+                    (&id, request.as_deref())
+                {
+                    self.listing_refused(id);
                 }
                 // A refusal of something this device did in the background,
                 // such as moving a channel or sealing its welcome message

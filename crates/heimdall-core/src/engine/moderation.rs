@@ -89,6 +89,9 @@ pub(super) enum RuleChange {
     /// Whether members who are not on the staff may invite people to
     /// an invite-only channel.
     MemberInvites(bool),
+    /// Whether people who see the channel on the public list may ask to
+    /// join it.
+    JoinRequests(bool),
 }
 
 /// Puts `domain` on a list of servers, in lower case, once.
@@ -161,6 +164,7 @@ impl RuleChange {
             RuleChange::AnyServer => p.servers.clear(),
             RuleChange::Reports(taken) => p.no_reports = !taken,
             RuleChange::MemberInvites(may) => p.no_member_invites = !may,
+            RuleChange::JoinRequests(taken) => p.no_join_requests = !taken,
         }
     }
 }
@@ -227,6 +231,18 @@ pub enum Moderate {
     /// Whether members who are not on the staff may invite people to
     /// an invite-only channel.
     MemberInvites(bool),
+    /// Put an invite-only channel on its server's public list, with a
+    /// short description, or change the description: owners only. The
+    /// server and everyone who sees the list learn the channel's name
+    /// and the description.
+    List {
+        description: Option<String>,
+    },
+    /// Take the channel off the public list: owners only.
+    Unlist,
+    /// Whether people who see the channel on the public list may ask to
+    /// join it.
+    JoinRequests(bool),
     /// Say who the admins are and what the rules are.
     Show,
 }
@@ -248,8 +264,13 @@ impl Moderate {
             | Moderate::AnyServer
             | Moderate::Reports(_)
             | Moderate::MemberInvites(_)
+            | Moderate::JoinRequests(_)
             | Moderate::Staff(..) => Level::Admin,
-            Moderate::MakePrivate | Moderate::MakePublic | Moderate::Close => Level::Owner,
+            Moderate::MakePrivate
+            | Moderate::MakePublic
+            | Moderate::List { .. }
+            | Moderate::Unlist
+            | Moderate::Close => Level::Owner,
         }
     }
 }
@@ -1008,6 +1029,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 });
                 self.publish(&id, RuleChange::MemberInvites(may))
             }
+            Moderate::List { .. } | Moderate::Unlist | Moderate::JoinRequests(_)
+                if !self.is_private(channel) =>
+            {
+                self.say(format!(
+                    "{channel} is a public channel: it is on the public list by its name, and anyone can join it."
+                ));
+                Vec::new()
+            }
+            Moderate::List { description } => self.list_channel(channel, &id, description),
+            Moderate::Unlist => self.unlist_channel(channel, &id),
+            Moderate::JoinRequests(taken) => {
+                self.say(if taken {
+                    format!(
+                        "People who see {channel} on the public list can ask to join it."
+                    )
+                } else {
+                    format!(
+                        "{channel} takes no requests to join now. Requests that wait stay until an admin answers them."
+                    )
+                });
+                self.publish(&id, RuleChange::JoinRequests(taken))
+            }
             Moderate::MakePrivate if self.is_private(channel) => {
                 self.say(format!("{channel} is invite-only already."));
                 Vec::new()
@@ -1492,14 +1535,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             parts.push("Takes no reports to its admins.".into());
         }
         if self.is_private(channel) {
-            parts.push(
-                if info.rules.as_ref().is_some_and(|r| r.no_member_invites) {
-                    "Invite-only: only its staff invite others, and the server does not know its name."
-                } else {
-                    "Invite-only: members invite others, and the server does not know its name."
+            let invites = if info.rules.as_ref().is_some_and(|r| r.no_member_invites) {
+                "only its staff invite others"
+            } else {
+                "members invite others"
+            };
+            match self.listing_words(channel, id) {
+                Some(listing) => {
+                    parts.push(format!("Invite-only: {invites}."));
+                    parts.push(listing);
                 }
-                .into(),
-            );
+                None => parts.push(format!(
+                    "Invite-only: {invites}, and the server does not know its name."
+                )),
+            }
         }
         let kept = self.rooms.get(id).map(|r| r.retention);
         if let Some(kept) = kept {

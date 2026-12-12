@@ -209,6 +209,8 @@ unless you name one. Type the group's name alone for a hint.
 | `channel create private NAME` | Creates an invite-only channel. |
 | `channel limits` | Says how many channels of each kind you have created on your server and still have, and how many you can have: "Private channels: 2 of 25 used." and "Public channels: 1 used, with no limit." Private channels are the invite-only ones. Where you cannot create a kind, it says "Public channels: you cannot create them on this server." At the limit it says "Private channels: 25 of 25 used. That is the most this server allows one account. Deleting one frees a slot." Channels you joined, and channels on other servers, are not counted. |
 | `channel join NAME` or `channel join LINK` | Joins a channel by name or link. A channel on another server is typed by its address, as in `channel join #Lobby@example.org`. Where a command takes a channel in your lists, type its name, its number in `list`, or its address; the start of the name is enough. |
+| `channel browse`, `channel browse DOMAIN` | Lists the channels on your server's public list, or on another server's: its public channels, and the invite-only channels their owners put there. A line reads "Lobby: public", "General: invite only. For the choir" or "Den: invite only, takes no requests to join". See [the public list](#the-public-list-and-asking-to-join). |
+| `channel ask NAME` | Asks the admins of an invite-only channel on the public list to let you in. For one on another server, type its address, as in `channel ask #General@example.net`. The admins see your address and that you asked. |
 | `channel leave [CHANNEL]` | Leaves it. Leaving an invite-only channel asks first: rejoining needs a new invite. |
 | `channel who` | Who is online in it. |
 | `channel hear` | Who can hear it, from its encrypted group: each with display name, address, devices and whether you verified them. |
@@ -258,6 +260,11 @@ owner out first changes that person's level with `channel staff`.
 | `channel reports off`, `channel reports on` | Admins | Says whether the channel takes reports to its admins. It takes them to start with. |
 | `channel link revoke-all` | Admins | Revokes every invite link to an invite-only channel, after asking. The channel's key does not change, nobody is banned, and the members stay. |
 | `channel member-invites off`, `channel member-invites on` | Admins | In an invite-only channel: `off` lets only the channel's staff invite people, `on` lets any member. Any member can, to start with. |
+| `channel requests` | Admins | Lists who asked to join an invite-only channel that is on the public list, as in "Kim (kim@example.org) asks to join General, 2 hours ago." |
+| `channel requests let-in ADDRESS`, `channel requests decline ADDRESS` | Admins | Answers a request. `let-in` sends that person an invitation with a join ticket for one account. `decline` tells them only that the request was declined. |
+| `channel requests off`, `channel requests on` | Admins | Says whether people who see the channel on the public list can ask to join it. They can, to start with. |
+| `channel listed on [DESCRIPTION]` | Owners | Puts an invite-only channel on your server's public list, after asking, with a description of at most 200 characters if you type one. The server and everyone who sees the list learn the channel's name and the description. Typing it again changes the description. |
+| `channel listed off` | Owners | Takes the channel off the public list. Requests to join it that wait are dropped. |
 | `channel mod NAME`, `channel unstaff NAME` | Admins | Makes someone a moderator, or removes them from the staff. Admins choose only moderators. |
 | `channel admin NAME`, `channel owner NAME` | Owners | Makes someone an admin or an owner. |
 | `channel staff NAME LEVEL` | Admins, owners | Sets someone's level: `owner`, `admin`, `moderator` or `none`. |
@@ -307,6 +314,35 @@ tickets, and lets nobody in.", each followed by "Ask one of the admins
 of Den for a new one." When a channel's key changes, every invite link
 to it stops working. The desktop app's guide has
 [the same in full](desktop-app.md#invite-links-to-an-invite-only-channel).
+
+#### The public list and asking to join
+
+Every server has a public list of channels: its public channels, and
+the invite-only channels their owners put there. `channel browse` shows
+your server's list, and `channel browse example.net` another server's.
+A list shows at most 500 channels.
+
+`channel ask General` asks the admins of a listed invite-only channel
+to let you in. The program says "Asked to join General. Its admins see
+your address and that you asked. If one of them lets you in, you get an
+invitation to it." The invitation then shows in `channel invitations`,
+and `join N` joins it. If an admin declines, the program says "Your
+request to join General was declined." A request waits for 30 days, and
+you can ask again 24 hours after an answer.
+
+`channel listed on For the choir` asks "Listing Den shows its name and
+description to the server and to everyone on its public list. Put it on
+the list?" and lists the channel when you type `yes`. Only an owner of
+the channel can, on the channel's own server, and only where the server
+lets that account create public channels: on a server as it starts,
+only its staff. The channel stays invite-only and encrypted.
+
+When someone asks, the program says "Kim asks to join Den." to the
+channel's admins and owners. `channel requests` lists who waits.
+`channel requests let-in kim@example.org` sends an invitation, and
+`channel requests decline kim@example.org` declines. The desktop app's
+guide has
+[the same in full](desktop-app.md#the-public-list-and-asking-to-join).
 
 ### `contact`
 

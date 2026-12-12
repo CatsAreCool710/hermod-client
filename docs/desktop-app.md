@@ -351,6 +351,7 @@ lists them.
 |------|----------|--------------|
 | New channel... | Ctrl+N | One dialog: its name; who can join, anyone on the server (they find it by name; the server can see who is in it) or only people its members invite (the server does not know its name), and each of the two choices ends with how many channels of that kind you have created on this server and how many you can have, as in "Private channels: 2 of 25 used.", once the server has said; where only the server's staff create public channels, the choice reads "Public channels: you cannot create them on this server." and the invite-only choice is selected; the talk time limit; how much history the server keeps for offline members; a welcome message for people who join; and contacts to invite. Everything but the name can be left as it is and changed later in Channel, Channel settings. Its rules are set, and then the invites sent, as soon as the channel is created. |
 | Join channel... | Ctrl+Shift+A | Joins an existing channel by its name, or by a link to it. A channel on another server is typed by its address, as in `#Lobby@example.org`; see [people on other servers](other-servers.md#channels-on-other-servers). |
+| Public channels... | | Opens the list of channels on your server's public list: its public channels, and the invite-only channels their owners put there. **Join** joins a public channel, **Ask to join** asks the admins of an invite-only one to let you in, and **Another server...** shows another server's list. See [the public list and asking to join](#the-public-list-and-asking-to-join). |
 | Add contact... | Ctrl+K | Adds a person by name or address, as in `kim` or `kim@example.org`. You can talk once they accept. Someone on another server needs their whole address; see [people on other servers](other-servers.md). |
 | Invites and requests... | Ctrl+Shift+J | Lists contact requests and the channel invites waiting for you. Accept, decline or block a contact request; join or decline an invite, or block its sender when they are not a contact. Block asks whether to block the person or everyone on their server. Declining and blocking do not tell them. |
 | Blocked people and servers... | | Lists the people and servers whose contact requests and channel invites do not reach you. What people on a blocked server say or write is also not played, shown or kept. Block someone adds one; choosing an entry unblocks it, after asking. See [blocking](other-servers.md#blocking). |
@@ -379,6 +380,7 @@ These act on the selected channel.
 | Invite someone... | Ctrl+Shift+I | Invites a contact, or `name@server`. They choose whether to join. |
 | Copy invite link... | | Copies a link to the channel, to share. Pasting it in Join channel joins it. For an invite-only channel it first asks how long the link lasts and how many people it lets in: see [invite links to an invite-only channel](#invite-links-to-an-invite-only-channel). |
 | Invite links... | | For an invite-only channel: lists its open invite links, to revoke them. |
+| Requests to join... | | For the admins and owners of an invite-only channel that is on the public list: lists who asked to join. **Let in** sends the selected person an invitation, and **Decline** declines after asking. |
 | Report someone... | | For a contact, opens the Report dialog about them. For a channel, asks who, then opens it. You choose what happened and what is sent, and read the report before it goes. See [reporting](reporting.md). |
 | Report this channel... | | Opens the Report dialog about the selected channel. Its welcome message goes with the report if this computer has it. |
 | Channel settings... | | Only for the channel's staff: see below. |
@@ -410,10 +412,14 @@ the server allows), the staff list with each one's level, and buttons:
 | Welcome message... | Admins | What people joining are told. It is encrypted, for members only. |
 | Reports to the admins... | Admins | Whether a member who reports someone in the channel can send the same words to the channel's admins too. Members can, to start with. |
 | Who can invite... | Admins | Only in an invite-only channel: whether any member can invite people, or only the channel's staff. Any member can, to start with. |
+| Requests to join... | Admins | Only in an invite-only channel: whether people who see the channel on the public list can ask to join it. They can, to start with. It matters only while the channel is on the list. |
 | Add to staff... | Admins | Asks who, then their level. Admins add moderators; owners add anyone. |
 | Change level... | Admins | For the person selected in the staff list: admins change moderators only. |
 | Remove from staff... | Admins | Takes the selected person off the staff, after asking; they stay a member. |
 | Make invite-only... or Make public... | Owners | Changes who can join. The channel's key changes either way. |
+| Put on the public list... | Owners | Only in an invite-only channel that is not on the public list: puts it on your server's public list, with an optional description. See [the public list and asking to join](#the-public-list-and-asking-to-join). |
+| Public list description... | Owners | Only in a channel that is on the public list: changes its description there. |
+| Take off the public list... | Owners | Only in a channel that is on the public list: takes it off, after asking. |
 | Delete channel... | Owners | Deletes it for everyone, after asking: its history and settings are deleted on the server, and this cannot be undone. |
 
 Moderators also delete anyone's message for everyone from the history
@@ -498,6 +504,130 @@ When a channel's key changes, every invite link and unanswered
 invitation to it stops working.
 
 A public channel's link has no key and no ticket, and does not end.
+
+#### The public list and asking to join
+
+Every server has a public list of channels. Each of its public channels
+is on the list by its name. An invite-only channel is on the list only
+when one of its owners puts it there.
+
+**Conversations > Public channels...** opens the list of your own
+server. The dialog has a list, **Channels on your server's public
+list**, and four buttons: **Join**, **Ask to join**, **Another
+server...** and **Close**. Each channel is one line:
+
+- "Lobby: public" is a public channel. **Join** joins it.
+- "General: invite only. For the choir" is an invite-only channel with
+  the description its owner wrote. **Ask to join** asks its admins.
+- "Den: invite only, takes no requests to join" is an invite-only
+  channel whose admins turned requests off. You need an invitation or
+  an invite link from a member.
+
+**Another server...** asks for a domain, such as `example.net`, and
+opens that server's list. This needs both servers to talk to each
+other; see [people on other servers](other-servers.md#the-public-list-of-another-server).
+A list shows at most 500 channels. When a server has more, the dialog
+says "The server has more channels than fit in one list. Join a channel
+by its name to find it."
+
+**Ask to join** first asks: "Ask to join General? Its admins see your
+address and that you asked. If one of them lets you in, you get an
+invitation." After **Yes** the app says "Asked to join General. Its
+admins see your address and that you asked. If one of them lets you in,
+you get an invitation to it."
+
+- When an admin lets you in, an invitation arrives: "Invitation from
+  kim@example.org, who is not a contact, to the invite-only channel
+  General. Join, decline or block it in Invites and requests." Join it
+  in **Conversations > Invites and requests...**. The app does not join
+  it by itself. The invitation reaches you whatever you chose under
+  "Take contact requests and channel invites from", unless you blocked
+  its sender or their server.
+- When an admin declines, the app says "Your request to join General
+  was declined." It does not say who declined or why.
+- A request waits for 30 days. While it waits, asking again says "You
+  have asked to join General already. Its admins have not answered."
+- After an answer, you can ask again 24 hours later. Before that, and
+  when you ask too often, the app says "You cannot ask to join General
+  right now. Try again later." The server limits requests to join as it
+  limits contact requests.
+
+Typing the name of a listed invite-only channel in **Join channel...**
+does not join it. The app says "General is an invite-only channel. Ask
+to join it, and its admins can let you in."
+
+##### Putting an invite-only channel on the list
+
+Only an owner of the channel can, and only on the channel's own server.
+The server allows it for the accounts that may create public channels
+there: only the server's staff, on a server as it starts. Otherwise the
+app says "Only server staff can put a channel on this server's public
+list." or "Nobody can put a channel on this server's public list."
+
+In **Channel settings...**, choose **Put on the public list...**. The
+dialog says "Listing General shows its name and description to the
+server and to everyone on its public list." and has one field for a
+description of at most 200 characters, which can stay empty. After
+**OK** the app says "General is on example.org's public list as
+General, with no description.", or the same with the description.
+
+Listing changes these things and nothing else:
+
+- The server learns the channel's name and the description. Before, it
+  knew an invite-only channel only by a number. The people who run the
+  server can read both.
+- Everyone with an account on the server sees the name and the
+  description in the list. So does everyone on a server that talks to
+  yours.
+- The name is taken on that server: nobody can create a public channel
+  with it or list another channel by it. The app says "A channel with
+  that name is on this server's public list already."
+
+The channel stays invite-only. Its key, its messages and its voice stay
+encrypted for its members, and the server still cannot read or hear
+them. Nobody joins without an invitation or an invite link, and the
+limit on members of an invite-only channel still applies.
+
+**Public list description...** changes the description. **Take off the
+public list...** asks "Take General off the public list? Requests to
+join it that wait are dropped." and then says "General is off
+example.org's public list. Requests to join it that waited are
+dropped." A channel also leaves the list when it is made public or
+deleted. It stays on the list when its key changes. The people who run
+the server can take a channel off the list.
+
+##### Answering requests to join
+
+Requests go to the channel's admins and owners. When someone asks, the
+app plays the invitation sound and says "Kim asks to join General." The
+channel's line in the conversation list then ends its level with the
+number waiting, as in "General: invite-only channel, you are an admin,
+1 request to join".
+
+**Channel > Requests to join...** lists them, one line each: "Kim
+(kim@example.org) asks to join General, 2 hours ago." With none, the
+app says "Nobody is waiting to join General."
+
+- **Let in** sends the selected person an invitation with a join ticket
+  for one account, which lasts 30 days. The app says "Invited
+  kim@example.org to General.", and adds that the invitation went to
+  keys nobody has verified when the person is not one of your contacts.
+- **Decline** asks "Decline Kim's request to join General? They are
+  told only that it was declined." After **Yes** the app says "Declined
+  Kim's request to join General. They are told only that it was
+  declined."
+
+The server keeps each request's address and time until it is answered
+or 30 days have passed, and shows it only to the channel's admins and
+owners. Your app tells the server that a request has its answer, not
+which answer. The server does see that an invitation ticket was made.
+A channel holds at most 100 waiting requests.
+
+To stop requests, choose **Requests to join...** in **Channel
+settings...** and then "General takes no requests to join". The app
+says "General takes no requests to join now. Requests that wait stay
+until an admin answers them." The channel stays on the list, marked as
+taking no requests. "People can ask to join General" allows them again.
 
 #### When a channel's key changes
 

@@ -34,6 +34,7 @@ mod new_channel;
 mod notifications;
 #[cfg(target_os = "linux")]
 mod portal_key;
+mod public_list;
 mod scripting;
 mod server_settings;
 mod settings;
@@ -159,6 +160,11 @@ const ID_CH_TAKE_REPORTS: i32 = 1114;
 const ID_REPORT_DRAFTS: i32 = 1115;
 const ID_CH_LINKS: i32 = 1116;
 const ID_CH_MEMBER_INVITES: i32 = 1117;
+const ID_PUBLIC_CHANNELS: i32 = 1118;
+const ID_CH_JOIN_REQUESTS: i32 = 1119;
+const ID_CH_LIST: i32 = 1120;
+const ID_CH_UNLIST: i32 = 1121;
+const ID_CH_ASK_TO_JOIN: i32 = 1122;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -1626,6 +1632,13 @@ impl App {
             }
             // The list of invite links opens on the main window.
             event @ Event::ChannelLinks { .. } => return Some(event),
+            // So do a server's public list, and the requests to join a
+            // channel when the person asked for them. A request that
+            // comes by itself is said, and shows in the channel's row.
+            event @ (Event::PublicChannels { .. } | Event::JoinRequests { asked: true, .. }) => {
+                return Some(event);
+            }
+            Event::JoinRequests { .. } => {}
             Event::Talking { on, to, scripted } => {
                 // Follows the engine, so a turn a script starts or stops
                 // shows here too, with where it talks.
@@ -2595,6 +2608,14 @@ fn action(app: &Shared, id: i32) {
                 _ => app.borrow_mut().say("Select a channel first."),
             }
         }
+        ID_PUBLIC_CHANNELS => app.borrow().send(Command::PublicChannels(None)),
+        ID_CH_JOIN_REQUESTS => {
+            let selected = app.borrow().selected().cloned();
+            match selected {
+                Some(Item::Channel(c)) => app.borrow().send(Command::JoinRequests(c.name)),
+                _ => app.borrow_mut().say("Select a channel first."),
+            }
+        }
         ID_ADD_CONTACT => {
             if let Some(name) = ask(
                 &frame,
@@ -3129,6 +3150,40 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             0,
         )
         .map(|chosen| Moderate::MemberInvites(chosen == 0)),
+        ID_CH_ASK_TO_JOIN => choose(
+            frame,
+            &format!(
+                "Whether people who see {channel} on the public list can ask to join it. Its admins and owners see each request, and let the person in or decline:"
+            ),
+            "Requests to join",
+            &[
+                format!("People can ask to join {channel}"),
+                format!("{channel} takes no requests to join"),
+            ],
+            0,
+        )
+        .map(|chosen| Moderate::JoinRequests(chosen == 0)),
+        // Empty for no description; cancelling lists nothing.
+        ID_CH_LIST => ask_with(
+            frame,
+            &format!(
+                "{} A short description for the list, up to 200 characters. Leave it empty for none:",
+                heimdall_core::engine::listing_notice(&channel)
+            ),
+            "Put on the public list",
+            "",
+        )
+        .map(|description| Moderate::List {
+            description: Some(description).filter(|d| !d.trim().is_empty()),
+        }),
+        ID_CH_UNLIST => confirm(
+            frame,
+            &format!(
+                "Take {channel} off the public list? Requests to join it that wait are dropped."
+            ),
+            "Take off the public list",
+        )
+        .then_some(Moderate::Unlist),
         ID_CH_WELCOME => ask_with(
             frame,
             &format!("What people joining {channel} are shown. Leave it empty for none:"),
@@ -4232,6 +4287,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "The open invite links to the selected invite-only channel, to revoke them",
         )
         .append_item(
+            ID_CH_JOIN_REQUESTS,
+            "Re&quests to join...",
+            "Who asked to join the selected invite-only channel, for its admins and owners to let in or decline",
+        )
+        .append_item(
             ID_REPORT_PERSON,
             "&Report someone...",
             "Show the server's admins what someone in the selected channel did",
@@ -4262,6 +4322,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             ID_ADD_CHANNEL,
             "&Join channel...\tCtrl+Shift+A",
             "Join an existing channel by name or link",
+        )
+        .append_item(
+            ID_PUBLIC_CHANNELS,
+            "&Public channels...",
+            "The channels on your server's public list, or another server's, to join or ask to join",
         )
         .append_item(
             ID_ADD_CONTACT,
@@ -5254,6 +5319,22 @@ fn main() {
                                 lines,
                             }) => show_soon(move || {
                                 invite_links::show(&app, &channel, &links, &lines)
+                            }),
+                            Some(Event::PublicChannels {
+                                domain,
+                                channels,
+                                more,
+                                ..
+                            }) => show_soon(move || {
+                                public_list::show(&app, domain.as_deref(), &channels, more)
+                            }),
+                            Some(Event::JoinRequests {
+                                channel,
+                                waiting,
+                                lines,
+                                ..
+                            }) => show_soon(move || {
+                                public_list::requests(&app, &channel, &waiting, &lines)
                             }),
                             _ => {}
                         }

@@ -2071,6 +2071,8 @@ pub(crate) fn on_event(
         | Event::Say(_)
         | Event::ChannelLink { .. }
         | Event::ChannelLinks { .. }
+        | Event::PublicChannels { .. }
+        | Event::JoinRequests { .. }
         | Event::Retention { .. }
         | Event::RecoveryKey { .. }
         | Event::LinkRequested

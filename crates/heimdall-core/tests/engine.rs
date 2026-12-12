@@ -4844,3 +4844,277 @@ async fn an_invitation_carries_a_ticket_for_one_and_members_invite_unless_the_ru
     accept_invitation(&mut bo, "Den").await;
     bo.wait(|e| *e == Event::Secured(den.clone())).await;
 }
+
+/// The channels on the public list of `domain`, or of the client's own
+/// server, with the lines that say them.
+async fn public_channels(
+    client: &mut Client,
+    domain: Option<&str>,
+) -> (Vec<heimdall_proto::ListedChannel>, Vec<String>) {
+    client.send(Command::PublicChannels(domain.map(str::to_string)));
+    let Event::PublicChannels {
+        channels, lines, ..
+    } = client
+        .wait(|e| matches!(e, Event::PublicChannels { .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    (channels, lines)
+}
+
+/// Who waits to join `channel`, as its admin asked.
+async fn join_requests(client: &mut Client, channel: &str) -> (Vec<String>, Vec<String>) {
+    client.send(Command::JoinRequests(channel.into()));
+    let Event::JoinRequests { waiting, lines, .. } = client
+        .wait(|e| matches!(e, Event::JoinRequests { asked: true, .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    let waiting = waiting
+        .into_iter()
+        .map(|w| w.address.to_lowercase())
+        .collect();
+    (waiting, lines)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() {
+    use heimdall_proto::ListedChannel;
+    let server = start_server_configured(
+        "example.org",
+        false,
+        true,
+        "\n[channels]\npublic = \"everyone\"\n",
+    )
+    .await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    let mut root = Client::logged_in(&server, "Root").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    let moderate = |what| Command::Moderate {
+        channel: "Den".into(),
+        what,
+    };
+
+    // Not on the list, nobody finds it or asks.
+    let (channels, lines) = public_channels(&mut sam, None).await;
+    assert!(channels.is_empty());
+    assert_eq!(lines, ["Your server has no channels on its public list."]);
+    sam.send(Command::AskToJoin("Den".into()));
+    sam.wait_say("There is no invite-only channel called Den on the public list.")
+        .await;
+    let (waiting, lines) = join_requests(&mut kim, "Den").await;
+    assert!(waiting.is_empty());
+    assert_eq!(lines, ["Nobody is waiting to join Den."]);
+
+    // Its owner lists it, with a description.
+    kim.send(moderate(Moderate::List {
+        description: Some("x".repeat(201)),
+    }));
+    kim.wait_say("A description has at most 200 characters, on one line.")
+        .await;
+    kim.send(moderate(Moderate::List {
+        description: Some("For the choir".into()),
+    }));
+    kim.wait_say(
+        "Den is on example.org's public list as Den, with this description: For the choir",
+    )
+    .await;
+    kim.wait(|e| {
+        matches!(e, Event::Lists { channels, .. }
+            if channels.iter().any(|c| c.name == "Den" && c.listed.as_deref() == Some("Den")))
+    })
+    .await;
+    kim.send(moderate(Moderate::Show));
+    kim.wait_say("On example.org's public list as Den: the server and everyone who sees the list know that name and this description: For the choir People who see it there can ask to join.")
+        .await;
+    let (channels, lines) = public_channels(&mut sam, None).await;
+    assert_eq!(
+        channels,
+        [ListedChannel {
+            name: "Den".into(),
+            description: Some("For the choir".into()),
+            invite_only: true,
+            requests: true,
+        }]
+    );
+    assert_eq!(lines, ["Den: invite only. For the choir"]);
+    // Its name does not let anyone in, and is not free for a new channel.
+    sam.send(Command::AddChannel("Den".into()));
+    sam.wait_say("Den is an invite-only channel. Ask to join it, and its admins can let you in.")
+        .await;
+    sam.send(Command::CreateChannel("Den".into()));
+    sam.wait_say(
+        "There is an invite-only channel called Den on the public list already. Choose another name.",
+    )
+    .await;
+
+    // Sam takes invitations from contacts only, and Kim is not one: the
+    // answer to a request Sam made comes through all the same.
+    sam.send(Command::SetInvitesFrom(engine::InvitesFrom::Contacts));
+    sam.send(Command::AskToJoin("Den".into()));
+    sam.wait_say("Asked to join Den. Its admins see your address and that you asked. If one of them lets you in, you get an invitation to it.")
+        .await;
+    kim.wait_say("Sam asks to join Den.").await;
+    kim.wait(|e| {
+        matches!(e, Event::Lists { channels, .. }
+            if channels.iter().any(|c| c.name == "Den" && c.asking == 1))
+    })
+    .await;
+    sam.send(Command::AskToJoin("Den".into()));
+    sam.wait_say("You have asked to join Den already. Its admins have not answered.")
+        .await;
+    let (waiting, lines) = join_requests(&mut kim, "Den").await;
+    assert_eq!(waiting, ["sam@example.org"]);
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0]
+            .to_lowercase()
+            .starts_with("sam (sam@example.org) asks to join den, "),
+        "{lines:?}"
+    );
+    // Only the channel's admins and owners answer.
+    kim.send(Command::AnswerJoinRequest {
+        channel: "Den".into(),
+        who: "Bo@example.org".into(),
+        let_in: true,
+    });
+    kim.wait_say("Bo@example.org is not waiting to join Den")
+        .await;
+    kim.send(Command::AnswerJoinRequest {
+        channel: "Den".into(),
+        who: "sam@example.org".into(),
+        let_in: true,
+    });
+    sam.wait_say("to the invite-only channel Den").await;
+    accept_invitation(&mut sam, "Den").await;
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    let (waiting, lines) = join_requests(&mut kim, "Den").await;
+    assert!(waiting.is_empty());
+    assert_eq!(lines, ["Nobody is waiting to join Den."]);
+    // A member sees no requests and lists nothing.
+    sam.send(Command::JoinRequests("Den".into()));
+    sam.wait_say("Only admins and owners of Den see and answer requests to join it.")
+        .await;
+    sam.send(moderate(Moderate::Unlist));
+    sam.wait_say("Only Den's owners, admins and moderators can do that.")
+        .await;
+    sam.send(Command::AskToJoin("Den".into()));
+    sam.wait_say("Den is already in your channels.").await;
+
+    // Bo is declined, is told only that, and does not ask again at once.
+    bo.send(Command::AskToJoin("Den".into()));
+    bo.wait_say("Asked to join Den.").await;
+    kim.wait_say("Bo asks to join Den.").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    kim.send(Command::AnswerJoinRequest {
+        channel: "Den".into(),
+        who: "Bo@example.org".into(),
+        let_in: false,
+    });
+    kim.wait_say("Declined Bo's request to join Den. They are told only that it was declined.")
+        .await;
+    bo.wait(|e| {
+        assert!(
+            !matches!(e, Event::Say(t) if t.to_lowercase().contains("kim")),
+            "the answer says who declined: {e:?}"
+        );
+        matches!(e, Event::Say(t) if t == "Your request to join Den was declined.")
+    })
+    .await;
+    bo.send(Command::AskToJoin("Den".into()));
+    bo.wait_say("You cannot ask to join Den right now. Try again later.")
+        .await;
+
+    // The admins turn requests off: the channel stays on the list.
+    kim.send(moderate(Moderate::JoinRequests(false)));
+    kim.wait_say(
+        "Den takes no requests to join now. Requests that wait stay until an admin answers them.",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (channels, lines) = public_channels(&mut root, None).await;
+    assert!(!channels[0].requests);
+    assert_eq!(
+        lines,
+        ["Den: invite only, takes no requests to join. For the choir"]
+    );
+    root.send(Command::AskToJoin("Den".into()));
+    root.wait_say(
+        "Den takes no requests to join. You need an invitation or an invite link from a member.",
+    )
+    .await;
+    kim.send(moderate(Moderate::JoinRequests(true)));
+    kim.wait_say("People who see Den on the public list can ask to join it.")
+        .await;
+
+    // Off the list, it is as it was.
+    kim.send(moderate(Moderate::Unlist));
+    kim.wait_say(
+        "Den is off example.org's public list. Requests to join it that waited are dropped.",
+    )
+    .await;
+    assert!(public_channels(&mut root, None).await.0.is_empty());
+    kim.send(moderate(Moderate::Unlist));
+    kim.wait_say("Den is not on the public list.").await;
+
+    // A public channel is on the list by its name, and has no listing.
+    kim.send(Command::CreateChannel("Lobby".into()));
+    kim.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    let (_, lines) = public_channels(&mut root, None).await;
+    assert_eq!(lines, ["Lobby: public"]);
+    kim.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::List { description: None },
+    });
+    kim.wait_say(
+        "Lobby is a public channel: it is on the public list by its name, and anyone can join it.",
+    )
+    .await;
+    root.send(Command::AskToJoin("Lobby".into()));
+    root.wait_say("There is no invite-only channel called Lobby on the public list.")
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_server_staff_list_a_channel_on_a_server_as_it_starts() {
+    // The tests' servers let everyone make public channels unless their
+    // config has channel rules: this one is as a server starts.
+    let server = start_server_configured(
+        "example.org",
+        false,
+        true,
+        "\n[channels]\nprivate_per_account = 25\n",
+    )
+    .await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut root = Client::logged_in(&server, "Root").await;
+    for (client, name) in [(&mut kim, "Den"), (&mut root, "Loft")] {
+        client.send(Command::CreatePrivateChannel(name.into()));
+        client
+            .wait(|e| *e == Event::Secured(Target::Channel(name.into())))
+            .await;
+        client.send(Command::Moderate {
+            channel: name.into(),
+            what: Moderate::List { description: None },
+        });
+    }
+    kim.wait_say("Only server staff can put a channel on this server's public list.")
+        .await;
+    root.wait_say("Loft is on example.org's public list as Loft, with no description.")
+        .await;
+    let (_, lines) = public_channels(&mut kim, None).await;
+    assert_eq!(lines, ["Loft: invite only"]);
+    // Nothing of Kim's channel shows in her own list of channels.
+    kim.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::Unlist,
+    });
+    kim.wait_say("Den is not on the public list.").await;
+}

@@ -2053,3 +2053,126 @@ async fn an_invite_link_brings_someone_on_another_server_in_once() {
     assert_eq!(links[0].by, at("kim", NET));
     assert_eq!((links[0].uses_left, links[0].used), (Some(24), 1));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    // Root is on the staff of its server, and so lists a channel there.
+    let mut root = Client::logged_in(&servers[0], "Root").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut bo = Client::logged_in(&servers[1], "Bo").await;
+    root.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    root.wait(|e| *e == Event::Secured(den.clone())).await;
+    root.send(Command::CreateChannel("Lobby".into()));
+    root.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    root.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::List {
+            description: Some("For the choir".into()),
+        },
+    });
+    root.wait_say(&format!(
+        "Den is on {ORG}'s public list as Den, with this description: For the choir"
+    ))
+    .await;
+
+    // The other server's accounts see the list, public channels and all.
+    kim.send(Command::PublicChannels(Some(ORG.into())));
+    let Event::PublicChannels {
+        domain,
+        channels,
+        lines,
+        ..
+    } = kim
+        .wait(|e| matches!(e, Event::PublicChannels { .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(domain.as_deref(), Some(ORG));
+    assert_eq!(channels.len(), 2);
+    assert_eq!(lines, ["Den: invite only. For the choir", "Lobby: public"]);
+    kim.send(Command::PublicChannels(Some(UNREACHABLE.into())));
+    kim.wait_say(&format!(
+        "{UNREACHABLE} could not be reached. Try again later."
+    ))
+    .await;
+    // Their own server has nothing on its list, and a remote account
+    // lists nothing on another server's.
+    kim.send(Command::PublicChannels(None));
+    kim.wait(|e| {
+        matches!(e, Event::PublicChannels { domain: None, channels, lines, .. }
+            if channels.is_empty()
+                && lines == &["Your server has no channels on its public list."])
+    })
+    .await;
+
+    // Joining by its address says to ask; asking reaches its admins.
+    let there = chan("Den", ORG);
+    kim.send(Command::AddChannel(there.clone()));
+    kim.wait_say(&format!(
+        "Den on {ORG} is an invite-only channel. Ask to join it, and its admins can let you in."
+    ))
+    .await;
+    kim.send(Command::AskToJoin(there.clone()));
+    kim.wait_say(&format!("Asked to join Den on {ORG}.")).await;
+    root.wait_say("asks to join Den.").await;
+    root.send(Command::JoinRequests("Den".into()));
+    let Event::JoinRequests { waiting, .. } = root
+        .wait(|e| matches!(e, Event::JoinRequests { asked: true, .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].address.to_lowercase(), at("kim", NET));
+    kim.send(Command::AskToJoin(there.clone()));
+    kim.wait_say(&format!(
+        "You have asked to join Den on {ORG} already. Its admins have not answered."
+    ))
+    .await;
+    // The asker's keys were asked for when the request came.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    root.send(Command::AnswerJoinRequest {
+        channel: "Den".into(),
+        who: at("kim", NET),
+        let_in: true,
+    });
+    root.wait_say("Invited kim").await;
+    kim.wait_say("to the invite-only channel Den").await;
+    let Event::Invitations { waiting, .. } = kim
+        .wait(|e| matches!(e, Event::Invitations { waiting, .. } if !waiting.is_empty()))
+        .await
+    else {
+        unreachable!()
+    };
+    kim.send(Command::AcceptInvitation(waiting[0].id.clone()));
+    kim.wait(|e| *e == Event::Secured(Target::Channel(there.clone())))
+        .await;
+    // A member on another server is not its owner, and lists nothing.
+    kim.send(Command::Moderate {
+        channel: there.clone(),
+        what: Moderate::Unlist,
+    });
+    kim.wait_say(&format!(
+        "Only {there}'s owners, admins and moderators can do that."
+    ))
+    .await;
+
+    // Bo is declined, and told only that.
+    bo.send(Command::AskToJoin(there.clone()));
+    bo.wait_say(&format!("Asked to join Den on {ORG}.")).await;
+    root.wait_say("asks to join Den.").await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    root.send(Command::AnswerJoinRequest {
+        channel: "Den".into(),
+        who: at("bo", NET),
+        let_in: false,
+    });
+    root.wait_say("They are told only that it was declined.")
+        .await;
+    bo.wait_say(&format!("Your request to join Den on {ORG} was declined."))
+        .await;
+}
