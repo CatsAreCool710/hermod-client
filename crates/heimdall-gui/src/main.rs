@@ -1655,7 +1655,7 @@ impl App {
                 self.missed = counts.into_iter().collect();
                 self.relabel();
             }
-            Event::Nudged { .. } | Event::Announcement { .. } => {
+            Event::Nudged { .. } | Event::Announcement { .. } | Event::AdminWarning { .. } => {
                 // Flashes the taskbar button when the window is not in
                 // front; the engine has said who and what.
                 self.w.frame.request_user_attention(UserAttentionFlag::Info);
@@ -2333,39 +2333,14 @@ fn admin_action(app: &Shared, id: i32) {
             };
             let account = &accounts[i];
             let name = account.name.clone();
-            if account.bot
-                && confirm(
-                    &frame,
-                    &format!("{name} has the bot label. Remove it?"),
-                    "Bot label",
-                )
-            {
-                app.borrow()
-                    .send_msg(ClientMessage::Admin(AdminRequest::RejectBot { name }));
-                return;
-            }
             if name.eq_ignore_ascii_case(&me) {
-                app.borrow_mut().say("You cannot disable your own account.");
-            } else if account.role == Some(ServerRole::Owner) && !account.disabled {
+                app.borrow_mut().say("You cannot act on your own account.");
+            } else if account.role == Some(ServerRole::Owner) {
                 app.borrow_mut().say(&format!(
-                    "{name} is a server owner. Owners can only be disabled from the server's command line."
+                    "{name} is a server owner. Owners are acted on only from the server's command line."
                 ));
-            } else if account.disabled {
-                if confirm(
-                    &frame,
-                    &format!("Enable {name}, so they can log in again?"),
-                    "Enable account",
-                ) {
-                    app.borrow()
-                        .send_msg(ClientMessage::Admin(AdminRequest::Enable { name }));
-                }
-            } else if confirm(
-                &frame,
-                &format!("Disable {name}? They are logged out on every device at once."),
-                "Disable account",
-            ) {
-                app.borrow()
-                    .send_msg(ClientMessage::Admin(AdminRequest::Disable { name }));
+            } else {
+                staff::account_actions(app, &frame, &name, &name, Some(account));
             }
         }
         ID_ADMIN_ADMINS => staff::staff_dialog(app, &accounts, &me),
@@ -4333,7 +4308,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
                 .append_item(
                     ID_ADMIN_ACCOUNTS,
                     "&Accounts...",
-                    "Disable or enable accounts",
+                    "Warn, suspend, disable or enable an account, or keep it out of public channels",
                 )
                 .append_item(
                     ID_SERVER_INVITE,

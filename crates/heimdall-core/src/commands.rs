@@ -1,11 +1,11 @@
 //! What the user types in a terminal client, turned into what to do: the
 //! line client, its one-shot commands and the terminal UI share it.
 
+use crate::engine::{AccountAct, ReportAct, ReportForward, ReportPick, ReportRequest, ReportWho};
 use crate::engine::{
     Command, ContactRequestInfo, Event, InvitationInfo, Moderate, ServerChannelAction, TalkMode,
     describe_status, invitation_text, volume_words,
 };
-use crate::engine::{ReportAct, ReportForward, ReportPick, ReportRequest, ReportWho};
 use heimdall_proto::{
     AdminRequest, BlockTarget, ChannelInfo, ClientMessage, ContactInfo, DeviceInfo, InviteInfo,
     InviteRequest, Retention, SecurityEvent, SecurityRequest, ServerRole, SignupMode, Status,
@@ -1283,10 +1283,20 @@ pub fn accounts_line(accounts: &[heimdall_proto::AccountInfo]) -> String {
             if let Some(role) = a.role {
                 n.push_str(&format!(" ({})", role.name()));
             }
-            for (on, word) in [(a.bot, " (bot)"), (a.disabled, " (disabled)")] {
+            for (on, word) in [
+                (a.bot, " (bot)"),
+                (a.disabled, " (disabled)"),
+                (a.restricted, " (kept out of public channels)"),
+            ] {
                 if on {
                     n.push_str(word);
                 }
+            }
+            if let Some(until) = a.suspended_until {
+                n.push_str(&format!(
+                    " (suspended until {})",
+                    crate::history::when_full(until)
+                ));
             }
             n
         })
@@ -1477,8 +1487,8 @@ Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME
 Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel delete (or close) deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
-Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the moderators of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL (or close) deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. An invite-only channel goes by its ID from server channels.
-Server admins: server shows the settings, sign-up requests and the accounts too. server signups closed, approval or open. server approve NAME, reject NAME, disable NAME, enable NAME. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again.
+Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the moderators of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL (or close) deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
+Server admins: server shows the settings, sign-up requests and the accounts too. server signups closed, approval or open. server approve NAME, reject NAME, disable NAME, enable NAME. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
 Server owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server talk-limit 90s (or turn 90s) sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, public-channels and private-channels (everyone, staff or nobody), channels-per-account and members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; owners are made on the server itself.
 Audio: audio says the microphone and speakers in use, and whether you are deafened. audio devices lists them, numbered; audio microphone N and audio speakers N choose one, or default. audio deafen stops every voice playing, and again starts them; audio deafen on or off for one way. audio vox (or audio voice-activity) turns voice activity on or off: talking starts when you speak and stops when you go quiet. They hold for every Heimdall app on this computer.
 Settings: settings list shows every setting, its value and what it does. settings get NAME; settings set NAME VALUE, as in settings set display-name Sam Jones or settings set say-listeners off.
@@ -1625,7 +1635,8 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
             "signups" | "approve" | "reject" | "approve-bot" | "reject-bot" | "disable" | "enable"
             | "announce" | "motd" | "restart" | "turn" | "talk-limit" | "set" | "make-admin"
             | "remove-admin" | "staff" | "channels" | "close" | "delete" | "channel-remove"
-            | "channel-allow" | "block" | "unblock" | "reports",
+            | "channel-allow" | "block" | "unblock" | "reports" | "warn" | "suspend" | "unsuspend"
+            | "restrict" | "unrestrict",
         ) => sub.as_str(),
         (_, "") => {
             return Input::Say(format!(
@@ -1958,6 +1969,9 @@ fn command(group: &str, word: &str, rest: &str, ctx: &Context) -> Input {
         "approve" | "reject" | "approve-bot" | "reject-bot" | "disable" | "enable" => {
             need("the account's name")
         }
+        "warn" | "suspend" | "unsuspend" | "restrict" | "unrestrict" => {
+            staff_account(word, rest).unwrap_or_else(need)
+        }
         "log" => {
             use crate::logs::Level;
             match rest.to_lowercase().as_str() {
@@ -2082,6 +2096,106 @@ pub fn wait_seconds(word: &str) -> Option<u32> {
         Err(_) => word.parse::<jiff::SignedDuration>().ok()?,
     };
     u32::try_from(duration.as_secs()).ok()
+}
+
+/// How long a suspension lasts, from a word: 7d, 12h, 30m or 2w (jiff's
+/// friendly format). A day is 24 hours and a week seven days. `None` if
+/// it is not a length of time from one minute to five years.
+pub fn suspend_seconds(word: &str) -> Option<u64> {
+    let span: jiff::Span = word.parse().ok()?;
+    let seconds = span
+        .total((
+            jiff::Unit::Second,
+            jiff::SpanRelativeTo::days_are_24_hours(),
+        ))
+        .ok()?;
+    let most = heimdall_proto::MAX_SUSPEND_SECONDS as f64;
+    (heimdall_proto::MIN_SUSPEND_SECONDS as f64..=most)
+        .contains(&seconds)
+        .then_some(seconds as u64)
+}
+
+/// When a suspension of `seconds` that starts now ends, in this
+/// device's own time: "19 December 14:00".
+pub fn suspended_until(seconds: u64) -> String {
+    let until = jiff::Timestamp::now()
+        .as_second()
+        .saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX));
+    crate::history::when_full(until)
+}
+
+/// The account a staff command names, in words: the name as typed, or
+/// whoever a report is about for `#N`.
+fn account_said(who: &str) -> String {
+    match who.strip_prefix('#') {
+        Some(number) => format!("whoever report {number} is about"),
+        None => who.to_string(),
+    }
+}
+
+/// `server warn NAME TEXT`, `server suspend NAME TIME [REASON]`, `server
+/// unsuspend NAME`, `server restrict NAME [REASON]` and `server
+/// unrestrict NAME`. `Err` is what to type after the command.
+fn staff_account(word: &str, rest: &str) -> Result<Input, &'static str> {
+    let (who, more) = match rest.split_once(char::is_whitespace) {
+        Some((who, more)) => (who, more.trim()),
+        None => (rest, ""),
+    };
+    let said = account_said(who);
+    let act = |act| Command::StaffAccount {
+        who: who.to_string(),
+        act,
+    };
+    Ok(match word {
+        "warn" if who.is_empty() || more.is_empty() => {
+            return Err("the account's name and the warning");
+        }
+        "warn" => Input::Engine(act(AccountAct::Warn {
+            text: more.to_string(),
+        })),
+        "suspend" => {
+            let (time, reason) = match more.split_once(char::is_whitespace) {
+                Some((time, reason)) => (time, reason.trim()),
+                None => (more, ""),
+            };
+            if who.is_empty() || time.is_empty() {
+                return Err(
+                    "the account's name and how long, as in 7d, 12h or 30m, then the reason if you like",
+                );
+            }
+            let Some(seconds) = suspend_seconds(time) else {
+                return Ok(Input::Say(format!(
+                    "{time} is not a length of time from one minute to five years: try 7d, 12h or 30m."
+                )));
+            };
+            let told = if reason.is_empty() {
+                "until when"
+            } else {
+                "until when and the reason"
+            };
+            Input::Confirm(
+                act(AccountAct::Suspend {
+                    seconds,
+                    reason: reason.to_string(),
+                }),
+                format!(
+                    "Suspend {said} until {}? They are logged out on every device at once, cannot log in until then, and are told {told}.",
+                    suspended_until(seconds)
+                ),
+            )
+        }
+        _ if who.is_empty() => return Err("the account's name"),
+        "unsuspend" => Input::Engine(act(AccountAct::Unsuspend)),
+        "restrict" => Input::Confirm(
+            act(AccountAct::Restrict {
+                reason: more.to_string(),
+            }),
+            format!(
+                "Keep {said} out of public channels? They are removed from the public channels they have open, and can open and create none until you let them back in. Contacts and invite-only channels are not touched."
+            ),
+        ),
+        _ => Input::Engine(act(AccountAct::Unrestrict)),
+    })
 }
 
 fn admin(request: AdminRequest) -> Input {
@@ -3584,6 +3698,130 @@ mod tests {
             Some(ServerRole::Owner)
         );
         assert_eq!(server("server channels"), Some(AdminRequest::Channels));
+        // Warnings, suspensions and keeping someone out of public
+        // channels: by name, or for whoever a report is about.
+        let account = |line: &str| match run(line, None) {
+            Input::Engine(Command::StaffAccount { who, act }) => Some((who, act, false)),
+            Input::Confirm(Command::StaffAccount { who, act }, _) => Some((who, act, true)),
+            _ => None,
+        };
+        assert_eq!(
+            account("server warn Sam Stop shouting, please."),
+            Some((
+                "Sam".into(),
+                AccountAct::Warn {
+                    text: "Stop shouting, please.".into()
+                },
+                false
+            ))
+        );
+        assert_eq!(
+            account("server suspend sam@example.org 7d Spam in Lobby."),
+            Some((
+                "sam@example.org".into(),
+                AccountAct::Suspend {
+                    seconds: 7 * 86_400,
+                    reason: "Spam in Lobby.".into()
+                },
+                true
+            ))
+        );
+        assert_eq!(
+            account("server suspend #2 12h"),
+            Some((
+                "#2".into(),
+                AccountAct::Suspend {
+                    seconds: 12 * 3600,
+                    reason: String::new()
+                },
+                true
+            ))
+        );
+        assert_eq!(
+            account("server unsuspend Sam"),
+            Some(("Sam".into(), AccountAct::Unsuspend, false))
+        );
+        assert_eq!(
+            account("server restrict sam@example.net  Spam."),
+            Some((
+                "sam@example.net".into(),
+                AccountAct::Restrict {
+                    reason: "Spam.".into()
+                },
+                true
+            ))
+        );
+        assert_eq!(
+            account("server unrestrict Sam"),
+            Some(("Sam".into(), AccountAct::Unrestrict, false))
+        );
+        // What is asked before the ones that are felt at once.
+        match run("server suspend #2 12h", None) {
+            Input::Confirm(_, question) => {
+                assert!(
+                    question.starts_with("Suspend whoever report 2 is about until "),
+                    "{question}"
+                );
+                assert!(question.ends_with("are told until when."), "{question}");
+            }
+            _ => panic!("suspending asks first"),
+        }
+        match run("server suspend Sam 1w Spam.", None) {
+            Input::Confirm(_, question) => {
+                assert!(question.ends_with("are told until when and the reason."));
+            }
+            _ => panic!("suspending asks first"),
+        }
+        // What is missing, or not a length of time, is said.
+        for (line, says) in [
+            (
+                "server warn",
+                "Type server warn followed by the account's name and the warning.",
+            ),
+            (
+                "server warn Sam",
+                "Type server warn followed by the account's name and the warning.",
+            ),
+            (
+                "server suspend Sam",
+                "Type server suspend followed by the account's name and how long, as in 7d, 12h or 30m, then the reason if you like.",
+            ),
+            (
+                "server suspend Sam soon",
+                "soon is not a length of time from one minute to five years: try 7d, 12h or 30m.",
+            ),
+            (
+                "server suspend Sam 10s",
+                "10s is not a length of time from one minute to five years: try 7d, 12h or 30m.",
+            ),
+            (
+                "server suspend Sam 9000d",
+                "9000d is not a length of time from one minute to five years: try 7d, 12h or 30m.",
+            ),
+            (
+                "server unsuspend",
+                "Type server unsuspend followed by the account's name.",
+            ),
+            (
+                "server restrict",
+                "Type server restrict followed by the account's name.",
+            ),
+            (
+                "server unrestrict",
+                "Type server unrestrict followed by the account's name.",
+            ),
+        ] {
+            match run(line, None) {
+                Input::Say(said) => assert_eq!(said, says, "{line}"),
+                _ => panic!("{line} should say what is missing"),
+            }
+        }
+        assert_eq!(suspend_seconds("30m"), Some(1800));
+        assert_eq!(suspend_seconds("2w"), Some(14 * 86_400));
+        assert_eq!(suspend_seconds("1d12h"), Some(36 * 3600));
+        for bad in ["", "7", "-1d", "1mo", "1y", "59s"] {
+            assert_eq!(suspend_seconds(bad), None, "{bad:?}");
+        }
         // Reports go by the number this device gave them.
         let staff = |line: &str| match run(line, None) {
             Input::Engine(Command::StaffReport { number, act }) => Some((number, act)),

@@ -472,7 +472,7 @@ owners. Each role sees what it may do, and what the roles below it may.
 | Channels... | Moderators | The server's channels: each one's name (invite-only ones have none the server knows), owners, members, who is in it now and who is blocked from it. Delete channel deletes one for everyone, after asking, with its history and settings; Block someone removes an account from it and stops it rejoining; Unblock someone undoes that. |
 | Sign-up requests... | Admins | Approve or reject sign-up requests. |
 | Bot requests... | Admins | Lists accounts asking for the bot label, with what each says it does and who runs it; approve or reject one. |
-| Accounts... | Admins | Disable or enable accounts, or remove an account's bot label. An owner's account is not disabled from here. |
+| Accounts... | Admins | The accounts, each with its role and whether it is a bot, disabled, suspended or kept out of public channels. Choose one, then what to do with it: Warn, Suspend or End the suspension, Keep out of public channels or Let back into public channels, Disable or Enable, and Remove the bot label for a bot. An owner's account, and your own, are not acted on from here. See [acting on an account](reporting.md#acting-on-an-account). |
 | Invite someone to this server... | Admins | Creates an invite link that lets someone sign up, even when sign-ups are closed. The link and the code are shown once, each in a read-only box with a Copy button; unused invites are listed below; select one to revoke it. |
 | Blocked channel names... | Admins | Public channel names nobody may use: Add blocks one, Remove allows it again. A channel that has one already stays until it is deleted. |
 | Send an announcement... | Admins | A message to everyone on the server. |

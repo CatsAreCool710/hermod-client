@@ -1563,6 +1563,8 @@ mod tests {
                 role: Some(ServerRole::Admin),
                 disabled: false,
                 bot: false,
+                suspended_until: None,
+                restricted: false,
             }],
             bots: Vec::new(),
             settings: serde_json::from_str(

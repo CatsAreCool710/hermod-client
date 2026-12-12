@@ -140,6 +140,7 @@ pub fn allowed(command: &Command) -> bool {
             | Command::SentReports
             | Command::WithdrawReport(_)
             | Command::StaffReport { .. }
+            | Command::StaffAccount { .. }
             | Command::ChannelStaff(_)
             // Server invitations (the server decides who may make them) and
             // the list of devices. Changing the password, forgetting a

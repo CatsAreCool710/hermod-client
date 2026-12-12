@@ -585,6 +585,95 @@ async fn a_channel_on_another_server() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_account_is_kept_out_of_public_channels_across_servers() {
+    use heimdall_core::engine::AccountAct;
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut org_staff = Client::logged_in(&servers[0], "Root").await;
+    let mut net_staff = Client::logged_in(&servers[1], "Root").await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    let mut kim = Client::with_keys(&servers[1], "Kim", &store).await;
+    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    let there = Target::Channel(at("Lobby", ORG));
+    kim.send(Command::AddChannel(at("lobby", ORG)));
+    kim.wait(|e| *e == Event::Secured(there.clone())).await;
+    kim.wait_online(&at("Lobby", ORG), 1).await;
+    sam.wait_online("Lobby", 1).await;
+    let staff = |who: &str, act: AccountAct| Command::StaffAccount {
+        who: who.into(),
+        act,
+    };
+    let keep_out = || AccountAct::Restrict {
+        reason: String::new(),
+    };
+
+    // Kim's own server keeps her out of public channels: out of the one
+    // another server hosts too, and it is her own server's staff she
+    // is told of. The channel stays in her list.
+    net_staff.send(staff("Kim", keep_out()));
+    net_staff
+        .wait_say("Kim is kept out of public channels")
+        .await;
+    kim.wait_say(&format!(
+        "An admin of {NET} keeps your account out of public channels."
+    ))
+    .await;
+    sam.wait_online("Lobby", 0).await;
+    assert!(
+        matches!(&kim.lists, Some(Event::Lists { channels, .. }) if channels.len() == 1),
+        "{:?}",
+        kim.lists
+    );
+    net_staff.send(staff("Kim", AccountAct::Unrestrict));
+    net_staff
+        .wait_say("Kim can open public channels again.")
+        .await;
+    // Let back in, the channel opens at her next login.
+    kim.send(Command::Quit);
+    kim.wait(|e| matches!(e, Event::Closed(_))).await;
+    let mut kim = Client::with_keys(&servers[1], "Kim", &store).await;
+    kim.wait_online(&at("Lobby", ORG), 1).await;
+    sam.wait_online("Lobby", 1).await;
+
+    // The staff of the server that hosts the channel keep her out of
+    // its public channels: she is told whose staff, and that it holds
+    // there.
+    let kim_address = at("kim", NET);
+    org_staff.send(staff(&kim_address, keep_out()));
+    org_staff
+        .wait_say(&format!(
+            "{kim_address} is kept out of the public channels of {ORG}"
+        ))
+        .await;
+    kim.wait_say(&format!(
+        "An admin of {ORG} keeps your account out of public channels there."
+    ))
+    .await;
+    sam.wait_online("Lobby", 0).await;
+    // Warnings and suspensions are for a server's own accounts.
+    org_staff.send(staff(
+        &kim_address,
+        AccountAct::Warn {
+            text: "Stop.".into(),
+        },
+    ));
+    org_staff
+        .wait_say(&format!(
+            "{kim_address} is on another server. Only an account of {ORG} can be warned or suspended here."
+        ))
+        .await;
+    org_staff.send(staff(&kim_address, AccountAct::Unrestrict));
+    org_staff
+        .wait_say(&format!(
+            "{kim_address} can open the public channels of {ORG} again."
+        ))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_hosts_a_conversation_goes_away_and_comes_back() {
     let mut servers = start_federated(&[ORG, NET], |_| String::new()).await;
     let dir = tempfile::tempdir().unwrap();

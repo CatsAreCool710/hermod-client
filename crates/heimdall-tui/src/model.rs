@@ -1996,7 +1996,11 @@ impl Model {
             }
             Event::Missed(counts) => self.missed = counts,
             // The engine says these itself.
-            Event::Nudged { .. } | Event::Announcement { .. } | Event::Motd(_) | Event::Keep(_) => {}
+            Event::Nudged { .. }
+            | Event::Announcement { .. }
+            | Event::AdminWarning { .. }
+            | Event::Motd(_)
+            | Event::Keep(_) => {}
             Event::Talking { on, to, scripted } => {
                 if !on {
                     self.latch.reset();

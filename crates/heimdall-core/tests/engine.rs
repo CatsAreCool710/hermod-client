@@ -614,6 +614,141 @@ async fn admins_get_the_admin_state_and_status_is_echoed() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_warn_suspend_and_keep_an_account_out_of_public_channels() {
+    use engine::AccountAct;
+    let server = start_server().await;
+    let mut root = Client::logged_in(&server, "Root").await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    // Sam stays logged in on this device.
+    let mut sam = Client::start_with(Login {
+        server: server.to_string(),
+        username: "Sam".into(),
+        secret: Secret::Password(PASSWORD.into()),
+        remember_as: Some("Test laptop".into()),
+        key_store: None,
+        keep_trying: false,
+    });
+    let Event::DeviceToken(token) = sam.wait(|e| matches!(e, Event::DeviceToken(_))).await else {
+        unreachable!()
+    };
+    sam.wait_logged_in().await;
+    share_channel(&mut kim, &mut sam, "Lobby").await;
+    let staff = |who: &str, act: AccountAct| Command::StaffAccount {
+        who: who.into(),
+        act,
+    };
+    const KEPT_OUT: &str = "An admin of example.org keeps your account out of public channels.";
+
+    // A warning is said once, as from the admins, and nothing else
+    // changes.
+    root.send(staff(
+        "Sam",
+        AccountAct::Warn {
+            text: "Stop shouting in Lobby.".into(),
+        },
+    ));
+    root.wait_say("Warned Sam.").await;
+    sam.wait_say("Warning from example.org's admins: Stop shouting in Lobby.")
+        .await;
+    sam.wait(
+        |e| matches!(e, Event::AdminWarning { text, .. } if text == "Stop shouting in Lobby."),
+    )
+    .await;
+    // Only the staff warn, and a report that is not there names nobody.
+    kim.send(staff(
+        "Sam",
+        AccountAct::Warn {
+            text: "From me.".into(),
+        },
+    ));
+    kim.wait_say("Only server").await;
+    root.send(staff("#3", AccountAct::Unsuspend));
+    root.wait_say("There is no report 3 waiting.").await;
+
+    // Kept out of public channels: the one open is closed, it stays in
+    // the list, and a new one is not created.
+    root.send(staff(
+        "Sam",
+        AccountAct::Restrict {
+            reason: "Spam.".into(),
+        },
+    ));
+    root.wait_say("Sam is kept out of public channels").await;
+    sam.wait_say(KEPT_OUT).await;
+    sam.send(Command::CreateChannel("Mine".into()));
+    sam.wait_say(KEPT_OUT).await;
+    assert!(
+        matches!(&sam.lists, Some(Event::Lists { channels, .. })
+            if channels.iter().any(|c| c.name == "Lobby") && channels.len() == 1),
+        "{:?}",
+        sam.lists
+    );
+    root.send(staff("Sam", AccountAct::Unrestrict));
+    root.wait_say("Sam can open public channels again.").await;
+
+    // Suspended: logged out at once, told until when and why, and the
+    // saved login is not thrown away.
+    root.send(staff(
+        "Sam",
+        AccountAct::Suspend {
+            seconds: 3600,
+            reason: "Spam in Lobby.".into(),
+        },
+    ));
+    root.wait_say("Suspended Sam until").await;
+    sam.wait(|e| *e == Event::LoginRefused(Refusal::Blocked))
+        .await;
+    let Event::Closed(reason) = sam.wait(|e| matches!(e, Event::Closed(_))).await else {
+        unreachable!()
+    };
+    assert!(
+        reason.starts_with("Your account on example.org is suspended until "),
+        "{reason}"
+    );
+    assert!(
+        reason.ends_with(". The admins said: Spam in Lobby."),
+        "{reason}"
+    );
+    let token_login = || Login {
+        server: server.to_string(),
+        username: String::new(),
+        secret: Secret::Token(token.clone()),
+        remember_as: None,
+        key_store: None,
+        keep_trying: false,
+    };
+    for login in [
+        token_login(),
+        Login {
+            username: "sam@example.org".into(),
+            secret: Secret::Password(PASSWORD.into()),
+            ..token_login()
+        },
+    ] {
+        let mut refused = Client::start_with(login);
+        refused
+            .wait(|e| *e == Event::LoginRefused(Refusal::Blocked))
+            .await;
+        let Event::Closed(reason) = refused.wait(|e| matches!(e, Event::Closed(_))).await else {
+            unreachable!()
+        };
+        assert!(reason.contains("is suspended until "), "{reason}");
+        assert!(
+            reason.ends_with("The admins said: Spam in Lobby."),
+            "{reason}"
+        );
+    }
+
+    // Ended early: the saved login works again, and so does the
+    // channel.
+    root.send(staff("Sam", AccountAct::Unsuspend));
+    root.wait_say("Sam can log in again.").await;
+    let mut back = Client::start_with(token_login());
+    let connected = back.wait(|e| matches!(e, Event::Connected { .. })).await;
+    assert!(matches!(&connected, Event::Connected { name, .. } if name == "Sam"));
+}
+
 // --- encryption, contacts and devices -------------------------------------
 
 /// Makes a channel known to both clients and waits until both have its

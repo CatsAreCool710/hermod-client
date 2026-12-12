@@ -146,6 +146,32 @@ The password was changed, this device was logged out from another one or
 from the web page, or the account was disabled or deleted. Log in again
 with your password. If the account was disabled, ask the server's admins.
 
+### "Your account on example.org is suspended until ..."
+
+Your server's staff suspended your account for a time. You cannot log
+in until then, and the suspension ends by itself. The app keeps your
+saved login. If the message ends with "The admins said:", what follows
+is their reason. To ask about it, reach the people who run your server
+some other way: the apps have no appeal.
+
+### "Warning from example.org's admins: ..."
+
+Your server's staff sent your account a warning. It is said and shown
+once, with the announcement sound, and it changes nothing else. It
+comes from your server, so it is not end-to-end encrypted.
+
+### "An admin of example.org keeps your account out of public channels."
+
+Your server's staff keep your account out of public channels, on your
+server and on others. The channels stay in your list, closed. You
+cannot create a channel. Your contacts, group conversations and
+invite-only channels work as before. You are not told why. When the
+staff let you back in, the channels open at your next login.
+
+If the message ends with "there", as in "An admin of example.net keeps
+your account out of public channels there.", it is the staff of another
+server, and it holds only for the public channels that server hosts.
+
 ## People on other servers
 
 ### "You can't add kim@example.net: your server does not talk to example.net."

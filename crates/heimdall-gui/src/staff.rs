@@ -7,8 +7,8 @@ use std::collections::HashSet;
 
 use heimdall_core::commands::{self, Item};
 use heimdall_core::engine::{
-    self, Command, Moderate, ReportAct, ReportForward, ReportPick, ReportRequest, ReportWho,
-    ServerChannelAction, StaffMember,
+    self, AccountAct, Command, Moderate, ReportAct, ReportForward, ReportPick, ReportRequest,
+    ReportWho, ServerChannelAction, StaffMember,
 };
 use heimdall_core::history::{HistoryItem, ItemKind};
 use heimdall_proto::moderation::Level;
@@ -19,7 +19,7 @@ use heimdall_proto::{
 use wxdragon::prelude::*;
 
 use crate::account::{button, button_row, cancel_button, finish, tell, text};
-use crate::{App, Shared, ask, choose, confirm, with_app};
+use crate::{App, Shared, ask, ask_with, choose, confirm, with_app};
 
 /// How wide the staff tools' lists are, in DIPs.
 const LIST_WIDTH: i32 = 520;
@@ -113,7 +113,257 @@ pub(crate) fn account_row(a: &AccountInfo) -> String {
     if a.disabled {
         row += ", disabled";
     }
+    if let Some(until) = a.suspended_until {
+        row += &format!(
+            ", suspended until {}",
+            heimdall_core::history::when_full(until)
+        );
+    }
+    if a.restricted {
+        row += ", kept out of public channels";
+    }
     row
+}
+
+/// What the staff can do to an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AccountChoice {
+    Warn,
+    Suspend,
+    Unsuspend,
+    Restrict,
+    Unrestrict,
+    Disable,
+    Enable,
+    RemoveBot,
+}
+
+impl AccountChoice {
+    /// As the list of actions names it.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            AccountChoice::Warn => "Warn...",
+            AccountChoice::Suspend => "Suspend...",
+            AccountChoice::Unsuspend => "End the suspension",
+            AccountChoice::Restrict => "Keep out of public channels...",
+            AccountChoice::Unrestrict => "Let back into public channels",
+            AccountChoice::Disable => "Disable...",
+            AccountChoice::Enable => "Enable...",
+            AccountChoice::RemoveBot => "Remove the bot label...",
+        }
+    }
+}
+
+/// What a staff member with `role` is offered for an account: for one
+/// the server listed, what fits how it stands now; for one it did not
+/// (whoever a report is about), each way round. Suspending is for
+/// admins, and disabling is offered only from the list of accounts.
+pub(crate) fn account_choices(
+    account: Option<&AccountInfo>,
+    role: Option<ServerRole>,
+) -> Vec<AccountChoice> {
+    use AccountChoice::*;
+    let admin = role >= Some(ServerRole::Admin);
+    let mut choices = vec![Warn];
+    match account {
+        Some(a) => {
+            if admin {
+                choices.push(if a.suspended_until.is_some() {
+                    Unsuspend
+                } else {
+                    Suspend
+                });
+            }
+            choices.push(if a.restricted { Unrestrict } else { Restrict });
+            if admin {
+                choices.push(if a.disabled { Enable } else { Disable });
+                if a.bot {
+                    choices.push(RemoveBot);
+                }
+            }
+        }
+        None => {
+            if admin {
+                choices.extend([Suspend, Unsuspend]);
+            }
+            choices.extend([Restrict, Unrestrict]);
+        }
+    }
+    choices
+}
+
+/// The lengths a suspension is offered at, in seconds; the last choice
+/// asks for another.
+const SUSPEND_LENGTHS: [(&str, u64); 5] = [
+    ("1 hour", 3600),
+    ("1 day", 86_400),
+    ("3 days", 3 * 86_400),
+    ("7 days", 7 * 86_400),
+    ("30 days", 30 * 86_400),
+];
+
+/// Asks what a warning, a suspension or keeping someone out of public
+/// channels needs, and sends it. `who` is the account's name or
+/// address, or `#N` for whoever report N is about; `said` is how the
+/// questions name them.
+pub(crate) fn act_on_account(
+    app: &Shared,
+    parent: &dyn WxWidget,
+    who: &str,
+    said: &str,
+    choice: AccountChoice,
+) {
+    let send = |act| {
+        app.borrow().send(Command::StaffAccount {
+            who: who.to_string(),
+            act,
+        });
+    };
+    let admin = |request| app.borrow().send_msg(ClientMessage::Admin(request));
+    let name = who.to_string();
+    match choice {
+        AccountChoice::Warn => {
+            if let Some(text) = ask(
+                parent,
+                &format!(
+                    "The warning for {said}. Their apps show it once, as from the server's admins. Write it yourself: do not quote a report in it."
+                ),
+                "Warn",
+            ) {
+                send(AccountAct::Warn { text });
+            }
+        }
+        AccountChoice::Suspend => {
+            let mut lengths: Vec<String> =
+                SUSPEND_LENGTHS.iter().map(|(l, _)| l.to_string()).collect();
+            lengths.push("Another length...".into());
+            let Some(chosen) = choose(
+                parent,
+                &format!("How long is {said} suspended?"),
+                "Suspend",
+                &lengths,
+                3,
+            ) else {
+                return;
+            };
+            let seconds = match SUSPEND_LENGTHS.get(chosen) {
+                Some((_, seconds)) => *seconds,
+                None => {
+                    let Some(typed) = ask(
+                        parent,
+                        "How long, from one minute to five years, as in 12h, 7d or 2w:",
+                        "Suspend",
+                    ) else {
+                        return;
+                    };
+                    match commands::suspend_seconds(&typed) {
+                        Some(seconds) => seconds,
+                        None => {
+                            tell(
+                                app,
+                                format!(
+                                    "{typed} is not a length of time from one minute to five years: try 7d, 12h or 30m."
+                                ),
+                                false,
+                            );
+                            return;
+                        }
+                    }
+                }
+            };
+            let Some(reason) = ask_with(
+                parent,
+                &format!("The reason, which {said} is told. Leave it empty for none."),
+                "Suspend",
+                "",
+            ) else {
+                return;
+            };
+            if confirm(
+                parent,
+                &format!(
+                    "Suspend {said} until {}? They are logged out on every device at once and cannot log in until then.",
+                    commands::suspended_until(seconds)
+                ),
+                "Suspend",
+            ) {
+                send(AccountAct::Suspend { seconds, reason });
+            }
+        }
+        AccountChoice::Unsuspend => send(AccountAct::Unsuspend),
+        AccountChoice::Restrict => {
+            let Some(reason) = ask_with(
+                parent,
+                &format!(
+                    "Why {said} is kept out of public channels, for the server's record. They are not told the reason. Leave it empty for none."
+                ),
+                "Keep out of public channels",
+                "",
+            ) else {
+                return;
+            };
+            if confirm(
+                parent,
+                &format!(
+                    "Keep {said} out of public channels? They are removed from the public channels they have open, and can open and create none until you let them back in. Contacts and invite-only channels are not touched."
+                ),
+                "Keep out of public channels",
+            ) {
+                send(AccountAct::Restrict { reason });
+            }
+        }
+        AccountChoice::Unrestrict => send(AccountAct::Unrestrict),
+        AccountChoice::Disable => {
+            if confirm(
+                parent,
+                &format!("Disable {said}? They are logged out on every device at once."),
+                "Disable account",
+            ) {
+                admin(AdminRequest::Disable { name });
+            }
+        }
+        AccountChoice::Enable => {
+            if confirm(
+                parent,
+                &format!("Enable {said}, so they can log in again?"),
+                "Enable account",
+            ) {
+                admin(AdminRequest::Enable { name });
+            }
+        }
+        AccountChoice::RemoveBot => {
+            if confirm(
+                parent,
+                &format!("{said} has the bot label. Remove it?"),
+                "Bot label",
+            ) {
+                admin(AdminRequest::RejectBot { name });
+            }
+        }
+    }
+}
+
+/// Lets a staff member choose what to do to an account, then does it.
+/// `account` is the account as the server listed it, if it did.
+pub(crate) fn account_actions(
+    app: &Shared,
+    parent: &dyn WxWidget,
+    who: &str,
+    said: &str,
+    account: Option<&AccountInfo>,
+) {
+    let role = app.borrow().role;
+    let choices = account_choices(account, role);
+    let labels: Vec<String> = choices.iter().map(|c| c.label().to_string()).collect();
+    if let Some(chosen) = choose(
+        parent,
+        &format!("What to do with {said}?"),
+        "Account",
+        &labels,
+        0,
+    ) {
+        act_on_account(app, parent, who, said, choices[chosen]);
+    }
 }
 
 /// What the app says of reports it had not seen: nothing when there are
@@ -1233,6 +1483,7 @@ pub(crate) fn reports_dialog(app: &Shared) {
     let read = button(&dialog, &row, "R&ead...");
     let resolve = button(&dialog, &row, "Re&solve...");
     let pass_on = button(&dialog, &row, "&Pass on...");
+    let act = button(&dialog, &row, "&Act on the account...");
     let delete = button(&dialog, &row, "&Delete...");
     cancel_button(&dialog, &row, "Done");
     finish(&dialog, sizer);
@@ -1328,6 +1579,27 @@ pub(crate) fn reports_dialog(app: &Shared) {
                         });
                     }
                 }
+            }
+        });
+    }
+    {
+        let (app, selected) = (app.clone(), selected.clone());
+        act.on_click(move |_| {
+            let Some((report, number, _)) = selected() else {
+                tell(&app, "Select a report first.", false);
+                return;
+            };
+            // The server's record then names this report with what was
+            // done. The report itself stays open until it is resolved.
+            match &report.about {
+                heimdall_proto::ReportAbout::Person { address } => {
+                    account_actions(&app, &dialog, &format!("#{number}"), address, None);
+                }
+                _ => tell(
+                    &app,
+                    format!("Report {number} is about a channel, not a person."),
+                    false,
+                ),
             }
         });
     }
@@ -1633,8 +1905,68 @@ mod tests {
             role: Some(ServerRole::Admin),
             disabled: true,
             bot: false,
+            suspended_until: None,
+            restricted: false,
         };
         assert_eq!(account_row(&account), "ana, admin, disabled");
+        let kept_out = AccountInfo {
+            name: "sam".into(),
+            role: None,
+            disabled: false,
+            bot: false,
+            suspended_until: None,
+            restricted: true,
+        };
+        assert_eq!(account_row(&kept_out), "sam, kept out of public channels");
+        let suspended = AccountInfo {
+            suspended_until: Some(4_102_444_800),
+            restricted: false,
+            ..kept_out.clone()
+        };
+        assert!(account_row(&suspended).starts_with("sam, suspended until "));
+
+        // What each role is offered for an account, by how it stands.
+        use AccountChoice::*;
+        let moderator = Some(ServerRole::Moderator);
+        let admin = Some(ServerRole::Admin);
+        assert_eq!(
+            account_choices(Some(&kept_out), moderator),
+            [Warn, Unrestrict]
+        );
+        assert_eq!(
+            account_choices(Some(&kept_out), admin),
+            [Warn, Suspend, Unrestrict, Disable]
+        );
+        assert_eq!(
+            account_choices(Some(&suspended), admin),
+            [Warn, Unsuspend, Restrict, Disable]
+        );
+        assert_eq!(
+            account_choices(Some(&account), admin),
+            [Warn, Suspend, Restrict, Enable]
+        );
+        let bot = AccountInfo {
+            bot: true,
+            ..suspended.clone()
+        };
+        assert_eq!(
+            account_choices(Some(&bot), Some(ServerRole::Owner)),
+            [Warn, Unsuspend, Restrict, Disable, RemoveBot]
+        );
+        // Whoever a report is about is not in a list: each way round.
+        assert_eq!(
+            account_choices(None, moderator),
+            [Warn, Restrict, Unrestrict]
+        );
+        assert_eq!(
+            account_choices(None, admin),
+            [Warn, Suspend, Unsuspend, Restrict, Unrestrict]
+        );
+        for choice in [
+            Warn, Suspend, Unsuspend, Restrict, Unrestrict, Disable, Enable, RemoveBot,
+        ] {
+            assert!(!choice.label().is_empty());
+        }
         // Owners are made on the server: never offered.
         assert!(!ROLES_TO_GIVE.contains(&Some(ServerRole::Owner)));
     }

@@ -16,6 +16,11 @@ use heimdall_proto::moderation::{
 
 use super::{Mic, Out, Session, Speaker, Target, room};
 
+/// How long after saying that a server's staff keep this account out of
+/// public channels it is not said again: the channels open at the time
+/// are closed one after another.
+const RESTRICTED_QUIET: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The newest roster of a channel's admins this account accepted: kept in
 /// the vault, so every device follows the channel's chain of rosters on
 /// from it, and knows the admins' keys before the server says anything.
@@ -765,6 +770,29 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         ));
         let room = id.to_string();
         self.edit(move |v| super::channels::forget_channel(v, &name, &room))
+    }
+
+    /// A server's staff keep this account out of public channels, and the
+    /// room was closed for us: the staff of this account's own server,
+    /// or of `server`, which hosts the channel. The channel stays in the
+    /// list with its key and its history, and its room is left closed
+    /// for this session.
+    pub(super) fn restricted(&mut self, id: &str, server: &str) {
+        let Some(r) = self.rooms.get_mut(id) else {
+            return;
+        };
+        r.opened = false;
+        self.pending_rules.remove(id);
+        self.room_gone(id);
+        let server = super::one_line(server, 253).to_lowercase();
+        let now = std::time::Instant::now();
+        let said = self.restricted_said.get(&server);
+        if said.is_some_and(|at| now.duration_since(*at) < RESTRICTED_QUIET) {
+            return;
+        }
+        self.restricted_said.insert(server.clone(), now);
+        let words = super::restricted_words(&server, &self.domain);
+        self.say(words);
     }
 
     /// Runs a moderation command for `channel`.

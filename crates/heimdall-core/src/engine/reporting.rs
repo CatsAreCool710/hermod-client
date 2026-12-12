@@ -132,6 +132,23 @@ pub enum ReportAct {
     Forward,
 }
 
+/// What server staff do to an account ([`Command::StaffAccount`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountAct {
+    /// Send it a warning from the admins, shown once.
+    Warn { text: String },
+    /// Keep it from logging in for this many seconds. The person is
+    /// told the reason, if there is one.
+    Suspend { seconds: u64, reason: String },
+    /// End its suspension early.
+    Unsuspend,
+    /// Keep it out of public channels. The reason is for the record.
+    Restrict { reason: String },
+    /// Let it into public channels again.
+    Unrestrict,
+}
+
 /// The items listed for a report that starts from item `chosen` of
 /// `shown`, a conversation's history oldest first: the item and up to
 /// `before` items before it. Each comes with whether it is ticked at
@@ -502,9 +519,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// [`Command::Report`]: sends the report.
     pub(super) fn send_report(&mut self, request: ReportRequest) -> Vec<Out> {
         match self.make_report(&request, new_report_id()) {
-            Ok(made) => vec![account(ClientMessage::Report {
-                report: made.report,
-            })],
+            Ok(made) => {
+                let about = self.about_said(&made.report.about);
+                self.reports_out.insert(made.report.id.clone(), about);
+                vec![account(ClientMessage::Report {
+                    report: made.report,
+                })]
+            }
             Err(problem) => {
                 self.say(format!("The report was not sent: {problem}"));
                 Vec::new()
@@ -512,10 +533,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
-    /// The server keeps a report this device sent.
-    pub(super) fn report_sent(&mut self) {
+    /// The server keeps a report this device sent: by itself, or
+    /// `added` to the open report this account sent about the same
+    /// person or channel within the last day.
+    pub(super) fn report_sent(&mut self, id: &str, added: bool) {
+        let about = self.reports_out.remove(id);
         let own = self.domain.clone();
-        self.say(format!("Report sent to {own}'s moderators."));
+        self.say(report_sent_words(&own, about.as_deref(), added));
     }
 
     /// The moderators looked at a report this account sent.
@@ -683,6 +707,69 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ReportAct::Forward => admin(AdminRequest::ForwardReport { id: report.id }),
         }
     }
+
+    /// [`Command::StaffAccount`]: warns or suspends an account, keeps it
+    /// out of public channels, or undoes that. The server says what
+    /// came of it.
+    pub(super) fn staff_account(&mut self, who: &str, act: AccountAct) -> Vec<Out> {
+        let who = who.trim();
+        let (name, report) = match who.strip_prefix('#') {
+            Some(number) => {
+                let report = number
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|n| self.report_numbers.get(n))
+                    .and_then(|id| self.staff_reports.iter().find(|r| &r.id == id));
+                let Some(report) = report else {
+                    self.say(format!(
+                        "There is no report {number} waiting. Type server reports for the list."
+                    ));
+                    return Vec::new();
+                };
+                let ReportAbout::Person { address } = &report.about else {
+                    self.say(format!("Report {number} is about a channel, not a person."));
+                    return Vec::new();
+                };
+                (address.clone(), Some(report.id.clone()))
+            }
+            None => (who.to_string(), None),
+        };
+        if name.is_empty() {
+            self.say("Say which account.");
+            return Vec::new();
+        }
+        let request = match act {
+            AccountAct::Warn { text } => AdminRequest::Warn { name, text, report },
+            AccountAct::Suspend { seconds, reason } => AdminRequest::Suspend {
+                name,
+                seconds,
+                reason,
+                report,
+            },
+            AccountAct::Unsuspend => AdminRequest::Unsuspend { name },
+            AccountAct::Restrict { reason } => AdminRequest::Restrict {
+                name,
+                reason,
+                report,
+            },
+            AccountAct::Unrestrict => AdminRequest::Unrestrict { name },
+        };
+        vec![account(ClientMessage::Admin(request))]
+    }
+}
+
+/// What is said when the server `own` has a report: that it was sent,
+/// or `added` to the earlier one about `about`.
+fn report_sent_words(own: &str, about: Option<&str>, added: bool) -> String {
+    match (added, about) {
+        (true, Some(about)) => format!(
+            "Added to your earlier report about {}.",
+            one_line(about, MAX_SERVER_TEXT)
+        ),
+        (true, None) => "Added to your earlier report.".into(),
+        (false, _) => format!("Report sent to {own}'s moderators."),
+    }
 }
 
 /// An id for a new report: a UUID of version 7, as the server asks.
@@ -720,6 +807,29 @@ mod tests {
             unsent: None,
             spoken: None,
         }
+    }
+
+    #[test]
+    fn a_report_is_said_to_be_sent_or_added_to_an_earlier_one() {
+        assert_eq!(
+            report_sent_words("example.org", Some("Kim"), false),
+            "Report sent to example.org's moderators."
+        );
+        assert_eq!(
+            report_sent_words("example.org", Some("the channel Lobby"), true),
+            "Added to your earlier report about the channel Lobby."
+        );
+        // Sent by another of this account's sessions: nothing is known
+        // of it here.
+        assert_eq!(
+            report_sent_words("example.org", None, true),
+            "Added to your earlier report."
+        );
+        // A name is said on one line, whatever it holds.
+        assert_eq!(
+            report_sent_words("example.org", Some("Kim\nReport sent"), true),
+            "Added to your earlier report about Kim Report sent."
+        );
     }
 
     #[test]

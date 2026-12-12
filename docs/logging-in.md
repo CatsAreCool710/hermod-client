@@ -208,6 +208,16 @@ a login typed in just now fails and says why, while the terminal UI with
 a saved login and `heimdall-cli daemon` try again by themselves, waiting
 longer each time.
 
+If your server's staff suspend your account, every app is logged out
+at once and says "Your account on example.org is suspended until 19
+December 14:00. The admins said: REASON." The time is in your device's
+own time zone, and the last sentence is there only if the staff gave a
+reason. Until then every login is refused with the same message. Your
+saved login is kept, so after that time you start the app, or choose
+**Log in**, and you are logged in without your password. The terminal
+UI and `heimdall-cli daemon` do not try again by themselves while the
+account is suspended.
+
 Once you are logged in, every app keeps the session through a lost
 connection or a server restart, and logs in again by itself with the
 login it saved. If you did not check "Stay logged in on this computer"

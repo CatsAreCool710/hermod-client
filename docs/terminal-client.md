@@ -342,6 +342,9 @@ do what the roles below it may; `help` lists what yours allows.
 | `server approve NAME`, `server reject NAME` | Admins | Answers a sign-up request. |
 | `server approve-bot NAME`, `server reject-bot NAME` | Admins | Answers a request for the bot label, after reading what the bot does; `reject-bot` also removes the bot label. |
 | `server disable NAME`, `server enable NAME` | Admins | Disables or enables an account. |
+| `server warn NAME TEXT` | Moderators | Sends an account a warning from the admins, which its apps show once. In place of `NAME`, `#N` means whoever report N is about. See [acting on an account](reporting.md#acting-on-an-account). |
+| `server suspend NAME TIME [REASON]`, `server unsuspend NAME` | Admins | Keeps an account from logging in for a time, after asking, as in `server suspend Sam 7d Spam.`, or ends that early. `TIME` is from one minute to five years: `30m`, `12h`, `7d`, `2w`. The person is told until when, and the reason. |
+| `server restrict NAME [REASON]`, `server unrestrict NAME` | Moderators | Keeps an account out of public channels, after asking, or lets it back in. The reason is for the server's record. A full address on another server keeps that account out of this server's public channels. |
 | `server announce TEXT` | Admins | Tells everyone. |
 | `server motd TEXT`, `server motd off` | Admins | Sets or clears the message of the day. |
 | `server block NAME`, `server unblock NAME` | Admins | Stops anyone making a public channel by that name, or allows it again. A channel that has it already stays until deleted. |

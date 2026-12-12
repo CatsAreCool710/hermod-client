@@ -433,6 +433,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.emit(Event::Announcement { text, at });
     }
 
+    /// A warning from the server's admins to this account. It has the
+    /// announcement's sound and is said whatever else is going on: it
+    /// is rare, and meant for this person.
+    pub(super) fn warning(&mut self, at: i64, text: String) {
+        let text = one_line(&text, heimdall_proto::MAX_WARNING_CHARS);
+        if text.is_empty() {
+            return;
+        }
+        self.speaker.tone(Tone::Announcement);
+        let own = self.domain.clone();
+        self.say(format!("Warning from {own}'s admins: {text}"));
+        self.emit(Event::AdminWarning { text, at });
+    }
+
     /// The server's message of the day, at login or as it changes. At
     /// login it is said only if it is not the one this device said last:
     /// it is for reading once, not at every login. [`Command::Motd`] says

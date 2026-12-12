@@ -50,8 +50,8 @@ mod reporting;
 mod split;
 pub use moderation::Moderate;
 pub use reporting::{
-    ReportAct, ReportPick, ReportRequest, ReportWho, forward_words, item_line, items_words,
-    listed_for, state_words,
+    AccountAct, ReportAct, ReportPick, ReportRequest, ReportWho, forward_words, item_line,
+    items_words, listed_for, state_words,
 };
 
 /// A new channel, and how it starts: see [`Command::NewChannel`].
@@ -511,6 +511,14 @@ pub enum Command {
     StaffReport {
         number: u32,
         act: ReportAct,
+    },
+    /// As server staff, warn or suspend an account, keep it out of
+    /// public channels, or undo that. `who` is the account's name or
+    /// address, or `#N` for whoever report N is about, which also names
+    /// that report in the server's record of what the staff did.
+    StaffAccount {
+        who: String,
+        act: AccountAct,
     },
     /// Say "To Testers, 4 can hear" when a turn starts (this device's
     /// setting; on unless told otherwise).
@@ -1191,6 +1199,9 @@ pub enum Event {
     Missed(Vec<(Target, u32)>),
     /// From the server's admins, to everyone.
     Announcement { text: String, at: i64 },
+    /// A warning from the server's admins, to this account alone. It
+    /// comes once.
+    AdminWarning { text: String, at: i64 },
     /// The server's message of the day, if any.
     Motd(Option<String>),
     /// How long the server keeps history for us, as we asked.
@@ -1289,6 +1300,35 @@ pub enum Refusal {
     /// failing, a login that took too long. A saved login is kept; trying
     /// again later may work.
     ForNow,
+}
+
+/// What a suspended account is told: until when, in this device's own
+/// time, and what the staff said, if anything. `domain` is the
+/// account's server, or empty if it is not known yet.
+pub fn suspended_words(domain: &str, until: i64, reason: &str) -> String {
+    let on = match domain {
+        "" => String::new(),
+        domain => format!(" on {domain}"),
+    };
+    let mut words = format!(
+        "Your account{on} is suspended until {}.",
+        crate::history::when_full(until)
+    );
+    let reason = one_line(reason, heimdall_proto::MAX_REASON_CHARS);
+    if !reason.is_empty() {
+        words.push_str(&format!(" The admins said: {reason}"));
+    }
+    words
+}
+
+/// What someone is told when a server's staff keep their account out of
+/// public channels: `server`'s staff, for an account on `own`.
+pub fn restricted_words(server: &str, own: &str) -> String {
+    if server.is_empty() || server.eq_ignore_ascii_case(own) {
+        format!("An admin of {own} keeps your account out of public channels.")
+    } else {
+        format!("An admin of {server} keeps your account out of public channels there.")
+    }
 }
 
 /// What a refusal at login means, from the server's message. The server
@@ -2185,6 +2225,13 @@ struct Session<'a, M: Mic, S: Speaker> {
     report_numbers: Vec<String>,
     /// As server staff: the reports last sent by the server.
     staff_reports: Vec<heimdall_proto::Report>,
+    /// The reports on their way to the server, by id: whom or what each
+    /// is about, as said.
+    reports_out: HashMap<String, String>,
+    /// The servers whose staff keep this account out of public
+    /// channels, and when that was last said: it is said once for the
+    /// channels closed together, not once for each.
+    restricted_said: HashMap<String, Instant>,
     /// Waiting to be linked: our side, with the code shown.
     link: Option<Link>,
     /// Linking another device: the code typed.
@@ -3211,6 +3258,8 @@ async fn session<M: Mic, S: Speaker>(
     events: &mut (dyn FnMut(Event) + Send),
 ) -> anyhow::Result<End> {
     let Route { url, web, mut link } = route;
+    // For a suspension that is said before the server names itself.
+    let login_domain = domain_of(&login.username).unwrap_or_default();
     tracing::debug!(key_store = ?login.key_store, username = %login.username, "opening keys");
     let key_store = login.key_store.clone();
     // The key store and the history are encrypted files (SQLCipher), with a
@@ -3326,6 +3375,8 @@ async fn session<M: Mic, S: Speaker>(
         sent_reports: Vec::new(),
         report_numbers: Vec::new(),
         staff_reports: Vec::new(),
+        reports_out: HashMap::new(),
+        restricted_said: HashMap::new(),
         link: None,
         linking: None,
         vault: Vault::default(),
@@ -3529,6 +3580,20 @@ async fn session<M: Mic, S: Speaker>(
                             return Ok(End::Refused(
                                 refusal(message),
                                 one_line(message, MAX_SERVER_TEXT),
+                            ));
+                        }
+                        if let ServerMessage::Suspended { until, reason } = &event {
+                            // At login, or while logged in: the saved
+                            // login is kept for when it ends.
+                            let domain = if s.domain.is_empty() {
+                                &login_domain
+                            } else {
+                                &s.domain
+                            };
+                            s.kept.told = None;
+                            return Ok(End::Refused(
+                                Refusal::Blocked,
+                                suspended_words(domain, *until, reason),
                             ));
                         }
                         s.server_message(event).await?
@@ -7668,6 +7733,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::SentReports => vec![account(ClientMessage::SentReports)],
             Command::WithdrawReport(number) => self.withdraw_report(number),
             Command::StaffReport { number, act } => self.staff_report(number, act),
+            Command::StaffAccount { who, act } => self.staff_account(&who, act),
             Command::SayListeners(on) => {
                 self.say_listeners = on;
                 Vec::new()
@@ -8067,6 +8133,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 out.extend(self.join_server_channels(auto_join));
             }
             ServerMessage::Announcement { at, text, .. } => self.announcement(at, text),
+            ServerMessage::Warning { at, text, .. } => self.warning(at, text),
+            // Ends the session before it gets here.
+            ServerMessage::Suspended { .. } => {}
             ServerMessage::Motd { motd } => self.motd(motd, false),
             ServerMessage::Keep { keep } => self.emit(Event::Keep(keep)),
             ServerMessage::BotState { bot, pending } => self.bot_state(bot, pending),
@@ -8275,7 +8344,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 });
                 self.emit(Event::AdminChanged { role });
             }
-            ServerMessage::ReportSent { .. } => self.report_sent(),
+            ServerMessage::ReportSent { id, added_to } => {
+                self.report_sent(&id, added_to.is_some());
+            }
             ServerMessage::ReportWithdrawn { .. } => self.report_withdrawn(),
             ServerMessage::ReportReviewed { about, .. } => self.report_reviewed(&about),
             ServerMessage::SentReports { reports } => self.sent_reports(reports),
@@ -8577,6 +8648,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             } => out.extend(self.rules_outdated(&id, state, talk_limit)),
             RoomEvent::Kicked { room: id } => out.extend(self.kicked(&id)),
             RoomEvent::Banned { room: id } => out.extend(self.banned(&id)),
+            RoomEvent::Restricted { room: id, server } => self.restricted(&id, &server),
             RoomEvent::Joined { room: id, sub } => {
                 if let Some(r) = self.rooms.get_mut(&id) {
                     r.subs.insert(sub, None);

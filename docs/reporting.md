@@ -143,6 +143,12 @@ it. Your server may refuse it:
 - "Your server does not take reports from your account." Your server's
   operators can set this for an account that sends false reports.
 
+When you report the same person or channel again within a day, and
+your first report is still open, your server adds the new items and
+your new note to the first report. The app then says "Added to your
+earlier report about Kim." The second report still counts toward how
+many you may send, and **Reports you sent** shows one report.
+
 When a moderator resolves your report, you are told "example.org's
 moderators have looked at your report about kim@example.net." You are
 not told what they did.
@@ -239,6 +245,13 @@ where it came from. The buttons are:
   name and without their note? They get the items the reporter chose,
   with nobody named but the person reported. This cannot be taken
   back."
+- **Act on the account...**: for a report about a person, lists what
+  you can do to that account: **Warn...**, **Suspend...**, **End the
+  suspension**, **Keep out of public channels...** and **Let back into
+  public channels**. Suspending is for admins and owners. The server's
+  record then names this report with what you did. The report stays
+  open until you resolve it. See
+  [acting on an account](#acting-on-an-account).
 - **Delete...**: deletes the report and what it holds, after asking.
   The reporter is not told.
 - **Done**: closes the dialog.
@@ -263,9 +276,80 @@ The staff's actions on reports go into a record on the server:
 resolving, passing on and deleting. Reading a report in an app is not
 recorded.
 
-The apps have no warn, suspend or restrict action for an account. Use
-the account tools under **Admin**, and the operator commands on the
-server.
+### Acting on an account
+
+The staff have three ways to act on an account, short of disabling it.
+None of them shows you anything the person said. Each is recorded on
+the server with your address.
+
+- **A warning.** You write it, at most 1,000 characters. The person's
+  apps show and speak it once, as "Warning from example.org's admins:"
+  and your text. It reaches them now if one of their apps is logged in,
+  and at their next login otherwise. Do not quote a report in it: the
+  reporter showed those items to the staff, not to the person reported.
+  Moderators, admins and owners can warn.
+- **A suspension.** The account cannot log in for a time, from one
+  minute to five years, and it ends by itself. The person is logged out
+  on every device at once and is told until when, and the reason if
+  you give one, at most 500 characters. Admins and owners can suspend,
+  and end a suspension early.
+- **Keeping the account out of public channels.** The account opens no
+  public channel and creates no channel, until a staff member lets it
+  back in. Its contacts and invite-only channels are not touched. The
+  person is told that an admin did this, not why: a reason you give is
+  for the server's record only. Moderators, admins and owners can do
+  this. With a full address on another server, such as
+  `sam@example.net`, it keeps that account out of the public channels
+  your server hosts.
+
+You act on nobody at your own role or above, and not on your own
+account. An owner is acted on only with the operator commands on the
+server. Only an account on your own server can be warned or suspended.
+
+In the desktop app, **Admin > Accounts...** lists the accounts, for
+admins and owners. Each row says what holds for the account, as in
+"sam, suspended until 19 December 14:00, kept out of public channels".
+Choose an account, then what to do with it. The list offers what fits:
+**Warn...**, **Suspend...** or **End the suspension**, **Keep out of
+public channels...** or **Let back into public channels**,
+**Disable...** or **Enable...**, and **Remove the bot label...** for a
+bot.
+
+- **Warn...** asks for the warning.
+- **Suspend...** asks how long: **1 hour**, **1 day**, **3 days**, **7
+  days**, which is selected first, **30 days** or **Another
+  length...**, which takes a length such as `12h`, `7d` or `2w`. It then
+  asks for the reason, which you can leave empty, and asks "Suspend sam
+  until 19 December 14:00? They are logged out on every device at once
+  and cannot log in until then."
+- **Keep out of public channels...** asks for the reason for the
+  record, which you can leave empty, and then asks before it does it.
+
+Moderators have no **Accounts...** item. They act from a report with
+**Act on the account...**, or with the commands.
+
+In the terminal clients, and in the command box of the terminal UI:
+
+| Command | Who | What it does |
+|---------|-----|--------------|
+| `server warn NAME TEXT` | Moderators | Sends the account a warning. |
+| `server suspend NAME TIME [REASON]` | Admins | Suspends the account, after asking. `TIME` is a length such as `30m`, `12h`, `7d` or `2w`. A day is 24 hours. The person is told the reason. |
+| `server unsuspend NAME` | Admins | Ends the suspension early. |
+| `server restrict NAME [REASON]` | Moderators | Keeps the account out of public channels, after asking. The reason is for the record. |
+| `server unrestrict NAME` | Moderators | Lets it back in. |
+
+In place of `NAME`, `#N` means whoever report N is about, as in
+`server warn #4 Stop sending links.` The server's record then names
+that report. A report about a channel names no account: "Report 4 is
+about a channel, not a person."
+
+The server answers each command, as in "Warned Sam. They are told now
+if they are logged in, and at their next login otherwise." or
+"Suspended Sam until 19 December 2026, 14:00 UTC. The suspension ends
+by itself." The server gives its times in UTC.
+
+There is no appeal inside the apps. Someone who disagrees writes to
+the staff some other way.
 
 ## What your server keeps
 

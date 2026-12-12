@@ -2186,6 +2186,7 @@ pub(crate) fn on_event(
         Event::Nudged { .. }
         | Event::ItemRemoved { .. }
         | Event::Announcement { .. }
+        | Event::AdminWarning { .. }
         | Event::Motd(_)
         | Event::Keep(_) => {}
         Event::Talking { on, to, scripted } => {
