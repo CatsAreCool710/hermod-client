@@ -3479,8 +3479,19 @@ async fn members_given_different_changes_are_warned_and_send_nothing() {
     // that had seen the first change would refuse the older group.
     server.kill();
     server.restore_database(&before);
+    // The app lets go of its key store a moment after it says it
+    // closed. Until then the file cannot be deleted on Windows, and
+    // closing takes away what the database kept beside it.
     for (path, _) in files_like(dir.path(), "bo.db") {
-        std::fs::remove_file(path).unwrap();
+        let mut tries = 0;
+        while let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                break;
+            }
+            tries += 1;
+            assert!(tries < 100, "{}: {e}", path.display());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
     for (path, bytes) in &bo_before {
         std::fs::write(path, bytes).unwrap();
@@ -3497,11 +3508,27 @@ async fn members_given_different_changes_are_warned_and_send_nothing() {
     // Kim and Sam are in the same epoch of different groups. Neither
     // hears the other, and nothing else would say so.
     let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
-    let warning = "Warning: people in Lobby do not see the same conversation. Its server may be faulty or hostile. Nothing more will be sent there until it is fixed.";
+    // The warning names who sees another group: for Kim that is Sam, Bo
+    // or both, whoever said so by then, and for Sam it is Kim.
+    let warning = "do not see the same conversation in Lobby. Its server may be faulty or hostile. Nothing more will be sent there until it is fixed.";
     let long = Duration::from_secs(15);
     let says = |text: &'static str| move |e: &Event| matches!(e, Event::Say(t) if t.contains(text));
-    kim.wait_up_to(long, says(warning)).await;
-    sam.wait_up_to(long, says(warning)).await;
+    let Event::Say(heard) = kim.wait_up_to(long, says(warning)).await else {
+        unreachable!()
+    };
+    assert!(
+        ["Sam", "Bo", "Sam and Bo", "Bo and Sam"]
+            .iter()
+            .any(|who| heard.eq_ignore_ascii_case(&format!("Warning: you and {who} {warning}"))),
+        "{heard}"
+    );
+    let Event::Say(heard) = sam.wait_up_to(long, says(warning)).await else {
+        unreachable!()
+    };
+    assert!(
+        heard.eq_ignore_ascii_case(&format!("Warning: you and Kim {warning}")),
+        "{heard}"
+    );
     let refused = "Can't send to Lobby: people there do not see the same conversation, and its server may be faulty or hostile.";
     for client in [&mut kim, &mut sam] {
         client.send(Command::SendMessage {

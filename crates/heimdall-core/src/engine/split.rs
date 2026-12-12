@@ -21,11 +21,21 @@
 //!
 //! A device that is invisible sends no marks, as it sends no presence: a
 //! mark is signed, and would say it is connected. It still reads them.
+//!
+//! A mark for another group is a claim this device cannot check: it is
+//! not in that group. So a member can raise the warning with a mark for a
+//! group that does not exist, and no check on the mark tells that from a
+//! real split. Two things limit it. The warning names who sees another
+//! group, so the conversation's staff know whom to remove, which changes
+//! the epoch and ends it. And a device that says it sees another group,
+//! and afterwards sends a text message that opens with the keys of this
+//! device's epoch, has shown that it is in this group ([`sealed_here`]):
+//! its marks count for nothing for the rest of the epoch.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use heimdall_e2ee::{Device, GroupView};
+use heimdall_e2ee::{Device, GroupView, Member};
 use heimdall_proto::{RoomRequest, Target};
 use tokio::time::Instant;
 
@@ -38,7 +48,7 @@ pub(super) const SPLIT_CONFIRM: Duration = Duration::from_secs(4);
 /// sees again, so that the others can confirm it.
 pub(super) const SPLIT_RECHECK: Duration = Duration::from_secs(6);
 
-/// Members of a room who see another group than this device does.
+/// Devices in a room that see another group than this device does.
 #[derive(Debug)]
 pub(super) struct Split {
     /// This device's epoch when they said so. Once it moves on, what
@@ -46,12 +56,45 @@ pub(super) struct Split {
     epoch: u64,
     /// When the first of them said so.
     first: Instant,
-    /// Their addresses.
-    who: HashSet<String>,
+    /// The devices, by their keys.
+    who: HashMap<Vec<u8>, Differs>,
     /// The user was warned. Nothing is sent to the room while so.
     told: bool,
     /// This device said which group it sees again, to have it confirmed.
     rechecked: bool,
+    /// Devices whose marks for another group were false: each showed
+    /// afterwards that it is in this device's group. What they say of
+    /// the group counts for nothing while this epoch lasts.
+    refuted: HashSet<Vec<u8>>,
+}
+
+/// A device that sees another group.
+#[derive(Debug)]
+struct Differs {
+    /// Its account.
+    address: String,
+    /// When it last signed a mark saying so, by its own clock (seconds
+    /// since 1970).
+    at: u64,
+}
+
+/// What a device said of the group: who, and when it signed that, by
+/// its own clock (seconds since 1970).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Said<'a> {
+    pub device: &'a [u8],
+    pub address: &'a str,
+    pub at: u64,
+}
+
+impl<'a> Said<'a> {
+    pub(super) fn by(member: &'a Member, at: u64) -> Self {
+        Said {
+            device: &member.device_key,
+            address: &member.address,
+            at,
+        }
+    }
 }
 
 /// What to do about a member's epoch mark.
@@ -68,12 +111,12 @@ pub(super) enum Seen {
     Healed,
 }
 
-/// Takes what `who` says of the group, as this device in `epoch` reads
-/// it at `now`.
+/// Takes what a device says of the group, as this device in `epoch`
+/// reads it at `now`.
 pub(super) fn seen(
     split: &mut Option<Split>,
     epoch: u64,
-    who: &str,
+    who: Said<'_>,
     view: GroupView,
     now: Instant,
 ) -> Seen {
@@ -81,30 +124,37 @@ pub(super) fn seen(
     if split.as_ref().is_some_and(|s| s.epoch != epoch) {
         *split = None;
     }
-    match (view, split.as_mut()) {
-        (GroupView::OtherEpoch, _) | (GroupView::Same, None) => Seen::Nothing,
-        (GroupView::Same, Some(s)) => {
-            s.who.remove(who);
-            if !s.who.is_empty() {
+    match view {
+        GroupView::OtherEpoch => Seen::Nothing,
+        GroupView::Same => agrees(split, who.device),
+        GroupView::Split => {
+            // A device whose mark for another group was false before.
+            if split
+                .as_ref()
+                .is_some_and(|s| s.refuted.contains(who.device))
+            {
                 return Seen::Nothing;
             }
-            let told = s.told;
-            *split = None;
-            if told { Seen::Healed } else { Seen::Nothing }
-        }
-        (GroupView::Split, None) => {
-            *split = Some(Split {
+            let s = split.get_or_insert_with(|| Split {
                 epoch,
                 first: now,
-                who: HashSet::from([who.to_string()]),
+                who: HashMap::new(),
                 told: false,
                 rechecked: false,
+                refuted: HashSet::new(),
             });
-            Seen::Reply
-        }
-        (GroupView::Split, Some(s)) => {
-            s.who.insert(who.to_string());
-            if !s.told && now.duration_since(s.first) >= SPLIT_CONFIRM {
+            let first = s.who.is_empty();
+            let differs = s.who.entry(who.device.to_vec()).or_insert(Differs {
+                address: who.address.to_string(),
+                at: who.at,
+            });
+            differs.at = differs.at.max(who.at);
+            if first {
+                s.first = now;
+                s.told = false;
+                s.rechecked = false;
+                Seen::Reply
+            } else if !s.told && now.duration_since(s.first) >= SPLIT_CONFIRM {
                 s.told = true;
                 Seen::Warn
             } else {
@@ -114,12 +164,71 @@ pub(super) fn seen(
     }
 }
 
+/// The device with key `device` no longer sees another group. The split
+/// is over once none does.
+fn agrees(split: &mut Option<Split>, device: &[u8]) -> Seen {
+    let Some(s) = split.as_mut() else {
+        return Seen::Nothing;
+    };
+    if s.who.remove(device).is_none() || !s.who.is_empty() {
+        return Seen::Nothing;
+    }
+    let told = std::mem::take(&mut s.told);
+    s.rechecked = false;
+    // Kept only to remember whose marks were false.
+    if s.refuted.is_empty() {
+        *split = None;
+    }
+    if told { Seen::Healed } else { Seen::Nothing }
+}
+
+/// A device sent a text message that opened with the keys of this
+/// device's `epoch`, signed at `who.at` by its own clock. A text message
+/// is signed over the group as its sender has it, so the device is in
+/// this group. If it said before that it sees another one in this epoch,
+/// that was false: a device is in one group at a time, and cannot come
+/// back to an epoch it left. Its marks then count for nothing while the
+/// epoch lasts.
+///
+/// "Before" is by the times the device itself signed, not by what
+/// arrived first: the server could hold a message back until after a
+/// true mark.
+pub(super) fn sealed_here(split: &mut Option<Split>, epoch: u64, who: Said<'_>) -> Seen {
+    let Some(s) = split.as_mut().filter(|s| s.epoch == epoch) else {
+        return Seen::Nothing;
+    };
+    if !s.who.get(who.device).is_some_and(|d| who.at > d.at) {
+        return Seen::Nothing;
+    }
+    s.refuted.insert(who.device.to_vec());
+    agrees(split, who.device)
+}
+
+/// The accounts of the devices that see another group, in order.
+pub(super) fn who_differs(split: &Split) -> Vec<String> {
+    let mut all: Vec<String> = split.who.values().map(|d| d.address.clone()).collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// "Kim", "Kim and Sam", or "Kim, Sam and 2 more".
+pub(super) fn names_words(names: &[String]) -> String {
+    match names {
+        [] => "someone".to_string(),
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        [one, two, rest @ ..] => format!("{one}, {two} and {} more", rest.len()),
+    }
+}
+
 /// What the user is told once, when the members of `to` (said as
-/// `name`) no longer see the same group.
-pub(super) fn split_warning(to: &Target, name: &str) -> String {
+/// `name`) no longer see the same group. `who` says which of them see
+/// another one than this device, as [`names_words`] gives it.
+pub(super) fn split_warning(to: &Target, name: &str, who: &str) -> String {
     match to {
         Target::Channel(_) => format!(
-            "Warning: people in {name} do not see the same conversation. Its server may be faulty or hostile. Nothing more will be sent there until it is fixed."
+            "Warning: you and {who} do not see the same conversation in {name}. Its server may be faulty or hostile. Nothing more will be sent there until it is fixed."
         ),
         Target::Contact(_) => format!(
             "Warning: you and {name} do not see the same conversation. The server may be faulty or hostile. Nothing more will be sent to them until it is fixed."
@@ -188,7 +297,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(epoch) = self.keys.epoch(id) else {
             return Vec::new();
         };
-        let Some((member, view)) = self.keys.open_epoch_mark(&key, data, unix_now()) else {
+        let Some((member, view, at)) = self.keys.open_epoch_mark(&key, data, unix_now()) else {
             tracing::debug!("an epoch mark that does not open");
             return Vec::new();
         };
@@ -201,7 +310,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         };
         let to = r.conversation.clone();
-        let seen = seen(&mut r.split, epoch, &member.address, view, Instant::now());
+        let seen = seen(
+            &mut r.split,
+            epoch,
+            Said::by(&member, at),
+            view,
+            Instant::now(),
+        );
+        let differ = r.split.as_ref().map(who_differs).unwrap_or_default();
         let name = self.said_name(&to);
         match seen {
             Seen::Nothing => Vec::new(),
@@ -212,13 +328,56 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Seen::Warn => {
                 tracing::warn!(epoch, "the conversation's group has split");
-                self.say(split_warning(&to, &name));
+                let who = self.differ_words(&differ);
+                self.say(split_warning(&to, &name, &who));
                 Vec::new()
             }
             Seen::Healed => {
                 self.say(split_over(&to, &name));
                 Vec::new()
             }
+        }
+    }
+
+    /// The people at `addresses`, as the warning names them: by the
+    /// names the user knows them by, this account's other devices last.
+    fn differ_words(&self, addresses: &[String]) -> String {
+        let mut names: Vec<String> = addresses
+            .iter()
+            .filter(|a| **a != self.address)
+            .map(|a| self.display(a))
+            .collect();
+        if names.len() < addresses.len() {
+            names.push("another of your devices".to_string());
+        }
+        names_words(&names)
+    }
+
+    /// `member` sent a text message, signed at `at` by its clock, that
+    /// opened with the keys of this device's epoch in room `id`: see
+    /// [`sealed_here`].
+    pub(super) fn sealed_in_epoch(&mut self, id: &str, member: &Member, at: u64) {
+        if !self.rooms.get(id).is_some_and(|r| r.split.is_some()) {
+            return;
+        }
+        let Some(epoch) = self.keys.epoch(id) else {
+            return;
+        };
+        let Some(r) = self.rooms.get_mut(id) else {
+            return;
+        };
+        let to = r.conversation.clone();
+        let before = r.split.as_ref().map_or(0, |s| s.refuted.len());
+        let seen = sealed_here(&mut r.split, epoch, Said::by(member, at));
+        if r.split.as_ref().map_or(0, |s| s.refuted.len()) > before {
+            tracing::warn!(
+                epoch,
+                "a member that said it sees another group is in this one: what it says of the group is ignored"
+            );
+        }
+        if seen == Seen::Healed {
+            let name = self.said_name(&to);
+            self.say(split_over(&to, &name));
         }
     }
 
@@ -231,6 +390,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         for (id, r) in &mut self.rooms {
             if let Some(s) = &mut r.split
                 && !s.rechecked
+                && !s.who.is_empty()
             {
                 s.rechecked = true;
                 due.push(id.clone());
@@ -266,6 +426,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 mod tests {
     use super::*;
 
+    /// A device of Kim's and one of Sam's, and marks they signed at 100.
+    const KIM: Said<'static> = Said {
+        device: b"kim's device",
+        address: "kim@example.org",
+        at: 100,
+    };
+    const SAM: Said<'static> = Said {
+        device: b"sam's device",
+        address: "sam@example.net",
+        at: 100,
+    };
+
     #[tokio::test]
     async fn a_split_is_believed_once_it_lasts_and_ends_with_the_epoch() {
         let start = Instant::now();
@@ -274,17 +446,11 @@ mod tests {
 
         // Members in other epochs, or in the same group, say nothing.
         assert_eq!(
-            seen(
-                &mut split,
-                5,
-                "kim@example.org",
-                GroupView::OtherEpoch,
-                start
-            ),
+            seen(&mut split, 5, KIM, GroupView::OtherEpoch, start),
             Seen::Nothing
         );
         assert_eq!(
-            seen(&mut split, 5, "kim@example.org", GroupView::Same, start),
+            seen(&mut split, 5, KIM, GroupView::Same, start),
             Seen::Nothing
         );
         assert!(split.is_none());
@@ -292,14 +458,14 @@ mod tests {
         // The first sight of a split is answered, not believed: the group
         // may be on its way to being set up again.
         assert_eq!(
-            seen(&mut split, 5, "kim@example.org", GroupView::Split, start),
+            seen(&mut split, 5, KIM, GroupView::Split, start),
             Seen::Reply
         );
         assert_eq!(
             seen(
                 &mut split,
                 5,
-                "kim@example.org",
+                KIM,
                 GroupView::Split,
                 start + Duration::from_secs(1)
             ),
@@ -308,33 +474,33 @@ mod tests {
         assert!(!split.as_ref().unwrap().told);
         // Seen again after a while, it is: the user is warned, once.
         assert_eq!(
-            seen(&mut split, 5, "sam@example.net", GroupView::Split, later),
+            seen(&mut split, 5, SAM, GroupView::Split, later),
             Seen::Warn
         );
         assert_eq!(
-            seen(&mut split, 5, "kim@example.org", GroupView::Split, later),
+            seen(&mut split, 5, KIM, GroupView::Split, later),
             Seen::Nothing
         );
         assert!(split.as_ref().unwrap().told);
 
         // It is over when everyone who saw another group sees this one.
         assert_eq!(
-            seen(&mut split, 5, "kim@example.org", GroupView::Same, later),
+            seen(&mut split, 5, KIM, GroupView::Same, later),
             Seen::Nothing
         );
         assert_eq!(
-            seen(&mut split, 5, "sam@example.net", GroupView::Same, later),
+            seen(&mut split, 5, SAM, GroupView::Same, later),
             Seen::Healed
         );
         assert!(split.is_none());
 
         // A split that did not last is dropped without a word.
         assert_eq!(
-            seen(&mut split, 5, "kim@example.org", GroupView::Split, start),
+            seen(&mut split, 5, KIM, GroupView::Split, start),
             Seen::Reply
         );
         assert_eq!(
-            seen(&mut split, 5, "kim@example.org", GroupView::Same, later),
+            seen(&mut split, 5, KIM, GroupView::Same, later),
             Seen::Nothing
         );
         assert!(split.is_none());
@@ -342,17 +508,133 @@ mod tests {
         // What was seen in an epoch this device has left counts for
         // nothing: the next sight starts over.
         assert_eq!(
-            seen(&mut split, 5, "kim@example.org", GroupView::Split, start),
+            seen(&mut split, 5, KIM, GroupView::Split, start),
             Seen::Reply
         );
         assert_eq!(
-            seen(&mut split, 6, "kim@example.org", GroupView::Split, later),
+            seen(&mut split, 6, KIM, GroupView::Split, later),
             Seen::Reply
         );
         assert_eq!(split.as_ref().unwrap().epoch, 6);
         assert_eq!(
-            seen(&mut split, 7, "kim@example.org", GroupView::Same, later),
+            seen(&mut split, 7, KIM, GroupView::Same, later),
             Seen::Nothing
+        );
+        assert!(split.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_device_that_is_in_this_group_after_all_is_not_believed() {
+        let start = Instant::now();
+        let later = start + SPLIT_CONFIRM;
+        let at = |said: Said<'static>, at: u64| Said { at, ..said };
+        let mut split = None;
+
+        // Kim's device says it sees another group, and the user is
+        // warned.
+        assert_eq!(
+            seen(&mut split, 5, KIM, GroupView::Split, start),
+            Seen::Reply
+        );
+        assert_eq!(
+            seen(&mut split, 5, KIM, GroupView::Split, later),
+            Seen::Warn
+        );
+        assert_eq!(who_differs(split.as_ref().unwrap()), ["kim@example.org"]);
+
+        // A message it signed before its mark, or in the same second,
+        // shows nothing: the server may have held it back, and a device
+        // can have left this group since.
+        assert_eq!(sealed_here(&mut split, 5, at(KIM, 99)), Seen::Nothing);
+        assert_eq!(sealed_here(&mut split, 5, at(KIM, 100)), Seen::Nothing);
+        // Nor does one from someone else, or one read in another epoch.
+        assert_eq!(sealed_here(&mut split, 5, at(SAM, 200)), Seen::Nothing);
+        assert_eq!(sealed_here(&mut split, 6, at(KIM, 200)), Seen::Nothing);
+        assert!(split.as_ref().unwrap().told);
+
+        // One it signed afterwards does: it is in this group, so its
+        // mark was false, and the split is over.
+        assert_eq!(sealed_here(&mut split, 5, at(KIM, 101)), Seen::Healed);
+        assert!(!split.as_ref().unwrap().told);
+        // What it says of the group counts for nothing from then on.
+        assert_eq!(
+            seen(&mut split, 5, at(KIM, 300), GroupView::Split, later),
+            Seen::Nothing
+        );
+        assert_eq!(
+            seen(
+                &mut split,
+                5,
+                at(KIM, 300),
+                GroupView::Split,
+                later + SPLIT_CONFIRM
+            ),
+            Seen::Nothing
+        );
+        assert!(who_differs(split.as_ref().unwrap()).is_empty());
+
+        // Others are still believed, from the first sighting on.
+        assert_eq!(
+            seen(&mut split, 5, SAM, GroupView::Split, later),
+            Seen::Reply
+        );
+        assert_eq!(
+            seen(&mut split, 5, SAM, GroupView::Split, later + SPLIT_CONFIRM),
+            Seen::Warn
+        );
+        // The latest mark counts: a message signed between two marks
+        // shows nothing.
+        assert_eq!(
+            seen(
+                &mut split,
+                5,
+                at(SAM, 150),
+                GroupView::Split,
+                later + SPLIT_CONFIRM
+            ),
+            Seen::Nothing
+        );
+        assert_eq!(sealed_here(&mut split, 5, at(SAM, 120)), Seen::Nothing);
+        assert!(split.as_ref().unwrap().told);
+
+        // In the next epoch everyone is believed again.
+        assert_eq!(
+            seen(&mut split, 6, at(KIM, 400), GroupView::Split, later),
+            Seen::Reply
+        );
+    }
+
+    #[tokio::test]
+    async fn two_devices_of_one_account_are_told_apart() {
+        let start = Instant::now();
+        let later = start + SPLIT_CONFIRM;
+        let other = Said {
+            device: b"kim's other device",
+            ..KIM
+        };
+        let mut split = None;
+        assert_eq!(
+            seen(&mut split, 5, KIM, GroupView::Split, start),
+            Seen::Reply
+        );
+        // Her other device seeing this group does not end it.
+        assert_eq!(
+            seen(&mut split, 5, other, GroupView::Same, later),
+            Seen::Nothing
+        );
+        assert_eq!(
+            seen(&mut split, 5, other, GroupView::Split, later),
+            Seen::Warn
+        );
+        // She is named once.
+        assert_eq!(who_differs(split.as_ref().unwrap()), ["kim@example.org"]);
+        assert_eq!(
+            seen(&mut split, 5, KIM, GroupView::Same, later),
+            Seen::Nothing
+        );
+        assert_eq!(
+            seen(&mut split, 5, other, GroupView::Same, later),
+            Seen::Healed
         );
         assert!(split.is_none());
     }
@@ -361,12 +643,17 @@ mod tests {
     fn the_warning_names_the_conversation() {
         let channel = Target::Channel("General@example.org".into());
         let contact = Target::Contact("kim@example.net".into());
+        let names =
+            |all: &[&str]| names_words(&all.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        assert_eq!(names(&["Sam"]), "Sam");
+        assert_eq!(names(&["Sam", "Bo"]), "Sam and Bo");
+        assert_eq!(names(&["Sam", "Bo", "Ana", "Root"]), "Sam, Bo and 2 more");
         assert_eq!(
-            split_warning(&channel, "General on example.org"),
-            "Warning: people in General on example.org do not see the same conversation. Its server may be faulty or hostile. Nothing more will be sent there until it is fixed."
+            split_warning(&channel, "General on example.org", "Sam and Bo"),
+            "Warning: you and Sam and Bo do not see the same conversation in General on example.org. Its server may be faulty or hostile. Nothing more will be sent there until it is fixed."
         );
         assert_eq!(
-            split_warning(&contact, "Kim"),
+            split_warning(&contact, "Kim", "Kim"),
             "Warning: you and Kim do not see the same conversation. The server may be faulty or hostile. Nothing more will be sent to them until it is fixed."
         );
         assert_eq!(

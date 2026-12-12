@@ -198,14 +198,16 @@ Your server keeps trying, and the app says "Lobby on example.org is
 back." when it opens again. See [when another server cannot be
 reached](other-servers.md#when-another-server-cannot-be-reached).
 
-### "Warning: people in Lobby do not see the same conversation."
+### "Warning: you and Sam do not see the same conversation in Lobby."
 
 The app found that someone in the conversation has another state of its
-encryption than you have. Nothing is sent there until everyone has the
-same state again. See
+encryption than you have. The warning names them. Nothing is sent there
+until everyone has the same state again. See
 [when people do not see the same conversation](other-servers.md#when-people-do-not-see-the-same-conversation).
 If it does not pass, tell the people who run the server that hosts the
-conversation.
+conversation. If the warning always names the same person, tell the
+channel's staff: see
+[when one person's app causes the warning](other-servers.md#when-one-persons-app-causes-the-warning).
 
 ### "The clock on your device, or on one of the two servers, is more than 2 minutes off, so the conversation did not open."
 

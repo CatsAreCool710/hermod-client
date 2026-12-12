@@ -66,4 +66,6 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Security
 
+- The warning that people do not see the same conversation names who has another state in a channel: "Warning: you and Sam do not see the same conversation in Lobby." It said "people in Lobby" before, so staff could not tell whom to remove when one person's app caused it.
+- An app that reports another state of a conversation and then sends a message that opens with your state is no longer believed until the encryption next changes, and the warning it caused ends. An app can still cause the warning by reporting a state that does not exist and sending no messages: your app cannot check a state it does not have. The guide says what staff do then.
 - When a channel's staff delete someone else's item in a channel that another server hosts, the app signs the deletion for that item, by the hash of what the servers keep of it. The staff member's own server passes the request on, and could point it at another item of the channel before. An item saved before this update is deleted on people's devices only, and the app says so.

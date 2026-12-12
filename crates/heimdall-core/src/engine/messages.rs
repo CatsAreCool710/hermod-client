@@ -185,6 +185,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // MLS checked the sender's signature: this is who sealed it.
         let member = opened.sender?;
         let stamped: Stamped = serde_json::from_slice(&opened.payload).ok()?;
+        // Sealed with the keys of this device's epoch: its sender is in
+        // this group, whatever it said of the group before.
+        if opened.ended.is_none() {
+            self.sealed_in_epoch(id, &member, stamped.at);
+        }
         let checked = Checked {
             note: stamped.note,
             member,

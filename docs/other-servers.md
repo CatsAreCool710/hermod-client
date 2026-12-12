@@ -385,12 +385,16 @@ change. This says nothing about what is said or written. If someone
 else has another state for the same step, and still has it a few
 seconds later, the app says, once:
 
-- For a channel: "Warning: people in Lobby on example.org do not see
-  the same conversation. Its server may be faulty or hostile. Nothing
+- For a channel: "Warning: you and Sam do not see the same conversation
+  in Lobby on example.org. Its server may be faulty or hostile. Nothing
   more will be sent there until it is fixed."
 - For a contact: "Warning: you and Kim do not see the same
   conversation. The server may be faulty or hostile. Nothing more will
   be sent to them until it is fixed."
+
+In a channel the warning names the people whose apps have another
+state: "Sam", "Sam and Bo", or "Sam, Bo and 2 more". One of your own
+other devices is named "another of your devices".
 
 Until it is fixed:
 
@@ -409,6 +413,27 @@ state, for example when someone joins or leaves. The app then sends
 again. When the people who had another state report the same one as
 yours, the app says "People in Lobby on example.org see the same
 conversation again." or "You and Kim see the same conversation again."
+
+### When one person's app causes the warning
+
+Your app cannot check a state that it does not have. So an app that is
+broken, or changed to cause trouble, can report a state that does not
+exist, and everyone else in the channel gets the warning. Your app
+cannot tell this from a server that splits the conversation, and it
+does not guess: it stops sending in both cases.
+
+Two things limit what such an app can do:
+
+- The warning names the person. If it is always the same person, and
+  everyone else reads each other, tell the channel's staff. When staff
+  kick that person, the encryption changes and the warning ends. A ban
+  keeps them out.
+- If that app then sends a message that your app can read with the
+  state it has, the app has shown that it has your state after all.
+  Your app says "People in Lobby on example.org see the same
+  conversation again." and ignores what that app reports until the
+  encryption next changes. Voice and notes such as presence do not
+  count for this, only messages.
 
 This check works in every conversation, on your own server too. It is
 not a setting. While you are invisible, your app does not tell the
