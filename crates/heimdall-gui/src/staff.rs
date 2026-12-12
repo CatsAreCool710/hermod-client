@@ -2058,8 +2058,8 @@ pub(crate) fn reports_dialog(app: &Shared) {
     dialog.destroy();
 }
 
-/// Admin, Channels: the server's channels, to close one or keep someone
-/// out of one. Never what is said in them.
+/// Admin, Channels: the server's channels, to close or suspend one or
+/// keep someone out of one. Never what is said in them.
 pub(crate) fn channels_dialog(app: &Shared) {
     let frame = app.borrow().w.frame;
     let dialog = Dialog::builder(&frame, "Channels on this server").build();
@@ -2067,11 +2067,13 @@ pub(crate) fn channels_dialog(app: &Shared) {
     text(
         &dialog,
         &sizer,
-        "Each channel's name (the server does not know the names of invite-only ones), owners, members, who is in it now, and who is blocked. What is said in them stays end-to-end encrypted.",
+        "Each channel's name (the server does not know the names of invite-only ones), owners, members, who is in it now, who is blocked, and whether it is suspended. What is said in them stays end-to-end encrypted.",
     );
     let list = labelled_list(&dialog, &sizer, "&Channels", 180);
     let row = button_row(&dialog, &sizer);
     let close = button(&dialog, &row, "&Delete channel...");
+    let suspend = button(&dialog, &row, "&Suspend channel...");
+    let lift = button(&dialog, &row, "&Lift suspension");
     let remove = button(&dialog, &row, "&Block someone...");
     let allow = button(&dialog, &row, "&Unblock someone...");
     let refresh = button(&dialog, &row, "R&efresh");
@@ -2114,6 +2116,52 @@ pub(crate) fn channels_dialog(app: &Shared) {
                     .send(Command::ServerChannel(ServerChannelAction::Close, c.room));
                 ask_channels(&app);
             }
+        });
+    }
+    {
+        let app = app.clone();
+        suspend.on_click(move |_| {
+            let Some(c) = selected(&app) else {
+                return;
+            };
+            if c.suspended {
+                tell(&app, format!("{} is already suspended.", shown(&c)), false);
+                return;
+            }
+            // Cancel suspends nothing; an empty reason is fine.
+            let Some(reason) = ask_with(
+                &dialog,
+                &format!(
+                    "Suspend {} for everyone? Everyone in it is put out, and nobody can open it until you lift the suspension. Nothing in it is deleted. A reason for the record, if you like:",
+                    shown(&c)
+                ),
+                "Suspend channel",
+                "",
+            ) else {
+                return;
+            };
+            app.borrow().send(Command::ServerChannel(
+                ServerChannelAction::Suspend(reason),
+                c.room,
+            ));
+            ask_channels(&app);
+        });
+    }
+    {
+        let app = app.clone();
+        lift.on_click(move |_| {
+            let Some(c) = selected(&app) else {
+                return;
+            };
+            if !c.suspended {
+                tell(&app, format!("{} is not suspended.", shown(&c)), false);
+                return;
+            }
+            app.borrow().send(Command::ServerChannel(
+                ServerChannelAction::Unsuspend,
+                c.room,
+            ));
+            ask_channels(&app);
         });
     }
     {

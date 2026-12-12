@@ -809,6 +809,30 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.say(words);
     }
 
+    /// The staff of `server`, which hosts the channel, suspended it:
+    /// its room is closed for everyone until they lift that. The channel
+    /// stays in the list with its key and its history, and opens again
+    /// at a later connection once the suspension is lifted.
+    pub(super) fn channel_suspended(&mut self, id: &str, server: &str) {
+        let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
+            return;
+        };
+        self.pending_rules.remove(id);
+        self.room_gone(id);
+        if let Some(r) = self.rooms.get_mut(id) {
+            r.opened = false;
+        }
+        // Said once, not at every connection while it lasts.
+        if !self.suspended_said.insert(id.to_string()) {
+            return;
+        }
+        let server = match super::one_line(server, 253).to_lowercase() {
+            server if server.is_empty() => self.domain.clone(),
+            server => server,
+        };
+        self.say(super::channel_suspended_words(&name, &server));
+    }
+
     /// Runs a moderation command for `channel`.
     pub(super) fn moderate(&mut self, channel: &str, what: Moderate) -> Vec<Out> {
         let id = self.channel_id(channel);

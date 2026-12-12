@@ -340,10 +340,12 @@ do what the roles below it may; `help` lists what yours allows.
 | `server resolve N acted`, `server resolve N no-action`, `server resolve N false` | Moderators | Resolves report N: you acted on it, you looked and did nothing, or it was false, which counts against its reporter. The reporter is told that it was looked at, never which. |
 | `server delete-report N` | Moderators | Deletes report N and what it holds, after asking. Its reporter is not told. |
 | `server forward N` | Moderators | Passes report N on to the admins of the other server it concerns, if the reporter allowed that. The server says what happened, as in "Passed report 4 on to example.net, without the reporter's name and without their note." See [reporting](reporting.md#for-server-staff). |
-| `server channels` | Moderators | Lists the server's channels: name (or ID, for an invite-only one), owners, members, who is online now, and who is blocked from it. Never what is said in them. |
+| `server channels` | Moderators | Lists the server's channels: name (or ID, for an invite-only one), owners, members, who is online now, who is blocked from it, and whether it is suspended. Never what is said in them. |
 | `server delete CHANNEL` (or `server close CHANNEL`) | Moderators | Deletes a channel for everyone, after asking: its history and settings are deleted, and this cannot be undone. |
 | `server channel-remove NAME from CHANNEL` | Moderators | Removes an account from a channel and stops it rejoining. |
 | `server channel-allow NAME in CHANNEL` | Moderators | Lets it rejoin. |
+| `server channel-suspend CHANNEL` | Moderators | Suspends a channel, after asking: everyone in it is put out, and nobody can open it until the suspension is lifted. Nothing in it is deleted. Add `because` and a reason for the record if you like, as in `server channel-suspend Lobby because spam`. An invite-only channel goes by its ID from `server channels`. See [suspending a channel](reporting.md#suspending-a-channel). |
+| `server channel-unsuspend CHANNEL` | Moderators | Lifts the suspension. |
 | `server signups closed`, `approval` or `open` | Owners | Sets who can sign up. |
 | `server approve NAME`, `server reject NAME` | Admins | Answers a sign-up request. |
 | `server approve-bot NAME`, `server reject-bot NAME` | Admins | Answers a request for the bot label, after reading what the bot does; `reject-bot` also removes the bot label. |

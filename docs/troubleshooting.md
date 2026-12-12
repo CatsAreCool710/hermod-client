@@ -172,6 +172,18 @@ If the message ends with "there", as in "An admin of example.net keeps
 your account out of public channels there.", it is the staff of another
 server, and it holds only for the public channels that server hosts.
 
+### "An admin of example.org suspended General. Nobody can open it until the suspension is lifted. It stays in your channels, with its history."
+
+The staff of the server that hosts the channel suspended the channel
+itself. This is not about your account: nobody can open the channel,
+its owners included. The channel stays in your list, closed, with the
+history you have. Nothing in it is deleted on the server. You are not
+told why. The app says this once for each channel. When the staff lift
+the suspension, the channel opens the next time you connect.
+
+The domain in the message is the server that hosts the channel. For a
+channel on another server, it is that server's staff, not your own.
+
 ## People on other servers
 
 ### "You can't add kim@example.net: your server does not talk to example.net."

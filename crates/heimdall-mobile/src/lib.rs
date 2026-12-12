@@ -1471,6 +1471,17 @@ mod tests {
             Command::ServerChannel(engine::ServerChannelAction::Close, "r1".into())
         );
         assert_eq!(
+            read(r#"{"ServerChannel":[{"Suspend":"Spam."},"r1"]}"#),
+            Command::ServerChannel(
+                engine::ServerChannelAction::Suspend("Spam.".into()),
+                "r1".into()
+            )
+        );
+        assert_eq!(
+            read(r#"{"ServerChannel":["Unsuspend","Lobby"]}"#),
+            Command::ServerChannel(engine::ServerChannelAction::Unsuspend, "Lobby".into())
+        );
+        assert_eq!(
             read(r#"{"Moderate":{"channel":"Lobby","what":{"Staff":["sam",null]}}}"#),
             Command::Moderate {
                 channel: "Lobby".into(),
@@ -1536,6 +1547,7 @@ mod tests {
                 members: 3,
                 online: 1,
                 removed: Vec::new(),
+                suspended: false,
             },
         ]));
         assert_eq!(

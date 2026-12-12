@@ -961,6 +961,12 @@ pub enum ServerChannelAction {
     Remove(String),
     /// Let an account kept out back in.
     Allow(String),
+    /// Suspend it: nobody opens it until the suspension is lifted. The
+    /// reason is for the record of what the staff did, and may be
+    /// empty.
+    Suspend(String),
+    /// Lift its suspension.
+    Unsuspend,
 }
 
 /// One of a channel's staff ([`Event::ChannelStaff`]).
@@ -1357,6 +1363,14 @@ pub fn restricted_words(server: &str, own: &str) -> String {
     } else {
         format!("An admin of {server} keeps your account out of public channels there.")
     }
+}
+
+/// What someone is told when the staff of `server`, which hosts the
+/// channel, suspended it.
+pub fn channel_suspended_words(channel: &str, server: &str) -> String {
+    format!(
+        "An admin of {server} suspended {channel}. Nobody can open it until the suspension is lifted. It stays in your channels, with its history."
+    )
 }
 
 /// What a refusal at login means, from the server's message. The server
@@ -2268,6 +2282,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// channels, and when that was last said: it is said once for the
     /// channels closed together, not once for each.
     restricted_said: HashMap<String, Instant>,
+    /// The rooms of the channels this account was told are suspended:
+    /// it is said once, and again only after the channel has opened.
+    suspended_said: HashSet<String>,
     /// Copies of reports on their way to a channel's staff, until the
     /// directory has answered about each of them.
     staff_notes: Vec<reporting::StaffNote>,
@@ -3423,6 +3440,7 @@ async fn session<M: Mic, S: Speaker>(
         staff_reports: Vec::new(),
         reports_out: HashMap::new(),
         restricted_said: HashMap::new(),
+        suspended_said: HashSet::new(),
         staff_notes: Vec::new(),
         staff_reports_said: HashMap::new(),
         held_reports: Vec::new(),
@@ -7842,6 +7860,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         AdminRequest::RemoveFromChannel { room, name }
                     }
                     ServerChannelAction::Allow(name) => AdminRequest::AllowInChannel { room, name },
+                    ServerChannelAction::Suspend(reason) => {
+                        AdminRequest::SuspendChannel { room, reason }
+                    }
+                    ServerChannelAction::Unsuspend => AdminRequest::UnsuspendChannel { room },
                 }))]
             }
             Command::ReportReview(request) => {
@@ -8707,6 +8729,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ..
             } => {
                 let mut back = None;
+                self.suspended_said.remove(&id);
                 if let Some(r) = self.rooms.get_mut(&id) {
                     r.opened = true;
                     r.subs = others.into_iter().map(|s| (s, None)).collect();
@@ -8778,6 +8801,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             RoomEvent::Kicked { room: id } => out.extend(self.kicked(&id)),
             RoomEvent::Banned { room: id } => out.extend(self.banned(&id)),
             RoomEvent::Restricted { room: id, server } => self.restricted(&id, &server),
+            RoomEvent::ChannelSuspended { room: id, server } => {
+                self.channel_suspended(&id, &server);
+            }
             RoomEvent::Joined { room: id, sub } => {
                 if let Some(r) = self.rooms.get_mut(&id) {
                     r.subs.insert(sub, None);

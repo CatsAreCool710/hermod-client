@@ -4154,3 +4154,104 @@ async fn blocked_servers_are_kept_and_only_so_many() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_suspend_a_channel_for_everyone_until_they_lift_it() {
+    use engine::ServerChannelAction;
+    use heimdall_core::commands;
+    let server = start_server().await;
+    let mut root = Client::logged_in(&server, "Root").await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    // Sam's device keeps its keys, to log in again as the same device.
+    let dir = tempfile::tempdir().unwrap();
+    let sam_store = dir.path().join("sam.db");
+    let mut sam = Client::with_keys(&server, "Sam", &sam_store).await;
+    share_channel(&mut kim, &mut sam, "Lobby").await;
+    // An invite-only channel, which the server knows by its ID alone.
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    kim.wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
+        .await;
+    let suspended = |channel: &str| {
+        format!(
+            "An admin of example.org suspended {channel}. Nobody can open it until the suspension is lifted. It stays in your channels, with its history."
+        )
+    };
+    let act =
+        |action: ServerChannelAction, channel: &str| Command::ServerChannel(action, channel.into());
+    let listed = |root: &mut Client| {
+        root.send(Command::Send(ClientMessage::Admin(AdminRequest::Channels)));
+    };
+
+    // Only the server's staff suspend a channel.
+    kim.send(act(ServerChannelAction::Suspend(String::new()), "Lobby"));
+    kim.wait_say("Only server").await;
+
+    // By name: everyone in it is told, its owner as much as anyone,
+    // and it stays in their channels.
+    root.send(act(ServerChannelAction::Suspend("Spam.".into()), "lobby"));
+    root.wait_say(
+        "Lobby is suspended. Nobody can open it until you lift the suspension. Nothing in it is deleted.",
+    )
+    .await;
+    kim.wait_say(&suspended("Lobby")).await;
+    sam.wait_say(&suspended("Lobby")).await;
+    sam.wait_lists(|channels, _| channels.iter().any(|c| c.name == "Lobby"))
+        .await;
+    root.send(act(ServerChannelAction::Suspend(String::new()), "Lobby"));
+    root.wait_say("Lobby is already suspended.").await;
+
+    // The staff's list says which are suspended, and gives the ID of
+    // the invite-only one.
+    listed(&mut root);
+    let Event::ServerChannels(channels) =
+        root.wait(|e| matches!(e, Event::ServerChannels(_))).await
+    else {
+        unreachable!()
+    };
+    let lobby = channels
+        .iter()
+        .find(|c| c.name.as_deref() == Some("Lobby"))
+        .unwrap();
+    assert!(lobby.suspended);
+    assert!(commands::server_channel_line(lobby).ends_with("; suspended."));
+    let den = channels.iter().find(|c| c.name.is_none()).unwrap().clone();
+    assert!(!den.suspended);
+
+    // The invite-only channel, by its ID: its owner hears its name,
+    // which the server never had.
+    root.send(act(ServerChannelAction::Suspend(String::new()), &den.room));
+    root.wait_say("That invite-only channel is suspended.")
+        .await;
+    kim.wait_say(&suspended("Den")).await;
+
+    // Someone who logs in while it lasts is told once, on opening it.
+    drop(sam);
+    let mut sam = Client::with_keys(&server, "Sam", &sam_store).await;
+    sam.wait_say(&suspended("Lobby")).await;
+    drop(sam);
+
+    // Lifted: the staff are told, and the list no longer says so.
+    root.send(act(ServerChannelAction::Unsuspend, "Lobby"));
+    root.wait_say("Lobby can be opened again.").await;
+    root.send(act(ServerChannelAction::Unsuspend, &den.room));
+    root.wait_say("That invite-only channel can be opened again.")
+        .await;
+    root.send(act(ServerChannelAction::Unsuspend, "Lobby"));
+    root.wait_say("Lobby is not suspended.").await;
+    listed(&mut root);
+    let Event::ServerChannels(channels) =
+        root.wait(|e| matches!(e, Event::ServerChannels(_))).await
+    else {
+        unreachable!()
+    };
+    assert!(channels.iter().all(|c| !c.suspended));
+    // It opens again for someone who logs in afterwards.
+    let mut sam = Client::with_keys(&server, "Sam", &sam_store).await;
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    assert!(
+        !sam.earlier().iter().any(|e| e.contains("suspended Lobby")),
+        "{:?}",
+        sam.earlier()
+    );
+}

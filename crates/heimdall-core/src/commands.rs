@@ -515,7 +515,7 @@ pub fn server_channel_lines(channels: &[heimdall_proto::ServerChannel]) -> Vec<S
     }];
     lines.extend(channels.iter().map(server_channel_line));
     lines.push(
-        "Type server delete CHANNEL to delete one, server channel-remove NAME from CHANNEL to remove someone and stop them rejoining, or server channel-allow NAME in CHANNEL to let them back. An invite-only channel goes by its ID.".into(),
+        "Type server delete CHANNEL to delete one, server channel-suspend CHANNEL to close one for everyone until server channel-unsuspend CHANNEL, server channel-remove NAME from CHANNEL to remove someone and stop them rejoining, or server channel-allow NAME in CHANNEL to let them back. An invite-only channel goes by its ID.".into(),
     );
     lines
 }
@@ -540,6 +540,9 @@ pub fn server_channel_line(c: &heimdall_proto::ServerChannel) -> String {
     ));
     if !c.removed.is_empty() {
         line.push_str(&format!("; removed: {}", c.removed.join(", ")));
+    }
+    if c.suspended {
+        line.push_str("; suspended");
     }
     line.push('.');
     line
@@ -1557,7 +1560,7 @@ Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME
 Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel delete (or close) deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
-Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the admins of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL (or close) deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
+Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the admins of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL (or close) deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. server channel-suspend CHANNEL closes a channel for everyone and puts out those in it, without deleting anything, until server channel-unsuspend CHANNEL; add because and a reason for the record if you like, as in server channel-suspend Lobby because spam. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
 Server admins: server shows the settings, sign-up requests and the accounts too. server signups closed, approval or open. server approve NAME, reject NAME, disable NAME, enable NAME. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
 Server owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server talk-limit 90s (or turn 90s) sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, public-channels and private-channels (everyone, staff or nobody), channels-per-account and members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; owners are made on the server itself.
 Audio: audio says the microphone and speakers in use, and whether you are deafened. audio devices lists them, numbered; audio microphone N and audio speakers N choose one, or default. audio deafen stops every voice playing, and again starts them; audio deafen on or off for one way. audio vox (or audio voice-activity) turns voice activity on or off: talking starts when you speak and stops when you go quiet. They hold for every Heimdall app on this computer.
@@ -1705,8 +1708,8 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
             "signups" | "approve" | "reject" | "approve-bot" | "reject-bot" | "disable" | "enable"
             | "announce" | "motd" | "restart" | "turn" | "talk-limit" | "set" | "make-admin"
             | "remove-admin" | "staff" | "channels" | "close" | "delete" | "channel-remove"
-            | "channel-allow" | "block" | "unblock" | "reports" | "warn" | "suspend" | "unsuspend"
-            | "restrict" | "unrestrict",
+            | "channel-allow" | "channel-suspend" | "channel-unsuspend" | "block" | "unblock"
+            | "reports" | "warn" | "suspend" | "unsuspend" | "restrict" | "unrestrict",
         ) => sub.as_str(),
         (_, "") => {
             return Input::Say(format!(
@@ -1992,6 +1995,30 @@ fn command(group: &str, word: &str, rest: &str, ctx: &Context) -> Input {
             ),
         ),
         "close" | "delete" => need("the channel's name, or its ID from server channels"),
+        // server channel-suspend CHANNEL, or CHANNEL because REASON.
+        "channel-suspend" if !rest.is_empty() => {
+            let lower = rest.to_lowercase();
+            let (channel, reason) = match lower.rfind(" because ") {
+                Some(at) if at > 0 => (rest[..at].trim(), rest[at + " because ".len()..].trim()),
+                _ => (rest, ""),
+            };
+            Input::Confirm(
+                Command::ServerChannel(
+                    ServerChannelAction::Suspend(reason.to_string()),
+                    channel.to_string(),
+                ),
+                format!(
+                    "Suspend {channel} for everyone? Everyone in it is put out, and nobody can open it until you lift the suspension. Nothing in it is deleted."
+                ),
+            )
+        }
+        "channel-unsuspend" if !rest.is_empty() => Input::Engine(Command::ServerChannel(
+            ServerChannelAction::Unsuspend,
+            rest.to_string(),
+        )),
+        "channel-suspend" | "channel-unsuspend" => {
+            need("the channel's name, or its ID from server channels")
+        }
         // server channel-remove NAME from CHANNEL, server channel-allow
         // NAME in CHANNEL.
         "channel-remove" | "channel-allow" => {
@@ -4071,6 +4098,27 @@ mod tests {
             Input::Engine(Command::ServerChannel(ServerChannelAction::Allow(n), c))
                 if n == "Sam" && c == "Lobby"
         ));
+        // Suspending asks first, and takes a reason after "because".
+        assert!(matches!(
+            run("server channel-suspend Lobby", None),
+            Input::Confirm(Command::ServerChannel(ServerChannelAction::Suspend(why), c), q)
+                if why.is_empty() && c == "Lobby" && q.starts_with("Suspend Lobby for everyone?")
+        ));
+        assert!(matches!(
+            run("server channel-suspend Book Club Because spam in it", None),
+            Input::Confirm(Command::ServerChannel(ServerChannelAction::Suspend(why), c), _)
+                if why == "spam in it" && c == "Book Club"
+        ));
+        assert!(matches!(
+            run("server channel-unsuspend Lobby", None),
+            Input::Engine(Command::ServerChannel(ServerChannelAction::Unsuspend, c)) if c == "Lobby"
+        ));
+        for line in ["server channel-suspend", "server channel-unsuspend"] {
+            assert!(
+                matches!(run(line, None), Input::Say(said) if said.contains("the channel's name")),
+                "{line}"
+            );
+        }
         assert!(matches!(run("server dismiss x", None), Input::Say(_)));
         // A channel's own staff.
         assert!(matches!(
@@ -4386,6 +4434,7 @@ mod tests {
             members: 12,
             online: 3,
             removed: vec!["sam@example.org".into()],
+            suspended: false,
         };
         let hidden = heimdall_proto::ServerChannel {
             room: "ab12".into(),
@@ -4395,6 +4444,7 @@ mod tests {
             members: 1,
             online: 0,
             removed: Vec::new(),
+            suspended: true,
         };
         let lines = server_channel_lines(&[lobby, hidden]);
         assert_eq!(lines[0], "2 channels on the server:");
@@ -4404,7 +4454,7 @@ mod tests {
         );
         assert_eq!(
             lines[2],
-            "Invite-only, ID ab12: no owners; 1 member, 0 online now."
+            "Invite-only, ID ab12: no owners; 1 member, 0 online now; suspended."
         );
         assert_eq!(server_channel_lines(&[]), ["The server has no channels."]);
     }

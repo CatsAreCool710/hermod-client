@@ -559,6 +559,55 @@ by itself." The server gives its times in UTC.
 There is no appeal inside the apps. Someone who disagrees writes to
 the staff some other way.
 
+### Suspending a channel
+
+When a channel itself is the problem, your server's staff can suspend
+it. A suspended channel opens for nobody until a staff member lifts the
+suspension. Moderators, admins and owners can do this, for any channel
+your server hosts, public or invite-only.
+
+- Everyone who has the channel open is put out and told "An admin of
+  example.org suspended General. Nobody can open it until the suspension
+  is lifted. It stays in your channels, with its history."
+- Nobody can open it while it lasts: not its members, not its owners,
+  and not the staff. People on other servers are put out and refused in
+  the same way.
+- Nothing is deleted. The channel keeps its history, its members, its
+  settings and its encryption, and a public channel keeps its name.
+- People are not told why. A reason you give is for the server's
+  record only.
+- When you lift the suspension, people's apps open the channel again
+  the next time they connect.
+
+Suspending a channel does not let anyone read it. Your server cannot
+read what is said in a channel, suspended or not.
+
+In the desktop app, choose **Admin > Channels...**, select the channel,
+and choose **Suspend channel...**. It asks "Suspend General for
+everyone? Everyone in it is put out, and nobody can open it until you
+lift the suspension. Nothing in it is deleted. A reason for the record,
+if you like:". You can leave the reason empty. **Cancel** suspends
+nothing. A suspended channel's row ends with "suspended". To lift it,
+select the channel and choose **Lift suspension**.
+
+In the terminal clients, and in the command box of the terminal UI:
+
+| Command | Who | What it does |
+|---------|-----|--------------|
+| `server channel-suspend CHANNEL` | Moderators | Suspends the channel, after asking. To give a reason for the record, add `because` and the reason, as in `server channel-suspend Lobby because spam`. |
+| `server channel-unsuspend CHANNEL` | Moderators | Lifts the suspension. |
+
+`CHANNEL` is a public channel's name. An invite-only channel has no
+name your server knows, so give its ID from `server channels`.
+
+The server answers each command, as in "Lobby is suspended. Nobody can
+open it until you lift the suspension. Nothing in it is deleted." and
+"Lobby can be opened again." For an invite-only channel the answers
+start with "That invite-only channel".
+
+Operators can do the same on the server with `heimdall-server channel
+suspend NAME` and `heimdall-server channel unsuspend NAME`.
+
 ## What your server keeps
 
 Your server keeps a report until its staff delete it, you take it back,

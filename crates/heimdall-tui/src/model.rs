@@ -3169,6 +3169,7 @@ mod tests {
             members: 2,
             online: 1,
             removed: Vec::new(),
+            suspended: false,
         }]));
         assert!(
             m.log
