@@ -33,7 +33,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .and_then(|k| from_b64(k))
             .and_then(|k| <[u8; 32]>::try_from(k).ok())
             .map(RoomKey::from_bytes)
-            .unwrap_or_else(|| RoomKey::for_channel(name, &self.domain))
+            .unwrap_or_else(|| {
+                // One on another server is kept as "name@domain".
+                let (local, domain) = heimdall_proto::split_address(name);
+                RoomKey::for_channel(local, domain.unwrap_or(&self.domain))
+            })
     }
 
     /// Whether a channel in the lists is invite-only.
@@ -205,6 +209,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if name.is_empty() {
             return Vec::new();
         }
+        if name.contains('@') {
+            self.say("A channel's name cannot have @ in it. A channel is made on your own server.");
+            return Vec::new();
+        }
         if self.has_channel(&name) {
             self.say(format!("{name} is already in your channels."));
             return Vec::new();
@@ -340,13 +348,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         };
         let room_key = self.channel_room(channel).to_bytes();
+        // The invite names the channel as its own server does, and that
+        // server.
+        let (local, hub) = heimdall_proto::split_address(channel);
+        let hub = hub.map_or_else(|| self.domain.clone(), str::to_ascii_lowercase);
         match secret.invite(
             &self.address,
             &address,
             &identity,
             &room_key,
-            &self.domain,
-            Some(channel),
+            &hub,
+            Some(local),
             self.vault.profile.share.as_ref(),
         ) {
             Ok(data) => {
@@ -416,9 +428,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         // The server the channel is on, if not this account's own.
         let hub = self.elsewhere(&format!("@{}", invite.hub));
-        if self.vault.auto_join && contact && trust == Trust::Verified && hub.is_none() {
+        if self.vault.auto_join && contact && trust == Trust::Verified {
             self.speaker.tone(Tone::Invitation);
-            return self.join_channel(&channel, bytes, Some(from));
+            return self.join_channel(&channel, bytes, Some(from), hub.as_deref());
         }
         let public = RoomKey::for_channel(&channel, hub.as_deref().unwrap_or(&self.domain))
             .to_bytes()
@@ -1163,11 +1175,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         channel: &str,
         key: [u8; 32],
         from: Option<&str>,
+        hub: Option<&str>,
     ) -> Vec<Out> {
         let channel = one_line(channel, 64);
         if channel.is_empty() {
             return Vec::new();
         }
+        // One on another server is kept, and named, with that server.
+        let full = |name: &str| match hub {
+            Some(hub) => format!("{name}@{hub}"),
+            None => name.to_string(),
+        };
         let id = RoomKey::from_bytes(key).id();
         let k64 = to_b64(&key);
         let joined = id.clone();
@@ -1204,25 +1222,29 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             out.extend(self.edit(drop_invites));
             return out;
         }
-        let public = RoomKey::for_channel(&channel, &self.domain).to_bytes() == key;
-        if public && self.has_channel(&channel) {
+        let public = RoomKey::for_channel(&channel, hub.unwrap_or(&self.domain)).to_bytes() == key;
+        if public && self.has_channel(&full(&channel)) {
             // Its key comes from its name, so it cannot go under another.
             self.say(format!(
-                "You are in another channel called {channel}. Leave it first to join this one."
+                "You are in another channel called {}. Leave it first to join this one.",
+                super::channel_words(&full(&channel))
             ));
             return Vec::new();
         }
-        let mut name = channel.clone();
+        let mut name = full(&channel);
         let mut n = 2;
         while self.has_channel(&name) {
-            name = format!("{channel} ({n})");
+            name = full(&format!("{channel} ({n})"));
             n += 1;
         }
+        let shown = super::channel_words(&name);
         self.say(match (from, public) {
-            (Some(from), true) => format!("{from} added you to {name}."),
-            (Some(from), false) => format!("{from} added you to the invite-only channel {name}."),
-            (None, true) => format!("Joined {name}."),
-            (None, false) => format!("Joined the invite-only channel {name}."),
+            (Some(from), true) => format!("{from} added you to {shown}."),
+            (Some(from), false) => {
+                format!("{from} added you to the invite-only channel {shown}.")
+            }
+            (None, true) => format!("Joined {shown}."),
+            (None, false) => format!("Joined the invite-only channel {shown}."),
         });
         let k = heimdall_proto::channel_key(&name);
         let room_key = to_b64(&key);
@@ -1290,11 +1312,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(key) = from_b64(&invite.key).and_then(|k| <[u8; 32]>::try_from(k).ok()) else {
             return Vec::new();
         };
-        // Channels on other servers come with talking across servers.
-        if join && invite.hub.is_some() {
-            self.say("Channels on other servers are not supported yet.");
-            return Vec::new();
-        }
         if !join {
             self.say(format!("Declined the invite to {}.", invite.channel));
             let room = RoomKey::from_bytes(key).id();
@@ -1303,7 +1320,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 decline(v, &room);
             });
         }
-        self.join_channel(&invite.channel, key, None)
+        self.join_channel(&invite.channel, key, None, invite.hub.as_deref())
     }
 
     /// Joins a channel from a link someone shared.
@@ -1315,23 +1332,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return Vec::new();
             }
         };
-        if link.domain != self.domain {
-            self.say(format!(
-                "That link is for a channel on {}, not on your server.",
-                one_line(&link.domain, 64)
-            ));
-            return Vec::new();
-        }
+        // The server the channel is on, if not this account's own.
+        let hub = match heimdall_proto::federation::federation_domain(&link.domain) {
+            Ok(domain) => self.elsewhere(&format!("@{domain}")),
+            Err(_) if link.domain.eq_ignore_ascii_case(&self.domain) => None,
+            Err(_) => {
+                self.say(format!(
+                    "That link is for a channel on {}, which is not a server's name.",
+                    one_line(&link.domain, 64)
+                ));
+                return Vec::new();
+            }
+        };
         // Shown, spoken and kept: one line, as any channel name.
         let name = one_line(&link.name, 64);
-        if name.is_empty() {
+        if name.is_empty() || name.contains('@') {
             self.say("That link has no channel name.");
             return Vec::new();
         }
-        let key = link
-            .key
-            .unwrap_or_else(|| RoomKey::for_channel(&name, &self.domain).to_bytes());
-        self.join_channel(&name, key, None)
+        let key = link.key.unwrap_or_else(|| {
+            RoomKey::for_channel(&name, hub.as_deref().unwrap_or(&self.domain)).to_bytes()
+        });
+        self.join_channel(&name, key, None, hub.as_deref())
     }
 
     /// A link to a channel, for the user to share.
@@ -1340,9 +1362,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(format!("{channel} is not in your channels."));
             return;
         }
+        let (local, hub) = heimdall_proto::split_address(channel);
         let link = ChannelLink {
-            domain: self.domain.clone(),
-            name: channel.to_string(),
+            domain: hub.map_or_else(|| self.domain.clone(), str::to_ascii_lowercase),
+            name: local.to_string(),
             key: self
                 .is_private(channel)
                 .then(|| self.channel_room(channel).to_bytes()),

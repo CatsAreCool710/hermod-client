@@ -133,6 +133,9 @@ fn seconds(millis: u32) -> String {
     super::span_words(&jiff::Span::new().seconds(millis.div_ceil(1000)))
 }
 
+/// Who a note of the app's own in a history list is from.
+pub const NOTICE_NAME: &str = "Heimdall";
+
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
     // --- signed notes, without the freshness check ------------------------
 
@@ -300,6 +303,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn named(&self, mut item: HistoryItem) -> HistoryItem {
         item.name = if item.own {
             "You".into()
+        } else if item.from.is_empty() {
+            // The app's own note, such as one about missing messages.
+            NOTICE_NAME.into()
         } else {
             self.display(&item.from)
         };
@@ -342,6 +348,25 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         self.item_changed(id, kept.clone(), live && new);
         new.then_some(kept)
+    }
+
+    /// Keeps a note of the app's own in a conversation's history, where
+    /// it reads like a message from nobody: once for each `uid`.
+    pub(super) fn keep_notice(&mut self, id: &str, uid: &str, at: i64, text: &str) {
+        self.keep(
+            id,
+            NewItem {
+                room: id,
+                seq: 0,
+                at,
+                from: "",
+                own: false,
+                uid,
+                reply_to: None,
+                content: NewContent::Text(text),
+            },
+            false,
+        );
     }
 
     /// Tells the UI about an item, new or changed.
@@ -955,6 +980,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     "{name}'s keys changed since you verified them. Verify or accept the new keys first."
                 ));
             }
+        }
+        if let Some(why) = self.unreachable_why(&id) {
+            return Err(format!("Can't send to {}: {why}.", self.said_name(to)));
         }
         if !self.keys.is_ready(&id)
             || self.keys.is_waiting(&id)

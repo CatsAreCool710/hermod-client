@@ -163,11 +163,24 @@ operators can change it.
 Their server did not answer. Check the domain for typing mistakes, then
 try again later.
 
-### "Talking across servers is not supported yet: you can compare safety words."
+### "Talking across servers is not supported yet."
 
-A contact on another server can be added, verified and blocked. Talking
-and messages across servers are not built yet. See [people on other
-servers](other-servers.md).
+Messages, nudges and channels work across servers. Voice does not yet.
+See [people on other servers](other-servers.md).
+
+### "Can't reach example.org. Lobby on example.org will come back when it does."
+
+The server that hosts the conversation does not answer your server. The
+conversation reads "cannot be reached" in the list until it is back.
+Your server keeps trying, and the app says "Lobby on example.org is
+back." when it opens again. See [when another server cannot be
+reached](other-servers.md#when-another-server-cannot-be-reached).
+
+### "The clock on your device, or on one of the two servers, is more than 2 minutes off, so the conversation did not open."
+
+A conversation on another server opens with a proof that names the
+time. Set the clock on your device, then start the app again. If your
+clock is right, tell the people who run your server.
 
 ## Logging in on Linux
 

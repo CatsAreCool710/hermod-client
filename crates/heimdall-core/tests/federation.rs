@@ -4,8 +4,11 @@
 mod common;
 
 use common::*;
-use heimdall_core::engine::{Command, Event, InvitesFrom};
-use heimdall_proto::BlockTarget;
+use std::time::Duration;
+
+use heimdall_core::engine::{Command, Event, InvitesFrom, Moderate};
+use heimdall_core::history::ItemKind;
+use heimdall_proto::{BlockTarget, Target};
 
 const ORG: &str = "example.org.heimdall.test";
 const NET: &str = "example.net.heimdall.test";
@@ -35,7 +38,7 @@ async fn people_on_two_servers_add_each_other() {
     // Sam adds Kim by her whole address, however he spells it.
     sam.send(Command::AddContact(at("kim", NET).to_uppercase()));
     sam.wait_say(&format!(
-        "Added Kim@{NET}. They can accept your contact request. Talking across servers is not supported yet"
+        "Added Kim@{NET}. You can write to each other once they accept your contact request. Talking across servers is not supported yet."
     ))
     .await;
     let (_, contacts) = sam
@@ -50,8 +53,10 @@ async fn people_on_two_servers_add_each_other() {
         .await;
     wait_requests(&mut kim, &[at("Sam", ORG)]).await;
     kim.send(Command::AddContact(at("Sam", ORG)));
-    kim.wait_say(&format!("Added Sam@{ORG}. Talking across servers"))
-        .await;
+    kim.wait_say(&format!(
+        "Added Sam@{ORG}. You can write to each other now. Talking across servers"
+    ))
+    .await;
     wait_requests(&mut kim, &[]).await;
     kim.wait_lists(|_, contacts| contacts.iter().any(|c| c.address == at("Sam", ORG)))
         .await;
@@ -233,7 +238,7 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
         who: at("Kim", NET),
     });
     kim.wait_say(&format!(
-        "Invitation from Sam@{ORG}, who is not a contact, to Lobby@{ORG}. Join, decline or block it in Invites and requests."
+        "Invitation from Sam@{ORG}, who is not a contact, to Lobby on {ORG}. Join, decline or block it in Invites and requests."
     ))
     .await;
     let Event::Invitations { waiting, .. } = kim
@@ -246,12 +251,309 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
     assert_eq!(invite.from, format!("Sam ({ORG})"));
     assert_eq!(invite.address, at("Sam", ORG));
     assert!(!invite.private);
-    kim.send(Command::AcceptInvitation(invite.id.clone()));
-    kim.wait_say("Channels on other servers are not supported yet.")
-        .await;
     // Blocking him takes his request and his invite away together.
     kim.send(Command::Block(BlockTarget::Person(at("Sam", ORG))));
     wait_requests(&mut kim, &[]).await;
     kim.send(Command::AcceptInvitation(invite.id.clone()));
     kim.wait_say("That invite is no longer waiting.").await;
+    // Unblocked, he invites her again, and she joins the channel where
+    // it is.
+    kim.send(Command::Unblock(BlockTarget::Person(at("Sam", ORG))));
+    kim.wait(|e| matches!(e, Event::Blocked { people, .. } if people.is_empty()))
+        .await;
+    sam.send(Command::InviteToChannel {
+        channel: "Lobby".into(),
+        who: at("Kim", NET),
+    });
+    let Event::Invitations { waiting, .. } = kim
+        .wait(|e| matches!(e, Event::Invitations { waiting, .. } if waiting.iter().any(|i| !i.contact)))
+        .await
+    else {
+        unreachable!()
+    };
+    let invite = waiting.iter().find(|i| !i.contact).unwrap();
+    kim.send(Command::AcceptInvitation(invite.id.clone()));
+    kim.wait_say(&format!("Joined Lobby on {ORG}.")).await;
+    kim.wait(|e| *e == Event::Secured(Target::Channel(at("Lobby", ORG))))
+        .await;
+}
+
+fn text_of(e: &Event) -> Option<String> {
+    match e {
+        Event::Item { item, .. } => match &item.kind {
+            ItemKind::Text { text } => Some(text.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The next message that comes live, with who it is from.
+async fn next_message(client: &mut Client) -> (Target, String, String) {
+    let got = client
+        .wait(|e| {
+            matches!(e, Event::Item { live: true, item, .. } if !item.own) && text_of(e).is_some()
+        })
+        .await;
+    let text = text_of(&got).unwrap();
+    let Event::Item {
+        conversation, item, ..
+    } = got
+    else {
+        unreachable!()
+    };
+    (conversation, item.from, text)
+}
+
+fn write(client: &Client, to: &Target, text: &str) {
+    client.send(Command::SendMessage {
+        to: to.clone(),
+        text: text.into(),
+        reply_to: None,
+    });
+}
+
+/// The texts in a conversation's history on this device, oldest first.
+async fn texts(client: &mut Client, of: &Target) -> Vec<String> {
+    client.send(Command::History(of.clone()));
+    let Event::History { items, .. } = client.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    items
+        .iter()
+        .filter_map(|i| match &i.kind {
+            ItemKind::Text { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Sam, on the first server, adds Kim, on the second, and she accepts:
+/// the first server hosts their conversation. Returns how each names
+/// the other.
+async fn befriend_across(sam: &mut Client, kim: &mut Client) -> (Target, Target) {
+    sam.send(Command::AddContact(at("Kim", NET)));
+    kim.wait_say(&format!("Sam@{ORG} wants to add you as a contact"))
+        .await;
+    kim.send(Command::AddContact(at("Sam", ORG)));
+    sam.wait_lists(|_, contacts| {
+        contacts
+            .iter()
+            .any(|c| c.name == at("Kim", NET) && c.mutual && c.online)
+    })
+    .await;
+    kim.wait_lists(|_, contacts| {
+        contacts
+            .iter()
+            .any(|c| c.name == at("Sam", ORG) && c.mutual && c.online)
+    })
+    .await;
+    (
+        Target::Contact(at("Kim", NET)),
+        Target::Contact(at("Sam", ORG)),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn people_on_two_servers_write_to_each_other_and_catch_up() {
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::with_keys(&servers[1], "Kim", &store).await;
+    let (to_kim, to_sam) = befriend_across(&mut sam, &mut kim).await;
+
+    // Each way, with who wrote it by their whole address.
+    write(&sam, &to_kim, "on my way");
+    assert_eq!(
+        next_message(&mut kim).await,
+        (to_sam.clone(), at("sam", ORG), "on my way".into())
+    );
+    write(&kim, &to_sam, "see you there");
+    assert_eq!(
+        next_message(&mut sam).await,
+        (to_kim.clone(), at("kim", NET), "see you there".into())
+    );
+    // A nudge crosses too.
+    kim.send(Command::Nudge(to_sam.clone()));
+    sam.wait_say("nudged you").await;
+
+    // Voice does not cross yet, and says so.
+    sam.send(Command::TalkStart(to_kim.clone()));
+    sam.wait_say("Talking across servers is not supported yet.")
+        .await;
+
+    // Kim is away while Sam writes. Her own server keeps it for her, and
+    // her device catches up from there.
+    kim.send(Command::Quit);
+    kim.wait(|e| matches!(e, Event::Closed(_))).await;
+    write(&sam, &to_kim, "where are you");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut kim = Client::with_keys(&servers[1], "Kim", &store).await;
+    kim.wait_say("1 new message in").await;
+    assert_eq!(
+        texts(&mut kim, &to_sam).await,
+        ["on my way", "see you there", "where are you"]
+    );
+
+    // Sam deletes it for everyone: Kim's device drops it, and so did her
+    // server.
+    sam.send(Command::History(to_kim.clone()));
+    let Event::History { items, .. } = sam.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let mine = items
+        .iter()
+        .find(|i| i.own && i.seq > 0 && i.line().ends_with("where are you"))
+        .expect("Sam's own, numbered by the server");
+    sam.send(Command::DeleteItem {
+        conversation: to_kim.clone(),
+        id: mine.id,
+        everywhere: true,
+    });
+    kim.wait(|e| matches!(e, Event::ItemRemoved { conversation, .. } if *conversation == to_sam))
+        .await;
+    assert_eq!(
+        texts(&mut kim, &to_sam).await,
+        ["on my way", "see you there"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_on_another_server() {
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut bo = Client::logged_in(&servers[1], "Bo").await;
+    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+
+    // A channel is made on its maker's own server, and joined anywhere.
+    kim.send(Command::CreateChannel(at("Den", ORG)));
+    kim.wait_say("You can make channels on your own server only.")
+        .await;
+    kim.send(Command::AddChannel(at("nothing", ORG)));
+    kim.wait_say(&format!("There is no channel called nothing@{ORG}."))
+        .await;
+    kim.send(Command::AddChannel(at("lobby", ORG)));
+    kim.wait_say(&format!(
+        "Added Lobby on {ORG}. Channels are public: your server and {ORG} can see who is in them."
+    ))
+    .await;
+    let there = Target::Channel(at("Lobby", ORG));
+    kim.wait(|e| *e == Event::Secured(there.clone())).await;
+    kim.wait_online(&at("Lobby", ORG), 1).await;
+    sam.wait_online("Lobby", 1).await;
+    // It reads with its server in the list.
+    let (channels, _) = kim.wait_lists(|channels, _| !channels.is_empty()).await;
+    let label = heimdall_core::commands::Item::Channel(channels[0].clone()).label();
+    assert!(
+        label.starts_with(&format!("Lobby on {ORG}: channel")),
+        "{label}"
+    );
+
+    let here = Target::Channel("Lobby".into());
+    write(&kim, &there, "hello from afar");
+    assert_eq!(
+        next_message(&mut sam).await,
+        (here.clone(), at("kim", NET), "hello from afar".into())
+    );
+    write(&sam, &here, "welcome");
+    assert_eq!(
+        next_message(&mut kim).await,
+        (there.clone(), at("sam", ORG), "welcome".into())
+    );
+
+    // A link to it names its server, whoever makes the link, and brings
+    // someone else on the second server in.
+    kim.send(Command::ChannelLink(at("Lobby", ORG)));
+    let Event::ChannelLink { link, private, .. } =
+        kim.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(!private);
+    assert!(link.contains(ORG), "{link}");
+    bo.send(Command::JoinLink(link));
+    bo.wait_say(&format!("Joined Lobby on {ORG}.")).await;
+    bo.wait(|e| *e == Event::Secured(there.clone())).await;
+    bo.wait_online(&at("Lobby", ORG), 2).await;
+    // One copy reaches the second server for both of its people.
+    write(&sam, &here, "two of you now");
+    for client in [&mut kim, &mut bo] {
+        assert_eq!(
+            next_message(client).await,
+            (there.clone(), at("sam", ORG), "two of you now".into())
+        );
+    }
+
+    // The channel's owner bans Kim by her address: its server shuts her
+    // out, and the signed rules take the channel off her list.
+    sam.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::Ban(at("Kim", NET)),
+    });
+    kim.wait_say(&format!("You are not allowed in Lobby@{ORG}: banned"))
+        .await;
+    kim.wait_lists(|channels, _| channels.is_empty()).await;
+    // Bo stays.
+    write(&sam, &here, "still here");
+    assert_eq!(next_message(&mut bo).await.2, "still here");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_hosts_a_conversation_goes_away_and_comes_back() {
+    let mut servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let mut sam = Client::with_keys(&servers[0], "Sam", &store).await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let (to_kim, to_sam) = befriend_across(&mut sam, &mut kim).await;
+    write(&sam, &to_kim, "before");
+    assert_eq!(next_message(&mut kim).await.2, "before");
+
+    // The first server hosts the conversation, and stops.
+    servers[0].kill();
+    kim.wait_say(&format!(
+        "Can't reach {ORG}. Sam ({ORG}) will come back when it does."
+    ))
+    .await;
+    assert!(kim.played().iter().any(|p| p == "tone ConnectionLost"));
+    let (_, contacts) = kim
+        .wait_lists(|_, contacts| contacts.iter().any(|c| c.unreachable))
+        .await;
+    let sam_there = contacts.iter().find(|c| c.unreachable).unwrap();
+    let label = heimdall_core::commands::Item::Contact(sam_there.clone()).label();
+    assert!(label.contains("contact, cannot be reached"), "{label}");
+    // Nothing is sent there meanwhile, and the app says why.
+    write(&kim, &to_sam, "anyone there");
+    kim.wait_say(&format!(
+        "Can't send to Sam ({ORG}): {ORG} is not answering."
+    ))
+    .await;
+    kim.send(Command::TalkStart(to_sam.clone()));
+    kim.wait_say(&format!(
+        "Can't talk in Sam ({ORG}): {ORG} is not answering."
+    ))
+    .await;
+
+    // It comes back: the conversation opens again by itself.
+    servers[0].start_again().await;
+    kim.wait_up_to(
+        Duration::from_secs(90),
+        |e| matches!(e, Event::Say(t) if *t == format!("Sam ({ORG}) is back.")),
+    )
+    .await;
+    sam.send(Command::Quit);
+    sam.wait(|e| matches!(e, Event::Closed(_))).await;
+    let mut sam = Client::with_keys(&servers[0], "Sam", &store).await;
+    kim.wait_lists(|_, contacts| contacts.iter().any(|c| c.online && !c.unreachable))
+        .await;
+    sam.wait_lists(|_, contacts| contacts.iter().any(|c| c.online))
+        .await;
+    write(&kim, &to_sam, "there you are");
+    assert_eq!(next_message(&mut sam).await.2, "there you are");
 }

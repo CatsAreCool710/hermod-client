@@ -728,6 +728,73 @@ pub fn cannot_add_text(address: &str, problem: heimdall_proto::LookupProblem) ->
     }
 }
 
+/// A channel as it is listed and said: "General on example.org" for one
+/// on another server, its name alone for one on this account's own.
+pub fn channel_words(name: &str) -> String {
+    match heimdall_proto::split_address(name) {
+        (local, Some(domain)) => format!("{local} on {domain}"),
+        _ => name.to_string(),
+    }
+}
+
+/// A conversation as it is said: a channel as [`channel_words`] has it,
+/// a contact by name.
+pub fn target_words(target: &Target) -> String {
+    match target {
+        Target::Channel(name) => channel_words(name),
+        Target::Contact(name) => name.clone(),
+    }
+}
+
+/// Why nothing reaches a conversation that the server of `hub` hosts:
+/// "example.org is not answering".
+pub fn hub_problem_words(hub: &str, problem: heimdall_proto::LookupProblem) -> String {
+    use heimdall_proto::LookupProblem;
+    match problem {
+        LookupProblem::NotFederating => format!("your server does not talk to {hub}"),
+        LookupProblem::Refused => format!("{hub} does not talk to your server"),
+        LookupProblem::Unreachable => format!("{hub} is not answering"),
+    }
+}
+
+/// What is said, once, when the server that hosts conversations cannot
+/// be reached: `name` is the conversation there, if there is only one.
+pub fn hub_lost_text(
+    hub: &str,
+    name: Option<&str>,
+    problem: heimdall_proto::LookupProblem,
+) -> String {
+    use heimdall_proto::LookupProblem;
+    match (problem, name) {
+        (LookupProblem::Unreachable, Some(name)) => {
+            format!("Can't reach {hub}. {name} will come back when it does.")
+        }
+        (LookupProblem::Unreachable, None) => {
+            format!("Can't reach {hub}. Your conversations there will come back when it does.")
+        }
+        (problem, Some(name)) => format!(
+            "{name} cannot be opened: {}.",
+            hub_problem_words(hub, problem)
+        ),
+        (problem, None) => format!(
+            "Your conversations on {hub} cannot be opened: {}.",
+            hub_problem_words(hub, problem)
+        ),
+    }
+}
+
+/// What a history list shows where the server that hosts a conversation
+/// had to drop messages for this account's server: "Some messages in
+/// General from 14:02 to 14:40 may be missing: example.net could not be
+/// reached."
+pub fn gap_text(conversation: &str, from: i64, to: i64, domain: &str) -> String {
+    format!(
+        "Some messages in {conversation} from {} to {} may be missing: {domain} could not be reached.",
+        crate::history::when(from),
+        crate::history::when(to)
+    )
+}
+
 /// How an invitation to a channel reads: "Invitation from
 /// kim@example.net, who is not a contact, to Lobby.", or "Kim invites you
 /// to Lobby." from a contact.
@@ -737,7 +804,7 @@ pub fn invitation_text(invitation: &InvitationInfo) -> String {
     } else {
         ""
     };
-    let channel = &invitation.channel;
+    let channel = &channel_words(&invitation.channel);
     if invitation.contact {
         return format!("{} invites you to {kind}{channel}.", invitation.from);
     }
@@ -1255,10 +1322,8 @@ pub fn volume_words(volume: Option<u16>, local: Option<u16>) -> String {
     }
 }
 
-/// Said of a contact on another server, until conversations cross
-/// servers: adding them and comparing safety words is all there is.
-const NO_TALK_ACROSS: &str =
-    "Talking across servers is not supported yet: you can compare safety words.";
+/// Said of a contact on another server, until voice crosses servers.
+const NO_TALK_ACROSS: &str = "Talking across servers is not supported yet.";
 
 /// What is said when someone adds you as a contact.
 pub fn contact_request_text(address: &str) -> String {
@@ -1768,6 +1833,9 @@ struct Room {
     hub: Option<String>,
     /// The server said we are in.
     opened: bool,
+    /// The server that hosts it cannot be asked, and why. Nothing is
+    /// sent there until it is back.
+    unreachable: Option<heimdall_proto::LookupProblem>,
     /// The room's other connections, by number, with whose they are once
     /// their presence said.
     subs: HashMap<u32, Option<String>>,
@@ -2055,6 +2123,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// notes from, as the server last said.
     blocked_people: Vec<String>,
     blocked_domains: Vec<String>,
+    /// The servers hosting conversations of ours that were said to be
+    /// out of reach, so each is said once.
+    down_hubs: HashSet<String>,
     /// Channel lookups: query to whether it was to create the channel.
     channel_asks: HashMap<String, bool>,
     /// The first rosters of channels asked to be made, until the server
@@ -3144,6 +3215,7 @@ async fn session<M: Mic, S: Speaker>(
         adding: HashSet::new(),
         blocked_people: Vec::new(),
         blocked_domains: Vec::new(),
+        down_hubs: HashSet::new(),
         channel_asks: HashMap::new(),
         creating: HashMap::new(),
         creating_private: HashMap::new(),
@@ -3776,6 +3848,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 voice_muted: prefs.voice_muted,
                 pinned: prefs.pinned,
                 local_pinned: self.local_pin(&Target::Channel(name.clone())),
+                unreachable: self.rooms.get(&id).is_some_and(|r| r.unreachable.is_some()),
                 name,
             });
         }
@@ -3800,6 +3873,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 bot: false,
                 pinned: echo_prefs.pinned,
                 local_pinned: self.local_pin(&Target::Contact(ECHO.into())),
+                unreachable: false,
             });
         }
         for c in self.vault.contacts.clone().into_iter().filter(|c| c.added) {
@@ -3832,6 +3906,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 voice_muted: prefs.voice_muted,
                 pinned: prefs.pinned,
                 local_pinned: self.local_pin(&Target::Contact(c.name.clone())),
+                unreachable: self.rooms.get(&id).is_some_and(|r| r.unreachable.is_some()),
             });
         }
         self.sort_lists(&mut channels, &mut contacts);
@@ -4060,7 +4135,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.channel_room(name),
                     Target::Channel(name.clone()),
                     false,
-                    None,
+                    self.elsewhere(name),
                 )
             })
             .collect();
@@ -4114,6 +4189,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     closable,
                     hub,
                     opened: false,
+                    unreachable: None,
                     subs: HashMap::new(),
                     avail: HashMap::new(),
                     fetching: false,
@@ -4139,19 +4215,136 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     fn open_room(&self, id: &str) -> Option<Out> {
-        let challenge = self.challenge.as_ref()?;
         let r = self.rooms.get(id)?;
-        // A room another server hosts is opened through this account's
-        // own server, which cannot do that yet.
-        if r.hub.is_some() {
-            return None;
-        }
+        self.open_request(&r.key, r.hub.as_deref(), self.watch_id(id))
+    }
+
+    /// The request that opens the room of `key`. One that the server of
+    /// `hub` hosts is opened through this account's own server, with a
+    /// proof made for that server, this account and this moment.
+    fn open_request(&self, key: &RoomKey, hub: Option<&str>, watch: Option<String>) -> Option<Out> {
+        let challenge = self.challenge.as_ref()?;
+        let (at, proof) = match hub {
+            Some(hub) => {
+                let at = unix_now();
+                (
+                    Some(at),
+                    key.prove_remote(challenge, hub, &self.address, at),
+                )
+            }
+            None => (None, key.prove(challenge)),
+        };
         Some(room(RoomRequest::Open {
-            room: id.to_string(),
-            auth_key: r.key.auth_key(),
-            proof: r.key.prove(challenge),
-            watch: self.watch_id(id),
+            room: key.id(),
+            hub: hub.map(str::to_string),
+            at,
+            auth_key: key.auth_key(),
+            proof,
+            watch,
         }))
+    }
+
+    /// A conversation as it is said: "General on example.org", or "Kim
+    /// (example.net)" for a contact on another server.
+    pub(super) fn said_name(&self, target: &Target) -> String {
+        match target {
+            Target::Channel(name) => channel_words(name),
+            Target::Contact(name) => self.display(name),
+        }
+    }
+
+    /// Why nothing can be sent to room `id` now, if the server that
+    /// hosts it cannot be asked: "example.org is not answering".
+    pub(super) fn unreachable_why(&self, id: &str) -> Option<String> {
+        let r = self.rooms.get(id)?;
+        Some(hub_problem_words(r.hub.as_deref()?, r.unreachable?))
+    }
+
+    /// The server that hosts room `id` cannot be asked. Said once for
+    /// each server, however many conversations it hosts.
+    fn hub_unreachable(&mut self, id: &str, problem: heimdall_proto::LookupProblem) {
+        let Some(r) = self.rooms.get_mut(id) else {
+            return;
+        };
+        let Some(hub) = r.hub.clone() else {
+            return;
+        };
+        r.opened = false;
+        r.unreachable = Some(problem);
+        r.subs.clear();
+        r.avail.clear();
+        r.fetching = false;
+        r.announced = false;
+        let name = r.conversation.clone();
+        let name = self.said_name(&name);
+        self.room_gone(id);
+        if self.down_hubs.insert(hub.clone()) {
+            let there = self
+                .rooms
+                .values()
+                .filter(|r| r.hub.as_deref() == Some(hub.as_str()))
+                .count();
+            self.speaker.tone(Tone::ConnectionLost);
+            self.say(hub_lost_text(
+                &hub,
+                (there == 1).then_some(name.as_str()),
+                problem,
+            ));
+        }
+        self.presence_changed();
+        self.lists_changed();
+    }
+
+    /// Room `id` opened again after its server was out of reach. Said
+    /// once for each server.
+    fn hub_back(&mut self, id: &str, hub: &str) {
+        if !self.down_hubs.remove(hub) {
+            return;
+        }
+        let there = self
+            .rooms
+            .values()
+            .filter(|r| r.hub.as_deref() == Some(hub))
+            .count();
+        self.speaker.tone(Tone::Connected);
+        self.say(if there == 1 {
+            let name = self.rooms.get(id).map(|r| r.conversation.clone());
+            let name = name.map(|c| self.said_name(&c)).unwrap_or_default();
+            format!("{name} is back.")
+        } else {
+            format!("Your conversations on {hub} are back.")
+        });
+    }
+
+    /// The server that hosts room `id` dropped messages kept there
+    /// while this account's server could not be reached. Shown in the
+    /// history list and said, once.
+    fn gap(&mut self, id: &str, from: i64, to: i64) {
+        let Some(r) = self.rooms.get(id) else {
+            return;
+        };
+        if r.hub.is_none() || from > to {
+            return;
+        }
+        // Gaps come again each time the room opens: the newest one said
+        // is remembered.
+        let seen = format!("gap:{id}");
+        let told = self
+            .history
+            .seen(&seen)
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(i64::MIN);
+        if to <= told {
+            return;
+        }
+        if let Err(e) = self.history.set_seen(&seen, Some(&to.to_string())) {
+            tracing::warn!("remembering a gap: {e:#}");
+        }
+        let name = r.conversation.clone();
+        let text = gap_text(&self.said_name(&name), from, to, &self.domain);
+        let uid = format!("gap-{from}-{to}");
+        self.keep_notice(id, &uid, to, &text);
+        self.say(text);
     }
 
     /// This device's push watch on room `id`: the same each time for the
@@ -5460,7 +5653,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         {
             let shown = self.full_address(address);
             self.say(if self.elsewhere(address).is_some() {
-                format!("Added {shown}. {NO_TALK_ACROSS}")
+                format!("Added {shown}. You can write to each other now. {NO_TALK_ACROSS}")
             } else {
                 format!("Added {shown}. You can talk to each other now.")
             });
@@ -5497,7 +5690,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         let shown = self.full_address(address);
         self.say(if self.elsewhere(address).is_some() {
-            format!("Added {shown}. They can accept your contact request. {NO_TALK_ACROSS}")
+            format!(
+                "Added {shown}. You can write to each other once they accept your contact request. {NO_TALK_ACROSS}"
+            )
         } else {
             format!("Added {shown}. You can talk once they accept your contact request.")
         });
@@ -6116,6 +6311,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                             ),
                         );
                     }
+                }
+                if let Some(why) = self.unreachable_why(&id) {
+                    let name = self.said_name(&to);
+                    return refuse(self, format!("Can't talk in {name}: {why}."));
+                }
+                // Voice does not cross servers yet.
+                if self.rooms.get(&id).is_some_and(|r| r.hub.is_some())
+                    || matches!(&to, Target::Contact(c) if self.elsewhere(c).is_some())
+                {
+                    return refuse(self, NO_TALK_ACROSS.into());
                 }
                 if !self.keys.is_ready(&id) {
                     return refuse(
@@ -6995,11 +7200,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.say(format!("{} is already in your channels.", name.trim()));
                 Vec::new()
             }
-            // Channels on other servers come with talking across servers.
-            Command::AddChannel(name) | Command::CreateChannel(name)
-                if self.elsewhere(&name).is_some() =>
-            {
-                self.say("Channels on other servers are not supported yet.");
+            // A channel is made on its maker's own server.
+            Command::CreateChannel(name) if self.elsewhere(&name).is_some() => {
+                self.say(
+                    "You can make channels on your own server only. To join a channel on another server, add it.",
+                );
                 Vec::new()
             }
             Command::AddChannel(name) => {
@@ -7072,12 +7277,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     // The server only closes a room this connection opened.
                     let open = match (&self.challenge, opened) {
                         (_, true) => None,
-                        (Some(challenge), false) => Some(room(RoomRequest::Open {
-                            room: id.clone(),
-                            auth_key: key.auth_key(),
-                            proof: key.prove(challenge),
-                            watch: None,
-                        })),
+                        (Some(_), false) => {
+                            let hub = self.contact(&name).and_then(|c| c.hub.clone());
+                            self.open_request(&key, hub.as_deref(), None)
+                        }
                         (None, false) => None,
                     };
                     if opened || open.is_some() {
@@ -8035,9 +8238,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         }
                         // Said each time, so nobody joins without knowing.
                         let verb = if created { "Created" } else { "Added" };
-                        self.say(format!(
-                            "{verb} {name}. Channels are public: the server can see who is in them."
-                        ));
+                        self.say(match self.elsewhere(&name) {
+                            Some(hub) => format!(
+                                "{verb} {}. Channels are public: your server and {hub} can see who is in them.",
+                                channel_words(&name)
+                            ),
+                            None => format!(
+                                "{verb} {name}. Channels are public: the server can see who is in them."
+                            ),
+                        });
                         let told = self
                             .first_rules_told
                             .remove(&heimdall_proto::channel_key(&name));
@@ -8060,6 +8269,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
             }
             RoomEvent::Delivered { .. } => {}
+            RoomEvent::Unreachable {
+                room: id, problem, ..
+            } => self.hub_unreachable(&id, problem),
+            // Open it again, with a proof made now.
+            RoomEvent::Reachable { room: id } => {
+                if self.rooms.get(&id).is_some_and(|r| !r.opened) {
+                    out.extend(self.open_room(&id));
+                }
+            }
+            RoomEvent::Gap {
+                room: id, from, to, ..
+            } => self.gap(&id, from, to),
             RoomEvent::Opened {
                 room: id,
                 others,
@@ -8069,6 +8290,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 last,
                 ..
             } => {
+                let mut back = None;
                 if let Some(r) = self.rooms.get_mut(&id) {
                     r.opened = true;
                     r.subs = others.into_iter().map(|s| (s, None)).collect();
@@ -8078,6 +8300,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     r.caught_up = false;
                     // Every copy kept comes again after this.
                     r.welcome.clear();
+                    back = r.unreachable.take().and(r.hub.clone());
+                }
+                if let Some(hub) = back {
+                    self.hub_back(&id, &hub);
+                    self.lists_changed();
                 }
                 out.extend(self.channel_state(&id, channel, talk_limit));
                 out.extend(self.fetch(&id));

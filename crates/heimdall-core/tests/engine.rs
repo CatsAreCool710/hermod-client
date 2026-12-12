@@ -1257,6 +1257,8 @@ async fn eavesdropper(
     };
     let open = ClientMessage::Room {
         request: RoomRequest::Open {
+            hub: None,
+            at: None,
             room: room.id(),
             auth_key: room.auth_key(),
             proof: room.prove(&challenge),

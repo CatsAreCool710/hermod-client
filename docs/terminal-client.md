@@ -206,7 +206,7 @@ unless you name one. Type the group's name alone for a hint.
 |---------|--------------|
 | `channel create NAME` | Creates a public channel. |
 | `channel create private NAME` | Creates an invite-only channel. |
-| `channel join NAME` or `channel join LINK` | Joins a channel by name or link. |
+| `channel join NAME` or `channel join LINK` | Joins a channel by name or link. A channel on another server needs that server, as in `channel join Lobby@example.org`. |
 | `channel leave [CHANNEL]` | Leaves it. Leaving an invite-only channel asks first: rejoining needs a new invite. |
 | `channel who` | Who is online in it. |
 | `channel hear` | Who can hear it, from its encrypted group: each with display name, address, devices and whether you verified them. |

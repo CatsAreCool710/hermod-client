@@ -32,6 +32,8 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 - Server roles, Owner, Admin and Moderator, each with the server's tools they may use under Admin: Reports, channels, sign-ups, accounts and their roles, bot requests, announcements and the message of the day, and restarts; Server settings for owners, with the server's name and its talk time limit.
 - Channel staff levels, Owner, Admin and Moderator, and the Channel menu for them: kick, ban, the channel's settings with its own talk time limit, invite-only or public, its staff, and Delete channel for its owner.
 - Report someone to the server's moderators, from a contact or their message.
+- Conversations across servers, where your server has federation on: messages, replies, reactions, nudges, status and stored history with contacts on other servers, and channels on other servers, joined as `Lobby@example.org`, by link or by invite, and listed as "Lobby on example.org". Talking across servers is not supported yet.
+- When the server that hosts a conversation cannot be reached, the app says so once, the conversation reads "cannot be reached" in the list, and it comes back by itself. Messages a server had to drop while yours was out of reach show as a gap in the history list.
 - A control socket that scripts and other programs use to work a running Heimdall.
 - A Windows installer, for the current user with no administrator rights, that updates an installed Heimdall in place; a portable zip that keeps all its data in its own folder; a Linux download; and Arch packages.
 - Connecting over QUIC first, so lost audio is skipped instead of stalling, falling back to the WebSocket when UDP is blocked, and keeping the session through a lost connection.

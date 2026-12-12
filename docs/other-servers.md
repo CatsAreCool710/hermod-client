@@ -11,12 +11,16 @@ What works across servers so far:
 - Adding someone on another server as a contact, and answering their
   contact request.
 - Comparing safety words with them and marking them verified.
+- Messages, replies, reactions, nudges, status and stored history with
+  a contact on another server.
+- Joining a channel on another server, by name, by link or by invite,
+  and everything above in it.
 - Blocking a person, or everyone on another server.
 - Choosing whose contact requests and channel invites reach you.
 
-Talking, messages and channels across servers are not supported yet. The
-app says so when you add someone on another server: "Talking across
-servers is not supported yet: you can compare safety words."
+Talking across servers is not supported yet. When you press the
+push-to-talk key for a conversation that crosses servers, the app plays
+the busy sound and says "Talking across servers is not supported yet."
 
 ## Addresses
 
@@ -36,9 +40,11 @@ and type the whole address. In the terminal clients, type
 `contact add kim@example.net`.
 
 Your server asks theirs for their keys, then passes on your contact
-request. The app says "Added Kim@example.net. They can accept your
-contact request. Talking across servers is not supported yet: you can
-compare safety words."
+request. The app says "Added Kim@example.net. You can write to each
+other once they accept your contact request. Talking across servers is
+not supported yet." When you accept someone's request, it says "Added
+Kim@example.net. You can write to each other now. Talking across servers
+is not supported yet."
 
 If it cannot add them, the app says why:
 
@@ -80,9 +86,89 @@ invites in one numbered list:
 
 Declining and blocking do not tell the sender.
 
-Joining a channel on another server is not supported yet. The app says
-"Channels on other servers are not supported yet." and the invite stays
-in the list.
+## Channels on other servers
+
+A channel on another server has that server in its name: `Lobby` on
+`example.org` is `Lobby@example.org` where you type it, and reads "Lobby
+on example.org" in the conversations list and in what the app says.
+
+- To join a public channel there, choose **Conversations > Join
+  channel...** (Ctrl+Shift+A) and type `Lobby@example.org`. In the
+  terminal clients, type `channel join Lobby@example.org`. The app says
+  "Added Lobby on example.org. Channels are public: your server and
+  example.org can see who is in them."
+- A channel link works from any server that talks to the channel's
+  server. The app says "Joined Lobby on example.org."
+- An invite to a channel on another server reads "Invitation from
+  kim@example.org, who is not a contact, to Lobby on example.org."
+  Joining it works as for a channel on your own server.
+- You make channels on your own server only. For a name with another
+  server in it, the app says "You can make channels on your own server
+  only. To join a channel on another server, add it."
+- When you invite someone to a channel, or copy its link, the invite
+  and the link name the channel's own server. Someone on a third
+  server can join with them if their server talks to that server.
+
+The channel's staff and rules are those of the channel. A ban names an
+address, so it holds whatever server the person is on. Staff actions
+from another server, such as kicking, banning and changing the rules,
+are not supported yet: the staff of a channel act from the channel's
+own server.
+
+## Which server hosts a conversation
+
+One server hosts each conversation. It passes on what is said and
+written there, keeps the order, and holds the channel's rules and bans.
+
+- A channel is hosted by the server it was made on.
+- A conversation with a contact is hosted by the server of whoever added
+  the other first.
+
+Your own server keeps the stored history for you, sends your push
+notifications and answers when your app catches up. Your app never
+connects to another server.
+
+## When another server cannot be reached
+
+When the server that hosts a conversation does not answer, the app
+plays the connection lost sound and says, once for that server, "Can't
+reach example.org. Lobby on example.org will come back when it does."
+When it hosts several of your conversations, it says "Can't reach
+example.org. Your conversations there will come back when it does."
+
+Until it is back:
+
+- The conversation reads "cannot be reached" in the conversations list.
+- Sending a message or a nudge there says "Can't send to Lobby on
+  example.org: example.org is not answering." The message is not sent
+  later: write it again when the conversation is back.
+- The push-to-talk key plays the busy sound, and the app says "Can't
+  talk in Lobby on example.org: example.org is not answering."
+- The history already on your device stays readable.
+
+Your server keeps trying. When the conversation opens again, the app
+plays the connected sound and says "Lobby on example.org is back.", or
+"Your conversations on example.org are back." You do not need to do
+anything.
+
+When the two servers do not talk to each other, the app says instead
+"Lobby on example.org cannot be opened: your server does not talk to
+example.org." or "Lobby on example.org cannot be opened: example.org
+does not talk to your server." The people who run the servers decide
+that.
+
+If your own server was out of reach of the other server for more than a
+day, that server no longer has everything that was written meanwhile.
+The history list then shows an item from "Heimdall", such as "Some
+messages in Lobby on example.org from 14:02 to 14:40 may be missing:
+example.net could not be reached.", where example.net is your server.
+The app also says it, once.
+
+If the clock on your device is wrong by more than 2 minutes, a
+conversation on another server does not open, and the app says "The
+clock on your device, or on one of the two servers, is more than 2
+minutes off, so the conversation did not open." Set the clock, then
+start the app again.
 
 ## Blocking
 
@@ -144,6 +230,14 @@ more about who is in touch with whom:
 - When you send a contact request or a channel invite, their server
   learns your address, whom the request is for, and when. It cannot read
   the request.
+- When you are in a conversation that another server hosts, that server
+  learns your address, when you have the conversation open, whether you
+  are invisible, and when you send something there. It does not learn
+  your IP address or your push notification address. Your own server
+  learns the same, as it does for conversations it hosts.
+- For a conversation your server hosts, the servers of the other people
+  in it get a copy of what is written there, encrypted, to keep for
+  their own people.
 - Your own server learns whom you look up and whom you send requests to,
   as it does for people on your own server.
 - Your server keeps your block list, to drop what blocked people send.

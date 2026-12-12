@@ -49,8 +49,12 @@ impl Item {
                 };
                 format!(
                     "{}: {kind}{staff}, {}{muted}{}{}",
-                    c.name,
-                    crate::engine::describe_audience(c.can_hear, c.online),
+                    crate::engine::channel_words(&c.name),
+                    if c.unreachable {
+                        "cannot be reached".to_string()
+                    } else {
+                        crate::engine::describe_audience(c.can_hear, c.online)
+                    },
                     if c.voice_muted { ", voice muted" } else { "" },
                     volume_words(c.volume, c.local_volume)
                 ) + pin_words(c.pinned, c.local_pinned)
@@ -59,7 +63,9 @@ impl Item {
                 format!("{}: test contact, plays back what you say", c.name)
             }
             Item::Contact(c) => {
-                let state = if !c.mutual {
+                let state = if c.unreachable {
+                    "cannot be reached".to_string()
+                } else if !c.mutual {
                     "request pending".to_string()
                 } else if !c.online {
                     "offline".to_string()
