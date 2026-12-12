@@ -347,7 +347,7 @@ do what the roles below it may; `help` lists what yours allows.
 | `server forward N` | Moderators | Passes report N on to the admins of the other server it concerns, if the reporter allowed that. The server says what happened, as in "Passed report 4 on to example.net, without the reporter's name and without their note." See [reporting](reporting.md#for-server-staff). |
 | `server channels` | Moderators | Lists the server's channels: name (or ID, for an invite-only one), owners, members, who is online now, who is blocked from it, and whether it is suspended. Never what is said in them. |
 | `server delete CHANNEL` (or `server close CHANNEL`) | Moderators | Deletes a channel for everyone, after asking: its history and settings are deleted, and this cannot be undone. |
-| `server channel-remove NAME from CHANNEL` | Moderators | Removes an account from a channel and stops it rejoining. |
+| `server channel-remove NAME from CHANNEL` | Moderators | Removes an account from a channel and stops it rejoining. For an account on another server, `NAME` is its full address, such as `kim@example.net`. |
 | `server channel-allow NAME in CHANNEL` | Moderators | Lets it rejoin. |
 | `server channel-suspend CHANNEL` | Moderators | Suspends a channel, after asking: everyone in it is put out, and nobody can open it until the suspension is lifted. Nothing in it is deleted. Add `because` and a reason for the record if you like, as in `server channel-suspend Lobby because spam`. An invite-only channel goes by its ID from `server channels`. See [suspending a channel](reporting.md#suspending-a-channel). |
 | `server channel-unsuspend CHANNEL` | Moderators | Lifts the suspension. |

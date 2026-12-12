@@ -515,7 +515,7 @@ pub fn server_channel_lines(channels: &[heimdall_proto::ServerChannel]) -> Vec<S
     }];
     lines.extend(channels.iter().map(server_channel_line));
     lines.push(
-        "Type server delete CHANNEL to delete one, server channel-suspend CHANNEL to close one for everyone until server channel-unsuspend CHANNEL, server channel-remove NAME from CHANNEL to remove someone and stop them rejoining, or server channel-allow NAME in CHANNEL to let them back. An invite-only channel goes by its ID.".into(),
+        "Type server delete CHANNEL to delete one, server channel-suspend CHANNEL to close one for everyone until server channel-unsuspend CHANNEL, server channel-remove NAME from CHANNEL to remove someone and stop them rejoining, or server channel-allow NAME in CHANNEL to let them back. For someone on another server, NAME is their full address, like kim@example.net. An invite-only channel goes by its ID.".into(),
     );
     lines
 }
@@ -4122,6 +4122,17 @@ mod tests {
             run("server channel-allow Sam in Lobby", None),
             Input::Engine(Command::ServerChannel(ServerChannelAction::Allow(n), c))
                 if n == "Sam" && c == "Lobby"
+        ));
+        // Someone on another server, by their full address.
+        assert!(matches!(
+            run("server channel-remove kim@example.net from Lobby", None),
+            Input::Engine(Command::ServerChannel(ServerChannelAction::Remove(n), c))
+                if n == "kim@example.net" && c == "Lobby"
+        ));
+        assert!(matches!(
+            run("server channel-allow kim@example.net in Lobby", None),
+            Input::Engine(Command::ServerChannel(ServerChannelAction::Allow(n), c))
+                if n == "kim@example.net" && c == "Lobby"
         ));
         // Suspending asks first, and takes a reason after "because".
         assert!(matches!(

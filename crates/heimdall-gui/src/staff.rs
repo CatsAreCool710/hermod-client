@@ -2172,7 +2172,7 @@ pub(crate) fn channels_dialog(app: &Shared) {
             let Some(name) = ask(
                 &dialog,
                 &format!(
-                    "Who to block from {}? Their account's name. They are removed now and cannot open it again until unblocked.",
+                    "Who to block from {}? Their account's name, or their full address if they are on another server, such as kim@example.net. They are removed now and cannot open it again until unblocked.",
                     shown(&c)
                 ),
                 "Block someone",
@@ -2195,7 +2195,10 @@ pub(crate) fn channels_dialog(app: &Shared) {
             let name = if c.removed.is_empty() {
                 ask(
                     &dialog,
-                    &format!("Who to unblock from {}? Their account's name.", shown(&c)),
+                    &format!(
+                        "Who to unblock from {}? Their account's name, or their full address if they are on another server.",
+                        shown(&c)
+                    ),
                     "Unblock someone",
                 )
             } else {

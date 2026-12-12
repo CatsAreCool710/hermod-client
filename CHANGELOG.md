@@ -17,6 +17,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Added
 
+- Server staff can block an account on another server from one channel their server hosts, as they could already block one of their own: in **Channels...**, **Block someone...** takes a full address such as kim@example.net, and so does `server channel-remove NAME from CHANNEL` in the terminal clients. The account is removed from the channel and cannot open it until it is unblocked.
 - The desktop app, built with native controls so screen readers work with it, speaking announcements through them; heimdall-cli, a terminal client made for console screen readers, with plain lines, F1 to talk and F10 to quit; and heimdall-tui, a terminal app with heading and status bars.
 - Push-to-talk in channels and with contacts, end-to-end encrypted, with talk tones, Reply to talk back to whoever talked last, and Talk or stop talking.
 - The push-to-talk key, the backtick by default, changeable in File, Settings; keys the screen reader needs are refused. A global push-to-talk key that works from any app, none by default, and a choice of holding it to talk or pressing it to start and stop.
