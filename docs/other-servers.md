@@ -31,12 +31,18 @@ A channel has an address too. It starts with a number sign:
 `#General@example.org` is the channel General on example.org. The sign
 tells a channel from a person.
 
+A channel that is on one server only has no server in its address. It
+is written with an ampersand in front, as in `&General`. See [channels
+on your server only](#channels-on-your-server-only).
+
 | You type | It means |
 |----------|----------|
 | `kim@example.net` | A person. |
 | `@kim@example.net` | The same person. The app takes the at sign in front, and never shows it. |
-| `#General@example.org` | A channel on example.org. |
-| `General` or `#General` | A channel on your own server. |
+| `#General@example.org` | A channel on example.org that is open to other servers. |
+| `&General` | A channel that is on your own server only. |
+| `#General` | A channel on your own server that is open to other servers. |
+| `General` | A channel on your own server, of either kind. |
 | `@example.net` | Everyone on example.net, in a channel ban. |
 
 The app tells you when you type one where it expects the other:
@@ -48,8 +54,21 @@ The app tells you when you type one where it expects the other:
 - A channel where a person is expected: "#General@example.org is a
   channel, not a person. A person's address looks like kim@example.org."
 
-A channel's name cannot start with a number sign. Channel links start
-with `heimdall://channel/` and have no number sign in them.
+A channel's name cannot start with a number sign or an ampersand. The
+app says "A channel's name cannot start with #." or "A channel's name
+cannot start with &." An ampersand with a server after it is refused
+too: "A channel written with & is on one server only, and has no server
+in its address. Type &General, or #General@example.org for a channel
+that other servers can reach."
+
+Channel links start with `heimdall://channel/`, or with
+`heimdall://local-channel/` for a channel that is on one server only.
+They have neither sign in them.
+
+The app never says a sign aloud and never shows one in the
+conversations list. A channel on your server only reads "General, this
+server only". A channel that is open to other servers reads "General on
+example.org", on your own server as on any other.
 
 Someone on another server is always shown with their server. The contact
 list shows the whole address. Where the app uses a short name, it adds
@@ -121,6 +140,57 @@ invites in one numbered list:
 
 Declining and blocking do not tell the sender.
 
+## Channels on your server only
+
+A new channel is on your server only. This is the default for public
+and for invite-only channels, whether or not your server talks to other
+servers.
+
+- No other server can find it. Someone on another server who looks up
+  its address gets the answer for a channel that does not exist.
+- Nobody on another server can join it, be invited to it or use a link
+  to it.
+- Nothing of it is sent to another server.
+
+To create a channel that is open to other servers, choose **People on
+other servers too** under **Open to** in the **New channel** dialog. In
+the terminal clients, type `channel create open NAME`, or `channel
+create private open NAME` for an invite-only one. Typing the number
+sign does the same, as in `channel create #General`. The app says
+"Created General on example.org, a public channel that is open to other
+servers. Your server can see who is in it, and so can the server of
+anyone in it."
+
+An owner can open a channel to other servers later: **Channel > Channel
+settings... > Open to other servers...**, or `channel open` in the
+terminal clients. The app asks first: "Opening General to other servers
+moves it to #General@example.org. Old links stop working." Then:
+
+- The channel moves to a new room and gets a new key. Its members' apps
+  follow, and each says "General is open to other servers now, as
+  #General@example.org. Links to it that were made before no longer
+  work."
+- Its address changes from `&General` to `#General@example.org`.
+- Make new links and send them. The old ones name the channel as it
+  was.
+- A channel that is open cannot be put back on one server only.
+
+While a channel is on your server only, the app refuses what is for
+people on other servers: inviting someone on another server, putting
+someone on another server on its staff, and its list of servers. It
+says "General is on this server only: people on other servers cannot
+join it. Open it to other servers first." **Channel info** says "On
+this server only: people on other servers cannot find or join it." or
+"On example.org, open to people on other servers."
+
+Where your server does not talk to other servers, every channel is on
+it only. Creating or opening one for other servers says "This server
+does not talk to other servers, so its channels live on it only."
+
+One account's lists hold one channel of a name on its own server. If
+`&General` is in your channels, leave it before you join a
+`#General@example.org` on your own server.
+
 ## Channels on other servers
 
 A channel on another server has that server in its name: `Lobby` on
@@ -137,6 +207,9 @@ on example.org" in the conversations list and in what the app says.
 - An invite to a channel on another server reads "Invitation from
   kim@example.org, who is not a contact, to Lobby on example.org."
   Joining it works as for a channel on your own server.
+- Only a channel that is open to other servers can be joined from
+  another server. See [channels on your server
+  only](#channels-on-your-server-only).
 - You make channels on your own server only. For a name with another
   server in it, the app says "You can make channels on your own server
   only. To join a channel on another server, add it."

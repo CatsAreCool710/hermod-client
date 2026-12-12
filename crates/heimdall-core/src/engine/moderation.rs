@@ -217,6 +217,11 @@ pub enum Moderate {
     MakePrivate,
     /// Make an invite-only channel public: anyone can add it by its name.
     MakePublic,
+    /// Open a channel that lives on its own server only to other
+    /// servers: it moves to a new room, and its address changes from
+    /// `&General` to `#General@example.org`. Owners only. Nothing makes
+    /// it local again.
+    OpenToServers,
     /// Take people from a server, by its domain. The first one starts
     /// the channel's list of servers: from then on only people on the
     /// servers on it can be in the channel.
@@ -268,6 +273,7 @@ impl Moderate {
             | Moderate::Staff(..) => Level::Admin,
             Moderate::MakePrivate
             | Moderate::MakePublic
+            | Moderate::OpenToServers
             | Moderate::List { .. }
             | Moderate::Unlist
             | Moderate::Close => Level::Owner,
@@ -651,6 +657,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // Made invite-only or not, and it stays so.
         let private = self.private_room(id);
         let before = self.channel_admins(&name);
+        // A channel on this server only says so in its rules, so its
+        // members' apps take nobody from another server into it.
+        let local_to =
+            (self.reach_of(&name) == heimdall_proto::Reach::Local).then(|| self.domain.clone());
         let Some(pending) = self.pending_rules.get_mut(id) else {
             return Vec::new();
         };
@@ -659,6 +669,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         rules.version += 1;
         rules.private = private;
+        rules.local_to = local_to;
         let mut admins = before.clone();
         for change in &pending.changes {
             change.apply(&mut rules, &mut admins);
@@ -977,7 +988,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ));
                 self.publish(&id, RuleChange::Unban(address))
             }
+            // Nobody on another server is on the staff of a channel that
+            // is on this server only: they could not open it.
+            Moderate::Staff(name, Some(_))
+                if self.reach_of(channel) == heimdall_proto::Reach::Local
+                    && self.elsewhere(&self.contact_address(&name)).is_some() =>
+            {
+                self.say(self.local_only(channel));
+                Vec::new()
+            }
             Moderate::Staff(name, level) => self.set_staff(channel, &id, &name, level, mine),
+            Moderate::AllowServer(_) | Moderate::RemoveServer(_) | Moderate::AnyServer
+                if self.reach_of(channel) == heimdall_proto::Reach::Local =>
+            {
+                self.say(self.local_only(channel));
+                Vec::new()
+            }
             what @ (Moderate::AllowServer(_) | Moderate::RemoveServer(_) | Moderate::AnyServer) => {
                 self.set_servers(channel, &id, what, mine, (&admin, &challenge))
             }
@@ -1070,6 +1096,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     "Making {channel} public: the server learns its name, and anyone on the server can find and join it by name."
                 ));
                 self.start_move(&id, channel, true)
+            }
+            Moderate::OpenToServers
+                if self.reach_of(channel) == heimdall_proto::Reach::Federated =>
+            {
+                self.say(format!(
+                    "{} is open to other servers already.",
+                    super::channel_words(channel)
+                ));
+                Vec::new()
+            }
+            Moderate::OpenToServers => {
+                self.say(format!(
+                    "Opening {channel} to other servers: it moves to {}.",
+                    heimdall_proto::channel_address(channel, &self.domain)
+                ));
+                self.open_to_servers(&id, channel)
             }
         }
     }
@@ -1515,6 +1557,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 .collect();
             parts.push(format!("Banned: {}.", names.join(", ")));
         }
+        // How far it reaches. Its sign is never said.
+        parts.push(match super::channel_parts(channel) {
+            (_, Some(domain)) => format!("On {domain}, open to people on other servers."),
+            _ if self.reach_of(channel) == heimdall_proto::Reach::Local => {
+                "On this server only: people on other servers cannot find or join it.".into()
+            }
+            _ => format!("On {}, open to people on other servers.", self.domain),
+        });
         match info.rules.as_ref().map(|r| r.servers.as_slice()) {
             Some([]) | None => {}
             Some(servers) => parts.push(format!(

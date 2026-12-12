@@ -203,6 +203,7 @@ mod tests {
 
     fn listed(invite_only: bool, requests: bool) -> ListedChannel {
         ListedChannel {
+            local: true,
             name: "General".into(),
             description: None,
             invite_only,

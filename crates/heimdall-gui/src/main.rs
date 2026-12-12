@@ -165,6 +165,7 @@ const ID_CH_JOIN_REQUESTS: i32 = 1119;
 const ID_CH_LIST: i32 = 1120;
 const ID_CH_UNLIST: i32 = 1121;
 const ID_CH_ASK_TO_JOIN: i32 = 1122;
+const ID_CH_OPEN_SERVERS: i32 = 1123;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -3207,6 +3208,26 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             "Make public",
         )
         .then_some(Moderate::MakePublic),
+        ID_CH_OPEN_SERVERS => {
+            // The server it is on, which its new address names.
+            let domain = app.borrow().items.iter().flatten().find_map(|i| match i {
+                Item::Channel(c)
+                    if heimdall_proto::channel_key(&c.name)
+                        == heimdall_proto::channel_key(&channel) =>
+                {
+                    c.on.clone()
+                }
+                _ => None,
+            });
+            domain.and_then(|domain| {
+                confirm(
+                    frame,
+                    &heimdall_core::commands::open_question(&channel, &domain),
+                    "Open to other servers",
+                )
+                .then_some(Moderate::OpenToServers)
+            })
+        }
         ID_CH_CLOSE => confirm(
             frame,
             &format!(

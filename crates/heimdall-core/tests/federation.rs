@@ -216,7 +216,7 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
     let mut ana = Client::logged_in(&servers[1], "Bo").await;
     ana.send(Command::AddContact("Kim".into()));
     ana.wait_say(&format!("Added Kim@{NET}.")).await;
-    near.send(Command::CreateChannel("Garden".into()));
+    near.send(Command::CreateChannel("#Garden".into()));
     near.wait_say("Created Garden").await;
     near.send(Command::InviteToChannel {
         channel: "Garden".into(),
@@ -239,7 +239,7 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
 
     // An invite to a channel on the other server, from someone who is
     // not a contact, says so and names where the channel is.
-    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.send(Command::CreateChannel("#Lobby".into()));
     sam.wait_say("Created Lobby").await;
     sam.send(Command::InviteToChannel {
         channel: "Lobby".into(),
@@ -513,7 +513,7 @@ async fn a_channel_on_another_server() {
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[1], "Bo").await;
-    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.send(Command::CreateChannel("#Lobby".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
 
@@ -617,7 +617,7 @@ async fn an_account_is_kept_out_of_public_channels_across_servers() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("kim.db");
     let mut kim = Client::with_keys(&servers[1], "Kim", &store).await;
-    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.send(Command::CreateChannel("#Lobby".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     let there = Target::Channel(chan("Lobby", ORG));
@@ -837,7 +837,7 @@ async fn people_on_three_servers_talk_in_a_channel() {
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[2], "Bo").await;
-    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.send(Command::CreateChannel("#Lobby".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     let here = Target::Channel("Lobby".into());
@@ -911,7 +911,7 @@ async fn a_blocked_server_is_not_heard_in_a_channel_hosted_elsewhere() {
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[2], "Bo").await;
-    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.send(Command::CreateChannel("#Lobby".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     let here = Target::Channel("Lobby".into());
@@ -1107,7 +1107,7 @@ async fn a_channels_staff_on_another_server() {
     let mut bo = Client::logged_in(&servers[2], "Bo").await;
     // Another Sam, on the third server.
     let mut other = Client::logged_in(&servers[2], "Sam").await;
-    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.send(Command::CreateChannel("#Lobby".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     let here = Target::Channel("Lobby".into());
@@ -1262,7 +1262,7 @@ async fn staff_delete_an_item_saved_before_the_update_and_are_told_what_stays() 
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut bo = Client::logged_in(&servers[0], "Bo").await;
     let mut kim = Client::with_keys(&servers[1], "Kim", &store).await;
-    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.send(Command::CreateChannel("#Lobby".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     let here = Target::Channel("Lobby".into());
@@ -1385,7 +1385,7 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[2], "Bo").await;
-    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.send(Command::CreateChannel("#Lobby".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     let here = Target::Channel("Lobby".into());
@@ -1865,7 +1865,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
 
     // Bo reports a channel, then takes the report back: the admins
     // no longer have it.
-    bo.send(Command::CreateChannel("Lobby".into()));
+    bo.send(Command::CreateChannel("#Lobby".into()));
     let lobby = Target::Channel("Lobby".into());
     bo.wait(|e| *e == Event::Secured(lobby.clone())).await;
     let mut about_lobby =
@@ -1931,7 +1931,7 @@ async fn a_server_is_said_the_first_time_and_when_names_clash() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
-    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.send(Command::CreateChannel("#Lobby".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     kim.send(Command::AddChannel(chan("lobby", ORG)));
@@ -2002,7 +2002,7 @@ async fn an_invite_link_brings_someone_on_another_server_in_once() {
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[1], "Bo").await;
-    sam.send(Command::CreatePrivateChannel("Den".into()));
+    sam.send(Command::CreatePrivateChannel("#Den".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
         .await;
     sam.send(Command::CreateChannelLink {
@@ -2061,10 +2061,10 @@ async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
     let mut root = Client::logged_in(&servers[0], "Root").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[1], "Bo").await;
-    root.send(Command::CreatePrivateChannel("Den".into()));
+    root.send(Command::CreatePrivateChannel("#Den".into()));
     let den = Target::Channel("Den".into());
     root.wait(|e| *e == Event::Secured(den.clone())).await;
-    root.send(Command::CreateChannel("Lobby".into()));
+    root.send(Command::CreateChannel("#Lobby".into()));
     root.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     root.send(Command::Moderate {
@@ -2174,5 +2174,191 @@ async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
     root.wait_say("They are told only that it was declined.")
         .await;
     bo.wait_say(&format!("Your request to join Den on {ORG} was declined."))
+        .await;
+}
+
+/// A channel on one server only is out of reach of every other server:
+/// its name looks up as a missing one does, and nobody there is
+/// invited, linked or put on its staff. Its owner opens it, which moves
+/// it for its members, and then it is joined from anywhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_on_one_server_only_is_out_of_reach_until_its_owner_opens_it() {
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut bo = Client::logged_in(&servers[0], "Bo").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let lobby = Target::Channel("Lobby".into());
+    let moderate = |channel: &str, what| Command::Moderate {
+        channel: channel.into(),
+        what,
+    };
+    let reach = |channels: &[heimdall_proto::ChannelInfo], name: &str| {
+        channels
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| (c.local, c.on.clone()))
+    };
+
+    // Channels start on their own server only, where federating too.
+    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.wait_say("Created Lobby, a public channel on this server only.")
+        .await;
+    sam.send(Command::CreateChannel("Yard".into()));
+    sam.wait_say("Created Yard, a public channel on this server only.")
+        .await;
+    bo.send(Command::AddChannel("Lobby".into()));
+    bo.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    sam.wait_online("Lobby", 1).await;
+
+    // From another server, one that is there and one that is not get
+    // the same words.
+    for name in ["Yard", "Nothing"] {
+        kim.send(Command::AddChannel(chan(name, ORG)));
+        kim.wait_say(&format!("There is no channel called {}.", chan(name, ORG)))
+            .await;
+    }
+
+    // Nobody on another server is invited, put on its staff or let in
+    // by its list of servers.
+    let only = "Lobby is on this server only: people on other servers cannot join it. Open it to other servers first.";
+    sam.send(Command::InviteToChannel {
+        channel: "Lobby".into(),
+        who: at("Kim", NET),
+    });
+    sam.wait_say(only).await;
+    sam.send(moderate(
+        "Lobby",
+        Moderate::Staff(
+            at("Kim", NET),
+            Some(heimdall_proto::moderation::Level::Moderator),
+        ),
+    ));
+    sam.wait_say(only).await;
+    sam.send(moderate("Lobby", Moderate::AllowServer(NET.into())));
+    sam.wait_say(only).await;
+
+    // A link to it is for its own server's accounts, and the app of
+    // anyone else says so without asking any server.
+    sam.send(Command::ChannelLink("Lobby".into()));
+    let Event::ChannelLink { link, .. } =
+        sam.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(link.starts_with("heimdall://local-channel/"), "{link}");
+    kim.send(Command::JoinLink(link.clone()));
+    kim.wait_say(&format!(
+        "That link is for a channel that is on {ORG} only. People on other servers cannot join it."
+    ))
+    .await;
+
+    // Its owner opens it: it moves, and its members follow.
+    bo.send(moderate("Lobby", Moderate::OpenToServers));
+    bo.wait_say("owner").await;
+    sam.send(moderate("Lobby", Moderate::OpenToServers));
+    let opened = format!(
+        "Lobby is open to other servers now, as {}. Links to it that were made before no longer work.",
+        chan("Lobby", ORG)
+    );
+    sam.wait_say(&opened).await;
+    bo.wait_say(&opened).await;
+    for client in [&mut sam, &mut bo] {
+        let (channels, _) = client
+            .wait_lists(|c, _| reach(c, "Lobby").is_some_and(|(local, _)| !local))
+            .await;
+        assert_eq!(
+            reach(&channels, "Lobby"),
+            Some((false, Some(ORG.to_string())))
+        );
+        // Each is in the new room, with the other.
+        client
+            .wait_lists(|c, _| {
+                c.iter()
+                    .any(|c| c.name == "Lobby" && !c.local && c.online >= 1)
+            })
+            .await;
+    }
+    sam.send(moderate("Lobby", Moderate::OpenToServers));
+    sam.wait_say("Lobby is open to other servers already.")
+        .await;
+    sam.send(moderate("Lobby", Moderate::Show));
+    sam.wait_say(&format!("On {ORG}, open to people on other servers."))
+        .await;
+
+    // Now it is found and joined from the other server, and its new
+    // link is one anyone can use.
+    let there = Target::Channel(chan("Lobby", ORG));
+    kim.send(Command::AddChannel(chan("Lobby", ORG)));
+    kim.wait(|e| *e == Event::Secured(there.clone())).await;
+    sam.send(Command::ChannelLink("Lobby".into()));
+    let Event::ChannelLink { link: new_link, .. } =
+        sam.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(new_link.starts_with("heimdall://channel/"), "{new_link}");
+    // The old link names a channel that is not there any more.
+    let mut root = Client::logged_in(&servers[0], "Root").await;
+    root.send(Command::JoinLink(link));
+    root.wait(|e| matches!(e, Event::Say(_))).await;
+    let (channels, _) = root.wait_lists(|_, _| true).await;
+    assert!(reach(&channels, "Lobby").is_none(), "{channels:?}");
+
+    // An invite-only channel opens the same way, and then takes someone
+    // from the other server.
+    let den = Target::Channel("Den".into());
+    sam.send(Command::CreatePrivateChannel("Den".into()));
+    sam.wait_say("Created the invite-only channel Den, on this server only.")
+        .await;
+    sam.send(Command::AddContact("Bo".into()));
+    bo.wait_say("wants to add you as a contact").await;
+    bo.send(Command::AddContact("Sam".into()));
+    sam.wait_lists(|_, contacts| contacts.iter().any(|c| c.name == "Bo" && c.mutual))
+        .await;
+    sam.send(Command::InviteToChannel {
+        channel: "Den".into(),
+        who: "Bo".into(),
+    });
+    let Event::Invitations { waiting, .. } = bo
+        .wait(|e| matches!(e, Event::Invitations { waiting, .. } if !waiting.is_empty()))
+        .await
+    else {
+        unreachable!()
+    };
+    bo.send(Command::AcceptInvitation(waiting[0].id.clone()));
+    bo.wait(|e| *e == Event::Secured(den.clone())).await;
+    sam.send(Command::InviteToChannel {
+        channel: "Den".into(),
+        who: at("Kim", NET),
+    });
+    sam.wait_say("Den is on this server only").await;
+    sam.send(moderate("Den", Moderate::OpenToServers));
+    sam.wait_say(&format!(
+        "Den is open to other servers now, as {}.",
+        chan("Den", ORG)
+    ))
+    .await;
+    // Bo's app learns it from the server once it is in the new room.
+    let (channels, _) = bo
+        .wait_lists(|c, _| reach(c, "Den").is_some_and(|(local, _)| !local))
+        .await;
+    assert_eq!(
+        reach(&channels, "Den"),
+        Some((false, Some(ORG.to_string())))
+    );
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    sam.send(Command::InviteToChannel {
+        channel: "Den".into(),
+        who: at("Kim", NET),
+    });
+    let Event::Invitations { waiting, .. } = kim
+        .wait(|e| matches!(e, Event::Invitations { waiting, .. } if !waiting.is_empty()))
+        .await
+    else {
+        unreachable!()
+    };
+    kim.send(Command::AcceptInvitation(waiting[0].id.clone()));
+    kim.wait(|e| *e == Event::Secured(Target::Channel(chan("Den", ORG))))
         .await;
 }

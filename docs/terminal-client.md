@@ -205,10 +205,11 @@ unless you name one. Type the group's name alone for a hint.
 
 | Command | What it does |
 |---------|--------------|
-| `channel create NAME` | Creates a public channel. |
-| `channel create private NAME` | Creates an invite-only channel. |
+| `channel create NAME` | Creates a public channel. It is on your server only: people on other servers cannot find or join it. |
+| `channel create private NAME` | Creates an invite-only channel, on your server only. |
+| `channel create open NAME`, `channel create private open NAME` | Creates a channel that is open to other servers. `channel create #NAME` does the same, and `channel create &NAME` creates one on your server only. See [channels on your server only](other-servers.md#channels-on-your-server-only). |
 | `channel limits` | Says how many channels of each kind you have created on your server and still have, and how many you can have: "Private channels: 2 of 25 used." and "Public channels: 1 used, with no limit." Private channels are the invite-only ones. Where you cannot create a kind, it says "Public channels: you cannot create them on this server." At the limit it says "Private channels: 25 of 25 used. That is the most this server allows one account. Deleting one frees a slot." Channels you joined, and channels on other servers, are not counted. |
-| `channel join NAME` or `channel join LINK` | Joins a channel by name or link. A channel on another server is typed by its address, as in `channel join #Lobby@example.org`. Where a command takes a channel in your lists, type its name, its number in `list`, or its address; the start of the name is enough. |
+| `channel join NAME` or `channel join LINK` | Joins a channel by name or link. A channel on another server is typed by its address, as in `channel join #Lobby@example.org`. On your own server, `channel join Lobby` finds a channel of either kind, `channel join &Lobby` only one that is on your server only, and `channel join #Lobby` only one that is open to other servers. Where a command takes a channel in your lists, type its name, its number in `list`, or its address; the start of the name is enough. |
 | `channel browse`, `channel browse DOMAIN` | Lists the channels on your server's public list, or on another server's: its public channels, and the invite-only channels their owners put there. A line reads "Lobby: public", "General: invite only. For the choir" or "Den: invite only, takes no requests to join". See [the public list](#the-public-list-and-asking-to-join). |
 | `channel ask NAME` | Asks the admins of an invite-only channel on the public list to let you in. For one on another server, type its address, as in `channel ask #General@example.net`. The admins see your address and that you asked. |
 | `channel leave [CHANNEL]` | Leaves it. Leaving an invite-only channel asks first: rejoining needs a new invite. |
@@ -270,6 +271,7 @@ owner out first changes that person's level with `channel staff`.
 | `channel staff NAME LEVEL` | Admins, owners | Sets someone's level: `owner`, `admin`, `moderator` or `none`. |
 | `channel private` | Owners | Makes it invite-only, after asking: the channel's key changes and the server forgets its name. |
 | `channel public` | Owners | Makes it public, after asking. |
+| `channel open` | Owners | Opens a channel that is on your server only to other servers, after asking: "Opening General to other servers moves it to #General@example.org. Old links stop working." It cannot be put back on one server only. |
 | `channel delete` (or `channel close`) | Owners | Deletes it for everyone, after asking: its history and settings are deleted on the server, and this cannot be undone. |
 
 Staff act under their own account's keys; staff can interrupt someone

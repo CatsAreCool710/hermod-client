@@ -675,6 +675,7 @@ mod tests {
 
     fn listed(name: &str, about: Option<&str>, invite_only: bool, requests: bool) -> ListedChannel {
         ListedChannel {
+            local: true,
             name: name.into(),
             description: about.map(str::to_string),
             invite_only,

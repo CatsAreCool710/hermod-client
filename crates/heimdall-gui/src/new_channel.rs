@@ -78,6 +78,13 @@ pub fn ask(
     if limits.is_some_and(|l| !l.public.allowed && l.private.allowed) {
         who.set_selection(1);
     }
+    // New channels are on this server only.
+    let reach = choice(
+        &dialog,
+        &sizer,
+        "&Open to",
+        &["This server only", "People on other servers too"],
+    );
     let turns: Vec<&str> = TURNS.iter().map(|(l, _)| *l).collect();
     let turn = choice(&dialog, &sizer, "&Talk time limit", &turns);
     let presets = crate::retention_presets();
@@ -161,6 +168,7 @@ pub fn ask(
             invite_only: at(&who) == 1,
             rules,
             invite,
+            open: at(&reach) == 1,
         });
     };
     dialog.destroy();

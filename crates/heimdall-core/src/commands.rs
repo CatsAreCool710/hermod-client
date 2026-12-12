@@ -56,7 +56,7 @@ impl Item {
                 }
                 format!(
                     "{}: {kind}{staff}, {}{muted}{}{}",
-                    crate::engine::channel_words(&c.name),
+                    channel_spoken(c),
                     if c.unreachable {
                         "cannot be reached".to_string()
                     } else {
@@ -105,6 +105,19 @@ impl Item {
                 ) + pin_words(c.pinned, c.local_pinned)
             }
         }
+    }
+}
+
+/// A channel in the list as it is said and shown, never with its sign:
+/// "General, this server only" for one that lives on the account's own
+/// server only, "General on example.org" for one that other servers can
+/// reach, on the account's own server or another.
+pub fn channel_spoken(c: &ChannelInfo) -> String {
+    let (name, domain) = crate::engine::channel_parts(&c.name);
+    match (c.local, domain.or(c.on.as_deref())) {
+        (true, _) => format!("{name}, this server only"),
+        (false, Some(domain)) => format!("{name} on {domain}"),
+        (false, None) => name.to_string(),
     }
 }
 
@@ -1605,7 +1618,7 @@ Talking: F1, or Enter on an empty line, starts talking to the selected conversat
 Everyday: list (or l) numbers the conversations; go NAME or go NUMBER selects one, and a name can be shortened. msg TEXT writes to the selected conversation, msg NAME: TEXT to another. nudge [NAME] gets a contact's attention, or a whole channel's if you are on its staff.
   play [NAME] plays missed voice messages; play again repeats the last; play stop stops; missed says where they wait. solo [NAME] hears only that conversation; solo off hears them all. status available, away, busy or invisible, optionally followed by a status message. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
-Channels: channel create NAME, or channel create private NAME for an invite-only one. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK. channel leave [CHANNEL]. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their owners put there. channel ask NAME asks the admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org.
+Channels: channel create NAME, or channel create private NAME for an invite-only one. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create private open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK. channel leave [CHANNEL]. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their owners put there. channel ask NAME asks the admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
   channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel invite NAME. channel link (or share) makes a link to it; for an invite-only channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires 1h, 1d, 7d or never, uses 1, 5, 25 or unlimited, label NOTE, as in channel link create expires 1d uses 5 label Choir. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
@@ -1615,7 +1628,7 @@ Account: account devices lists your logged-in devices; account logout-device N (
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys lists passkeys; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
 Channel staff: channel info lists the staff (owners, admins and moderators) and the rules. Moderators: channel kick NAME removes someone; they can rejoin. channel reports lists the reports members sent to the channel's admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
 Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, channel any-server deletes the list, and channel servers shows it with the rest of the rules. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role. channel reports off stops members sending reports to the channel's admins, and channel reports on allows it again. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
-Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete (or close) deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
+Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete (or close) deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
 Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the admins of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL (or close) deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. server channel-suspend CHANNEL closes a channel for everyone and puts out those in it, without deleting anything, until server channel-unsuspend CHANNEL; add because and a reason for the record if you like, as in server channel-suspend Lobby because spam. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
@@ -2489,15 +2502,36 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
             "Type channel followed by create, join, limits, who, hear, info, share, invite, invites, mute, voice or read; staff have more. help lists them."
                 .into(),
         ),
-        "create" | "new" => match args.split_once(char::is_whitespace) {
-            Some((first, name)) if first.eq_ignore_ascii_case("private") => {
-                Input::Engine(Command::CreatePrivateChannel(name.trim().to_string()))
+        "create" | "new" => {
+            // `private` and `open` come first, in either order: an
+            // invite-only channel, and one that is open to other servers.
+            let (mut private, mut open, mut name) = (false, false, args);
+            while let Some((first, rest)) = name.split_once(char::is_whitespace) {
+                match first.to_lowercase().as_str() {
+                    "private" if !private => private = true,
+                    "open" if !open => open = true,
+                    _ => break,
+                }
+                name = rest.trim();
             }
-            _ if args.is_empty() || args.eq_ignore_ascii_case("private") => {
+            if name.is_empty()
+                || name.eq_ignore_ascii_case("private")
+                || name.eq_ignore_ascii_case("open")
+            {
                 need("the channel's name")
+            } else if open {
+                Input::Engine(Command::NewChannel(crate::engine::NewChannel {
+                    name: name.to_string(),
+                    invite_only: private,
+                    open: true,
+                    ..Default::default()
+                }))
+            } else if private {
+                Input::Engine(Command::CreatePrivateChannel(name.to_string()))
+            } else {
+                Input::Engine(Command::CreateChannel(name.to_string()))
             }
-            _ => Input::Engine(Command::CreateChannel(args.to_string())),
-        },
+        }
         "limits" => Input::Engine(Command::ChannelLimits),
         // A server's public list: this account's own, or another's.
         "browse" | "public-list" => match args {
@@ -2550,7 +2584,7 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
                 (
                     None,
                     "who" | "hear" | "info" | "show" | "rules" | "share" | "link" | "private"
-                    | "public" | "mute" | "unmute" | "close" | "delete",
+                    | "public" | "open" | "mute" | "unmute" | "close" | "delete",
                 ) if !args.is_empty() && !(sub == "link" && is_link_word(args)) => {
                     ("", Some(args))
                 }
@@ -2957,6 +2991,15 @@ fn staff_report(sub: &str, args: &str) -> Input {
     }
 }
 
+/// What is asked before a channel on its own server only is opened to
+/// other servers. `domain` is that server's.
+pub fn open_question(channel: &str, domain: &str) -> String {
+    format!(
+        "Opening {channel} to other servers moves it to {}. Old links stop working.",
+        heimdall_proto::channel_address(channel, domain)
+    )
+}
+
 /// Whether the channel `name` in the list is invite-only.
 fn is_private(name: &str, ctx: &Context) -> bool {
     matches!(find(name, ctx.items), Ok(Item::Channel(c)) if c.private)
@@ -2965,6 +3008,16 @@ fn is_private(name: &str, ctx: &Context) -> bool {
 /// The question to ask before a moderation command that is hard to undo,
 /// if it is one.
 fn confirm_moderation(channel: &str, what: &Moderate, ctx: &Context) -> Option<String> {
+    // Opening a channel that is open already asks nothing: the app says
+    // that it is.
+    if matches!(what, Moderate::OpenToServers) {
+        return match find(channel, ctx.items) {
+            Ok(Item::Channel(c)) if c.local => {
+                c.on.as_deref().map(|domain| open_question(&c.name, domain))
+            }
+            _ => None,
+        };
+    }
     Some(match what {
         Moderate::MakePrivate => format!(
             "Make {channel} invite-only? The channel gets a new key, the server forgets its name, and anyone else then needs an invite to join."
@@ -3053,9 +3106,10 @@ fn moderate(what: &str, arg: &str) -> Result<Moderate, String> {
     };
     match what {
         "info" | "show" | "rules" => Ok(Moderate::Show),
-        "private" | "public" if !arg.is_empty() => Err(format!(
+        "private" | "public" | "open" if !arg.is_empty() => Err(format!(
             "Type channel {what}, or channel {what} followed by the channel's name."
         )),
+        "open" => Ok(Moderate::OpenToServers),
         "private" => Ok(Moderate::MakePrivate),
         "public" => Ok(Moderate::MakePublic),
         "limit" => arg.parse::<u32>().map(Moderate::TalkLimit).map_err(|_| {
@@ -5873,6 +5927,127 @@ mod tests {
                 .starts_with("Lab: invite-only channel, you are an admin, 2 requests to join, "),
             "{}",
             items[1].label()
+        );
+    }
+
+    #[test]
+    fn channels_are_made_local_or_open_and_opened_later() {
+        use crate::engine::NewChannel;
+        // New channels are on their server only unless open is typed.
+        assert!(matches!(
+            run("channel create Yard", None),
+            Input::Engine(Command::CreateChannel(n)) if n == "Yard"
+        ));
+        assert!(matches!(
+            run("channel create open Yard", None),
+            Input::Engine(Command::NewChannel(NewChannel { name, invite_only: false, open: true, .. }))
+                if name == "Yard"
+        ));
+        for typed in [
+            "channel create private open Book club",
+            "channel create OPEN Private Book club",
+        ] {
+            assert!(
+                matches!(
+                    run(typed, None),
+                    Input::Engine(Command::NewChannel(NewChannel { name, invite_only: true, open: true, .. }))
+                        if name == "Book club"
+                ),
+                "{typed}"
+            );
+        }
+        // A word is taken once: the next is the name.
+        assert!(matches!(
+            run("channel create open open", None),
+            Input::Say(e) if e.contains("the channel's name")
+        ));
+        assert!(matches!(
+            run("channel create open open house", None),
+            Input::Engine(Command::NewChannel(NewChannel { name, open: true, .. })) if name == "open house"
+        ));
+        assert!(matches!(
+            run("channel create private", None),
+            Input::Say(e) if e.contains("the channel's name")
+        ));
+        // The signs go to the engine as typed.
+        assert!(matches!(
+            run("channel create &Yard", None),
+            Input::Engine(Command::CreateChannel(n)) if n == "&Yard"
+        ));
+        assert!(matches!(
+            run("channel join #Yard", None),
+            Input::Engine(Command::AddChannel(n)) if n == "#Yard"
+        ));
+
+        // Opening one asks first, with where it moves.
+        let items = vec![
+            Item::Channel(ChannelInfo {
+                name: "General".into(),
+                local: true,
+                on: Some("example.org".into()),
+                ..Default::default()
+            }),
+            Item::Channel(ChannelInfo {
+                name: "Wide".into(),
+                on: Some("example.org".into()),
+                ..Default::default()
+            }),
+        ];
+        let general = Target::Channel("General".into());
+        let ask = |line: &str| {
+            parse(
+                line,
+                &Context {
+                    items: &items,
+                    current: Some(&general),
+                },
+            )
+        };
+        for typed in ["channel open", "channel open general", "ch open in General"] {
+            match ask(typed) {
+                Input::Confirm(
+                    Command::Moderate {
+                        channel,
+                        what: Moderate::OpenToServers,
+                    },
+                    question,
+                ) => {
+                    assert_eq!(channel, "General", "{typed}");
+                    assert_eq!(
+                        question,
+                        "Opening General to other servers moves it to #General@example.org. Old links stop working."
+                    );
+                }
+                other => panic!("{typed}: {other:?}"),
+            }
+        }
+        // One that is open already is not asked about: the app says so.
+        assert!(matches!(
+            ask("channel open Wide"),
+            Input::Engine(Command::Moderate { channel, what: Moderate::OpenToServers }) if channel == "Wide"
+        ));
+        assert!(matches!(ask("channel open nothing here"), Input::Say(_)));
+
+        // Neither sign is said or shown in the list.
+        assert!(
+            items[0]
+                .label()
+                .starts_with("General, this server only: channel, ")
+        );
+        assert!(
+            items[1]
+                .label()
+                .starts_with("Wide on example.org: channel, ")
+        );
+        let far = Item::Channel(ChannelInfo {
+            name: "#Lobby@example.net".into(),
+            on: Some("example.net".into()),
+            ..Default::default()
+        });
+        assert!(
+            far.label().starts_with("Lobby on example.net: channel, "),
+            "{}",
+            far.label()
         );
     }
 

@@ -458,6 +458,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 &room_key.to_bytes(),
                 c.hub.as_deref().unwrap_or(&self.domain),
                 None,
+                None,
                 Some(&share),
                 None,
             ) {

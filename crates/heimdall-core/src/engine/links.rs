@@ -241,6 +241,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 name: local.to_string(),
                 key: None,
                 ticket: None,
+                local: self.reach_of(channel) == heimdall_proto::Reach::Local,
+                maker: self.maker_of(channel),
             };
             self.emit(super::Event::ChannelLink {
                 channel: channel.to_string(),
@@ -290,6 +292,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             name: local.to_string(),
             key: Some(self.channel_room(channel).to_bytes()),
             ticket: Some(ticket),
+            local: self.reach_of(channel) == heimdall_proto::Reach::Local,
+            maker: self.maker_of(channel),
         };
         let terms = LinkTerms { label, ..terms };
         let request = self.create_ticket(

@@ -1124,6 +1124,7 @@ async fn a_new_channel_starts_with_its_rules_and_invitations() {
     befriend(&mut kim, &mut sam).await;
 
     kim.send(Command::NewChannel(engine::NewChannel {
+        open: false,
         name: "Garden".into(),
         invite_only: true,
         rules: vec![
@@ -1886,7 +1887,11 @@ async fn channel_audio_is_sealed_end_to_end() {
     let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
     let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
-    let mut eve = eavesdropper(&server, &RoomKey::for_channel("Lobby", "example.org")).await;
+    let mut eve = eavesdropper(
+        &server,
+        &RoomKey::for_channel("Lobby", "example.org", heimdall_proto::Reach::Local),
+    )
+    .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     kim.send(Command::TalkStart(lobby));
@@ -4338,15 +4343,21 @@ async fn channels_and_people_are_told_apart_as_they_are_typed() {
     let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
     let domain = "example.org";
-    // The sign, and this server's own domain, are not kept.
-    kim.send(Command::CreateChannel(format!("#General@{domain}")));
+    // The sign is not kept. One channel of a name is in an account's
+    // lists, whichever sign it is typed with, and this server's own
+    // domain after it is dropped.
+    kim.send(Command::CreateChannel("&General".into()));
     kim.wait(|e| *e == Event::Secured(Target::Channel("General".into())))
         .await;
-    for typed in ["#general".to_string(), format!("#GENERAL@{domain}")] {
+    for typed in [
+        "&general".to_string(),
+        "#general".to_string(),
+        format!("#GENERAL@{domain}"),
+    ] {
         kim.send(Command::AddChannel(typed));
         kim.wait_say("is already in your channels.").await;
     }
-    sam.send(Command::AddChannel("#general".into()));
+    sam.send(Command::AddChannel("&general".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("General".into())))
         .await;
     // Without the sign it reads as a person, and nothing is asked of
@@ -4491,7 +4502,8 @@ async fn an_account_sees_how_many_channels_it_has_and_can_have() {
         ]
     );
     root.send(Command::CreateChannel("Lobby".into()));
-    root.wait_say("Created Lobby.").await;
+    root.wait_say("Created Lobby, a public channel on this server only.")
+        .await;
 }
 
 /// A channel with as many members as its server allows takes no new
@@ -4937,6 +4949,7 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     assert_eq!(
         channels,
         [ListedChannel {
+            local: true,
             name: "Den".into(),
             description: Some("For the choir".into()),
             invite_only: true,
@@ -5117,4 +5130,119 @@ async fn only_server_staff_list_a_channel_on_a_server_as_it_starts() {
         what: Moderate::Unlist,
     });
     kim.wait_say("Den is not on the public list.").await;
+}
+
+/// A new channel lives on its own server only. `&` and `#` in front of
+/// a name say which kind is meant, and neither is part of the name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_channel_is_on_its_server_only() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let local = |channels: &[heimdall_proto::ChannelInfo], name: &str| {
+        channels
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| (c.local, c.on.clone()))
+    };
+    let here = Some((true, Some("example.org".to_string())));
+
+    kim.send(Command::CreateChannel("Lobby".into()));
+    kim.wait_say(
+        "Created Lobby, a public channel on this server only. The server can see who is in it.",
+    )
+    .await;
+    let (channels, _) = kim.wait_lists(|c, _| local(c, "Lobby").is_some()).await;
+    assert_eq!(local(&channels, "Lobby"), here);
+    // The sign is not part of the name.
+    kim.send(Command::CreateChannel("&Yard".into()));
+    kim.wait_say("Created Yard, a public channel on this server only.")
+        .await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    kim.wait_say("Created the invite-only channel Den, on this server only.")
+        .await;
+    let (channels, _) = kim.wait_lists(|c, _| local(c, "Den").is_some()).await;
+    assert_eq!(local(&channels, "Yard"), here);
+    assert_eq!(local(&channels, "Den"), here);
+
+    // Its rules say so, and so does what the app says of it.
+    kim.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::Show,
+    });
+    kim.wait_say("On this server only: people on other servers cannot find or join it.")
+        .await;
+
+    // A link to it is one for this server's accounts.
+    kim.send(Command::ChannelLink("Lobby".into()));
+    let Event::ChannelLink { link, .. } =
+        kim.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(
+        link.starts_with("heimdall://local-channel/example.org/Lobby"),
+        "{link}"
+    );
+
+    // Found by its bare name or with &, and not with #: no channel of
+    // that name is open to other servers.
+    sam.send(Command::AddChannel("#Lobby".into()));
+    sam.wait_say("There is no channel called Lobby that is open to other servers.")
+        .await;
+    sam.send(Command::AddChannel("&nothing".into()));
+    sam.wait_say("There is no channel called nothing that is on this server only.")
+        .await;
+    sam.send(Command::AddChannel("&lobby".into()));
+    sam.wait_say("Added Lobby, a public channel on this server only.")
+        .await;
+    sam.send(Command::JoinLink(link));
+    sam.wait_say("Lobby is already in your channels").await;
+
+    // The signs are refused where they do not belong.
+    for (typed, said) in [
+        (
+            "&Yard@example.org",
+            "A channel written with & is on one server only",
+        ),
+        ("&&Yard", "A channel's name cannot start with &."),
+        ("##Yard", "A channel's name cannot start with #."),
+    ] {
+        kim.send(Command::CreateChannel(typed.into()));
+        kim.wait_say(said).await;
+    }
+
+    // This server talks to no other: nothing on it is made for other
+    // servers, or opened to them.
+    let alone = "This server does not talk to other servers, so its channels live on it only.";
+    kim.send(Command::CreateChannel("#Wide".into()));
+    kim.wait_say(alone).await;
+    kim.send(Command::NewChannel(engine::NewChannel {
+        name: "Wide".into(),
+        open: true,
+        ..Default::default()
+    }));
+    kim.wait_say(alone).await;
+    kim.send(Command::NewChannel(engine::NewChannel {
+        name: "Wider".into(),
+        invite_only: true,
+        open: true,
+        ..Default::default()
+    }));
+    kim.wait_say(alone).await;
+    kim.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::OpenToServers,
+    });
+    kim.wait_say(&format!("Could not open Lobby to other servers: {alone}"))
+        .await;
+    // Only an owner opens one.
+    sam.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::OpenToServers,
+    });
+    sam.wait_say("owner").await;
+    let (channels, _) = kim.wait_lists(|c, _| local(c, "Lobby").is_some()).await;
+    assert_eq!(local(&channels, "Lobby"), here);
+    assert!(local(&channels, "Wide").is_none() && local(&channels, "Wider").is_none());
 }

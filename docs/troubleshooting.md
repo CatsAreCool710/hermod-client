@@ -284,6 +284,52 @@ seconds and press the push-to-talk key again. If it keeps happening,
 tell your server's operators. They need QUIC on, and its UDP port open
 between the two servers.
 
+### "General is on this server only: people on other servers cannot join it. Open it to other servers first."
+
+You invited someone on another server, put someone on another server
+on the staff, or changed the list of servers, in a channel that is on
+your server only. One of the channel's owners can open it: **Channel >
+Channel settings... > Open to other servers...**, or `channel open`.
+The channel then moves to a new address and its old links stop working.
+See [channels on your server
+only](other-servers.md#channels-on-your-server-only).
+
+### "That link is for a channel that is on example.org only. People on other servers cannot join it."
+
+The link starts with `heimdall://local-channel/`, and your account is
+on another server. Ask whoever sent it whether one of the channel's
+owners can open the channel to other servers, and then for a new link.
+
+### "This server does not talk to other servers, so its channels live on it only."
+
+You created a channel that is open to other servers, or opened one, on
+a server whose operators have not turned federation on. Create the
+channel without **People on other servers too**, or without `open` or
+the number sign.
+
+### "There is no channel called General that is open to other servers."
+
+You typed `#General` and your server has no channel of that name that
+is open to other servers. It may have one that is on your server only:
+type `General` or `&General`. For `&General`, the app says "There is no
+channel called General that is on this server only." when there is
+none.
+
+### "There is no channel called #General@example.org."
+
+Either example.org has no channel of that name, or the channel is on
+example.org only. The two get the same answer, so that nobody on
+another server can tell which channels a server keeps to itself. After
+an owner opens a channel, another server can take up to 5 minutes to
+find it.
+
+### A channel link from before an update no longer works
+
+Every channel that existed before channels could be on one server only
+is now on its server only. Links to them that start with
+`heimdall://channel/` no longer open them. Copy a new link:
+**Conversations > Copy invite link...**, or `channel link`.
+
 ### "This channel does not take people from your server."
 
 The operators of the server that hosts the channel let in people from

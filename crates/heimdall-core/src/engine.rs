@@ -77,6 +77,12 @@ pub struct NewChannel {
     /// Contacts to invite once it is made, by name or address.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invite: Vec<String>,
+    /// Open to people on other servers: they can find it, or be
+    /// invited to it, and join. Otherwise it lives on this account's own
+    /// server only, which is how channels start. A name typed with `&`
+    /// or `#` in front says which, whatever this says.
+    #[serde(default)]
+    pub open: bool,
 }
 pub use people::{Hearer, describe_audience};
 
@@ -2021,6 +2027,25 @@ struct Vault {
     /// so a ban is never left half done by a lost connection.
     #[serde(default)]
     pending_moves: std::collections::BTreeMap<String, bool>,
+    /// The rooms in `pending_moves` whose move opens the channel to
+    /// other servers.
+    #[serde(default)]
+    pending_opens: std::collections::BTreeSet<String>,
+    /// The channels on this account's own server that other servers can
+    /// reach, by name as [`heimdall_proto::channel_key`] folds it.
+    /// Every other channel there lives on that server only. A public
+    /// channel's room comes from its name and from this.
+    #[serde(default)]
+    open_channels: std::collections::BTreeSet<String>,
+    /// Who made each channel, by the channel's name as
+    /// [`heimdall_proto::channel_key`] folds it: the address its first
+    /// staff list names, kept from when this account's apps saw it.
+    #[serde(default)]
+    channel_makers: std::collections::BTreeMap<String, String>,
+    /// The names this account gave channels for itself, by the
+    /// channel's name as [`heimdall_proto::channel_key`] folds it.
+    #[serde(default)]
+    nicknames: std::collections::BTreeMap<String, String>,
     /// The display name and the profile key.
     #[serde(default)]
     profile: people::OwnProfile,
@@ -2490,6 +2515,14 @@ struct Session<'a, M: Mic, S: Speaker> {
     down_hubs: HashSet<String>,
     /// Channel lookups: query to whether it was to create the channel.
     channel_asks: HashMap<String, bool>,
+    /// What the sign typed in front of a channel's name said of it, by
+    /// name as [`heimdall_proto::channel_key`] folds it: `&` for one on
+    /// this server only, `#` for one that other servers can reach. Kept
+    /// from when a command is read until it is carried out.
+    asked_reach: HashMap<String, heimdall_proto::Reach>,
+    /// The invite-only channels being made for other servers to reach,
+    /// by room.
+    creating_open: HashSet<String>,
     /// The first rosters of channels asked to be made, until the server
     /// answers.
     creating: HashMap<String, moderation::TrustedRoster>,
@@ -3627,6 +3660,8 @@ async fn session<M: Mic, S: Speaker>(
         blocked_domains: Vec::new(),
         down_hubs: HashSet::new(),
         channel_asks: HashMap::new(),
+        asked_reach: HashMap::new(),
+        creating_open: HashSet::new(),
         creating: HashMap::new(),
         limits_asked: false,
         creating_private: HashMap::new(),
@@ -4395,6 +4430,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 listed: self.listed.get(&id).map(|l| l.name.clone()),
                 asking: self.join_requests.get(&id).map_or(0, |w| w.len() as u32),
                 no_join_requests: self.channel_rules(&id).is_some_and(|r| r.no_join_requests),
+                local: self.reach_of(&name) == heimdall_proto::Reach::Local,
+                on: Some(match channel_parts(&name) {
+                    (_, Some(domain)) => domain.to_ascii_lowercase(),
+                    _ => self.domain.clone(),
+                }),
+                maker: self
+                    .vault
+                    .channel_makers
+                    .get(&heimdall_proto::channel_key(&name))
+                    .cloned(),
+                nickname: self
+                    .vault
+                    .nicknames
+                    .get(&heimdall_proto::channel_key(&name))
+                    .cloned(),
                 name,
             });
         }
@@ -6258,6 +6308,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             &room_key.to_bytes(),
             &self.domain,
             None,
+            None,
             self.vault.profile.share.as_ref(),
             None,
         ) {
@@ -7781,16 +7832,69 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// address), its whole address for one on another server. Or what is
     /// wrong with what was typed.
     fn typed_channel(&self, typed: &str) -> Result<String, String> {
-        let (name, domain) = heimdall_proto::typed_channel(typed)?;
-        if name.starts_with(heimdall_proto::CHANNEL_SIGN) {
+        self.typed_channel_reach(typed).map(|(name, _)| name)
+    }
+
+    /// As [`Self::typed_channel`], with what the sign in front says of a
+    /// channel on this account's own server: `&General` lives on it
+    /// only, `#General` can be reached by other servers, and a bare
+    /// name says neither.
+    fn typed_channel_reach(
+        &self,
+        typed: &str,
+    ) -> Result<(String, Option<heimdall_proto::Reach>), String> {
+        let typed = heimdall_proto::typed_channel(typed)?;
+        if typed.name.starts_with(heimdall_proto::CHANNEL_SIGN) {
             return Err("A channel's name cannot start with #.".into());
         }
+        if typed.name.starts_with(heimdall_proto::LOCAL_CHANNEL_SIGN) {
+            return Err("A channel's name cannot start with &.".into());
+        }
         Ok(
-            match domain.filter(|d| !d.eq_ignore_ascii_case(&self.domain)) {
-                Some(domain) => heimdall_proto::channel_address(name, &domain.to_ascii_lowercase()),
-                None => name.to_string(),
+            match typed
+                .domain
+                .filter(|d| !d.eq_ignore_ascii_case(&self.domain))
+            {
+                Some(domain) => (
+                    heimdall_proto::channel_address(typed.name, &domain.to_ascii_lowercase()),
+                    None,
+                ),
+                None => (typed.name.to_string(), typed.reach),
             },
         )
+    }
+
+    /// Keeps what the sign in front of a channel's name says, for the
+    /// commands that find or make a channel by its name.
+    fn note_reach(&mut self, command: &Command) {
+        let typed = match command {
+            Command::AddChannel(name)
+            | Command::CreateChannel(name)
+            | Command::CreatePrivateChannel(name) => name,
+            Command::NewChannel(new) => &new.name,
+            Command::Scripted(inner) => return self.note_reach(inner),
+            _ => return,
+        };
+        if let Ok((name, reach)) = self.typed_channel_reach(typed) {
+            let key = heimdall_proto::channel_key(&name);
+            match reach {
+                Some(reach) => self.asked_reach.insert(key, reach),
+                None => self.asked_reach.remove(&key),
+            };
+        }
+    }
+
+    /// Whether a channel being made is for other servers to reach: as
+    /// the sign typed in front of its name said, or else as `open` asks.
+    /// New channels live on their own server only.
+    fn made_reach(&mut self, name: &str, open: bool) -> heimdall_proto::Reach {
+        self.asked_reach
+            .remove(&heimdall_proto::channel_key(name))
+            .unwrap_or(if open {
+                heimdall_proto::Reach::Federated
+            } else {
+                heimdall_proto::Reach::Local
+            })
     }
 
     /// Reads the people and the channels a command names as they were
@@ -7887,6 +7991,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     async fn command(&mut self, command: Command) -> anyhow::Result<Vec<Out>> {
+        self.note_reach(&command);
         let command = match self.as_typed(command) {
             Ok(command) => command,
             Err(problem) => {
@@ -7948,9 +8053,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Command::AddChannel(name) => {
                 self.channel_asks.insert(name.clone(), false);
-                vec![room(RoomRequest::ChannelFind { name })]
+                // Kept until the answer, which says what was not found.
+                let reach = self
+                    .asked_reach
+                    .get(&heimdall_proto::channel_key(&name))
+                    .copied();
+                vec![room(RoomRequest::ChannelFind { name, reach })]
             }
-            Command::CreatePrivateChannel(name) => self.create_private_channel(name, &[]),
+            Command::CreatePrivateChannel(name) => {
+                let reach = self.made_reach(&name, false);
+                self.create_private_channel(name, &[], reach)
+            }
             Command::InviteToChannel { channel, who } => self.invite_to_channel(&channel, &who),
             Command::AcceptInvitation(id) => self.answer_invitation(&id, true),
             Command::DeclineContact(who) => self.decline_contact(&who),
@@ -7990,7 +8103,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 who,
                 let_in,
             } => self.answer_join_request(&channel, &who, let_in),
-            Command::CreateChannel(name) => self.create_channel(name, &[]),
+            Command::CreateChannel(name) => {
+                let reach = self.made_reach(&name, false);
+                self.create_channel(name, &[], reach)
+            }
             Command::NewChannel(new) => self.new_channel(new),
             Command::AddContact(name) => self.add_contact(&name),
             Command::Remove(Target::Channel(name)) => {
@@ -8163,9 +8279,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     })
                     .map(|c| c.room.clone())
                     // A public channel's room comes from its name.
-                    .unwrap_or_else(|| {
-                        heimdall_e2ee::RoomKey::for_channel(channel, &self.domain).id()
-                    });
+                    .unwrap_or_else(|| self.public_room(channel).id());
                 vec![account(ClientMessage::Admin(match action {
                     ServerChannelAction::Close => AdminRequest::CloseChannel { room },
                     ServerChannelAction::Remove(name) => {
@@ -8996,6 +9110,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 created: false,
                 invite_only: true,
                 problem: None,
+                ..
             } => {
                 let create = self.channel_asks.remove(&query).unwrap_or(false);
                 self.creating.remove(&query);
@@ -9014,6 +9129,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 query,
                 name,
                 created,
+                local,
                 problem: None,
                 ..
             } => {
@@ -9028,13 +9144,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         }
                         // Said each time, so nobody joins without knowing.
                         let verb = if created { "Created" } else { "Added" };
+                        // One on this account's own server that other
+                        // servers can reach.
+                        let open = !local && self.elsewhere(&name).is_none();
                         self.say(match self.elsewhere(&name) {
                             Some(hub) => format!(
                                 "{verb} {}. Channels are public: your server and {hub} can see who is in them.",
                                 channel_words(&name)
                             ),
+                            None if open => format!(
+                                "{verb} {name} on {}, a public channel that is open to other servers. Your server can see who is in it, and so can the server of anyone in it.",
+                                self.domain
+                            ),
                             None => format!(
-                                "{verb} {name}. Channels are public: the server can see who is in them."
+                                "{verb} {name}, a public channel on this server only. The server can see who is in it."
                             ),
                         });
                         let told = self
@@ -9047,6 +9170,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         }
                         out.extend(self.edit(move |v| {
                             if !v.channels.iter().any(|c| channels::same_channel(c, &name)) {
+                                // Its room comes from its name and from
+                                // whether other servers can reach it.
+                                let key = heimdall_proto::channel_key(&name);
+                                if open {
+                                    v.open_channels.insert(key);
+                                } else {
+                                    v.open_channels.remove(&key);
+                                }
                                 v.channels.push(name.clone());
                             }
                         }));
@@ -9055,7 +9186,44 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         "There is a channel called {} already. Join it instead.",
                         query.trim()
                     )),
-                    None => self.say(format!("There is no channel called {}.", query.trim())),
+                    None => {
+                        let asked = self
+                            .asked_reach
+                            .remove(&heimdall_proto::channel_key(&query));
+                        self.say(match asked {
+                            Some(heimdall_proto::Reach::Local) => format!(
+                                "There is no channel called {} that is on this server only.",
+                                query.trim()
+                            ),
+                            Some(heimdall_proto::Reach::Federated) => format!(
+                                "There is no channel called {} that is open to other servers.",
+                                query.trim()
+                            ),
+                            None => format!("There is no channel called {}.", query.trim()),
+                        })
+                    }
+                }
+            }
+            // An invite-only channel on this account's own server that
+            // other servers can reach: its room does not say so.
+            RoomEvent::ChannelOpen { room: id } => {
+                let name = match self.rooms.get(&id).map(|r| &r.conversation) {
+                    Some(Target::Channel(name)) => Some(name.clone()),
+                    _ => None,
+                };
+                if let Some(name) = name
+                    && self.is_private(&name)
+                    && self.reach_of(&name) == heimdall_proto::Reach::Local
+                {
+                    let key = heimdall_proto::channel_key(&name);
+                    out.extend(self.edit(move |v| {
+                        v.open_channels.insert(key.clone());
+                    }));
+                    self.say(format!(
+                        "{name} is open to people on other servers, as {}.",
+                        heimdall_proto::channel_address(&name, &self.domain)
+                    ));
+                    self.lists_changed();
                 }
             }
             RoomEvent::Delivered { .. } => {}

@@ -1602,6 +1602,13 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
                 crate::ID_CH_PRIVATE,
             )
         });
+        // One on this server only can be opened to other servers.
+        if c.local {
+            actions.push((
+                button(&dialog, &row, "Open to other ser&vers..."),
+                crate::ID_CH_OPEN_SERVERS,
+            ));
+        }
         // An invite-only channel can be on the server's public list.
         if c.private && c.listed.is_some() {
             actions.push((

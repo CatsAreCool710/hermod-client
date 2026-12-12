@@ -19,6 +19,7 @@ use super::{
     InvitationInfo, Mic, NewChannel, Out, Session, Speaker, invitation_text, one_line, room,
 };
 use crate::audio::Tone;
+use heimdall_proto::Reach;
 use heimdall_proto::moderation::{Policy, SignedPolicy};
 
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
@@ -41,7 +42,63 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// as "#Name@domain".
     pub(super) fn public_room(&self, name: &str) -> RoomKey {
         let (local, domain) = super::channel_parts(name);
-        RoomKey::for_channel(local, domain.unwrap_or(&self.domain))
+        RoomKey::for_channel(local, domain.unwrap_or(&self.domain), self.reach_of(name))
+    }
+
+    /// Whether a channel in the lists lives on this account's own
+    /// server only, or other servers can reach it. One on another server
+    /// is always one they can reach. One on this account's own server
+    /// is once it was made so, or opened.
+    pub(super) fn reach_of(&self, name: &str) -> Reach {
+        if super::channel_parts(name).1.is_some()
+            || self
+                .vault
+                .open_channels
+                .contains(&heimdall_proto::channel_key(name))
+        {
+            Reach::Federated
+        } else {
+            Reach::Local
+        }
+    }
+
+    /// Whether `key` is the one the name gives a public channel called
+    /// `name` on `hub`, or on this account's own server, and if so how
+    /// far that channel reaches. Another server's channel is always one
+    /// that other servers can reach.
+    pub(super) fn named_reach(
+        &self,
+        name: &str,
+        hub: Option<&str>,
+        key: &[u8; 32],
+    ) -> Option<Reach> {
+        let reaches: &[Reach] = match hub {
+            Some(_) => &[Reach::Federated],
+            None => &[Reach::Local, Reach::Federated],
+        };
+        let domain = hub.unwrap_or(&self.domain);
+        reaches
+            .iter()
+            .copied()
+            .find(|reach| RoomKey::for_channel(name, domain, *reach).to_bytes() == *key)
+    }
+
+    /// Who made a channel in the lists, if this account's apps saw its
+    /// first staff list: an address.
+    pub(super) fn maker_of(&self, name: &str) -> Option<String> {
+        self.vault
+            .channel_makers
+            .get(&heimdall_proto::channel_key(name))
+            .cloned()
+    }
+
+    /// What is said when something that is for people on other servers
+    /// is asked of a channel that lives on this account's own server
+    /// only.
+    pub(super) fn local_only(&self, channel: &str) -> String {
+        format!(
+            "{channel} is on this server only: people on other servers cannot join it. Open it to other servers first."
+        )
     }
 
     /// Whether a channel in the lists is invite-only.
@@ -61,20 +118,26 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Makes a public channel and adds it: anyone on the server can find
     /// it by its name and join. `rules` are what it starts with, if any.
-    pub(super) fn create_channel(&mut self, name: String, rules: &[Moderate]) -> Vec<Out> {
+    pub(super) fn create_channel(
+        &mut self,
+        name: String,
+        rules: &[Moderate],
+        reach: Reach,
+    ) -> Vec<Out> {
         // Its first roster names this account as its admin.
-        let id = RoomKey::for_channel(&name, &self.domain).id();
+        let id = RoomKey::for_channel(&name, &self.domain, reach).id();
         let Some((roster, trusted)) = self.first_roster(&id) else {
             self.say("This device is not linked to your account yet.");
             return Vec::new();
         };
-        let rules = self.first_rules(&id, false, rules);
+        let rules = self.first_rules(&id, false, rules, reach);
         self.channel_asks.insert(name.clone(), true);
         self.creating.insert(name.clone(), trusted);
         vec![room(RoomRequest::ChannelCreate {
             name,
             roster: Some(roster),
             rules,
+            federated: reach == Reach::Federated,
         })]
     }
 
@@ -82,12 +145,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// the rules asked for that need no keys of the channel's: its longest
     /// turn and its history. None when nothing is asked: the channel's
     /// first admin then signs its first rules once it is made.
-    fn first_rules(&self, room: &str, private: bool, asked: &[Moderate]) -> Option<SignedPolicy> {
+    fn first_rules(
+        &self,
+        room: &str,
+        private: bool,
+        asked: &[Moderate],
+        reach: Reach,
+    ) -> Option<SignedPolicy> {
         let mut policy = Policy {
             room: room.to_string(),
             version: 1,
             roster: 1,
             private,
+            // A channel on this server only says so in its rules, so its
+            // members' apps take nobody from another server into it.
+            local_to: (reach == Reach::Local).then(|| self.domain.clone()),
             ..Policy::default()
         };
         let mut any = false;
@@ -125,10 +197,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     Moderate::TalkLimit(_) | Moderate::History(_) | Moderate::Quality(_)
                 )
             });
+        let reach = self.made_reach(&name, new.open);
         let out = if invite_only {
-            self.create_private_channel(name.clone(), &first)
+            self.create_private_channel(name.clone(), &first, reach)
         } else {
-            self.create_channel(name.clone(), &first)
+            self.create_channel(name.clone(), &first, reach)
         };
         if out.is_empty() {
             return out;
@@ -208,7 +281,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Makes an invite-only channel: a random key, and this account its
     /// admin. The server is told only its room, its first roster and the
     /// `rules` it starts with, if any.
-    pub(super) fn create_private_channel(&mut self, name: String, rules: &[Moderate]) -> Vec<Out> {
+    pub(super) fn create_private_channel(
+        &mut self,
+        name: String,
+        rules: &[Moderate],
+        reach: Reach,
+    ) -> Vec<Out> {
         let name = one_line(&name, 64);
         if name.is_empty() {
             return Vec::new();
@@ -231,13 +309,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say("This device is not linked to your account yet.");
             return Vec::new();
         };
-        let rules = self.first_rules(&id, true, rules);
+        let rules = self.first_rules(&id, true, rules, reach);
         self.creating_private
             .insert(id.clone(), (name, key, trusted));
+        if reach == Reach::Federated {
+            self.creating_open.insert(id.clone());
+        }
         vec![room(RoomRequest::PrivateChannelCreate {
             room: id,
             roster,
             rules,
+            federated: reach == Reach::Federated,
         })]
     }
 
@@ -258,9 +340,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
             return Vec::new();
         }
-        self.say(format!(
-            "Created the invite-only channel {name}. Invite people to it now."
-        ));
+        let open = self.creating_open.remove(id);
+        self.say(if open {
+            format!(
+                "Created the invite-only channel {name} on {}, open to people on other servers. Invite people to it now.",
+                self.domain
+            )
+        } else {
+            format!(
+                "Created the invite-only channel {name}, on this server only. Invite people to it now."
+            )
+        });
         let told = self
             .first_rules_told
             .remove(&heimdall_proto::channel_key(&name));
@@ -278,6 +368,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             v.private_channels.insert(k.clone(), room_key.clone());
             v.channel_rosters.insert(k.clone(), trusted.clone());
+            if open {
+                v.open_channels.insert(k.clone());
+            } else {
+                v.open_channels.remove(&k);
+            }
             v.channels.push(name.clone());
         })
     }
@@ -348,6 +443,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let address = self.contact_address(who);
+        // Nobody on another server gets into a channel that is on this
+        // server only.
+        if self.reach_of(channel) == Reach::Local && self.elsewhere(&address).is_some() {
+            self.say(self.local_only(channel));
+            return Vec::new();
+        }
         // An invite they could not use is not sent.
         if self
             .channel_rules(&self.channel_id(channel))
@@ -382,6 +483,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             &room_key,
             &hub,
             Some(local),
+            self.maker_of(channel).as_deref(),
             self.vault.profile.share.as_ref(),
             ticket.as_ref(),
         ) {
@@ -479,9 +581,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
             return answered;
         }
-        let public = RoomKey::for_channel(&channel, hub.as_deref().unwrap_or(&self.domain))
-            .to_bytes()
-            == bytes;
+        let public = self.named_reach(&channel, hub.as_deref(), &bytes).is_some();
         self.speaker.tone(Tone::Invitation);
         let text = invitation_text(&InvitationInfo {
             id: String::new(),
@@ -750,8 +850,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     tracing::info!("a channel move was refused, trying again: {message}");
                     return Some(self.try_move(id));
                 }
-                self.moves.remove(id);
+                let open = self.moves.remove(id).is_some_and(|m| m.open);
                 let name = self.room_name(id);
+                if open {
+                    // Nobody is shut out by opening a channel, so it is
+                    // not tried again: the owner asks again.
+                    self.say(format!("Could not open {name} to other servers: {message}"));
+                    let room = id.to_string();
+                    return Some(self.edit(move |v| {
+                        v.pending_moves.remove(&room);
+                        v.pending_opens.remove(&room);
+                    }));
+                }
                 self.say(format!(
                     "Could not change {name}'s encryption key: {message}. Anyone it should shut out may still hold the old key. It is tried again when you next connect."
                 ));
@@ -792,6 +902,10 @@ pub(super) fn forget_channel(v: &mut super::Vault, name: &str, room: &str) {
     v.channel_rosters.remove(&k);
     v.rules_versions.remove(&k);
     v.pending_moves.remove(room);
+    v.pending_opens.remove(room);
+    v.open_channels.remove(&k);
+    v.channel_makers.remove(&k);
+    v.nicknames.remove(&k);
 }
 
 /// A channel declined or left: invitations to it sent before then are
@@ -833,6 +947,8 @@ const MOVE_TRIES: u32 = 3;
 pub(super) struct PendingMove {
     key: RoomKey,
     public: bool,
+    /// The move opens the channel to other servers.
+    open: bool,
     sent: bool,
     /// Times the server refused it.
     tries: u32,
@@ -896,16 +1012,40 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// until then it is kept in the vault, so it is made even after a
     /// lost connection, by whichever of the account's devices is on.
     pub(super) fn start_move(&mut self, id: &str, channel: &str, public: bool) -> Vec<Out> {
-        let key = if public {
-            self.public_room(channel)
-        } else {
+        self.start_move_as(id, channel, public, false)
+    }
+
+    /// Starts opening channel `id`, which lives on this account's own
+    /// server only, to other servers: it moves to a new room, and stays
+    /// public or invite-only as it is. A public channel's new room is
+    /// the one its name gives a channel that other servers can reach.
+    pub(super) fn open_to_servers(&mut self, id: &str, channel: &str) -> Vec<Out> {
+        self.start_move_as(id, channel, !self.is_private(channel), true)
+    }
+
+    /// The key of the room a move takes a channel to.
+    fn move_key(&self, channel: &str, public: bool, open: bool) -> RoomKey {
+        if !public {
             RoomKey::random()
-        };
+        } else if open {
+            RoomKey::for_channel(
+                super::channel_parts(channel).0,
+                &self.domain,
+                Reach::Federated,
+            )
+        } else {
+            self.public_room(channel)
+        }
+    }
+
+    fn start_move_as(&mut self, id: &str, channel: &str, public: bool, open: bool) -> Vec<Out> {
+        let key = self.move_key(channel, public, open);
         self.moves.insert(
             id.to_string(),
             PendingMove {
                 key,
                 public,
+                open,
                 sent: false,
                 tries: 0,
             },
@@ -913,6 +1053,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let room = id.to_string();
         let mut out = self.edit(move |v| {
             v.pending_moves.insert(room.clone(), public);
+            if open {
+                v.pending_opens.insert(room.clone());
+            } else {
+                v.pending_opens.remove(&room);
+            }
         });
         out.extend(self.try_move(id));
         out
@@ -929,16 +1074,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             let Some(&public) = self.vault.pending_moves.get(id) else {
                 return Vec::new();
             };
-            let key = if public {
-                self.public_room(&name)
-            } else {
-                RoomKey::random()
-            };
+            let open = self.vault.pending_opens.contains(id);
+            let key = self.move_key(&name, public, open);
             self.moves.insert(
                 id.to_string(),
                 PendingMove {
                     key,
                     public,
+                    open,
                     sent: false,
                     tries: 0,
                 },
@@ -987,9 +1130,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !self.room_clean(id) || self.keys.members(id).iter().any(|m| !policy.trusted(m)) {
             return Vec::new();
         }
-        let (key, public) = {
+        let (key, public, open) = {
             let m = &self.moves[id];
-            (m.key.clone(), m.public)
+            (m.key.clone(), m.public, m.open)
         };
         let new_room = key.id();
         let note = MoveNote {
@@ -1005,6 +1148,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         rules.room = new_room.clone();
         rules.private = !public;
         rules.roster = roster;
+        // Opened, it is no longer for one server only. Otherwise it
+        // reaches as far as it did.
+        rules.local_to =
+            (!open && self.reach_of(&name) == Reach::Local).then(|| self.domain.clone());
         let version = rules.version;
         let policy = admin.sign_policy(&rules);
         if let Some(m) = self.moves.get_mut(id) {
@@ -1022,6 +1169,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             epoch,
             data,
             signature: self.staff_signature(&admin, &challenge, id, &format!("move {new_room}")),
+            open,
         })]
     }
 
@@ -1179,7 +1327,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     fn follow_move(&mut self, id: &str, name: &str, new_room: &str, key: [u8; 32]) -> Vec<Out> {
-        self.moves.remove(id);
+        // Our own move that opens it to other servers.
+        let opening = self.moves.remove(id).is_some_and(|m| m.open);
         // Those of the group who are connected follow the move too, each
         // by itself, and read nothing sealed in the new room before they
         // have joined it: messages there wait for them a moment.
@@ -1197,7 +1346,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .collect();
         self.settle(new_room, who);
         let was_private = self.is_private(name);
-        let public = self.public_room(name).to_bytes() == key;
+        let (local_name, hub) = super::channel_parts(name);
+        let reach = self.named_reach(local_name, hub, &key);
+        let public = reach.is_some();
+        // On this account's own server, and other servers can reach it
+        // from now on: by our own move, or because its new room is the
+        // one its name gives such a channel.
+        let opened = hub.is_none()
+            && self.reach_of(name) == Reach::Local
+            && (opening || reach == Some(Reach::Federated));
         if let Err(e) = self.history.move_room(id, new_room) {
             tracing::warn!("moving a channel's history: {e:#}");
         }
@@ -1213,6 +1370,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.people_changed = true;
         }
         self.say(match (was_private, public) {
+            _ if opened => format!(
+                "{name} is open to other servers now, as {}. Links to it that were made before no longer work.",
+                heimdall_proto::channel_address(name, &self.domain)
+            ),
+            (false, true) => format!("{name} moved to a new room."),
             (_, true) => {
                 format!("{name} is public now: anyone on the server can find and join it by name.")
             }
@@ -1228,6 +1390,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let old = id.to_string();
         self.edit(move |v| {
             v.pending_moves.remove(&old);
+            v.pending_opens.remove(&old);
+            if opened {
+                v.open_channels.insert(k.clone());
+            }
             if public {
                 v.private_channels.remove(&k);
             } else {
@@ -1311,7 +1477,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             out.extend(self.edit(drop_invites));
             return out;
         }
-        let public = RoomKey::for_channel(&channel, hub.unwrap_or(&self.domain)).to_bytes() == key;
+        let reach = self.named_reach(&channel, hub, &key);
+        let public = reach.is_some();
+        // One on this account's own server that other servers can reach.
+        let open = hub.is_none() && reach == Some(Reach::Federated);
         if public && self.has_channel(&full(&channel)) {
             // Its key comes from its name, so it cannot go under another.
             self.say(format!(
@@ -1351,6 +1520,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     v.join_tickets.insert(id.clone(), ticket.clone());
                 }
             }
+            // An invite-only one says so when it opens.
+            if open {
+                v.open_channels.insert(k.clone());
+            } else {
+                v.open_channels.remove(&k);
+            }
             v.channels.push(name.clone());
         })
     }
@@ -1361,13 +1536,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .invitations
             .iter()
             .map(|i| {
-                let domain = i.hub.as_deref().unwrap_or(&self.domain);
-                let public = from_b64(&i.key).is_some_and(|k| {
-                    RoomKey::for_channel(&i.channel, domain)
-                        .to_bytes()
-                        .as_slice()
-                        == k
-                });
+                let public = from_b64(&i.key)
+                    .and_then(|k| <[u8; 32]>::try_from(k).ok())
+                    .is_some_and(|k| self.named_reach(&i.channel, i.hub.as_deref(), &k).is_some());
                 let verified = from_b64(&i.identity)
                     .is_some_and(|key| self.trust(&i.from, &key) == Trust::Verified);
                 InvitationInfo {
@@ -1452,8 +1623,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say("That link has no channel name.");
             return Vec::new();
         }
+        // A channel on one server only is for that server's accounts.
+        if let (true, Some(hub)) = (link.local, &hub) {
+            self.say(format!(
+                "That link is for a channel that is on {hub} only. People on other servers cannot join it."
+            ));
+            return Vec::new();
+        }
+        let reach = if link.local {
+            Reach::Local
+        } else {
+            Reach::Federated
+        };
         let key = link.key.unwrap_or_else(|| {
-            RoomKey::for_channel(&name, hub.as_deref().unwrap_or(&self.domain)).to_bytes()
+            RoomKey::for_channel(&name, hub.as_deref().unwrap_or(&self.domain), reach).to_bytes()
         });
         // An invite-only channel's link carries a join ticket, which is
         // kept until the channel has opened.
@@ -1479,7 +1662,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             joined.push(key);
             if !self.has_channel(&name) {
                 self.channel_asks.insert(name.clone(), false);
-                out.push(room(RoomRequest::ChannelFind { name }));
+                out.push(room(RoomRequest::ChannelFind { name, reach: None }));
             }
         }
         if !joined.is_empty() {
