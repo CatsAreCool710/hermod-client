@@ -879,6 +879,191 @@ async fn people_on_three_servers_talk_in_a_channel() {
     assert!(bo.played().len() > before, "{:?}", bo.played());
 }
 
+/// Blocking a whole server is kept on the account's devices, so it
+/// holds in a channel that a third server hosts, where neither the
+/// account's own server nor the blocked one decides anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_server_is_not_heard_in_a_channel_hosted_elsewhere() {
+    let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut bo = Client::logged_in(&servers[2], "Bo").await;
+    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    let here = Target::Channel("Lobby".into());
+    let there = Target::Channel(at("Lobby", ORG));
+    for client in [&mut kim, &mut bo] {
+        client.send(Command::AddChannel(at("Lobby", ORG)));
+        client.wait(|e| *e == Event::Secured(there.clone())).await;
+    }
+    sam.wait_online("Lobby", 2).await;
+    kim.wait_online(&at("Lobby", ORG), 2).await;
+    bo.wait_online(&at("Lobby", ORG), 2).await;
+
+    // Bo, on the third server, blocks the second. The channel is on the
+    // first.
+    bo.send(Command::Block(BlockTarget::Domain(NET.to_uppercase())));
+    bo.wait_say(&format!(
+        "Blocked everyone at {NET}. Their contact requests and channel invites no longer reach you, and what they say or write in any channel or conversation is not played, shown or kept on your devices. They are not told. In a channel you share, they still hear you."
+    ))
+    .await;
+    bo.wait(|e| matches!(e, Event::Blocked { people, domains } if people.is_empty() && *domains == [NET]))
+        .await;
+    bo.send(Command::ListBlocked);
+    bo.wait_say(&format!("You block everyone at {NET}.")).await;
+
+    // Kim talks, writes and reacts. Sam, on the channel's server, gets
+    // all of it.
+    let before = bo.played().len();
+    kim.send(Command::TalkStart(there.clone()));
+    kim.wait(|e| matches!(e, Event::Talking { on: true, .. }))
+        .await;
+    sam.wait_say(&format!("Kim from {NET} talking in Lobby."))
+        .await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("done").await;
+    write(&kim, &there, "from the blocked server");
+    assert_eq!(next_message(&mut sam).await.2, "from the blocked server");
+    // Kim reacts to what Sam writes.
+    write(&sam, &here, "from the channel's server");
+    let (_, _, text) = next_message(&mut kim).await;
+    assert_eq!(text, "from the channel's server");
+    kim.send(Command::History(there.clone()));
+    let Event::History { items, .. } = kim.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let item = items
+        .iter()
+        .find(|i| matches!(&i.kind, ItemKind::Text { text } if text == "from the channel's server"))
+        .unwrap()
+        .id;
+    kim.send(Command::React {
+        conversation: there.clone(),
+        id: item,
+        emoji: "👍".into(),
+        on: true,
+    });
+    sam.wait(|e| matches!(e, Event::Item { item, .. } if !item.reactions.is_empty()))
+        .await;
+
+    // Bo gets what Sam wrote, which came after all of that, and nothing
+    // of Kim's: no voice, no words said, no message, no reaction, and
+    // nothing kept to play later.
+    wait_text(&mut bo, &there, "from the channel's server", true).await;
+    // She is still there to him: blocking hides what she sends, not her.
+    bo.send(Command::TalkStart(there.clone()));
+    bo.wait(|e| matches!(e, Event::Talking { on: true, .. }))
+        .await;
+    kim.wait_say(&format!("Bo from {EDU} talking in Lobby on {ORG}."))
+        .await;
+    bo.send(Command::TalkStop);
+    kim.wait_say("done").await;
+    let played = bo.played()[before..].to_vec();
+    assert!(
+        !played
+            .iter()
+            .any(|p| p.starts_with("frame") || p == "tone Nudge" || p == "tone Missed"),
+        "{played:?}"
+    );
+    let seen = bo.earlier().join("\n");
+    assert!(!seen.contains("Kim from"), "{seen}");
+    bo.send(Command::History(there.clone()));
+    let Event::History { items, .. } = bo.wait(|e| matches!(e, Event::History { .. })).await else {
+        unreachable!()
+    };
+    assert!(
+        items
+            .iter()
+            .all(|i| !i.from.ends_with(NET) && i.reactions.is_empty()),
+        "{items:?}"
+    );
+    assert!(items.iter().any(|i| i.from == at("sam", ORG)), "{items:?}");
+
+    // Her contact request does not reach him either.
+    kim.send(Command::AddContact(at("Bo", EDU)));
+    kim.wait_say(&format!("Added Bo@{EDU}.")).await;
+    sam.send(Command::AddContact(at("Bo", EDU)));
+    wait_requests(&mut bo, &[at("Sam", ORG)]).await;
+
+    // Unblocked, he hears her again. What she sent meanwhile stays
+    // away.
+    bo.send(Command::Unblock(BlockTarget::Domain(NET.into())));
+    bo.wait_say(&format!("Unblocked everyone at {NET}.")).await;
+    bo.wait(|e| matches!(e, Event::Blocked { people, domains } if people.is_empty() && domains.is_empty()))
+        .await;
+    kim.send(Command::TalkStart(there.clone()));
+    bo.wait_say(&format!("Kim from {NET} talking in Lobby on {ORG}."))
+        .await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    kim.send(Command::TalkStop);
+    bo.wait_say("done").await;
+    assert!(heard_frames(&bo), "{:?}", bo.played());
+    write(&kim, &there, "after the block");
+    wait_text(&mut bo, &there, "after the block", true).await;
+    assert!(
+        !texts(&mut bo, &there)
+            .await
+            .contains(&"from the blocked server".to_string())
+    );
+}
+
+/// A contact on a blocked server: their conversation stays, and
+/// nothing they send in it is played, said or kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_on_a_blocked_server_is_not_heard() {
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    // Their conversation is on Sam's server, the one Kim blocks.
+    let (to_kim, to_sam) = befriend_across(&mut sam, &mut kim).await;
+    kim.send(Command::Block(BlockTarget::Domain(ORG.into())));
+    kim.wait_say(&format!("Blocked everyone at {ORG}.")).await;
+    let before = kim.played().len();
+
+    sam.send(Command::Nudge(to_kim.clone()));
+    sam.wait_say("Nudged").await;
+    write(&sam, &to_kim, "can you hear me");
+    sam.send(Command::TalkStart(to_kim.clone()));
+    sam.wait(|e| matches!(e, Event::Talking { on: true, .. }))
+        .await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    sam.send(Command::TalkStop);
+    sam.wait(|e| matches!(e, Event::Talking { on: false, .. }))
+        .await;
+
+    // What Kim sends still goes: a block hides, it does not cut off.
+    write(&kim, &to_sam, "I blocked your server");
+    assert_eq!(next_message(&mut sam).await.2, "I blocked your server");
+    // By now all of Sam's has reached Kim's device, and none of it
+    // shows: no sound, nothing said, nothing kept, nothing missed.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The one sound is that of her own message going out.
+    assert_eq!(kim.played()[before..], ["tone MessageSent".to_string()]);
+    assert_eq!(
+        texts(&mut kim, &to_sam).await,
+        ["I blocked your server".to_string()]
+    );
+    kim.send(Command::History(to_sam.clone()));
+    let Event::History { items, .. } = kim.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(items.iter().all(|i| i.own), "{items:?}");
+    let seen = kim.earlier().join("\n");
+    assert!(!seen.contains("Nudged {"), "{seen}");
+    assert!(!seen.contains("talking to you"), "{seen}");
+
+    // Unblocked: the next nudge is heard.
+    kim.send(Command::Unblock(BlockTarget::Domain(ORG.into())));
+    kim.wait_say(&format!("Unblocked everyone at {ORG}.")).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    write(&sam, &to_kim, "and now");
+    assert_eq!(next_message(&mut kim).await.2, "and now");
+}
+
 /// Waits until `client`'s history of `of` has, or no longer has, `text`.
 async fn wait_text(client: &mut Client, of: &Target, text: &str, there: bool) {
     for _ in 0..100 {

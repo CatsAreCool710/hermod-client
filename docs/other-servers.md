@@ -459,6 +459,56 @@ delivered.
 You cannot block yourself or your own server. You can block at most 500
 people and servers.
 
+### Blocking a whole server
+
+Blocking a server does more than blocking a person. Your devices also
+drop what the people on that server send in any channel or conversation
+you share with them:
+
+- When one of them talks, you hear nothing and the app says nothing.
+- Their voice messages are not kept, so they are never missed and cannot
+  be played later.
+- Their messages and reactions are not shown and not kept.
+- Their nudges make no sound.
+
+This holds wherever the channel is hosted: on your server, on the
+blocked server, or on a third one. Your devices do it, not a server, so
+no server has to agree.
+
+What a block of a server does not do:
+
+- It does not hide you. In a channel you share, they still hear and read
+  what you send, and they see you there. To keep them out of a channel,
+  ask the channel's admins.
+- It does not remove them from the lists. They still show in a channel's
+  **Who is here**, and a contact on that server stays in your contacts.
+  You can still write and talk to them; you do not get what they answer.
+- It does not bring back what they sent while the block stood. After you
+  unblock the server, you get what they send from then on.
+- It does not hide what they sent before the block. That stays in your
+  history.
+
+The block starts with the next thing they send. Someone who is talking
+when you block their server is heard until they stop.
+
+The app says "Blocked everyone at example.net. Their contact requests
+and channel invites no longer reach you, and what they say or write in
+any channel or conversation is not played, shown or kept on your
+devices. They are not told. In a channel you share, they still hear
+you."
+
+The list of blocked servers is kept in two places. Your server keeps a
+copy to refuse their contact requests and channel invites, as it does for
+blocked people. Your devices keep their own copy with your account's
+encrypted lists, which your server cannot read or change. What your
+devices drop in channels and conversations goes by that copy. A device
+of yours that logs in later gets it with the other lists. You can block
+at most 500 servers; at the limit the app says "You block 500 servers
+already. Unblock one first."
+
+Blocking a person does not hide what that person sends in a channel. To
+keep someone out of a channel, ask the channel's admins.
+
 In the desktop app, **Conversations > Blocked people and servers...**
 lists whom you block. The same button is in **File > Account > Invites**.
 
@@ -473,7 +523,7 @@ In the terminal clients:
 | Command | What it does |
 |---------|--------------|
 | `block ADDRESS` | Blocks a person. |
-| `block @DOMAIN` | Blocks everyone on that server. |
+| `block @DOMAIN` | Blocks everyone on that server. See [blocking a whole server](#blocking-a-whole-server). |
 | `unblock ADDRESS`, `unblock @DOMAIN` | Removes the block. |
 | `blocked` | Says whom you block. |
 

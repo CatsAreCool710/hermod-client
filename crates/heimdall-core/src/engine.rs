@@ -1891,6 +1891,14 @@ struct Vault {
     /// Conversations' mute and read-aloud switches, where set.
     #[serde(default)]
     conversations: std::collections::BTreeMap<String, people::ConversationPrefs>,
+    /// The servers this account blocks, by domain: what their people
+    /// say or write is not played, shown or kept on this account's
+    /// devices, in any channel or conversation, wherever it is hosted.
+    /// The account's own server keeps a copy of the list to refuse their
+    /// contact requests and channel invites; this one is what the
+    /// devices go by, and no server can read it or take a name off it.
+    #[serde(default)]
+    blocked_servers: std::collections::BTreeSet<String>,
 }
 
 /// What is kept of a contact taken off the list.
@@ -3920,7 +3928,37 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let domain = heimdall_proto::split_address(&address)
             .1
             .unwrap_or_default();
-        self.blocked_people.contains(&address) || self.blocked_domains.iter().any(|d| d == domain)
+        self.blocked_people.contains(&address)
+            || self.blocked_domains.iter().any(|d| d == domain)
+            || self.server_blocked(&address)
+    }
+
+    /// Whether `address` is on a server this account blocks on its
+    /// devices: nothing from them is played, shown or kept, in rooms on
+    /// any server. Never this account's own server, whatever the list
+    /// says.
+    pub(super) fn server_blocked(&self, address: &str) -> bool {
+        self.elsewhere(address)
+            .is_some_and(|domain| self.vault.blocked_servers.contains(&domain))
+    }
+
+    /// The servers this account blocks, as listed: what its devices
+    /// keep, and what its server keeps for it.
+    fn blocked_servers(&self) -> Vec<String> {
+        let mut all = self.vault.blocked_servers.clone();
+        all.extend(self.blocked_domains.iter().cloned());
+        all.into_iter().collect()
+    }
+
+    fn emit_blocked(&mut self) {
+        self.emit(Event::Blocked {
+            people: self
+                .blocked_people
+                .iter()
+                .map(|a| self.full_address(a))
+                .collect(),
+            domains: self.blocked_servers(),
+        });
     }
 
     /// Whether a contact request or a channel invite from `address` is
@@ -3938,8 +3976,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// Blocks a person or a server, or takes the block away. The server
-    /// keeps the list and answers with all of it.
+    /// keeps the list and answers with all of it. A blocked server is
+    /// also kept in the vault, which is what this account's devices go
+    /// by in channels and conversations ([`Session::server_blocked`]).
     fn block(&mut self, who: BlockTarget, blocked: bool) -> Vec<Out> {
+        let mut out = Vec::new();
         let (who, shown) = match who {
             BlockTarget::Person(name) => {
                 let name = name.trim();
@@ -3964,8 +4005,40 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.say("You cannot block your own server.");
                     return Vec::new();
                 }
-                let shown = format!("everyone at {domain}");
-                (BlockTarget::Domain(domain), shown)
+                let listed = self.vault.blocked_servers.contains(&domain);
+                if blocked
+                    && !listed
+                    && self.vault.blocked_servers.len() >= heimdall_proto::MAX_BLOCKED
+                {
+                    self.say(format!(
+                        "You block {} servers already. Unblock one first.",
+                        heimdall_proto::MAX_BLOCKED
+                    ));
+                    return Vec::new();
+                }
+                if blocked {
+                    self.say(format!(
+                        "Blocked everyone at {domain}. Their contact requests and channel invites no longer reach you, and what they say or write in any channel or conversation is not played, shown or kept on your devices. They are not told. In a channel you share, they still hear you."
+                    ));
+                } else {
+                    self.say(format!("Unblocked everyone at {domain}."));
+                }
+                if blocked != listed {
+                    let name = domain.clone();
+                    out.extend(self.edit(move |v| {
+                        if blocked {
+                            v.blocked_servers.insert(name.clone());
+                        } else {
+                            v.blocked_servers.remove(&name);
+                        }
+                    }));
+                    self.emit_blocked();
+                }
+                out.push(account(ClientMessage::Block {
+                    who: BlockTarget::Domain(domain),
+                    blocked,
+                }));
+                return out;
             }
         };
         self.say(if blocked {
@@ -3975,7 +4048,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         } else {
             format!("Unblocked {shown}.")
         });
-        vec![account(ClientMessage::Block { who, blocked })]
+        out.push(account(ClientMessage::Block { who, blocked }));
+        out
     }
 
     /// The server's word on whom this account blocks: what waits from
@@ -3983,14 +4057,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn blocked_changed(&mut self, people: Vec<String>, domains: Vec<String>) -> Vec<Out> {
         self.blocked_people = people;
         self.blocked_domains = domains;
-        self.emit(Event::Blocked {
-            people: self
-                .blocked_people
-                .iter()
-                .map(|a| self.full_address(a))
-                .collect(),
-            domains: self.blocked_domains.clone(),
-        });
+        self.emit_blocked();
         let requests: Vec<String> = self
             .vault
             .contacts
@@ -4381,9 +4448,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             edit(&mut vault);
         }
         let status_changed = vault.status != self.vault.status;
+        let servers_changed = vault.blocked_servers != self.vault.blocked_servers;
         let first = !self.vault_loaded;
         self.vault = vault;
         self.vault_loaded = true;
+        if servers_changed {
+            // Another device blocked a server, or took a block away.
+            self.emit_blocked();
+        }
         if first {
             self.await_arrivals();
         }
@@ -7573,7 +7645,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .iter()
                     .map(|a| self.full_address(a))
                     .collect();
-                let lines = blocked_lines(&people, &self.blocked_domains);
+                let lines = blocked_lines(&people, &self.blocked_servers());
                 self.say(if lines.is_empty() {
                     "You block nobody.".to_string()
                 } else {
@@ -8862,6 +8934,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 let from = self.display(&talker.address);
                 let (said_in, said_of) = (id.clone(), talker.address.clone());
+                if self.server_blocked(&talker.address) {
+                    // On a server this account blocks: not heard, not
+                    // said, and not kept.
+                    tracing::debug!("not heard: their server is blocked");
+                    let talker = Some((talker.address, talker.device));
+                    self.ignore_stream(stream, from, Source::Room(id), talker);
+                    return out;
+                }
                 if self.voice_muted(&conversation, &talker.address) {
                     // Muted: not heard, not said.
                     tracing::debug!(%from, "not heard: voice muted");
@@ -9220,6 +9300,19 @@ impl Speaker for Option<crate::audio::Speakers> {
 #[cfg(test)]
 mod tests {
     use super::{gap_words, server_url};
+
+    #[test]
+    fn blocked_servers_are_kept_in_the_vault() {
+        // A vault saved before there was such a list opens with none.
+        let old: super::Vault = serde_json::from_str(r#"{"channels":["Lobby"]}"#).unwrap();
+        assert!(old.blocked_servers.is_empty());
+        let mut vault = old;
+        vault.blocked_servers.insert("example.net".into());
+        let saved = serde_json::to_string(&vault).unwrap();
+        let again: super::Vault = serde_json::from_str(&saved).unwrap();
+        assert_eq!(again, vault);
+        assert!(again.blocked_servers.contains("example.net"));
+    }
 
     #[test]
     fn a_gap_between_clocks_reads_in_words() {

@@ -2521,7 +2521,7 @@ fn action(app: &Shared, id: i32) {
             labels.extend(engine::blocked_lines(&people, &domains));
             let Some(n) = choose(
                 &frame,
-                "Contact requests and channel invites from these do not reach you. Choose one to unblock it:",
+                "Contact requests and channel invites from these do not reach you. What people on a blocked server say or write is not played, shown or kept. Choose one to unblock it:",
                 "Blocked people and servers",
                 &labels,
                 0,
@@ -2529,7 +2529,7 @@ fn action(app: &Shared, id: i32) {
                 return;
             };
             if n == 0 {
-                let question = "Block whom? Type an address, as in kim@example.net, or @ and a server's domain, as in @example.net, for everyone on that server. They are not told:";
+                let question = "Block whom? Type an address, as in kim@example.net, or @ and a server's domain, as in @example.net, for everyone on that server: what they say or write in channels is then not played, shown or kept either. They are not told:";
                 if let Some(text) = ask(&frame, question, "Block") {
                     let who = match text.trim().strip_prefix('@') {
                         Some(domain) => BlockTarget::Domain(domain.trim().to_string()),

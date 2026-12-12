@@ -4079,3 +4079,78 @@ async fn members_given_different_changes_are_warned_and_send_nothing() {
     kim.wait_say("Can't talk in Lobby: people there do not see the same conversation")
         .await;
 }
+
+/// The list of blocked servers is kept with the account's lists, where
+/// only its devices read it: it is there after a restart, it has an
+/// end, and it never takes the account's own server.
+#[tokio::test(flavor = "multi_thread")]
+async fn blocked_servers_are_kept_and_only_so_many() {
+    use heimdall_proto::BlockTarget;
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    let mut kim = Client::with_keys(&server, "Kim", &store).await;
+    for n in 0..heimdall_proto::MAX_BLOCKED {
+        kim.send(Command::Block(BlockTarget::Domain(format!(
+            "s{n}.example.net"
+        ))));
+    }
+    kim.wait_say(&format!(
+        "Blocked everyone at s{}.example.net.",
+        heimdall_proto::MAX_BLOCKED - 1
+    ))
+    .await;
+    // One more is refused, and one already listed is not one more.
+    kim.send(Command::Block(BlockTarget::Domain(
+        "one.example.org".into(),
+    )));
+    kim.wait_say("You block 500 servers already. Unblock one first.")
+        .await;
+    kim.send(Command::Block(BlockTarget::Domain("S7.Example.NET".into())));
+    kim.wait_say("Blocked everyone at s7.example.net.").await;
+    // Not a domain, and the account's own.
+    for (asked, said) in [
+        ("not a domain", "not a domain is not a server's domain."),
+        ("", " is not a server's domain."),
+        ("example.org", "You cannot block your own server."),
+        ("EXAMPLE.ORG", "You cannot block your own server."),
+    ] {
+        kim.send(Command::Block(BlockTarget::Domain(asked.into())));
+        kim.wait_say(said).await;
+    }
+    // Taking one away makes room.
+    kim.send(Command::Unblock(BlockTarget::Domain(
+        "s0.example.net".into(),
+    )));
+    kim.wait_say("Unblocked everyone at s0.example.net.").await;
+    kim.send(Command::Block(BlockTarget::Domain(
+        "one.example.org".into(),
+    )));
+    kim.wait_say("Blocked everyone at one.example.org.").await;
+    kim.wait(|e| {
+        matches!(e, Event::Blocked { domains, .. }
+            if domains.len() == heimdall_proto::MAX_BLOCKED
+                && domains.contains(&"one.example.org".to_string())
+                && !domains.contains(&"s0.example.net".to_string()))
+    })
+    .await;
+    kim.send(Command::Quit);
+    drop(kim);
+
+    // Back on the same device: the list is as it was left.
+    let url: &str = &server;
+    let mut kim = Client::start_with(Login {
+        server: url.into(),
+        username: "Kim".into(),
+        secret: Secret::Password(PASSWORD.into()),
+        remember_as: None,
+        key_store: Some(store),
+        keep_trying: false,
+    });
+    kim.wait(|e| {
+        matches!(e, Event::Blocked { domains, .. }
+            if domains.len() == heimdall_proto::MAX_BLOCKED
+                && domains.contains(&"one.example.org".to_string()))
+    })
+    .await;
+}

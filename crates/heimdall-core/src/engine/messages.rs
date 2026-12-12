@@ -590,6 +590,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 on,
                 checked,
             } => {
+                if self.server_blocked(&checked.member.address) {
+                    return None;
+                }
                 let live = live && checked.at.abs_diff(unix_now()) <= NOTE_FRESH_SECONDS;
                 self.reaction(id, &uid, &emoji, on, &checked.member, live);
                 return None;
@@ -598,6 +601,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // Someone in the group who should not be is not heard, live or
         // stored.
         if !self.policy(id).trusted(&checked.member) {
+            return None;
+        }
+        // Nor is someone on a server this account blocks: what they
+        // write is not shown or kept, wherever the room is hosted.
+        if self.server_blocked(&checked.member.address) {
             return None;
         }
         // Sent again long after: kept, but not as news.
@@ -840,6 +848,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn stored_turn(&mut self, id: &str, t: &TurnInfo) -> Option<HistoryItem> {
         let (member, (turn, codec), at) = self.open_turn_note(id, t.epoch, &t.note)?;
         if !self.policy(id).trusted(&member) {
+            return None;
+        }
+        // A voice message from a server this account blocks is not
+        // kept, so it is never missed or played.
+        if self.server_blocked(&member.address) {
             return None;
         }
         let uid = to_b64(&turn);
@@ -1197,7 +1210,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some((Note::Nudge, member)) = self.open_note(&id, &data) else {
             return;
         };
-        if member.address == self.address {
+        if member.address == self.address || self.server_blocked(&member.address) {
             return;
         }
         let now = std::time::Instant::now();
