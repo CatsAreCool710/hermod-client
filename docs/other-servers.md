@@ -32,6 +32,20 @@ list shows the whole address. Where the app uses a short name, it adds
 the server in parentheses, as in "Kim (example.net)". A display name
 never replaces the server.
 
+What the app says aloud is shorter. When someone on another server
+talks, writes or nudges, the app says their server the first time in
+that conversation since you logged in, as in "Kim from example.net
+talking in Lobby." After that it says "Kim talking in Lobby." When
+someone else in the conversation goes by the same name, the app says
+the server every time, so that you can tell them apart. Someone on your
+own server is said without a server.
+
+To hear the server every time, turn on **File > Settings > Talking >
+Always say which server someone on another server is on, as in Kim from
+example.net** in the desktop app, or `settings set say-servers on` in
+the terminal clients. It is off by default, and it is a setting of this
+computer.
+
 ## Adding a contact on another server
 
 In the desktop app, choose **Conversations > Add contact...** (Ctrl+K)

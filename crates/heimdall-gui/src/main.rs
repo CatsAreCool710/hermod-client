@@ -486,6 +486,8 @@ struct App {
     active: bool,
     /// Say who can hear as a turn starts.
     say_listeners: bool,
+    /// Always say which server someone on another server is on.
+    say_servers: bool,
     /// Talking goes to the conversation last heard from.
     reply_mode: bool,
     /// The conversation last heard from, as the engine says.
@@ -1250,6 +1252,7 @@ impl App {
         });
         // This computer's settings the engine uses.
         handle.send(Command::SayListeners(self.say_listeners));
+        handle.send(Command::SayServers(self.say_servers));
         handle.send(Command::SetTalkMode(self.talk_mode_now()));
         handle.send(Command::HistoryLimits(self.history_limits));
         self.engine = Some(handle);
@@ -1966,6 +1969,7 @@ impl App {
             ("speak".into(), on(self.speech.enabled)),
             ("read-messages".into(), on(self.read_messages)),
             ("say-listeners".into(), on(self.say_listeners)),
+            ("say-servers".into(), on(self.say_servers)),
             (
                 "sounds".into(),
                 sounds::current().unwrap_or_else(|| "built-in".into()),
@@ -2003,6 +2007,17 @@ impl App {
                 .into(),
             ),
         ]
+    }
+
+    fn set_say_servers(&mut self, on: bool) {
+        self.say_servers = on;
+        self.keep_bool("say_servers", on);
+        self.send(Command::SayServers(on));
+        self.say(if on {
+            "The server of someone on another server is always said."
+        } else {
+            "The server of someone on another server is said the first time in each conversation."
+        });
     }
 
     fn set_say_listeners(&mut self, on: bool) {
@@ -4656,6 +4671,7 @@ fn main() {
         let read_messages = config.read_bool("read_messages", true);
         let notifications = config.read_bool("notifications", true);
         let say_listeners = config.read_bool("say_listeners", true);
+        let say_servers = config.read_bool("say_servers", false);
         let reply_mode = config.read_bool("reply_mode", false);
         let tray_settings = TraySettings {
             close: config.read_bool("tray_close", false),
@@ -4969,6 +4985,7 @@ fn main() {
             notifications,
             active: true,
             say_listeners,
+            say_servers,
             reply_mode,
             last_heard: None,
             history_limits,

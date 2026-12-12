@@ -247,6 +247,12 @@ pub struct HistoryItem {
     /// was given up on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsent: Option<Unsent>,
+    /// How its sender is said when it is announced as it comes, where
+    /// that is not `name`: someone on another server is "Kim from
+    /// example.net" the first time and "Kim" after that, while lists
+    /// always show "Kim (example.net)". Never kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken: Option<String>,
 }
 
 impl HistoryItem {
@@ -293,13 +299,10 @@ impl HistoryItem {
         let ItemKind::Text { text } = &self.kind else {
             return None;
         };
+        let name = self.spoken.as_deref().unwrap_or(&self.name);
         Some(match &self.reply {
-            Some(reply) => format!(
-                "{} in {conversation}, {}: {text}",
-                self.name,
-                reply.lead_in()
-            ),
-            None => format!("{} in {conversation}: {text}", self.name),
+            Some(reply) => format!("{name} in {conversation}, {}: {text}", reply.lead_in()),
+            None => format!("{name} in {conversation}: {text}"),
         })
     }
 
@@ -887,6 +890,7 @@ impl History {
             }),
             reactions,
             unsent: Unsent::of(row.get("unsent")),
+            spoken: None,
         })
     }
 
@@ -2056,6 +2060,7 @@ mod tests {
             reply: None,
             reactions: vec![r("Sam", "👍"), r("Bo", "❤️"), r("You", "👍")],
             unsent: None,
+            spoken: None,
         };
         assert_eq!(
             item.reactions_words().unwrap(),

@@ -77,6 +77,12 @@ pub const SETTINGS: &[Setting] = &[
         account: false,
     },
     Setting {
+        name: "say-servers",
+        about: "Always say which server someone on another server is on when they talk, write or nudge, as in Kim from example.net. Off says it the first time in each conversation, and whenever two people there share a name.",
+        values: "on or off",
+        account: false,
+    },
+    Setting {
         name: "noise-suppression",
         about: "How much background noise is removed from your microphone.",
         values: "off, low, medium or high",
@@ -220,6 +226,7 @@ pub struct Values {
     pub sort: SortOrder,
     pub sort_here: Option<SortOrder>,
     pub say_listeners: bool,
+    pub say_servers: bool,
     pub sounds: Option<String>,
     pub history: Limits,
     pub log: Level,
@@ -235,6 +242,7 @@ impl Default for Values {
             sort: SortOrder::default(),
             sort_here: None,
             say_listeners: true,
+            say_servers: false,
             sounds: None,
             history: Limits::default(),
             log: Level::Normal,
@@ -357,6 +365,7 @@ impl Values {
             "sort" => self.sort.name().into(),
             "sort-here" => self.sort_here.map_or("account", SortOrder::name).into(),
             "say-listeners" => shown(self.say_listeners).into(),
+            "say-servers" => shown(self.say_servers).into(),
             "hear-yourself" => shown(crate::audio_settings::get().hear_yourself).into(),
             "noise-suppression" => crate::audio_settings::get().noise_suppression.name().into(),
             "while-talking" => crate::audio_settings::get().while_talking.name().into(),
@@ -598,6 +607,10 @@ impl Values {
                 self.say_listeners = on_off(value).ok_or_else(bad)?;
                 Change::Local(Some(Command::SayListeners(self.say_listeners)))
             }
+            "say-servers" => {
+                self.say_servers = on_off(value).ok_or_else(bad)?;
+                Change::Local(Some(Command::SayServers(self.say_servers)))
+            }
             "sounds" => {
                 let pack = value.trim();
                 if pack.is_empty() {
@@ -662,6 +675,12 @@ mod tests {
             Change::Local(Some(Command::SayListeners(false)))
         );
         assert_eq!(v.get("say-listeners").unwrap(), "off");
+        assert_eq!(v.get("say-servers").unwrap(), "off");
+        assert_eq!(
+            v.set("say-servers", "on").unwrap(),
+            Change::Local(Some(Command::SayServers(true)))
+        );
+        assert_eq!(v.get("say-servers").unwrap(), "on");
         // Other tests play and record meanwhile: set only what they expect.
         crate::audio_settings::in_memory_only();
         v.set("mic-volume", "100%").unwrap();

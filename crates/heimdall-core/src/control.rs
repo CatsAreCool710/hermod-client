@@ -126,6 +126,7 @@ pub fn allowed(command: &Command) -> bool {
             | Command::AskBot(_)
             | Command::WhoCanHear(_)
             | Command::SayListeners(_)
+            | Command::SayServers(_)
             | Command::Log(_)
             | Command::SetMuted(..)
             | Command::SetReadAloud(..)

@@ -24,6 +24,9 @@ pub struct Saved {
     /// Say how many can hear as a turn starts.
     #[serde(default = "crate::yes")]
     pub say_listeners: bool,
+    /// Always say which server someone on another server is on.
+    #[serde(default)]
+    pub say_servers: bool,
     /// How much this computer keeps of its conversations' history.
     #[serde(default)]
     pub history: crate::history::Limits,
@@ -36,6 +39,7 @@ impl Default for Saved {
             servers: BTreeMap::new(),
             log: String::new(),
             say_listeners: true,
+            say_servers: false,
             history: crate::history::Limits::default(),
         }
     }
@@ -47,6 +51,7 @@ impl Saved {
     pub fn settings(&self) -> crate::settings::Values {
         crate::settings::Values {
             say_listeners: self.say_listeners,
+            say_servers: self.say_servers,
             history: self.history,
             log: self.log_level(),
             sounds: crate::sounds::current(),
@@ -63,6 +68,7 @@ impl Saved {
     /// Keeps this computer's settings from `values`.
     pub fn keep_settings(&mut self, values: &crate::settings::Values) {
         self.say_listeners = values.say_listeners;
+        self.say_servers = values.say_servers;
         self.history = values.history;
         self.log = values.log.name().to_string();
     }
@@ -72,6 +78,7 @@ impl Saved {
     pub fn engine_settings(&self) -> Vec<crate::engine::Command> {
         vec![
             crate::engine::Command::SayListeners(self.say_listeners),
+            crate::engine::Command::SayServers(self.say_servers),
             crate::engine::Command::HistoryLimits(self.history),
         ]
     }

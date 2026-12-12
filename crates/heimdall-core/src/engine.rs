@@ -377,6 +377,18 @@ pub enum ReportForward {
     WithName,
 }
 
+/// Someone on another server, as they are said aloud: "Kim from
+/// example.net".
+pub fn said_from(name: &str, domain: &str) -> String {
+    format!("{name} from {domain}")
+}
+
+/// Whether two people go by the same name, as it is heard: letter case
+/// and the space around it do not tell them apart.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
 /// The other server a report concerns, if any: the one `who` (a full
 /// address, or a name on this account's server) is on or, for someone on
 /// this account's server, the one that hosts the channel `conversation`.
@@ -508,6 +520,11 @@ pub enum Command {
     /// Say "To Testers, 4 can hear" when a turn starts (this device's
     /// setting; on unless told otherwise).
     SayListeners(bool),
+    /// Always say which server someone on another server is on when
+    /// they talk, write or nudge (this device's setting; off unless
+    /// told otherwise). Off, it is said the first time in each
+    /// conversation, and when two people there share a name.
+    SayServers(bool),
     /// Mute a conversation, or not: its messages and nudges are kept but
     /// make no sound and are not spoken.
     SetMuted(Target, bool),
@@ -2345,6 +2362,12 @@ struct Session<'a, M: Mic, S: Speaker> {
     hidden_sent: bool,
     /// Say who can hear as a turn starts.
     say_listeners: bool,
+    /// Always say which server someone on another server is on.
+    say_servers: bool,
+    /// The people on other servers whose server was said in a
+    /// conversation in this session, by room and address
+    /// ([`Session::said`]).
+    said_from: HashSet<(String, String)>,
 }
 
 /// A password change from this device, between its two steps: the OPAQUE
@@ -2467,6 +2490,7 @@ impl Kept {
         matches!(
             command,
             Command::SayListeners(_)
+                | Command::SayServers(_)
                 | Command::HistoryLimits(_)
                 | Command::Solo(_)
                 | Command::Select(_)
@@ -3372,6 +3396,8 @@ async fn session<M: Mic, S: Speaker>(
         bots: HashSet::new(),
         hidden_sent: false,
         say_listeners: true,
+        say_servers: false,
+        said_from: HashSet::new(),
     };
     s.load_people().await?;
     // What an earlier session left waiting to be sent.
@@ -3892,6 +3918,40 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Some(domain) => format!("{name} ({domain})"),
             None => name,
         }
+    }
+
+    /// How to call someone when they talk, write or nudge in room `id`
+    /// and it is said aloud. Someone on another server is "Kim from
+    /// example.net" the first time in that conversation in this session,
+    /// whenever someone else there goes by the same name, and always if
+    /// the user asked for that; otherwise just "Kim". Lists and dialogs
+    /// use [`Session::display`], which always shows the server.
+    pub(super) fn said(&mut self, id: &str, address: &str) -> String {
+        let address = self.contact_address(address);
+        let name = self.short_name(&address);
+        let Some(domain) = self.elsewhere(&address) else {
+            return name;
+        };
+        let first = self.said_from.insert((id.to_string(), address.clone()));
+        if first || self.say_servers || self.shares_name(id, &address, &name) {
+            said_from(&name, &domain)
+        } else {
+            name
+        }
+    }
+
+    /// Whether someone else in room `id`'s group goes by `name`.
+    fn shares_name(&mut self, id: &str, address: &str, name: &str) -> bool {
+        let others: HashSet<String> = self
+            .keys
+            .members(id)
+            .into_iter()
+            .map(|m| m.address)
+            .filter(|other| !same_address(other, address))
+            .collect();
+        others
+            .iter()
+            .any(|other| same_name(&self.short_name(other), name))
     }
 
     fn short_name(&self, address: &str) -> String {
@@ -7615,6 +7675,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.say_listeners = on;
                 Vec::new()
             }
+            Command::SayServers(on) => {
+                self.say_servers = on;
+                Vec::new()
+            }
             Command::Log(level) => {
                 crate::logs::set_level(level);
                 Vec::new()
@@ -8690,6 +8754,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     return out;
                 }
                 let from = self.display(&talker.address);
+                let (said_in, said_of) = (id.clone(), talker.address.clone());
                 if self.voice_muted(&conversation, &talker.address) {
                     // Muted: not heard, not said.
                     tracing::debug!(%from, "not heard: voice muted");
@@ -8752,6 +8817,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     (turn, codec),
                     held,
                 );
+                // As it is said: with their server the first time.
+                let from = self.said(&said_in, &said_of);
                 self.say(match conversation {
                     _ if held => format!("{from} is talking, but their audio is held until you accept their new keys."),
                     Target::Channel(c) => format!("{from} talking in {}.", channel_words(&c)),

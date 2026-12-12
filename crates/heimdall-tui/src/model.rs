@@ -2223,6 +2223,7 @@ mod tests {
             reply: None,
             reactions: Vec::new(),
             unsent: None,
+            spoken: None,
         }
     }
 

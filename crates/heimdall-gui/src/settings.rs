@@ -399,6 +399,7 @@ pub(crate) fn availability_name(a: Availability) -> &'static str {
 
 /// File, Settings: what this computer does.
 pub(crate) fn settings_dialog(app: &Shared) {
+    let say_servers = app.borrow().say_servers;
     let (frame, speak, read, say_listeners, control_socket, limits, talk_mode, tray, global) = {
         let a = app.borrow();
         (
@@ -454,6 +455,11 @@ pub(crate) fn settings_dialog(app: &Shared) {
         0,
         "Announce &who can hear when I talk, as in To Testers, 4 can hear",
         say_listeners,
+    );
+    let servers = paged.check(
+        0,
+        "Always say which &server someone on another server is on, as in Kim from example.net",
+        say_servers,
     );
 
     let speak = paged.check(
@@ -606,6 +612,9 @@ pub(crate) fn settings_dialog(app: &Shared) {
         }
         if listeners.get_value() != a.say_listeners {
             a.set_say_listeners(listeners.get_value());
+        }
+        if servers.get_value() != a.say_servers {
+            a.set_say_servers(servers.get_value());
         }
         if speak.get_value() != a.speech.enabled {
             a.set_speak(speak.get_value());

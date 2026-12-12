@@ -596,18 +596,35 @@ async fn people_on_two_servers_talk_to_each_other() {
     sam.send(Command::TalkStart(to_kim.clone()));
     sam.wait(|e| matches!(e, Event::Talking { on: true, .. }))
         .await;
-    kim.wait_say(&format!("Sam ({ORG}) talking to you.")).await;
+    kim.wait_say(&format!("Sam from {ORG} talking to you."))
+        .await;
     tokio::time::sleep(Duration::from_millis(800)).await;
     sam.send(Command::TalkStop);
     kim.wait_say("done").await;
     assert!(heard_frames(&kim), "{:?}", kim.played());
+    // His server was said the first time. After that he is just Sam,
+    // unless Kim asks to hear it always.
+    for (always, said) in [
+        (false, "Sam talking to you.".to_string()),
+        (true, format!("Sam from {ORG} talking to you.")),
+    ] {
+        kim.send(Command::SayServers(always));
+        sam.send(Command::TalkStart(to_kim.clone()));
+        let heard = kim
+            .wait(|e| matches!(e, Event::Say(t) if t.contains("talking to you")))
+            .await;
+        assert_eq!(heard, Event::Say(said));
+        sam.send(Command::TalkStop);
+        kim.wait_say("done").await;
+    }
 
     // And back. Kim's conversation is on Sam's server: her floor is
     // given there.
     kim.send(Command::TalkStart(to_sam.clone()));
     kim.wait(|e| matches!(e, Event::Talking { on: true, .. }))
         .await;
-    sam.wait_say(&format!("Kim ({NET}) talking to you.")).await;
+    sam.wait_say(&format!("Kim from {NET} talking to you."))
+        .await;
     // While she talks, he cannot.
     sam.send(Command::TalkStart(to_kim.clone()));
     sam.wait_say("is talking. Wait for them to finish.").await;
@@ -641,9 +658,9 @@ async fn people_on_three_servers_talk_in_a_channel() {
     kim.send(Command::TalkStart(there.clone()));
     kim.wait(|e| matches!(e, Event::Talking { on: true, .. }))
         .await;
-    sam.wait_say(&format!("Kim ({NET}) talking in Lobby."))
+    sam.wait_say(&format!("Kim from {NET} talking in Lobby."))
         .await;
-    bo.wait_say(&format!("Kim ({NET}) talking in Lobby on {ORG}."))
+    bo.wait_say(&format!("Kim from {NET} talking in Lobby on {ORG}."))
         .await;
     // While she talks, nobody else can, wherever they are.
     bo.send(Command::TalkStart(there.clone()));
@@ -657,9 +674,9 @@ async fn people_on_three_servers_talk_in_a_channel() {
 
     // Sam, on the channel's server, talks: both other servers hear.
     sam.send(Command::TalkStart(here.clone()));
-    kim.wait_say(&format!("Sam ({ORG}) talking in Lobby on {ORG}."))
+    kim.wait_say(&format!("Sam from {ORG} talking in Lobby on {ORG}."))
         .await;
-    bo.wait_say(&format!("Sam ({ORG}) talking in Lobby on {ORG}."))
+    bo.wait_say(&format!("Sam from {ORG} talking in Lobby on {ORG}."))
         .await;
     tokio::time::sleep(Duration::from_millis(800)).await;
     sam.send(Command::TalkStop);
@@ -753,11 +770,11 @@ async fn a_channels_staff_on_another_server() {
 
     // She takes the floor from whoever has it.
     bo.send(Command::TalkStart(there.clone()));
-    kim.wait_say(&format!("Bo ({EDU}) talking in Lobby on {ORG}."))
+    kim.wait_say(&format!("Bo from {EDU} talking in Lobby on {ORG}."))
         .await;
     kim.send(Command::TalkStart(there.clone()));
     bo.wait_say("channel staff interrupted you").await;
-    sam.wait_say(&format!("Kim ({NET}) talking in Lobby."))
+    sam.wait_say(&format!("Kim from {NET} talking in Lobby."))
         .await;
     kim.send(Command::TalkStop);
     sam.wait_say("done").await;
@@ -954,4 +971,88 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
             theirs[0].id
         ))
         .await;
+}
+
+/// How the sender of the next message that comes live is said aloud, and
+/// how the message is announced.
+async fn next_spoken(client: &mut Client) -> (Option<String>, String) {
+    let got = client
+        .wait(|e| {
+            matches!(e, Event::Item { live: true, item, .. } if !item.own) && text_of(e).is_some()
+        })
+        .await;
+    let Event::Item { item, .. } = got else {
+        unreachable!()
+    };
+    let announced = item.announcement("Lobby").unwrap();
+    (item.spoken, announced)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_is_said_the_first_time_and_when_names_clash() {
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    kim.send(Command::AddChannel(at("lobby", ORG)));
+    let there = Target::Channel(at("Lobby", ORG));
+    kim.wait(|e| *e == Event::Secured(there.clone())).await;
+    kim.wait_online(&at("Lobby", ORG), 1).await;
+    sam.wait_online("Lobby", 1).await;
+
+    // The first time Kim writes, Sam hears where she is. Lists always
+    // show it; what is said drops it after that.
+    write(&kim, &there, "one");
+    assert_eq!(
+        next_spoken(&mut sam).await,
+        (
+            Some(format!("Kim from {NET}")),
+            format!("Kim from {NET} in Lobby: one")
+        )
+    );
+    write(&kim, &there, "two");
+    assert_eq!(
+        next_spoken(&mut sam).await,
+        (Some("Kim".into()), "Kim in Lobby: two".into())
+    );
+    kim.send(Command::Nudge(there.clone()));
+    // Not on the channel's staff: her nudge is refused, and says nothing.
+    // Sam, who is on his own server, never has one said.
+    write(&sam, &Target::Channel("Lobby".into()), "hello");
+    let Event::Item { item, .. } = kim
+        .wait(|e| {
+            matches!(e, Event::Item { live: true, item, .. } if !item.own) && text_of(e).is_some()
+        })
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(item.spoken, Some(format!("Sam from {ORG}")));
+    assert_eq!(item.name, format!("Sam ({ORG})"));
+
+    // Another Kim, on the channel's own server, joins: now the one from
+    // afar is said with her server every time, and the one here is not.
+    let mut near = Client::logged_in(&servers[0], "Kim").await;
+    near.send(Command::AddChannel("lobby".into()));
+    near.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    near.wait_online("Lobby", 2).await;
+    sam.wait_online("Lobby", 2).await;
+    for text in ["three", "four"] {
+        write(&kim, &there, text);
+        assert_eq!(
+            next_spoken(&mut sam).await,
+            (
+                Some(format!("Kim from {NET}")),
+                format!("Kim from {NET} in Lobby: {text}")
+            )
+        );
+    }
+    write(&near, &Target::Channel("Lobby".into()), "five");
+    assert_eq!(
+        next_spoken(&mut sam).await,
+        (None, "Kim in Lobby: five".into())
+    );
 }

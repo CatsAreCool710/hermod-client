@@ -32,7 +32,7 @@ Settings:
 
 | Category | What is in it |
 |----------|---------------|
-| Talking | The push-to-talk key; a global push-to-talk key that works from any app (none by default); whether you hold it to talk (double-tap to lock talking on) or press it to start and stop; announce who can hear when you start talking (on by default). |
+| Talking | The push-to-talk key; a global push-to-talk key that works from any app (none by default); whether you hold it to talk (double-tap to lock talking on) or press it to start and stop; announce who can hear when you start talking (on by default); always say which server someone on another server is on (off by default: it is said the first time in each conversation, and whenever two people there share a name). |
 | Input | Microphone and its volume, voice activity, noise suppression, echo cancellation, automatic gain, what to do if this device is too slow for these effects, and voice quality. |
 | Output | Speakers and the volume of everything Heimdall plays, deafen (also Ctrl+Shift+D), whether you hear others while you talk (duplex), other conversations while you talk, hearing yourself from your other devices, syncing volumes, and how fast missed voice messages play. |
 | Sounds | The sound pack, the sound volume, and each sound to play, turn on or off, or change (see [sounds](sounds.md)). |
@@ -64,6 +64,7 @@ Enter on one puts `settings set NAME ` on the command line.
 | `sort` | account | `added`, `name`, `online` or `recent` |
 | `sort-here` | this computer | `added`, `name`, `online` or `recent`, or `account` |
 | `say-listeners` | this computer | `on` or `off` |
+| `say-servers` | this computer | `on` or `off`: always say which server someone on another server is on when they talk, write or nudge. `off` by default: it is said the first time in each conversation, and whenever two people there share a name. See [people on other servers](other-servers.md#addresses). |
 | `noise-suppression` | this computer | `off`, `low`, `medium` or `high` |
 | `echo-cancellation` | this computer | `on` or `off` |
 | `auto-gain` | this computer | `on` or `off` |

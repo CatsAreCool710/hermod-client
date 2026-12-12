@@ -372,9 +372,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Tells the UI about an item, new or changed.
     pub(super) fn item_changed(&mut self, id: &str, item: HistoryItem, live: bool) {
         if let Some(conversation) = self.conversation_of(id) {
+            let mut item = self.named(item);
+            // As it is said when it comes: someone on another server
+            // with their server the first time.
+            if live && !item.own && !item.from.is_empty() {
+                let said = self.said(id, &item.from);
+                item.spoken = (said != item.name).then_some(said);
+            }
             self.emit(Event::Item {
                 conversation,
-                item: self.named(item),
+                item,
                 live,
             });
         }
@@ -1171,17 +1178,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return;
         }
         let from = self.display(&member.address);
+        // As it is said: with their server the first time.
+        let said = self.said(&id, &member.address);
         if self.vault.status.availability != heimdall_proto::Availability::Busy {
             self.speaker.tone(Tone::Nudge);
         }
-        self.say(match &conversation {
-            Target::Channel(c) => format!("{from} nudged {c}."),
-            Target::Contact(_) => format!("{from} nudged you."),
-        });
         let body = match &conversation {
-            Target::Channel(c) => format!("{from} nudged {c}."),
-            Target::Contact(_) => format!("{from} nudged you."),
+            Target::Channel(c) => format!("{said} nudged {c}."),
+            Target::Contact(_) => format!("{said} nudged you."),
         };
+        self.say(body.clone());
         self.notify("Nudge", &body);
         self.emit(Event::Nudged { conversation, from });
     }
