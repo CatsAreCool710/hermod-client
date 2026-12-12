@@ -1484,6 +1484,7 @@ impl App {
                 settings,
                 reports,
                 blocked_names,
+                ..
             } => {
                 self.admin = Some(AdminView {
                     pending,

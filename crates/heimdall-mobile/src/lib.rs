@@ -1389,8 +1389,20 @@ mod tests {
                 conversation: Some(heimdall_proto::Target::Channel("Lobby".into())),
                 reason: "spam".into(),
                 quoted: Some("Sam, 14:02: buy now".into()),
+                forward: heimdall_core::engine::ReportForward::Allowed,
             }
         );
+        // Whether the report may be passed on to another server.
+        for (word, forward) in [
+            ("no", heimdall_core::engine::ReportForward::No),
+            ("allowed", heimdall_core::engine::ReportForward::Allowed),
+            ("with_name", heimdall_core::engine::ReportForward::WithName),
+        ] {
+            let read = read(&format!(
+                r#"{{"Report":{{"who":"sam@example.net","conversation":null,"reason":"spam","quoted":null,"forward":"{word}"}}}}"#
+            ));
+            assert!(matches!(read, Command::Report { forward: f, .. } if f == forward));
+        }
         assert_eq!(
             read(r#"{"ServerChannel":[{"Remove":"sam"},"Lobby"]}"#),
             Command::ServerChannel(
@@ -1512,8 +1524,14 @@ mod tests {
                 reason: "spam".into(),
                 quoted: None,
                 at: 7,
+                forward: false,
+                forward_with_name: false,
+                hub: None,
+                forwarded_by: None,
+                passed_to: None,
             }],
             blocked_names: vec!["Help".into()],
+            domain: "example.org".into(),
         });
         let body = &admin["Admin"];
         assert_eq!(body["accounts"][0]["role"], "admin");

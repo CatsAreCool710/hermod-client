@@ -1458,10 +1458,14 @@ fn input_loop(
             Input::Original(item) => out!("{}", printable(&original(&state.lock(), item))),
             // Made into what deleting it takes, above.
             Input::DeleteItem { .. } => {}
-            Input::ReportItem { item, reason } => {
+            Input::ReportItem {
+                item,
+                reason,
+                forward,
+            } => {
                 let command = {
                     let s = state.lock();
-                    commands::report_item(s.shown_of.clone(), item.of(&s.shown), &reason)
+                    commands::report_item(s.shown_of.clone(), item.of(&s.shown), &reason, forward)
                 };
                 match command {
                     Ok(command) => send(&engine, command),

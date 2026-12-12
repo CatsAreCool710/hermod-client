@@ -1,6 +1,7 @@
 //! What the user types in a terminal client, turned into what to do: the
 //! line client, its one-shot commands and the terminal UI share it.
 
+use crate::engine::ReportForward;
 use crate::engine::{
     Command, ContactRequestInfo, Event, InvitationInfo, Moderate, ServerChannelAction, TalkMode,
     describe_status, invitation_text, volume_words,
@@ -227,6 +228,7 @@ pub fn admin_lines(
         settings,
         reports,
         blocked_names,
+        domain,
     } = event
     else {
         return Vec::new();
@@ -256,7 +258,7 @@ pub fn admin_lines(
             lines.push(format!(
                 "New report {}: {} reported {}{}. Type server reports to read it.",
                 r.id,
-                r.from,
+                reporter(r),
                 r.about,
                 report_place(r)
             ));
@@ -284,23 +286,61 @@ pub fn admin_lines(
                 format!("Blocked channel names: {}.", blocked_names.join(", "))
             });
         }
-        lines.extend(report_lines(reports));
+        lines.extend(report_lines(reports, domain));
     }
     lines
 }
 
-/// " in Lobby", " in an invite-only channel", or nothing: where what was
-/// reported happened.
+/// " in Lobby", " in a conversation on example.net", or nothing: where
+/// what was reported happened.
 fn report_place(r: &heimdall_proto::Report) -> String {
-    match (&r.channel, &r.room) {
-        (Some(channel), _) => format!(" in {channel}"),
-        (None, Some(_)) => " in a conversation".into(),
-        (None, None) => String::new(),
+    match (&r.channel, &r.room, &r.hub) {
+        (Some(channel), _, _) => format!(" in {channel}"),
+        (None, Some(_), Some(hub)) => format!(" in a conversation on {hub}"),
+        (None, Some(_), None) => " in a conversation".into(),
+        (None, None, _) => String::new(),
     }
 }
 
+/// Who made a report: their address, or "someone on example.net, who is
+/// not named," for one another server passed on without it.
+fn reporter(r: &heimdall_proto::Report) -> String {
+    match (&r.forwarded_by, r.from.is_empty()) {
+        (Some(by), true) => format!("someone on {by}, who is not named,"),
+        _ => r.from.clone(),
+    }
+}
+
+/// What a report's line ends with about other servers: where it came
+/// from, where it went, or whether it may go. `own` is the server's
+/// domain, and `earlier` how many reports before it the same server
+/// passed on about the same person on the same day.
+fn report_servers(r: &heimdall_proto::Report, own: &str, earlier: usize) -> Option<String> {
+    if let Some(by) = &r.forwarded_by {
+        return Some(if earlier > 0 {
+            format!(
+                "Passed on by {by}. {by} passed on {earlier} more about them that day; together they count as one."
+            )
+        } else {
+            format!("Passed on by {by}.")
+        });
+    }
+    if let Some(to) = &r.passed_to {
+        return Some(format!("Passed on to {to}."));
+    }
+    let other = r.other_server(own)?;
+    Some(format!(
+        "{other} is another server; the reporter {}",
+        match (r.forward, r.forward_with_name) {
+            (false, _) => "does not allow passing it on.",
+            (true, false) => "allows passing it on, without their name.",
+            (true, true) => "allows passing it on, with their name.",
+        }
+    ))
+}
+
 /// The reports waiting, a line each with its number, for server staff.
-pub fn report_lines(reports: &[heimdall_proto::Report]) -> Vec<String> {
+pub fn report_lines(reports: &[heimdall_proto::Report], own: &str) -> Vec<String> {
     if reports.is_empty() {
         return vec!["No reports are waiting.".into()];
     }
@@ -311,18 +351,47 @@ pub fn report_lines(reports: &[heimdall_proto::Report]) -> Vec<String> {
             n => format!("{n} reports"),
         }
     )];
-    lines.extend(reports.iter().map(report_line));
+    lines.extend(all_report_lines(reports, own));
     lines.push("Type server dismiss and a report's number once it is dealt with.".into());
+    if reports
+        .iter()
+        .any(|r| r.forward && r.passed_to.is_none() && r.other_server(own).is_some())
+    {
+        lines.push(
+            "Type server forward and a report's number to pass it on to the other server's moderators."
+                .into(),
+        );
+    }
     lines
 }
 
-/// One report: "Report 4, 14:02: Kim reported Sam in Lobby: spam. Quoted: ...".
-pub fn report_line(r: &heimdall_proto::Report) -> String {
+/// Every report's line, oldest first. Reports one server passed on about
+/// one person on one day are counted together.
+pub fn all_report_lines(reports: &[heimdall_proto::Report], own: &str) -> Vec<String> {
+    let same = |a: &heimdall_proto::Report, b: &heimdall_proto::Report| {
+        a.forwarded_by.is_some()
+            && a.forwarded_by == b.forwarded_by
+            && a.about.eq_ignore_ascii_case(&b.about)
+            && a.at.div_euclid(86_400) == b.at.div_euclid(86_400)
+    };
+    reports
+        .iter()
+        .enumerate()
+        .map(|(n, r)| {
+            let earlier = reports[..n].iter().filter(|e| same(e, r)).count();
+            report_line(r, own, earlier)
+        })
+        .collect()
+}
+
+/// One report: "Report 4, 14:02: Kim reported Sam in Lobby: spam. Quoted: ...",
+/// then what [`report_servers`] says of it.
+pub fn report_line(r: &heimdall_proto::Report, own: &str, earlier: usize) -> String {
     let mut line = format!(
         "Report {}, {}: {} reported {}{}: {}",
         r.id,
         crate::history::when(r.at),
-        r.from,
+        reporter(r),
         r.about,
         report_place(r),
         r.reason.trim_end_matches('.')
@@ -330,6 +399,13 @@ pub fn report_line(r: &heimdall_proto::Report) -> String {
     line.push('.');
     if let Some(quoted) = &r.quoted {
         line.push_str(&format!(" Quoted: {quoted}"));
+        if !quoted.ends_with(['.', '!', '?']) {
+            line.push('.');
+        }
+    }
+    if let Some(servers) = report_servers(r, own, earlier) {
+        line.push(' ');
+        line.push_str(&servers);
     }
     line
 }
@@ -520,6 +596,7 @@ pub enum Input {
     ReportItem {
         item: Pick,
         reason: String,
+        forward: ReportForward,
     },
     /// Delete an item of the history last shown from this device, or with
     /// `everywhere` for everyone (`history delete N [everyone]`).
@@ -653,10 +730,13 @@ fn history_item(sub: &str, args: &str) -> Input {
             item,
             emoji: text.to_string(),
         },
-        ("report", Some(item)) if !text.is_empty() => Input::ReportItem {
-            item,
-            reason: text.to_string(),
-        },
+        ("report" | "report-here" | "report-named", Some(item)) if !text.is_empty() => {
+            Input::ReportItem {
+                item,
+                reason: text.to_string(),
+                forward: report_forward(sub),
+            }
+        }
         ("delete", Some(item)) if text.is_empty() => Input::DeleteItem {
             item,
             everywhere: false,
@@ -676,8 +756,8 @@ fn history_item(sub: &str, args: &str) -> Input {
             "Type history delete and the number of the item in the history shown (or last) to delete it from this device; add everyone to delete it for everyone."
                 .into(),
         ),
-        ("report", _) => Input::Say(
-            "Type history report, the number of the item in the history shown (or last), then why you are reporting it. Its words are copied into the report."
+        ("report" | "report-here" | "report-named", _) => Input::Say(
+            "Type history report, the number of the item in the history shown (or last), then why you are reporting it. Its words are copied into the report. history report-here keeps the report on your server, and history report-named lets your name be passed on with it."
                 .into(),
         ),
         ("react", _) => Input::Say(
@@ -723,6 +803,7 @@ pub fn report_item(
     to: Option<Target>,
     found: Result<&crate::history::HistoryItem, String>,
     reason: &str,
+    forward: ReportForward,
 ) -> Result<Command, String> {
     let found = found?;
     let to = to.ok_or("Show the conversation's history first: type history.")?;
@@ -738,7 +819,19 @@ pub fn report_item(
         conversation: Some(to),
         reason: reason.to_string(),
         quoted: Some(found.line()),
+        forward,
     })
+}
+
+/// What `report`, `report-here` and `report-named` let the server's
+/// moderators do with a report about someone, or something, on another
+/// server.
+fn report_forward(verb: &str) -> ReportForward {
+    match verb {
+        "report-here" => ReportForward::No,
+        "report-named" => ReportForward::WithName,
+        _ => ReportForward::Allowed,
+    }
 }
 
 /// `history delete N [everyone]`: the command deleting item `found` of the
@@ -1147,8 +1240,8 @@ Channels: channel create NAME, or channel create private NAME for an invite-only
   channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel share (its invite link), channel invite NAME. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
-Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report NAME REASON tells the server's moderators about someone; channel report NAME REASON does it for someone in the selected channel. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. settings set sort added, name, online or recent orders the lists on every device; settings set sort-here does it on this device only, or account to follow the account's.
-History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N REASON reports whoever sent item N to the server's moderators, with its words copied in as plain text. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. history keep [NAME] DAYS HOURS sets how long the server keeps a conversation's messages and voice; history keep [NAME] off keeps none.
+Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report NAME REASON tells the server's moderators about someone; channel report NAME REASON does it for someone in the selected channel. When they, or the channel, are on another server, your server's moderators may pass the report on to that server's, without your name: contact report-here and channel report-here keep it on your server, and contact report-named and channel report-named let your name be passed on with it. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. settings set sort added, name, online or recent orders the lists on every device; settings set sort-here does it on this device only, or account to follow the account's.
+History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N REASON reports whoever sent item N to the server's moderators, with its words copied in as plain text; history report-here and history report-named work as for contact report. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. history keep [NAME] DAYS HOURS sets how long the server keeps a conversation's messages and voice; history keep [NAME] off keeps none.
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Heimdall link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover WORDS restores keys on an unlinked device. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys lists passkeys; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
 Channel staff: channel info lists the staff (owners, admins and moderators) and the rules. Moderators: channel kick NAME removes someone; they can rejoin. Each can end with in CHANNEL.
@@ -1156,7 +1249,7 @@ Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME
 Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel delete (or close) deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
-Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server dismiss N deletes report N once it is dealt with. server channels lists the server's channels; server delete CHANNEL (or close) deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. An invite-only channel goes by its ID from server channels.
+Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server dismiss N deletes report N once it is dealt with. server forward N passes report N on to the moderators of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL (or close) deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. An invite-only channel goes by its ID from server channels.
 Server admins: server shows the settings, sign-up requests and the accounts too. server signups closed, approval or open. server approve NAME, reject NAME, disable NAME, enable NAME. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again.
 Server owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server talk-limit 90s (or turn 90s) sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, public-channels and private-channels (everyone, staff or nobody), channels-per-account and members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; owners are made on the server itself.
 Audio: audio says the microphone and speakers in use, and whether you are deafened. audio devices lists them, numbered; audio microphone N and audio speakers N choose one, or default. audio deafen stops every voice playing, and again starts them; audio deafen on or off for one way. audio vox (or audio voice-activity) turns voice activity on or off: talking starts when you speak and stops when you go quiet. They hold for every Heimdall app on this computer.
@@ -1234,7 +1327,8 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
         "history" | "hist" => {
             let (sub, args) = split_word(rest);
             match sub.as_str() {
-                "reply" | "original" | "react" | "report" | "delete" => {
+                "reply" | "original" | "react" | "report" | "report-here" | "report-named"
+                | "delete" => {
                     return history_item(&sub, args);
                 }
                 "emoji" => return Input::Say(emoji_lines(args)),
@@ -1274,7 +1368,9 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
             "add" | "remove" | "words" | "verify" | "unverify" | "accept" | "hear" | "mute"
             | "unmute" | "read" | "volume" | "voice" | "pin" | "unpin",
         ) => sub.as_str(),
-        ("contact", "report") => return report(args, None),
+        ("contact", "report" | "report-here" | "report-named") => {
+            return report(args, None, report_forward(&sub));
+        }
         ("contact", "requests" | "request" | "req") => {
             return Input::ContactRequests(args.to_string());
         }
@@ -1299,7 +1395,7 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
             "signups" | "approve" | "reject" | "approve-bot" | "reject-bot" | "disable" | "enable"
             | "announce" | "motd" | "restart" | "turn" | "talk-limit" | "set" | "make-admin"
             | "remove-admin" | "staff" | "channels" | "close" | "delete" | "channel-remove"
-            | "channel-allow" | "block" | "unblock" | "reports" | "dismiss",
+            | "channel-allow" | "block" | "unblock" | "reports" | "dismiss" | "forward",
         ) => sub.as_str(),
         (_, "") => {
             return Input::Say(format!(
@@ -1618,6 +1714,10 @@ fn command(group: &str, word: &str, rest: &str, ctx: &Context) -> Input {
         "block" | "unblock" => need("the channel name"),
         "dismiss" => match rest.parse::<i64>() {
             Ok(id) => admin(AdminRequest::DismissReport { id }),
+            Err(_) => need("the report's number from server reports"),
+        },
+        "forward" => match rest.parse::<i64>() {
+            Ok(id) => admin(AdminRequest::ForwardReport { id }),
             Err(_) => need("the report's number from server reports"),
         },
         "approve" | "reject" | "approve-bot" | "reject-bot" | "disable" | "enable"
@@ -1990,7 +2090,9 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
                     None => need("on, off or default"),
                 },
                 "share" | "link" => Input::Engine(Command::ChannelLink(channel)),
-                "report" => report(args, Some(Target::Channel(channel))),
+                "report" | "report-here" | "report-named" => {
+                    report(args, Some(Target::Channel(channel)), report_forward(&sub))
+                }
                 "invite" if args.is_empty() => need("a contact's name"),
                 "invite" => Input::Engine(Command::InviteToChannel {
                     channel,
@@ -2012,7 +2114,7 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
 
 /// `contact report NAME REASON` and `channel report NAME REASON`: tell the
 /// server's moderators about someone, in `conversation` if one is named.
-fn report(args: &str, conversation: Option<Target>) -> Input {
+fn report(args: &str, conversation: Option<Target>, forward: ReportForward) -> Input {
     let group = if conversation.is_some() {
         "channel"
     } else {
@@ -2024,9 +2126,10 @@ fn report(args: &str, conversation: Option<Target>) -> Input {
             conversation,
             reason: reason.trim().to_string(),
             quoted: None,
+            forward,
         }),
         _ => Input::Say(format!(
-            "Type {group} report, their name or address, then why you are reporting them. To quote something they said, use history report."
+            "Type {group} report, their name or address, then why you are reporting them. To quote something they said, use history report. For someone on another server, {group} report-here keeps the report on your server, and {group} report-named lets your name be passed on with it."
         )),
     }
 }
@@ -2919,12 +3022,47 @@ mod tests {
         let lobby = Target::Channel("Lobby".into());
         assert!(matches!(
             run("contact report sam@example.org spam links", None),
-            Input::Engine(Command::Report { who, conversation: None, reason, quoted: None })
-                if who == "sam@example.org" && reason == "spam links"
+            Input::Engine(Command::Report {
+                who,
+                conversation: None,
+                reason,
+                quoted: None,
+                forward: ReportForward::Allowed,
+            }) if who == "sam@example.org" && reason == "spam links"
+        ));
+        // Kept on this server, or passed on with a name.
+        assert!(matches!(
+            run("contact report-here sam@example.net spam links", None),
+            Input::Engine(Command::Report { who, forward: ReportForward::No, .. })
+                if who == "sam@example.net"
+        ));
+        assert!(matches!(
+            run("channel report-named Sam shouting", Some(&lobby)),
+            Input::Engine(Command::Report {
+                conversation: Some(_),
+                forward: ReportForward::WithName,
+                ..
+            })
+        ));
+        assert!(matches!(
+            run("history report-here 2 threats", None),
+            Input::ReportItem {
+                item: Pick::Number(2),
+                forward: ReportForward::No,
+                ..
+            }
+        ));
+        assert!(matches!(
+            run("history report-named last threats", None),
+            Input::ReportItem {
+                item: Pick::Last,
+                forward: ReportForward::WithName,
+                ..
+            }
         ));
         assert!(matches!(
             run("channel report Sam shouting", Some(&lobby)),
-            Input::Engine(Command::Report { who, conversation: Some(c), reason, quoted: None })
+            Input::Engine(Command::Report { who, conversation: Some(c), reason, quoted: None, .. })
                 if who == "Sam" && c == lobby && reason == "shouting"
         ));
         assert!(matches!(
@@ -2934,7 +3072,11 @@ mod tests {
         ));
         assert!(matches!(
             run("history report 2 threats", None),
-            Input::ReportItem { item: Pick::Number(2), reason } if reason == "threats"
+            Input::ReportItem {
+                item: Pick::Number(2),
+                reason,
+                forward: ReportForward::Allowed,
+            } if reason == "threats"
         ));
         assert!(matches!(
             run("history report last spam", None),
@@ -2974,18 +3116,25 @@ mod tests {
         let theirs = item(false);
         // The item's words, as a line: never the signed message.
         assert_eq!(
-            report_item(Some(lobby.clone()), Ok(&theirs), " threats "),
+            report_item(
+                Some(lobby.clone()),
+                Ok(&theirs),
+                " threats ",
+                ReportForward::WithName
+            ),
             Ok(Command::Report {
                 who: "sam@example.org".into(),
                 conversation: Some(lobby.clone()),
                 reason: "threats".into(),
                 quoted: Some(theirs.line()),
+                forward: ReportForward::WithName,
             })
         );
         assert!(theirs.line().contains("you will regret it"));
-        assert!(report_item(Some(lobby.clone()), Ok(&item(true)), "x").is_err());
-        assert!(report_item(Some(lobby.clone()), Ok(&theirs), " ").is_err());
-        assert!(report_item(None, Ok(&theirs), "threats").is_err());
+        let allowed = ReportForward::Allowed;
+        assert!(report_item(Some(lobby.clone()), Ok(&item(true)), "x", allowed).is_err());
+        assert!(report_item(Some(lobby.clone()), Ok(&theirs), " ", allowed).is_err());
+        assert!(report_item(None, Ok(&theirs), "threats", allowed).is_err());
 
         // Deleting: from this device anything; for everyone one's own, or
         // anyone's in a channel for its staff, asked about first.
@@ -3080,6 +3229,10 @@ mod tests {
             Some(AdminRequest::DismissReport { id: 4 })
         );
         assert_eq!(
+            server("server forward 4"),
+            Some(AdminRequest::ForwardReport { id: 4 })
+        );
+        assert_eq!(
             server("server block Help"),
             Some(AdminRequest::BlockName {
                 name: "Help".into()
@@ -3161,6 +3314,11 @@ mod tests {
             reason: "spam".into(),
             quoted: Some("Sam, 14:02: buy now".into()),
             at: 0,
+            forward: false,
+            forward_with_name: false,
+            hub: None,
+            forwarded_by: None,
+            passed_to: None,
         };
         let event = Event::Admin {
             pending: vec![heimdall_proto::PendingSignup {
@@ -3173,6 +3331,7 @@ mod tests {
             settings,
             reports: vec![report],
             blocked_names: vec!["Help".into()],
+            domain: "example.org".into(),
         };
         let mut seen = std::collections::HashSet::new();
         // A moderator hears of the report once, not of the sign-up.
@@ -3185,6 +3344,138 @@ mod tests {
         let shown = admin_lines(true, &mut seen, Some(ServerRole::Moderator), &event);
         assert!(shown.iter().any(|l| l.starts_with("Report 4, ") && l.contains(": kim@example.org reported sam@example.org in Lobby: spam. Quoted: Sam, 14:02: buy now")), "{shown:?}");
         assert!(shown.iter().any(|l| l.contains("not proof")));
+        assert!(!shown.iter().any(|l| l.contains("server forward")));
+
+        // Reports that concern another server say where they may go and
+        // where they came from.
+        let base = heimdall_proto::Report {
+            id: 5,
+            from: "kim@example.org".into(),
+            about: "sam@example.net".into(),
+            room: None,
+            channel: None,
+            reason: "spam".into(),
+            quoted: Some("buy now".into()),
+            at: 0,
+            forward: false,
+            forward_with_name: false,
+            hub: None,
+            forwarded_by: None,
+            passed_to: None,
+        };
+        let line = |r: &heimdall_proto::Report| report_line(r, "example.org", 0);
+        assert!(line(&base).ends_with(
+            "Quoted: buy now. example.net is another server; the reporter does not allow passing it on."
+        ));
+        let allowed = heimdall_proto::Report {
+            forward: true,
+            ..base.clone()
+        };
+        assert!(line(&allowed).ends_with("the reporter allows passing it on, without their name."));
+        assert!(
+            report_lines(std::slice::from_ref(&allowed), "example.org")
+                .last()
+                .unwrap()
+                .starts_with("Type server forward")
+        );
+        let named = heimdall_proto::Report {
+            forward_with_name: true,
+            ..allowed.clone()
+        };
+        assert!(line(&named).ends_with("the reporter allows passing it on, with their name."));
+        let passed = heimdall_proto::Report {
+            passed_to: Some("example.net".into()),
+            ..allowed.clone()
+        };
+        assert!(line(&passed).ends_with("Passed on to example.net."));
+        // In a conversation another server hosts, about someone here.
+        let hosted = heimdall_proto::Report {
+            about: "ana@example.org".into(),
+            room: Some("r".into()),
+            hub: Some("example.net".into()),
+            ..allowed.clone()
+        };
+        assert!(
+            line(&hosted)
+                .contains("reported ana@example.org in a conversation on example.net: spam.")
+        );
+        assert!(line(&hosted).ends_with("allows passing it on, without their name."));
+        // From another server: nobody is named unless they chose, and
+        // several about one person in a day count as one.
+        let from_there = heimdall_proto::Report {
+            from: String::new(),
+            about: "sam@example.org".into(),
+            forwarded_by: Some("example.net".into()),
+            ..base.clone()
+        };
+        let again = heimdall_proto::Report {
+            id: 6,
+            from: "ana@example.net".into(),
+            ..from_there.clone()
+        };
+        let all = all_report_lines(&[from_there.clone(), again], "example.org");
+        assert!(all[0].contains(
+            ": someone on example.net, who is not named, reported sam@example.org: spam."
+        ));
+        assert!(all[0].ends_with("Passed on by example.net."));
+        assert!(all[1].contains(": ana@example.net reported sam@example.org"));
+        assert!(all[1].ends_with(
+            "example.net passed on 1 more about them that day; together they count as one."
+        ));
+        let Event::Admin { settings, .. } = &event else {
+            unreachable!()
+        };
+        let passed_on = Event::Admin {
+            pending: Vec::new(),
+            accounts: Vec::new(),
+            bots: Vec::new(),
+            settings: settings.clone(),
+            reports: vec![from_there],
+            blocked_names: Vec::new(),
+            domain: "example.org".into(),
+        };
+        let news = admin_lines(false, &mut seen, Some(ServerRole::Moderator), &passed_on);
+        assert_eq!(
+            news,
+            [
+                "New report 5: someone on example.net, who is not named, reported sam@example.org. Type server reports to read it."
+            ]
+        );
+
+        // What the reporter hears.
+        use crate::engine::{report_server, reported_text};
+        assert_eq!(
+            reported_text(None),
+            "Reported. The server's moderators will look at it."
+        );
+        assert_eq!(
+            reported_text(Some(("example.net", ReportForward::No))),
+            "Reported. The server's moderators will look at it. Not passed on to other servers."
+        );
+        assert_eq!(
+            reported_text(Some(("example.net", ReportForward::Allowed))),
+            "Reported. The server's moderators will look at it. They may pass it on to the moderators of example.net, with what you wrote and without your name."
+        );
+        assert!(
+            reported_text(Some(("example.net", ReportForward::WithName)))
+                .ends_with("with what you wrote and your name.")
+        );
+        let own = "kim@example.org";
+        assert_eq!(report_server(own, "Sam", None), None);
+        assert_eq!(report_server(own, "sam@Example.ORG", None), None);
+        assert_eq!(
+            report_server(own, "sam@Example.NET", None).as_deref(),
+            Some("example.net")
+        );
+        let there = Target::Channel("General@example.net".into());
+        assert_eq!(
+            report_server(own, "Sam", Some(&there)).as_deref(),
+            Some("example.net")
+        );
+        assert_eq!(
+            report_server(own, "Sam", Some(&Target::Channel("Lobby".into()))),
+            None
+        );
         assert!(
             !shown
                 .iter()
@@ -3199,7 +3490,10 @@ mod tests {
         assert!(shown.contains(&"Waiting: ana.".to_string()));
         assert!(shown.contains(&"Channels: public ones created by everyone, invite-only ones by staff; channels per account: 5; members per channel: no limit; everyone joins Lobby.".to_string()), "{shown:?}");
         assert!(admin_lines(true, &mut seen, None, &Event::Say("x".into())).is_empty());
-        assert_eq!(report_lines(&[]), ["No reports are waiting."]);
+        assert_eq!(
+            report_lines(&[], "example.org"),
+            ["No reports are waiting."]
+        );
     }
 
     #[test]

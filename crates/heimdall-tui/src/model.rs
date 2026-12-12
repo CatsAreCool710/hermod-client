@@ -1665,9 +1665,17 @@ impl Model {
                 );
                 return self.input_action(input);
             }
-            Input::ReportItem { item, reason } => {
-                match commands::report_item(self.history_of.clone(), item.of(&self.history), &reason)
-                {
+            Input::ReportItem {
+                item,
+                reason,
+                forward,
+            } => {
+                match commands::report_item(
+                    self.history_of.clone(),
+                    item.of(&self.history),
+                    &reason,
+                    forward,
+                ) {
                     Ok(command) => return self.engine_command(command),
                     Err(e) => self.say(e),
                 }
@@ -3048,6 +3056,11 @@ mod tests {
             reason: "spam".into(),
             quoted: None,
             at: 0,
+            forward: false,
+            forward_with_name: false,
+            hub: None,
+            forwarded_by: None,
+            passed_to: None,
         };
         let state = Event::Admin {
             pending: Vec::new(),
@@ -3068,6 +3081,7 @@ mod tests {
             },
             reports: vec![report],
             blocked_names: vec!["Help".into()],
+            domain: "example.org".into(),
         };
         m.event(state.clone());
         assert_eq!(
@@ -3112,7 +3126,7 @@ mod tests {
         let quoted = text_item(1, "buy now").line();
         assert!(matches!(
             &a[..],
-            [Action::Engine(Command::Report { who, conversation: Some(_), reason, quoted: Some(q) })]
+            [Action::Engine(Command::Report { who, conversation: Some(_), reason, quoted: Some(q), .. })]
                 if who == "sam@example.org" && reason == "spam" && *q == quoted
         ));
         m.submit("history report 2 spam");

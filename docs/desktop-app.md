@@ -233,8 +233,11 @@ conversation's history.
 Report asks why, and tells the server's moderators about whoever sent the
 item, with its line (as the list shows it) copied in as plain text. The
 copy is not the signed message, so it proves nothing outside the server;
-the moderators see it as what you copied. "Reported." says the server
-has it.
+the moderators see it as what you copied. "Reported. The server's
+moderators will look at it." says the server has it. When the person,
+or the channel, is on another server, the app first asks whether your
+server's moderators may pass the report on, as in
+[reporting someone on another server](other-servers.md#reporting-someone-on-another-server).
 
 React offers common emoji, each with what it means, and Find another
 emoji, which finds one by name, as in [messages and nudges](#messages-and-nudges); one you already gave says so, and choosing
@@ -374,7 +377,7 @@ These act on the selected channel.
 | Channel info | Ctrl+I | Says its staff (owners, admins and moderators), rules, welcome message and bans, and the most history the server lets channels keep. |
 | Invite someone... | Ctrl+Shift+I | Invites a contact, or `name@server`. They choose whether to join. |
 | Copy invite link | | Copies the channel's invite link, to share. Pasting it in Join channel joins it. |
-| Report someone... | | Asks who and why, and tells the server's moderators. |
+| Report someone... | | Asks who and why, and tells the server's moderators. For someone on another server, it then asks whether the report may be passed on to that server's moderators, and whether with your name. |
 | Channel settings... | | Only for the channel's staff: see below. |
 
 A channel's staff are its owners, admins and moderators. Each level may
@@ -434,7 +437,7 @@ owners. Each role sees what it may do, and what the roles below it may.
 
 | Item | Who | What it does |
 |------|-----|--------------|
-| Reports... | Moderators | What people told the moderators, oldest first, each with who reported whom, where, when, why, and what they quoted. Quoted words are what the reporter copied, not proof of what was said. Dismiss deletes a report once it is dealt with. New reports are announced as they arrive. |
+| Reports... | Moderators | What people told the moderators, oldest first, each with who reported whom, where, when, why, and what they quoted. Quoted words are what the reporter copied, not proof of what was said. A report that concerns another server says whether it may be passed on, where it went or where it came from. Dismiss deletes a report once it is dealt with. Pass on sends a report to the moderators of the other server it is about, if the reporter allowed that, after asking. New reports are announced as they arrive. |
 | Channels... | Moderators | The server's channels: each one's name (invite-only ones have none the server knows), owners, members, who is in it now and who is blocked from it. Delete channel deletes one for everyone, after asking, with its history and settings; Block someone removes an account from it and stops it rejoining; Unblock someone undoes that. |
 | Sign-up requests... | Admins | Approve or reject sign-up requests. |
 | Bot requests... | Admins | Lists accounts asking for the bot label, with what each says it does and who runs it; approve or reject one. |

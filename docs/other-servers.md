@@ -17,6 +17,9 @@ What works across servers so far:
   and everything above in it.
 - Blocking a person, or everyone on another server.
 - Choosing whose contact requests and channel invites reach you.
+- Reporting someone on another server, or someone in a channel that
+  another server hosts, and choosing whether the report may be passed
+  on.
 
 ## Addresses
 
@@ -268,6 +271,83 @@ In the terminal clients:
 
 `contact block`, `contact unblock` and `contact blocked` do the same.
 
+## Reporting someone on another server
+
+A report always goes to the moderators of your own server. When the
+person you report is on another server, or the channel is on another
+server, your server's moderators cannot act on that account or that
+channel. They can pass the report on to the moderators of the other
+server, if you allow it.
+
+A report that is passed on carries the address of the person you
+report, why you report them, and the words you quoted, as plain text. It
+carries your address only if you choose that. It never carries the
+signed message, so it proves nothing: the other server's moderators see
+it as what someone copied. The conversation is named only to the server
+that hosts it.
+
+In the desktop app, after you say why, a second dialog says where the
+report goes. It has two checkboxes:
+
+- **Let example.org pass this on to example.net's admins**, checked by
+  default. Here example.org is your server and example.net is the other
+  one.
+- **Include my name if it is passed on**, not checked by default. It
+  counts only when the first one is checked.
+
+**Report** sends it. **Cancel** sends nothing.
+
+In the terminal clients, the command chooses:
+
+| Command | What your server's moderators may do |
+|---------|---------------------------------------|
+| `contact report NAME REASON`, `channel report NAME REASON`, `history report N REASON` | Pass the report on, without your name. |
+| `contact report-here NAME REASON`, `channel report-here NAME REASON`, `history report-here N REASON` | Nothing: the report stays on your server. |
+| `contact report-named NAME REASON`, `channel report-named NAME REASON`, `history report-named N REASON` | Pass the report on, with your name. |
+
+The app then says what you chose:
+
+- "Reported. The server's moderators will look at it. They may pass it
+  on to the moderators of example.net, with what you wrote and without
+  your name."
+- "Reported. The server's moderators will look at it. They may pass it
+  on to the moderators of example.net, with what you wrote and your
+  name."
+- "Reported. The server's moderators will look at it. Not passed on to
+  other servers."
+
+A report about someone on your own server, in a conversation your own
+server hosts, is not asked about and is never passed on.
+
+Your choice only allows. A moderator of your server decides whether to
+pass the report on, and it is passed on once. You are not told when
+that happens. The other server's moderators cannot pass it on again.
+
+### For server staff
+
+Each report in **Admin > Reports...** and in `server reports` ends
+with what it has to do with other servers:
+
+- "example.net is another server; the reporter allows passing it on,
+  without their name." or "with their name." or "the reporter does not
+  allow passing it on."
+- "Passed on to example.net." once it went.
+- "Passed on by example.net." for a report that came from another
+  server. Its reporter reads "someone on example.net, who is not named,"
+  unless they chose to be named. When that server passed on more than
+  one report about the same person on the same day, the later ones end
+  with "example.net passed on 1 more about them that day; together they
+  count as one."
+
+**Pass on...** in the desktop app, and `server forward N` in the
+terminal clients, pass a report on. The desktop app asks first: "Pass
+report 4 on to the moderators of example.net, without the reporter's
+name? They get what the reporter wrote and quoted. This cannot be taken
+back." The server answers "Passed report 4 on to example.net, without
+the reporter's name." or says why not, as in "The reporter did not
+allow report 4 to be passed on to example.net." or "Report 4 was not
+passed on: this server does not talk to example.net."
+
 ## Whose requests and invites reach you
 
 By default, contact requests and channel invites reach you from anyone
@@ -315,6 +395,10 @@ more about who is in touch with whom:
   as it does for people on your own server.
 - Your server keeps your block list, to drop what blocked people send.
   It sees whom you block.
+- When your server's moderators pass a report of yours on, the other
+  server learns whom the report is about, what you wrote and quoted,
+  and that it came from your server. It learns your address only if you
+  chose that.
 
 The server's operators can see which servers it talks to, and can block
 a whole server for everyone.

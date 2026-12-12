@@ -808,3 +808,126 @@ async fn a_channels_staff_on_another_server() {
     sam.wait_lists(|channels, _| channels.is_empty()).await;
     kim.wait_lists(|channels, _| channels.is_empty()).await;
 }
+
+/// The reports a server's staff see, once one of them asks.
+async fn reports_of(staff: &mut Client, count: usize) -> Vec<heimdall_proto::Report> {
+    staff.send(Command::Send(heimdall_proto::ClientMessage::Admin(
+        heimdall_proto::AdminRequest::State,
+    )));
+    let Event::Admin { reports, .. } = staff
+        .wait(|e| matches!(e, Event::Admin { reports, .. } if reports.len() == count))
+        .await
+    else {
+        unreachable!()
+    };
+    reports
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
+    use heimdall_core::engine::ReportForward;
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut root = Client::logged_in(&servers[0], "Root").await;
+    let mut their_root = Client::logged_in(&servers[1], "Root").await;
+    befriend_across(&mut sam, &mut kim).await;
+    let report = |who: &str, forward| Command::Report {
+        who: who.to_string(),
+        conversation: None,
+        reason: "spam links".into(),
+        quoted: Some("Kim, 14:02: buy now".into()),
+        forward,
+    };
+    let reported = "Reported. The server's moderators will look at it.";
+
+    // Someone on the reporter's own server: nothing to pass on, whatever
+    // was asked.
+    sam.send(report("Bo", ReportForward::WithName));
+    sam.wait_say(reported).await;
+    // Someone on another server: the reporter hears what may happen.
+    sam.send(report(&at("Kim", NET), ReportForward::No));
+    sam.wait_say(&format!("{reported} Not passed on to other servers."))
+        .await;
+    sam.send(report(&at("Kim", NET), ReportForward::Allowed));
+    sam.wait_say(&format!(
+        "{reported} They may pass it on to the moderators of {NET}, with what you wrote and without your name."
+    ))
+    .await;
+
+    // The staff of the reporter's server see which may go where.
+    let reports = reports_of(&mut root, 3).await;
+    let lines = heimdall_core::commands::report_lines(&reports, ORG);
+    assert!(!lines[1].contains("another server"), "{lines:?}");
+    assert!(
+        lines[2].ends_with(&format!(
+            "{NET} is another server; the reporter does not allow passing it on."
+        )),
+        "{lines:?}"
+    );
+    assert!(
+        lines[3].ends_with("the reporter allows passing it on, without their name."),
+        "{lines:?}"
+    );
+    assert!(lines[5].starts_with("Type server forward"), "{lines:?}");
+    let forward = |id| {
+        Command::Send(heimdall_proto::ClientMessage::Admin(
+            heimdall_proto::AdminRequest::ForwardReport { id },
+        ))
+    };
+    root.send(forward(reports[0].id));
+    root.wait_say(&format!(
+        "Report {} is about nobody and no conversation on another server.",
+        reports[0].id
+    ))
+    .await;
+    root.send(forward(reports[1].id));
+    root.wait_say(&format!(
+        "The reporter did not allow report {} to be passed on to {NET}.",
+        reports[1].id
+    ))
+    .await;
+    root.send(forward(reports[2].id));
+    root.wait_say(&format!(
+        "Passed report {} on to {NET}, without the reporter's name.",
+        reports[2].id
+    ))
+    .await;
+    // Once, and it says so from then on.
+    root.send(forward(reports[2].id));
+    root.wait_say(&format!(
+        "Report {} was already passed on to {NET}.",
+        reports[2].id
+    ))
+    .await;
+    let reports = reports_of(&mut root, 3).await;
+    let lines = heimdall_core::commands::report_lines(&reports, ORG);
+    assert!(
+        lines[3].ends_with(&format!("Passed on to {NET}.")),
+        "{lines:?}"
+    );
+
+    // The other server's staff get it without the reporter's name, and
+    // do not pass it on again.
+    their_root
+        .wait_say(&format!("A new report is waiting, passed on by {ORG}."))
+        .await;
+    let theirs = reports_of(&mut their_root, 1).await;
+    assert_eq!(theirs[0].from, "");
+    assert_eq!(theirs[0].forwarded_by.as_deref(), Some(ORG));
+    assert_eq!(theirs[0].quoted.as_deref(), Some("Kim, 14:02: buy now"));
+    let lines = heimdall_core::commands::report_lines(&theirs, NET);
+    assert!(
+        lines[1].contains(&format!(
+            ": someone on {ORG}, who is not named, reported kim@{NET}: spam links."
+        )) && lines[1].ends_with(&format!("Passed on by {ORG}.")),
+        "{lines:?}"
+    );
+    their_root.send(forward(theirs[0].id));
+    their_root
+        .wait_say(&format!(
+            "Report {} was passed on to this server by {ORG}. It is not passed on again.",
+            theirs[0].id
+        ))
+        .await;
+}

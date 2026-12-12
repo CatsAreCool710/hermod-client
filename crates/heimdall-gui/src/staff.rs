@@ -6,7 +6,9 @@
 use std::collections::HashSet;
 
 use heimdall_core::commands::{self, Item};
-use heimdall_core::engine::{Command, Moderate, ServerChannelAction, StaffMember};
+use heimdall_core::engine::{
+    self, Command, Moderate, ReportForward, ServerChannelAction, StaffMember,
+};
 use heimdall_core::history::HistoryItem;
 use heimdall_proto::moderation::Level;
 use heimdall_proto::{
@@ -223,12 +225,69 @@ pub(crate) fn report_person(app: &Shared, who: &str, conversation: Option<Target
     let Some(reason) = ask(&frame, &question, "Report") else {
         return;
     };
+    let Some(forward) = ask_forward(app, who, conversation.as_ref()) else {
+        return;
+    };
     app.borrow().send(Command::Report {
         who: who.to_string(),
         conversation,
         reason,
         quoted: None,
+        forward,
     });
+}
+
+/// For a report about someone, or a channel, on another server: asks
+/// whether this server's moderators may pass it on to that server's, and
+/// whether with the reporter's name. `None` if the user cancels. A
+/// report that concerns no other server is not asked about.
+fn ask_forward(app: &Shared, who: &str, conversation: Option<&Target>) -> Option<ReportForward> {
+    let (frame, address) = {
+        let a = app.borrow();
+        (a.w.frame, a.address.clone())
+    };
+    let Some(other) = engine::report_server(&address, who, conversation) else {
+        return Some(ReportForward::No);
+    };
+    let own = engine::domain_of(&address).unwrap_or_default();
+    let dialog = Dialog::builder(&frame, "Report").build();
+    let gap = dialog.from_dip_int(crate::GAP);
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    text(
+        &dialog,
+        &sizer,
+        &format!(
+            "This report goes to the moderators of {own}. It is about someone, or a channel, on {other}. What you wrote goes with it if it is passed on."
+        ),
+    );
+    let pass = CheckBox::builder(&dialog)
+        .with_label(&format!("&Let {own} pass this on to {other}'s admins"))
+        .build();
+    pass.set_value(true);
+    sizer.add(&pass, 0, SizerFlag::All, gap);
+    let named = CheckBox::builder(&dialog)
+        .with_label("&Include my name if it is passed on")
+        .build();
+    named.set_value(false);
+    sizer.add(&named, 0, SizerFlag::All, gap);
+    let row = button_row(&dialog, &sizer);
+    let send = Button::builder(&dialog)
+        .with_id(ID_OK)
+        .with_label("&Report")
+        .build();
+    row.add(&send, 0, SizerFlag::All, gap / 2);
+    send.set_default();
+    cancel_button(&dialog, &row, "Cancel");
+    finish(&dialog, sizer);
+    pass.set_focus();
+    let answer = dialog.show_modal();
+    let forward = match (pass.get_value(), named.get_value()) {
+        (false, _) => ReportForward::No,
+        (true, false) => ReportForward::Allowed,
+        (true, true) => ReportForward::WithName,
+    };
+    dialog.destroy();
+    (answer == ID_OK).then_some(forward)
 }
 
 /// Asks why, and reports whoever sent `item` of `conversation`, with the
@@ -246,11 +305,15 @@ pub(crate) fn report_item(app: &Shared, item: &HistoryItem, conversation: Target
     let Some(reason) = ask(&frame, &question, "Report") else {
         return;
     };
+    let Some(forward) = ask_forward(app, &item.from, Some(&conversation)) else {
+        return;
+    };
     app.borrow().send(Command::Report {
         who: item.from.clone(),
         conversation: Some(conversation),
         reason,
         quoted: Some(item.line()),
+        forward,
     });
 }
 
@@ -579,7 +642,8 @@ impl App {
         let ids: Vec<i64> = admin.reports.iter().map(|r| r.id).collect();
         let new = told(&mut self.reports_seen, &ids);
         if let Some(view) = &self.reports_view {
-            let rows: Vec<String> = admin.reports.iter().map(commands::report_line).collect();
+            let own = engine::domain_of(&self.address).unwrap_or_default();
+            let rows = commands::all_report_lines(&admin.reports, &own);
             fill(&view.list, &rows, "No reports are waiting.");
         }
         if let Some(view) = &self.blocked_view {
@@ -640,10 +704,64 @@ pub(crate) fn reports_dialog(app: &Shared) {
     let list = labelled_list(&dialog, &sizer, "&Reports", 180);
     let row = button_row(&dialog, &sizer);
     let dismiss = button(&dialog, &row, "&Dismiss...");
+    let pass_on = button(&dialog, &row, "&Pass on...");
     cancel_button(&dialog, &row, "Done");
     finish(&dialog, sizer);
     app.borrow_mut().reports_view = Some(ToolView { list });
     app.borrow_mut().admin_changed();
+    {
+        let app = app.clone();
+        pass_on.on_click(move |_| {
+            let (report, own) = {
+                let a = app.borrow();
+                (
+                    a.admin
+                        .as_ref()
+                        .and_then(|s| picked(&list, &s.reports).cloned()),
+                    engine::domain_of(&a.address).unwrap_or_default(),
+                )
+            };
+            let Some(report) = report else {
+                tell(&app, "Select a report first.", false);
+                return;
+            };
+            // What cannot be passed on, said without asking the server.
+            let Some(other) = report.other_server(&own) else {
+                tell(
+                    &app,
+                    "This report is about nobody and no conversation on another server.",
+                    false,
+                );
+                return;
+            };
+            if !report.forward {
+                tell(
+                    &app,
+                    format!("The reporter does not allow passing this report on to {other}."),
+                    false,
+                );
+                return;
+            }
+            if confirm(
+                &dialog,
+                &format!(
+                    "Pass report {} on to the moderators of {other}, {} the reporter's name? They get what the reporter wrote and quoted. This cannot be taken back.",
+                    report.id,
+                    if report.forward_with_name {
+                        "with"
+                    } else {
+                        "without"
+                    }
+                ),
+                "Pass on",
+            ) {
+                app.borrow()
+                    .send_msg(ClientMessage::Admin(AdminRequest::ForwardReport {
+                        id: report.id,
+                    }));
+            }
+        });
+    }
     {
         let app = app.clone();
         dismiss.on_click(move |_| {
@@ -660,8 +778,8 @@ pub(crate) fn reports_dialog(app: &Shared) {
             if confirm(
                 &dialog,
                 &format!(
-                    "Dismiss report {}, from {} about {}? It is deleted.",
-                    report.id, report.from, report.about
+                    "Dismiss report {}, about {}? It is deleted.",
+                    report.id, report.about
                 ),
                 "Dismiss",
             ) {

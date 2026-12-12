@@ -359,6 +359,51 @@ impl std::fmt::Debug for PushTarget {
     }
 }
 
+/// Whether the moderators of this account's server may pass a report on
+/// to the moderators of another server: the one the reported person is
+/// on, or the one that hosts the conversation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportForward {
+    /// It stays with this account's server.
+    No,
+    /// They may, without the reporter's address. What the apps start
+    /// with.
+    #[default]
+    Allowed,
+    /// They may, and the reporter's address goes with it.
+    WithName,
+}
+
+/// The other server a report concerns, if any: the one `who` (a full
+/// address, or a name on this account's server) is on or, for someone on
+/// this account's server, the one that hosts the channel `conversation`.
+/// `own` is this account's address.
+pub fn report_server(own: &str, who: &str, conversation: Option<&Target>) -> Option<String> {
+    let own = domain_of(own);
+    let elsewhere = |address: &str| domain_of(address).filter(|d| Some(d) != own.as_ref());
+    elsewhere(who).or_else(|| match conversation {
+        Some(Target::Channel(name)) => elsewhere(name),
+        _ => None,
+    })
+}
+
+/// What is said once the server has a report: `passed` is the other
+/// server it concerns and what the reporter allowed.
+pub fn reported_text(passed: Option<(&str, ReportForward)>) -> String {
+    let start = "Reported. The server's moderators will look at it.";
+    match passed {
+        None => start.to_string(),
+        Some((_, ReportForward::No)) => format!("{start} Not passed on to other servers."),
+        Some((server, ReportForward::Allowed)) => format!(
+            "{start} They may pass it on to the moderators of {server}, with what you wrote and without your name."
+        ),
+        Some((server, ReportForward::WithName)) => format!(
+            "{start} They may pass it on to the moderators of {server}, with what you wrote and your name."
+        ),
+    }
+}
+
 /// From the UI to the engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
@@ -448,11 +493,15 @@ pub enum Command {
     /// contact's name or a full address), the conversation it happened
     /// in, why, and what was said, copied out as plain text. Never the
     /// signed message: a report proves nothing outside the server.
+    /// `forward` counts only when the person, or the conversation, is
+    /// on another server.
     Report {
         who: String,
         conversation: Option<Target>,
         reason: String,
         quoted: Option<String>,
+        #[serde(default)]
+        forward: ReportForward,
     },
     /// Say "To Testers, 4 can hear" when a turn starts (this device's
     /// setting; on unless told otherwise).
@@ -965,6 +1014,10 @@ pub enum Event {
         reports: Vec<heimdall_proto::Report>,
         #[serde(default)]
         blocked_names: Vec<String>,
+        /// The domain of this account's server, which the reports are
+        /// for: one about someone on another is said so.
+        #[serde(default)]
+        domain: String,
     },
     /// For server staff: the server's channels ([`AdminRequest::Channels`]).
     ServerChannels(Vec<heimdall_proto::ServerChannel>),
@@ -2083,6 +2136,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     challenge: Option<Vec<u8>>,
     /// The last time signed for another server ([`Self::sign_time`]).
     signed_at: std::cell::Cell<u64>,
+    /// The report just sent: the other server it concerns and what the
+    /// reporter allowed, for what is said once the server has it.
+    reported: Option<(String, ReportForward)>,
     /// Waiting to be linked: our side, with the code shown.
     link: Option<Link>,
     /// Linking another device: the code typed.
@@ -3202,6 +3258,7 @@ async fn session<M: Mic, S: Speaker>(
         devices: Vec::new(),
         challenge: None,
         signed_at: std::cell::Cell::new(0),
+        reported: None,
         link: None,
         linking: None,
         vault: Vault::default(),
@@ -7471,6 +7528,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 conversation,
                 reason,
                 quoted,
+                forward,
             } => {
                 let reason = reason.trim().to_string();
                 if reason.is_empty() {
@@ -7482,11 +7540,31 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         .take(heimdall_proto::MAX_REPORT_TEXT)
                         .collect::<String>()
                 };
+                let about = self.contact_address(&who);
+                let room = conversation.and_then(|t| self.room_of(&t));
+                // The server that hosts the conversation, if another.
+                let hub = room
+                    .as_ref()
+                    .and_then(|id| self.rooms.get(id))
+                    .and_then(|r| r.hub.clone());
+                let own = domain_of(&self.address);
+                let other = domain_of(&about)
+                    .filter(|d| Some(d) != own.as_ref())
+                    .or_else(|| hub.clone());
+                // Nothing is passed on when nothing is on another server.
+                let forward = match other {
+                    Some(_) => forward,
+                    None => ReportForward::No,
+                };
+                self.reported = other.map(|server| (server, forward));
                 vec![account(ClientMessage::Report {
-                    about: self.contact_address(&who),
-                    room: conversation.and_then(|t| self.room_of(&t)),
+                    about,
+                    room,
+                    hub,
                     reason: cut(&reason),
                     quoted: quoted.filter(|q| !q.trim().is_empty()).map(|q| cut(&q)),
+                    forward: forward != ReportForward::No,
+                    forward_with_name: forward == ReportForward::WithName,
                 })]
             }
             Command::SayListeners(on) => {
@@ -8026,6 +8104,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let reports = reports
                     .into_iter()
                     .map(|r| heimdall_proto::Report {
+                        hub: r.hub.map(|d| one_line(&d, MAX_SERVER_TEXT)),
+                        forwarded_by: r.forwarded_by.map(|d| one_line(&d, MAX_SERVER_TEXT)),
+                        passed_to: r.passed_to.map(|d| one_line(&d, MAX_SERVER_TEXT)),
                         from: one_line(&r.from, MAX_SERVER_TEXT),
                         about: one_line(&r.about, MAX_SERVER_TEXT),
                         channel: r.channel.map(|c| one_line(&c, MAX_SERVER_TEXT)),
@@ -8073,6 +8154,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     settings,
                     reports,
                     blocked_names,
+                    domain: domain_of(&self.address).unwrap_or_default(),
                 });
             }
             ServerMessage::Notice { message } => {
@@ -8104,7 +8186,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.emit(Event::AdminChanged { role });
             }
             ServerMessage::Reported => {
-                self.say("Reported. The server's moderators will look at it.");
+                let passed = self.reported.take();
+                self.say(reported_text(
+                    passed
+                        .as_ref()
+                        .map(|(server, forward)| (server.as_str(), *forward)),
+                ));
             }
             ServerMessage::ServerChannels { channels } => {
                 let channels: Vec<heimdall_proto::ServerChannel> = channels
