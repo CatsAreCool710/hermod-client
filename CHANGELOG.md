@@ -9,6 +9,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 - The apps need a Heimdall server of the same release. Before version 1.0, the protocol changes between releases while its version on the wire stays 1, so an older server or app may refuse to connect, or work only in part.
 - Contact requests and channel invites now name the server that hosts the conversation. Apps from before this change cannot read those from apps after it, or the other way around, and a request still waiting when you update is lost: send it again.
 - Reports have a new form, so an app from before this change cannot send a report to a server after it, and a moderator's app from before it cannot read reports. In the terminal clients, `report` no longer takes a reason after the name: `contact report-here`, `contact report-named`, the same two under `channel` and `history`, and `server dismiss` are gone. Use `here`, `named` and `note TEXT` after `report`, and `server resolve` or `server delete-report`. `channel report` now reports the channel, not someone in it.
+- Staff deletions in a channel on another server are signed in a new way, so they need a server and apps from after this change.
 
 ### Upgrading
 
@@ -62,3 +63,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 ### Fixed
 
 - A browser login stays logged in when Stay logged in is checked, asks whether to stay logged in when it wasn't, and sets up a first device's keys.
+
+### Security
+
+- When a channel's staff delete someone else's item in a channel that another server hosts, the app signs the deletion for that item, by the hash of what the servers keep of it. The staff member's own server passes the request on, and could point it at another item of the channel before. An item saved before this update is deleted on people's devices only, and the app says so.

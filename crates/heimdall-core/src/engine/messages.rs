@@ -585,7 +585,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let live = live && checked.at.abs_diff(unix_now()) <= NOTE_FRESH_SECONDS;
         let own = checked.member.address == self.address;
         let at = Self::sent_at(checked.at);
-        self.keep(
+        let kept = self.keep(
             id,
             NewItem {
                 room: id,
@@ -598,7 +598,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 content: NewContent::Text(&body),
             },
             live,
-        )
+        );
+        // What the servers keep of it, for a channel's staff to name it
+        // by where another server hosts the channel.
+        let _ = self
+            .history
+            .set_sealed(id, &uid, &heimdall_proto::keys::item_hash(data));
+        kept
     }
 
     /// A message relayed live, ours included (with its number).
@@ -818,14 +824,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return None;
         }
         let uid = to_b64(&turn);
+        // What the servers keep of it, for a channel's staff to name it
+        // by where another server hosts the channel.
+        let sealed = heimdall_proto::keys::item_hash(&t.note);
         if self.history.has(id, &uid) {
             if let Ok(Some(item)) = self.history.number(id, &uid, t.seq) {
                 self.item_changed(id, item, false);
             }
+            let _ = self.history.set_sealed(id, &uid, &sealed);
             return None;
         }
         let own = member.address == self.address;
-        self.keep(
+        let kept = self.keep(
             id,
             NewItem {
                 room: id,
@@ -843,7 +853,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 },
             },
             false,
-        )
+        );
+        let _ = self.history.set_sealed(id, &uid, &sealed);
+        kept
     }
 
     /// The server stored a turn just relayed.
@@ -1270,15 +1282,26 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // And the server deletes its copy.
             if found.seq > 0 {
                 let token = found.own.then(|| self.deletion_token(&id, &found.uid));
+                let sealed = self.history.sealed(item).ok().flatten();
                 let admin = (!found.own)
-                    .then(|| self.remove_signature(&id, found.seq))
+                    .then(|| self.remove_signature(&id, found.seq, sealed.as_deref()))
                     .flatten();
-                out.push(room(RoomRequest::Remove {
-                    room: id.clone(),
-                    seq: found.seq,
-                    admin,
-                    token,
-                }));
+                let elsewhere = self.rooms.get(&id).is_some_and(|r| r.hub.is_some());
+                if found.own || !elsewhere || sealed.is_some() {
+                    out.push(room(RoomRequest::Remove {
+                        room: id.clone(),
+                        seq: found.seq,
+                        admin,
+                        token,
+                    }));
+                } else {
+                    // Kept by this app before it noted what the servers
+                    // keep of an item: it cannot name the item to the
+                    // server that hosts the channel.
+                    self.say(
+                        "Deleted on the devices of everyone in the channel. The servers keep their copy until its time runs out: this app saved the item before an update, and cannot name it to them.",
+                    );
+                }
             }
         }
         let _ = self.history.remove(item);

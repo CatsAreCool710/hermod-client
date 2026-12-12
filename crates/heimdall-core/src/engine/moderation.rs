@@ -350,11 +350,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// This account's admin signature for deleting the stored item `seq`
     /// of room `id`. The server that hosts a channel elsewhere numbers
-    /// the item itself, so for it the item is not part of what is signed.
-    pub(super) fn remove_signature(&self, id: &str, seq: u64) -> Option<Vec<u8>> {
+    /// the item itself, so for it the signature names the item by
+    /// `sealed`, the hash of what the servers keep of it: this
+    /// account's own server passes the request on, and cannot point it
+    /// at another item. None there if this device did not note the hash.
+    pub(super) fn remove_signature(
+        &self,
+        id: &str,
+        seq: u64,
+        sealed: Option<&[u8]>,
+    ) -> Option<Vec<u8>> {
         let elsewhere = self.rooms.get(id).is_some_and(|r| r.hub.is_some());
         if elsewhere {
-            self.admin_signature(id, "remove")
+            let action = heimdall_proto::keys::remote_remove_action(sealed?);
+            self.admin_signature(id, &action)
         } else {
             self.admin_signature(id, &format!("remove {seq}"))
         }

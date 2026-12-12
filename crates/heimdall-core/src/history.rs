@@ -793,6 +793,33 @@ impl History {
         })
     }
 
+    /// Notes the hash of an item as the servers keep it
+    /// ([`heimdall_proto::keys::item_hash`]), by its uid, if it has none
+    /// yet: like its number, it is never changed.
+    pub fn set_sealed(&mut self, room: &str, uid: &str, hash: &[u8]) -> anyhow::Result<()> {
+        block(
+            sqlx::query(
+                "UPDATE items SET sealed = ? WHERE room = ? AND uid = ? AND sealed IS NULL",
+            )
+            .bind(hash)
+            .bind(room)
+            .bind(uid)
+            .execute(&mut self.conn),
+        )?;
+        Ok(())
+    }
+
+    /// The hash of item `id` as the servers keep it, if this device
+    /// noted it.
+    pub fn sealed(&mut self, id: i64) -> anyhow::Result<Option<Vec<u8>>> {
+        Ok(block(
+            sqlx::query_scalar::<_, Option<Vec<u8>>>("SELECT sealed FROM items WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&mut self.conn),
+        )?
+        .flatten())
+    }
+
     /// Gives an item its number from the server, by its uid, if it has
     /// none yet: a number is never changed, so the server cannot point one
     /// item's number at another. Returns the item if it changed.
@@ -1711,6 +1738,30 @@ mod tests {
             reply_to: None,
             content: NewContent::Text(t),
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_the_servers_keep_of_an_item_is_noted_once() {
+        let mut h = open().await;
+        let Kept::New(first) = h.add(text("room-a", "uid-1", 100, "one")).unwrap() else {
+            panic!()
+        };
+        let Kept::New(second) = h.add(text("room-a", "uid-2", 200, "two")).unwrap() else {
+            panic!()
+        };
+        // None until it is noted, and then only for that item.
+        assert_eq!(h.sealed(first.id).unwrap(), None);
+        h.set_sealed("room-a", "uid-1", &[7; 32]).unwrap();
+        assert_eq!(h.sealed(first.id).unwrap(), Some(vec![7; 32]));
+        assert_eq!(h.sealed(second.id).unwrap(), None);
+        // Never changed: a server that hands the item back differently
+        // does not get another one named by it.
+        h.set_sealed("room-a", "uid-1", &[9; 32]).unwrap();
+        assert_eq!(h.sealed(first.id).unwrap(), Some(vec![7; 32]));
+        // The same uid in another conversation is another item.
+        h.set_sealed("room-b", "uid-2", &[9; 32]).unwrap();
+        assert_eq!(h.sealed(second.id).unwrap(), None);
+        assert_eq!(h.sealed(9_999).unwrap(), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]

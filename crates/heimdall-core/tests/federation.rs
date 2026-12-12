@@ -850,6 +850,15 @@ async fn a_channels_staff_on_another_server() {
     sam.wait_say("Lobby was deleted.").await;
     sam.wait_lists(|channels, _| channels.is_empty()).await;
     kim.wait_lists(|channels, _| channels.is_empty()).await;
+    // The server that hosts the channel took all she signed, the
+    // deletion of Bo's message included: that one names the item by
+    // what the servers keep of it.
+    let refused: Vec<&String> = kim
+        .earlier()
+        .iter()
+        .filter(|e| e.contains("can delete that message") || e.contains("cannot name it"))
+        .collect();
+    assert!(refused.is_empty(), "{refused:?}");
 }
 
 /// The reports a server's staff see, once one of them asks.
