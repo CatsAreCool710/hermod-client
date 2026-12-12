@@ -90,7 +90,57 @@ pub(super) fn not_sent_text(name: &str, hub: Option<&str>, count: usize) -> Stri
     }
 }
 
+/// What is said when messages that waited for an invite-only channel
+/// are not sent, because the channel was made public meanwhile.
+pub(super) fn not_sent_public_text(name: &str, count: usize) -> String {
+    let what = match count {
+        1 => "Your message".to_string(),
+        n => format!("{n} messages"),
+    };
+    format!(
+        "Not sent: {name} was invite-only when you wrote, and is public now. {what} to {name} stayed here."
+    )
+}
+
+/// The messages among `waiting` that wait for room `id`.
+pub(super) fn waiting_in(waiting: Vec<HistoryItem>, id: &str) -> Vec<HistoryItem> {
+    waiting.into_iter().filter(|item| item.room == id).collect()
+}
+
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
+    /// A channel moved to room `new_room`, and the messages that waited
+    /// to be sent to it came along in the history. They go to the
+    /// channel as it is now, once its people have arrived
+    /// ([`Session::settle`]): a new key shuts someone out, and they are
+    /// sealed for those who are left.
+    ///
+    /// Not if the channel was invite-only and is `opened` to everyone
+    /// now. Their writer wrote them for the people of an invite-only
+    /// channel, and they would be sealed for anyone on the server who
+    /// joins. They are marked as not sent, and the user is told.
+    pub(super) fn moved_outbox(&mut self, new_room: &str, name: &str, opened: bool) {
+        if opened {
+            let waiting = waiting_in(self.history.waiting().unwrap_or_default(), new_room);
+            let mut count = 0;
+            for item in waiting {
+                match self.history.set_unsent(item.id, Some(Unsent::NotSent)) {
+                    Ok(Some(changed)) => {
+                        self.item_changed(new_room, changed, false);
+                        count += 1;
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("giving up on a message: {e:#}"),
+                }
+            }
+            if count > 0 {
+                self.speaker.tone(Tone::Busy);
+                self.say(not_sent_public_text(name, count));
+            }
+        }
+        // The rooms that have something waiting changed.
+        self.arm_outbox();
+    }
+
     /// Keeps a message for room `id`, whose server does not answer
     /// (`why`), to be sent when it does.
     pub(super) fn hold_message(
@@ -148,13 +198,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.settling_why(id).is_some() || self.ready_room(&to).is_err() {
             return Vec::new();
         }
-        let waiting: Vec<HistoryItem> = self
-            .history
-            .waiting()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|item| item.room == id)
-            .collect();
+        let waiting = waiting_in(self.history.waiting().unwrap_or_default(), id);
         let now = unix_now() as i64;
         let mut out = Vec::new();
         let mut late = Vec::new();
@@ -354,6 +398,49 @@ mod tests {
         );
     }
 
+    /// A message that waits when its channel changes its key comes
+    /// along to the new room, still waiting: that is where it is looked
+    /// for, to send it or to give up on it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_waiting_message_moves_with_its_channel() {
+        let mut h = crate::history::History::open(None, [7; 32], None)
+            .await
+            .unwrap();
+        let mut hold = |room: &'static str, uid: &'static str, text: &'static str| {
+            let kept = h
+                .add(NewItem {
+                    room,
+                    seq: 0,
+                    at: 100,
+                    from: "kim@example.net",
+                    own: true,
+                    uid,
+                    reply_to: None,
+                    content: NewContent::Text(text),
+                })
+                .unwrap();
+            let Kept::New(item) = kept else {
+                panic!("not kept")
+            };
+            h.set_unsent(item.id, Some(Unsent::Waiting)).unwrap();
+        };
+        hold("old", "a", "for the few");
+        hold("other", "b", "elsewhere");
+        h.move_room("old", "new").unwrap();
+        let waiting = h.waiting().unwrap();
+        assert!(waiting_in(waiting.clone(), "old").is_empty());
+        let moved = waiting_in(waiting.clone(), "new");
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].uid, "a");
+        assert_eq!(moved[0].unsent, Some(Unsent::Waiting));
+        assert!(matches!(&moved[0].kind, ItemKind::Text { text } if text == "for the few"));
+        // Given up on, it waits no longer and is sent nowhere.
+        h.set_unsent(moved[0].id, Some(Unsent::NotSent)).unwrap();
+        let waiting = h.waiting().unwrap();
+        assert!(waiting_in(waiting.clone(), "new").is_empty());
+        assert_eq!(waiting_in(waiting, "other").len(), 1);
+    }
+
     #[test]
     fn a_message_waits_an_hour() {
         assert!(!too_old(1_000, 1_000));
@@ -381,6 +468,14 @@ mod tests {
         assert_eq!(
             not_sent_text("Kim", Some("example.net"), 2),
             "Not sent: example.net did not answer. 2 messages to Kim stayed here."
+        );
+        assert_eq!(
+            not_sent_public_text("Lobby@example.org", 1),
+            "Not sent: Lobby@example.org was invite-only when you wrote, and is public now. Your message to Lobby@example.org stayed here."
+        );
+        assert_eq!(
+            not_sent_public_text("Lab", 2),
+            "Not sent: Lab was invite-only when you wrote, and is public now. 2 messages to Lab stayed here."
         );
     }
 }
