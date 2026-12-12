@@ -1,5 +1,6 @@
-//! Drives the client engine against two real servers that federate:
-//! people on one add, block and turn away people on the other.
+//! Drives the client engine against two or three real servers that
+//! federate: people on one add, block, turn away, write to and talk
+//! with people on the others.
 
 mod common;
 
@@ -12,6 +13,7 @@ use heimdall_proto::{BlockTarget, Target};
 
 const ORG: &str = "example.org.heimdall.test";
 const NET: &str = "example.net.heimdall.test";
+const EDU: &str = "example.edu.heimdall.test";
 
 fn at(name: &str, domain: &str) -> String {
     format!("{name}@{domain}")
@@ -38,7 +40,7 @@ async fn people_on_two_servers_add_each_other() {
     // Sam adds Kim by her whole address, however he spells it.
     sam.send(Command::AddContact(at("kim", NET).to_uppercase()));
     sam.wait_say(&format!(
-        "Added Kim@{NET}. You can write to each other once they accept your contact request. Talking across servers is not supported yet."
+        "Added Kim@{NET}. You can talk once they accept your contact request."
     ))
     .await;
     let (_, contacts) = sam
@@ -53,10 +55,8 @@ async fn people_on_two_servers_add_each_other() {
         .await;
     wait_requests(&mut kim, &[at("Sam", ORG)]).await;
     kim.send(Command::AddContact(at("Sam", ORG)));
-    kim.wait_say(&format!(
-        "Added Sam@{ORG}. You can write to each other now. Talking across servers"
-    ))
-    .await;
+    kim.wait_say(&format!("Added Sam@{ORG}. You can talk to each other now."))
+        .await;
     wait_requests(&mut kim, &[]).await;
     kim.wait_lists(|_, contacts| contacts.iter().any(|c| c.address == at("Sam", ORG)))
         .await;
@@ -379,11 +379,6 @@ async fn people_on_two_servers_write_to_each_other_and_catch_up() {
     kim.send(Command::Nudge(to_sam.clone()));
     sam.wait_say("nudged you").await;
 
-    // Voice does not cross yet, and says so.
-    sam.send(Command::TalkStart(to_kim.clone()));
-    sam.wait_say("Talking across servers is not supported yet.")
-        .await;
-
     // Kim is away while Sam writes. Her own server keeps it for her, and
     // her device catches up from there.
     kim.send(Command::Quit);
@@ -556,4 +551,115 @@ async fn a_server_that_hosts_a_conversation_goes_away_and_comes_back() {
         .await;
     write(&kim, &to_sam, "there you are");
     assert_eq!(next_message(&mut sam).await.2, "there you are");
+}
+
+/// Whether `client` played the first frames of a turn.
+fn heard_frames(client: &Client) -> bool {
+    let played = client.played();
+    ["frame 1", "frame 2", "frame 3"]
+        .iter()
+        .all(|frame| played.iter().any(|p| p == frame))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn people_on_two_servers_talk_to_each_other() {
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let (to_kim, to_sam) = befriend_across(&mut sam, &mut kim).await;
+
+    // Sam talks: Kim hears who, with where he is, and his voice.
+    sam.send(Command::TalkStart(to_kim.clone()));
+    sam.wait(|e| matches!(e, Event::Talking { on: true, .. }))
+        .await;
+    kim.wait_say(&format!("Sam ({ORG}) talking to you.")).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    sam.send(Command::TalkStop);
+    kim.wait_say("done").await;
+    assert!(heard_frames(&kim), "{:?}", kim.played());
+
+    // And back. Kim's conversation is on Sam's server: her floor is
+    // given there.
+    kim.send(Command::TalkStart(to_sam.clone()));
+    kim.wait(|e| matches!(e, Event::Talking { on: true, .. }))
+        .await;
+    sam.wait_say(&format!("Kim ({NET}) talking to you.")).await;
+    // While she talks, he cannot.
+    sam.send(Command::TalkStart(to_kim.clone()));
+    sam.wait_say("is talking. Wait for them to finish.").await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("done").await;
+    assert!(heard_frames(&sam), "{:?}", sam.played());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn people_on_three_servers_talk_in_a_channel() {
+    let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut bo = Client::logged_in(&servers[2], "Bo").await;
+    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    let here = Target::Channel("Lobby".into());
+    let there = Target::Channel(at("Lobby", ORG));
+    for client in [&mut kim, &mut bo] {
+        client.send(Command::AddChannel(at("Lobby", ORG)));
+        client.wait(|e| *e == Event::Secured(there.clone())).await;
+    }
+    sam.wait_online("Lobby", 2).await;
+    kim.wait_online(&at("Lobby", ORG), 2).await;
+    bo.wait_online(&at("Lobby", ORG), 2).await;
+
+    // Kim, on the second server, talks: the channel's own server and
+    // the third hear her.
+    kim.send(Command::TalkStart(there.clone()));
+    kim.wait(|e| matches!(e, Event::Talking { on: true, .. }))
+        .await;
+    sam.wait_say(&format!("Kim ({NET}) talking in Lobby."))
+        .await;
+    bo.wait_say(&format!("Kim ({NET}) talking in Lobby on {ORG}."))
+        .await;
+    // While she talks, nobody else can, wherever they are.
+    bo.send(Command::TalkStart(there.clone()));
+    bo.wait_say("is talking. Wait for them to finish.").await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("done").await;
+    bo.wait_say("done").await;
+    assert!(heard_frames(&sam), "{:?}", sam.played());
+    assert!(heard_frames(&bo), "{:?}", bo.played());
+
+    // Sam, on the channel's server, talks: both other servers hear.
+    sam.send(Command::TalkStart(here.clone()));
+    kim.wait_say(&format!("Sam ({ORG}) talking in Lobby on {ORG}."))
+        .await;
+    bo.wait_say(&format!("Sam ({ORG}) talking in Lobby on {ORG}."))
+        .await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    sam.send(Command::TalkStop);
+    kim.wait_say("done").await;
+    bo.wait_say("done").await;
+    assert!(heard_frames(&kim), "{:?}", kim.played());
+
+    // Bo hears only Echo, so misses Kim's next voice message. His own
+    // server kept it for him, and he plays it from there.
+    bo.send(Command::Solo(Some(echo())));
+    bo.wait_say("Solo: only Echo").await;
+    let before = bo.played().len();
+    kim.send(Command::TalkStart(there.clone()));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    kim.send(Command::TalkStop);
+    bo.wait(
+        |e| matches!(e, Event::Missed(counts) if counts.iter().any(|(t, n)| *t == there && *n >= 1)),
+    )
+    .await;
+    assert_eq!(bo.played().len(), before);
+    bo.send(Command::Solo(None));
+    bo.send(Command::PlayMissed(there.clone()));
+    bo.wait_say("Downloading").await;
+    bo.wait(|e| matches!(e, Event::Missed(counts) if counts.iter().all(|(t, _)| *t != there)))
+        .await;
+    assert!(bo.played().len() > before, "{:?}", bo.played());
 }

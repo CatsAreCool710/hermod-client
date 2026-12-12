@@ -11,16 +11,12 @@ What works across servers so far:
 - Adding someone on another server as a contact, and answering their
   contact request.
 - Comparing safety words with them and marking them verified.
-- Messages, replies, reactions, nudges, status and stored history with
-  a contact on another server.
+- Talking, voice messages, messages, replies, reactions, nudges, status
+  and stored history with a contact on another server.
 - Joining a channel on another server, by name, by link or by invite,
   and everything above in it.
 - Blocking a person, or everyone on another server.
 - Choosing whose contact requests and channel invites reach you.
-
-Talking across servers is not supported yet. When you press the
-push-to-talk key for a conversation that crosses servers, the app plays
-the busy sound and says "Talking across servers is not supported yet."
 
 ## Addresses
 
@@ -40,11 +36,9 @@ and type the whole address. In the terminal clients, type
 `contact add kim@example.net`.
 
 Your server asks theirs for their keys, then passes on your contact
-request. The app says "Added Kim@example.net. You can write to each
-other once they accept your contact request. Talking across servers is
-not supported yet." When you accept someone's request, it says "Added
-Kim@example.net. You can write to each other now. Talking across servers
-is not supported yet."
+request. The app says "Added Kim@example.net. You can talk once they
+accept your contact request." When you accept someone's request, it says
+"Added Kim@example.net. You can talk to each other now."
 
 If it cannot add them, the app says why:
 
@@ -114,6 +108,43 @@ address, so it holds whatever server the person is on. Staff actions
 from another server, such as kicking, banning and changing the rules,
 are not supported yet: the staff of a channel act from the channel's
 own server.
+
+## Talking across servers
+
+Talking works as on one server. You hold the push-to-talk key, the app
+plays the talk-permit tone when you have the floor, and one person talks
+at a time.
+
+- The server that hosts the conversation gives the floor. When two
+  people on different servers press at once, that server decides who
+  talks. The other hears the busy sound and "Kim (example.net) is
+  talking. Wait for them to finish."
+- When that server takes longer than one second to answer, the app says
+  "Waiting for example.org." Keep holding the key. What you say while
+  you wait is kept, up to 2 seconds, and sent when you get the floor.
+- When no answer comes within 5 seconds, the app plays the busy sound
+  and says "The server did not answer. Try again."
+- When someone on another server talks, the app says who with their
+  server, as in "Kim (example.net) talking in Lobby on example.org." or
+  "Kim (example.net) talking to you."
+- The talk time limit is the one of the server that hosts the
+  conversation, or the channel's own.
+- Voice passes through the server that hosts the conversation. People
+  on your own server hear you without that detour. People on the
+  hosting server hear you one server later, and people on a third
+  server two servers later. Each server adds the time the network takes
+  between the two, usually well under a tenth of a second.
+
+Voice messages work as on one server. Your own server keeps each voice
+message for you, whether or not you were listening, for as long as the
+conversation and your own settings allow. **Talk > Play missed voice
+messages** (Ctrl+P) and `play` play them from your own server. Deleting
+your own voice message for everyone deletes it on every server that
+kept it.
+
+Push notifications about talk in a conversation on another server come
+from your own server. The other server does not get your push
+notification address.
 
 ## Which server hosts a conversation
 
@@ -235,9 +266,14 @@ more about who is in touch with whom:
   are invisible, and when you send something there. It does not learn
   your IP address or your push notification address. Your own server
   learns the same, as it does for conversations it hosts.
+- When you talk in a conversation that another server hosts, that
+  server learns when you start and stop talking, and passes your voice
+  on, encrypted. It keeps your voice message as your own server does,
+  encrypted, if the conversation keeps voice messages.
 - For a conversation your server hosts, the servers of the other people
-  in it get a copy of what is written there, encrypted, to keep for
-  their own people.
+  in it get a copy of what is written and said there, encrypted, to
+  keep for their own people. They are told when someone starts talking,
+  so that they can send push notifications to their own people.
 - Your own server learns whom you look up and whom you send requests to,
   as it does for people on your own server.
 - Your server keeps your block list, to drop what blocked people send.

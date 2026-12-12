@@ -163,10 +163,15 @@ operators can change it.
 Their server did not answer. Check the domain for typing mistakes, then
 try again later.
 
-### "Talking across servers is not supported yet."
+### "Waiting for example.org."
 
-Messages, nudges and channels work across servers. Voice does not yet.
-See [people on other servers](other-servers.md).
+You pressed the push-to-talk key in a conversation that another server
+hosts, and that server took longer than one second to give you the
+floor. Keep holding the key: the talk-permit tone plays when you have
+the floor, and what you said while you waited is sent, up to 2 seconds
+of it. When no answer comes within 5 seconds, the app says "The server
+did not answer. Try again." See [talking across
+servers](other-servers.md#talking-across-servers).
 
 ### "Can't reach example.org. Lobby on example.org will come back when it does."
 

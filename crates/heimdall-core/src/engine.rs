@@ -1322,9 +1322,6 @@ pub fn volume_words(volume: Option<u16>, local: Option<u16>) -> String {
     }
 }
 
-/// Said of a contact on another server, until voice crosses servers.
-const NO_TALK_ACROSS: &str = "Talking across servers is not supported yet.";
-
 /// What is said when someone adds you as a contact.
 pub fn contact_request_text(address: &str) -> String {
     format!(
@@ -2045,6 +2042,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     vox_turn: bool,
     /// When we asked for the floor, to give up if no answer comes.
     asked_at: Option<tokio::time::Instant>,
+    /// Said for this turn that another server is taking long to give
+    /// the floor.
+    slow_floor_said: bool,
     /// Requests for the floor we gave up waiting for, whose answers have
     /// not come: the server answers in order, so the next answers are
     /// theirs, not the turn asked for since, whose note and key differ.
@@ -2815,6 +2815,10 @@ async fn connect(login: &Login) -> anyhow::Result<(Route, Option<String>)> {
 /// How long to wait for the server to give us the floor.
 const FLOOR_WAIT: Duration = Duration::from_secs(5);
 
+/// How long the floor may take, when another server gives it, before
+/// the app says it is waiting for that server.
+const SLOW_FLOOR: Duration = Duration::from_secs(1);
+
 /// What the server says to a message past its budget, which it drops:
 /// older servers say the first, newer ones the second.
 const SLOW_DOWN: [&str; 2] = ["slow down", "You are sending too fast. Slow down."];
@@ -3175,6 +3179,7 @@ async fn session<M: Mic, S: Speaker>(
         clock_told: HashMap::new(),
         told_too_slow: false,
         asked_at: None,
+        slow_floor_said: false,
         stale_floor: 0,
         released_at: None,
         vox_asking: false,
@@ -3307,6 +3312,7 @@ async fn session<M: Mic, S: Speaker>(
     let ended: anyhow::Result<End> = async {
     loop {
         let floor_deadline = s.floor_deadline();
+        let slow_floor_at = s.slow_floor_at();
         let warn_at = s.warn_at;
         let replay_at = s.replay_due();
         let renew_at = s.renew_at;
@@ -3327,6 +3333,11 @@ async fn session<M: Mic, S: Speaker>(
 
             _ = sleep_until(floor_deadline) => {
                 s.floor_timeout()
+            }
+
+            _ = sleep_until(slow_floor_at) => {
+                s.slow_floor();
+                Vec::new()
             }
 
             _ = sleep_until(warn_at) => {
@@ -5652,11 +5663,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             && (c.keys().contains(&identity.identity_key) || c.new_key.as_ref() == Some(&key))
         {
             let shown = self.full_address(address);
-            self.say(if self.elsewhere(address).is_some() {
-                format!("Added {shown}. You can write to each other now. {NO_TALK_ACROSS}")
-            } else {
-                format!("Added {shown}. You can talk to each other now.")
-            });
+            self.say(format!("Added {shown}. You can talk to each other now."));
             return self.edit(move |v| {
                 if let Some(c) = v
                     .contacts
@@ -5689,13 +5696,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
         };
         let shown = self.full_address(address);
-        self.say(if self.elsewhere(address).is_some() {
-            format!(
-                "Added {shown}. You can write to each other once they accept your contact request. {NO_TALK_ACROSS}"
-            )
-        } else {
-            format!("Added {shown}. You can talk once they accept your contact request.")
-        });
+        self.say(format!(
+            "Added {shown}. You can talk once they accept your contact request."
+        ));
         let (key, verified, new_key) = self.trust_for(&name, &key);
         let saved = SavedContact {
             name: name.clone(),
@@ -6316,12 +6319,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     let name = self.said_name(&to);
                     return refuse(self, format!("Can't talk in {name}: {why}."));
                 }
-                // Voice does not cross servers yet.
-                if self.rooms.get(&id).is_some_and(|r| r.hub.is_some())
-                    || matches!(&to, Target::Contact(c) if self.elsewhere(c).is_some())
-                {
-                    return refuse(self, NO_TALK_ACROSS.into());
-                }
                 if !self.keys.is_ready(&id) {
                     return refuse(
                         self,
@@ -6408,6 +6405,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         self.talk = Talk::Requesting;
         self.asked_at = Some(tokio::time::Instant::now());
+        self.slow_floor_said = false;
         self.seq = 0;
         self.talk_target = Some(to);
         self.talk_scripted = scripted;
@@ -6578,6 +6576,39 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let seconds = self.rooms.get(id)?.talk_limit;
         let limit = Duration::from_secs(seconds.into());
         (limit > 2 * TIME_WARNING).then_some(limit)
+    }
+
+    /// When to say that the floor is taking long, if it is asked of
+    /// another server and that was not said for this turn yet.
+    fn slow_floor_at(&self) -> Option<tokio::time::Instant> {
+        if self.slow_floor_said
+            || !matches!(
+                self.talk,
+                Talk::Requesting | Talk::Releasing { granted: false }
+            )
+        {
+            return None;
+        }
+        self.floor_hub()?;
+        self.asked_at.map(|at| at + SLOW_FLOOR)
+    }
+
+    /// The server that gives the floor for the turn asked for, if it is
+    /// not this account's own.
+    fn floor_hub(&self) -> Option<String> {
+        let Some(Source::Room(id)) = &self.talk_to else {
+            return None;
+        };
+        self.rooms.get(id)?.hub.clone()
+    }
+
+    /// The floor is taking long: a held key with no tone is not left
+    /// silent.
+    fn slow_floor(&mut self) {
+        self.slow_floor_said = true;
+        if let Some(hub) = self.floor_hub() {
+            self.say(format!("Waiting for {hub}."));
+        }
     }
 
     /// When to give up waiting for the floor, if we are waiting.
@@ -8532,6 +8563,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.ignore_stream(stream, from, Source::Room(id), talker);
                     self.say(match conversation {
                         Target::Channel(c) => {
+                            let c = channel_words(&c);
                             format!("You are talking in {c} from another device.")
                         }
                         Target::Contact(c) => {
@@ -8547,6 +8579,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.ignore_stream(stream, from.clone(), Source::Room(id), talker);
                     self.say(match conversation {
                         Target::Channel(c) => {
+                            let c = channel_words(&c);
                             format!("{from} talking in {c}, not heard: you are deafened.")
                         }
                         Target::Contact(_) => {
@@ -8578,7 +8611,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 );
                 self.say(match conversation {
                     _ if held => format!("{from} is talking, but their audio is held until you accept their new keys."),
-                    Target::Channel(c) => format!("{from} talking in {c}."),
+                    Target::Channel(c) => format!("{from} talking in {}.", channel_words(&c)),
                     Target::Contact(_) => format!("{from} talking to you."),
                 });
             }

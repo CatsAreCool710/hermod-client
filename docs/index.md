@@ -30,8 +30,8 @@ history. Read the "Very experimental" section of the
 - [Keys and devices](keys-and-devices.md): safety words and verifying
   contacts, the recovery key, linking devices, changing keys, starting
   over, and logging devices out.
-- [People on other servers](other-servers.md): contacts, messages and
-  channels on other servers, contact requests and invites from other
+- [People on other servers](other-servers.md): contacts, talking,
+  messages and channels on other servers, contact requests and invites from other
   servers, blocking, what happens when a server cannot be reached, and
   what other servers learn. Off unless your server's
   operators turn it on.
