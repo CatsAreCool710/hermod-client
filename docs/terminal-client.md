@@ -137,7 +137,9 @@ last heard: kim@example.org
 ```
 
 `talking` is the conversation being talked to, or `no`; `selected` and
-`last heard` are `none` when there is none.
+`last heard` are `none` when there is none. A sixth line, `held: Den`,
+is there only while the push-to-talk key is on a channel because you
+scan or talk back to the last channel heard.
 
 ## Everyday commands
 
@@ -151,6 +153,13 @@ last heard: kim@example.org
 | `play stop` | Stops playing. |
 | `missed` | Says which conversations have missed voice messages. |
 | `solo [NAME]` | Hears only that contact; `solo off` hears everyone again. Solo is for contacts: for a channel, use `channel disconnect` or `channel voice off`. |
+| `listen all`, `listen one`, `listen scan` | Chooses how you listen to your channels: all connected channels (the default), only the selected channel live, or the channels of the scan list one voice at a time. `listen` alone says how you listen. See [listening to channels](settings.md#listening-to-channels-all-one-at-a-time-or-scan). |
+| `listen talkback on`, `listen talkback off` | Talk back to the last channel heard, off by default: while you listen to all channels, the push-to-talk key talks to the channel a voice came from for the hold time. |
+| `scan add [CHANNEL]`, `scan remove [CHANNEL]` | Puts a channel on the scan list, or takes it off. |
+| `scan priority CHANNEL`, `scan priority off` | Sets the channel whose voice cuts in while you scan, or none. |
+| `scan hold SECONDS` | Sets the hold time, 0 to 30. It is 4 to start with. |
+| `scan announce speech`, `sound` or `off` | Chooses how a move of the push-to-talk key to another channel is announced: its name said (the default), a short sound, or nothing. |
+| `scan on`, `scan off`, `scan` | `scan on` is `listen scan`; `scan off` is `listen all`; `scan` alone says how you listen. |
 | `status available`, `away`, `busy` or `invisible` `[MESSAGE]` | Sets your status, with a message if you like. `back` is `status available`. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them. |
 | `help` (or `h`, `?`) | Lists the commands. Staff commands show only to those whose role on the server, or level on a channel's staff, lets them use them. |
 | `log off`, `normal` or `detailed` | Sets the diagnostic log's level; see [logs](troubleshooting.md#logs). |
@@ -217,6 +226,7 @@ unless you name one. Type the group's name alone for a hint.
 | `channel who` | Who is online in it. |
 | `channel hear` | Who can hear it, from its encrypted group: each with display name, address, devices and whether you verified them. |
 | `channel disconnect [CHANNEL]`, `channel connect [CHANNEL]` | Disconnects the channel on every device of your account, or connects it again. While it is disconnected you stay a member, no voice, messages or notifications come from it, and you do not count among those who can hear. Connecting brings what was said meanwhile from the channel's history. See [connecting and disconnecting channels](settings.md#connecting-and-disconnecting-channels). |
+| `channel connect all`, `channel disconnect all` | Connects or disconnects every channel at once. |
 | `channel mute`, `channel unmute` | Mutes or unmutes notifications: its messages and nudges make no sound and are not printed as they arrive. |
 | `channel read on`, `off` or `default` | Reads its messages aloud as they arrive, or not, whatever the app's setting. |
 | `channel pin`, `channel unpin` | Keeps the channel at the top of the lists, or not, on every device of your account. |

@@ -30,6 +30,7 @@ mod autostart;
 mod compose;
 mod global_key;
 mod invite_links;
+mod listening;
 mod new_channel;
 mod notifications;
 #[cfg(target_os = "linux")]
@@ -168,6 +169,13 @@ const ID_CH_ASK_TO_JOIN: i32 = 1122;
 const ID_CH_OPEN_SERVERS: i32 = 1123;
 const ID_CH_NICKNAME: i32 = 1124;
 const ID_CH_CONNECT: i32 = 1125;
+const ID_LISTEN_ALL: i32 = 1126;
+const ID_LISTEN_ONE: i32 = 1127;
+const ID_LISTEN_SCAN: i32 = 1128;
+const ID_TALK_BACK: i32 = 1129;
+const ID_SCAN_LIST: i32 = 1130;
+const ID_CONNECT_ALL: i32 = 1131;
+const ID_DISCONNECT_ALL: i32 = 1132;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -547,6 +555,11 @@ struct App {
     channel_limits: Option<ChannelLimits>,
     /// The conversation last heard from, as the engine says.
     last_heard: Option<Target>,
+    /// The channel the push-to-talk key talks to in place of the
+    /// selected conversation, while the account scans or talks back.
+    held: Option<Target>,
+    /// How the account listens to its channels, as the engine says.
+    listening: listening::Listening,
     /// How much this computer keeps of its history.
     history_limits: heimdall_core::history::Limits,
     /// Our display name, as the engine last said.
@@ -646,6 +659,7 @@ impl App {
                 pinned: self.selected_pinned(),
                 deafened: self.deafened,
                 status: &self.status,
+                listening: &self.listening,
             },
         );
     }
@@ -805,8 +819,13 @@ impl App {
     /// Where the talk key talks: in reply mode, whoever talked last; else,
     /// or until someone talks, the selected conversation.
     fn talk_target(&self) -> Option<Target> {
+        // A channel held while the account scans or talks back comes
+        // first.
         let last = self.last_heard.clone().filter(|_| self.reply_mode);
-        last.or_else(|| self.selected().map(Item::target))
+        self.held
+            .clone()
+            .or(last)
+            .or_else(|| self.selected().map(Item::target))
     }
 
     fn talk_mode_now(&self) -> engine::TalkMode {
@@ -1398,12 +1417,32 @@ impl App {
             ));
         }
         match event {
+            Event::Listening {
+                mode,
+                scan,
+                priority,
+                hold,
+                talk_back,
+                announce,
+            } => {
+                self.listening = listening::Listening {
+                    mode,
+                    scan,
+                    priority,
+                    hold,
+                    talk_back,
+                    announce,
+                };
+                check_listening(&self.w.frame, &self.listening);
+            }
             Event::TalkTargets {
                 mode,
                 selected,
                 last_heard,
+                held,
             } => {
                 self.last_heard = last_heard;
+                self.held = held;
                 // A script may change these: the app follows.
                 let reply = mode == engine::TalkMode::LastHeard;
                 if reply != self.reply_mode {
@@ -1525,6 +1564,7 @@ impl App {
                 online,
                 strangers,
                 disconnected,
+                elsewhere,
             } => account::soon(move |app| {
                 settings::audience_dialog(
                     app,
@@ -1532,7 +1572,7 @@ impl App {
                     hearers,
                     online,
                     strangers,
-                    disconnected,
+                    (disconnected, elsewhere),
                 )
             }),
             Event::Warning(text) => account::soon(move |app| settings::warning_box(app, &text)),
@@ -2715,6 +2755,71 @@ fn action(app: &Shared, id: i32) {
                 bar.check_item(ID_SOLO, a.solo);
             }
             a.send(Command::Solo(target));
+        }
+        ID_LISTEN_ALL | ID_LISTEN_ONE | ID_LISTEN_SCAN => {
+            use engine::{ListenAct, ListenMode};
+            let mode = match id {
+                ID_LISTEN_ONE => ListenMode::One,
+                ID_LISTEN_SCAN => ListenMode::Scan,
+                _ => ListenMode::All,
+            };
+            let a = app.borrow();
+            // The engine's answer checks the item of the mode in use.
+            check_listening(&a.w.frame, &a.listening);
+            if a.listening.mode != mode {
+                a.send(Command::Listen(ListenAct::Mode(mode)));
+            }
+        }
+        ID_TALK_BACK => {
+            let a = app.borrow();
+            let on = !a.listening.talk_back;
+            check_listening(&a.w.frame, &a.listening);
+            a.send(Command::Listen(engine::ListenAct::TalkBack(on)));
+        }
+        ID_SCAN_LIST => {
+            let (now, channels) = {
+                let a = app.borrow();
+                let channels: Vec<(String, String)> = a.items[CHANNELS]
+                    .iter()
+                    .filter_map(|i| match i {
+                        Item::Channel(c) => {
+                            Some((c.name.clone(), heimdall_core::commands::channel_spoken(c)))
+                        }
+                        Item::Contact(_) => None,
+                    })
+                    .collect();
+                (a.listening.clone(), channels)
+            };
+            if channels.is_empty() {
+                app.borrow_mut().say("You have no channels to scan.");
+                return;
+            }
+            if let Some(act) = listening::ask(&frame, &now, &channels) {
+                app.borrow().send(Command::Listen(act));
+            }
+        }
+        ID_CONNECT_ALL => app.borrow().send(Command::SetAllConnected(true)),
+        ID_DISCONNECT_ALL => {
+            let connected = app.borrow().items[CHANNELS]
+                .iter()
+                .filter(|i| matches!(i, Item::Channel(c) if !c.disconnected))
+                .count();
+            if connected == 0 {
+                app.borrow_mut().say("No channel is connected.");
+                return;
+            }
+            let question = format!(
+                "Disconnect {}? You stay a member of each. No voice, messages or notifications come from them on any of your devices until you connect them again.",
+                match connected {
+                    1 => "your 1 connected channel".to_string(),
+                    n => format!("all {n} connected channels"),
+                }
+            );
+            if confirm(&frame, &question, "Disconnect all channels") {
+                app.borrow().send(Command::SetAllConnected(false));
+            } else {
+                app.borrow_mut().say("Nothing changed.");
+            }
         }
         ID_CH_INFO => channel_command(app, id),
         ID_CH_CONNECT => {
@@ -4230,6 +4335,8 @@ struct Menus<'a> {
     /// No voices play.
     deafened: bool,
     status: &'a Status,
+    /// How the account listens to its channels.
+    listening: &'a listening::Listening,
 }
 
 /// The menu bar. Staff items are there only for what this account may do:
@@ -4247,6 +4354,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         pinned,
         deafened,
         status,
+        listening,
     } = menus;
     let file = Menu::builder()
         .append_item(
@@ -4366,6 +4474,52 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "Read aloud the newest message not yet read",
         )
         .build();
+    // How the account listens to its channels.
+    let listen = Menu::builder()
+        .append_radio_item(
+            ID_LISTEN_ALL,
+            "&All channels",
+            "Every connected channel is heard",
+        )
+        .append_radio_item(
+            ID_LISTEN_ONE,
+            "&One channel at a time",
+            "Only the selected channel is heard live; the others stay connected, and their voice is kept as missed voice messages",
+        )
+        .append_radio_item(
+            ID_LISTEN_SCAN,
+            "&Scan",
+            "The channels of the scan list are heard, one voice at a time",
+        )
+        .append_separator()
+        .append_item(
+            ID_SCAN_LIST,
+            "Scan &list...",
+            "The channels heard while you scan, the priority channel, the hold time and how a change of channel is announced",
+        )
+        .append_check_item(
+            ID_TALK_BACK,
+            "Talk &back to the last channel heard",
+            "While you listen to all channels, the push-to-talk key talks to the channel a voice came from for the hold time",
+        )
+        .append_separator()
+        .append_item(
+            ID_CONNECT_ALL,
+            "&Connect all channels",
+            "Connect every channel you disconnected",
+        )
+        .append_item(
+            ID_DISCONNECT_ALL,
+            "&Disconnect all channels...",
+            "Disconnect every channel: you stay a member of each, and nothing comes from them",
+        )
+        .build();
+    talk.append_separator();
+    talk.append_submenu(
+        listen,
+        "&Listening",
+        "How you listen to your channels: all of them, one at a time, or scanning",
+    );
     let mut channel = Menu::builder().append_item(
         ID_CH_INFO,
         "Channel &info\tCtrl+I",
@@ -4663,6 +4817,18 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         bar.check_item(ID_REPLY_MODE, reply_mode);
     }
     check_status(frame, status);
+    check_listening(frame, listening);
+}
+
+/// Checks the Listening menu's items as the account listens.
+fn check_listening(frame: &Frame, listening: &listening::Listening) {
+    use engine::ListenMode;
+    if let Some(bar) = frame.get_menu_bar() {
+        bar.check_item(ID_LISTEN_ALL, listening.mode == ListenMode::All);
+        bar.check_item(ID_LISTEN_ONE, listening.mode == ListenMode::One);
+        bar.check_item(ID_LISTEN_SCAN, listening.mode == ListenMode::Scan);
+        bar.check_item(ID_TALK_BACK, listening.talk_back);
+    }
 }
 
 fn check_status(frame: &Frame, status: &Status) {
@@ -5032,6 +5198,7 @@ fn main() {
                 pinned: false,
                 deafened: heimdall_core::audio_settings::get().deafened,
                 status: &Status::default(),
+                listening: &listening::Listening::default(),
             },
         );
 
@@ -5334,6 +5501,8 @@ fn main() {
             reply_mode,
             channel_limits: None,
             last_heard: None,
+            held: None,
+            listening: listening::Listening::default(),
             history_limits,
             display_name: String::new(),
             control_socket,

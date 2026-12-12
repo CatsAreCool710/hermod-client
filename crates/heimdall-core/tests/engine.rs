@@ -96,6 +96,7 @@ async fn talk_goes_to_the_chosen_conversation_or_whoever_talked_last() {
             mode: engine::TalkMode::Selected,
             selected: Some(echo()),
             last_heard: None,
+            held: None,
         }
     );
     kim.send(Command::TalkToggle);
@@ -5706,4 +5707,364 @@ async fn every_device_of_an_account_follows_a_disconnected_channel() {
     }
     kim.wait_lists(|c, _| c.iter().any(|c| c.name == "Lobby" && c.can_hear == 1))
         .await;
+}
+
+/// How many voices this client has played from their start.
+fn voices_played(client: &Client) -> usize {
+    client.played().iter().filter(|p| *p == "frame 1").count()
+}
+
+/// Listening to one channel at a time: only the selected channel is
+/// heard live. The others stay connected, their messages arrive, and
+/// their voice is kept as missed voice messages. The other members count
+/// the account as hearing the selected channel only.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_channel_at_a_time_plays_the_selected_channel_only() {
+    use heimdall_core::engine::{ListenAct, ListenMode};
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let hears = |name: &'static str, n: u32| {
+        move |c: &[heimdall_proto::ChannelInfo], _: &[heimdall_proto::ContactInfo]| {
+            c.iter().any(|c| c.name == name && c.can_hear == n)
+        }
+    };
+
+    // All channels to start with, and the apps are told.
+    sam.send(Command::Listen(ListenAct::Show));
+    sam.wait_say("Listening to all channels: every connected channel is heard.")
+        .await;
+    kim.wait_lists(hears("Lobby", 1)).await;
+    kim.wait_lists(hears("Den", 1)).await;
+
+    sam.send(Command::Select(Some(lobby.clone())));
+    sam.send(Command::Listen(ListenAct::Mode(ListenMode::One)));
+    sam.wait_say("Listening to one channel at a time.").await;
+    sam.wait(|e| {
+        matches!(
+            e,
+            Event::Listening {
+                mode: ListenMode::One,
+                ..
+            }
+        )
+    })
+    .await;
+    sam.send(Command::Listen(ListenAct::Mode(ListenMode::One)));
+    sam.wait_say("You are listening to one channel at a time already.")
+        .await;
+
+    // Kim counts him in the selected channel only, and is told why.
+    kim.wait_lists(hears("Den", 0)).await;
+    kim.wait_lists(hears("Lobby", 1)).await;
+    kim.send(Command::WhoCanHear(den.clone()));
+    let Event::Audience {
+        hearers, elsewhere, ..
+    } = kim.wait(|e| matches!(e, Event::Audience { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(hearers.is_empty(), "{hearers:?}");
+    assert_eq!(elsewhere.len(), 1, "{elsewhere:?}");
+
+    // A message in the other channel arrives. Voice there is not played:
+    // it is kept as a missed voice message.
+    kim.send(Command::SendMessage {
+        to: den.clone(),
+        text: "over here".into(),
+        reply_to: None,
+    });
+    sam.wait(|e| text_of(e).as_deref() == Some("over here"))
+        .await;
+    kim.send(Command::TalkStart(den.clone()));
+    assert_eq!(kim.wait(is_talking).await, talking(true, &den));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    kim.send(Command::TalkStop);
+    let missed = den.clone();
+    sam.wait(|e| {
+        matches!(e, Event::Missed(counts) if counts.iter().any(|(t, n)| *t == missed && *n == 1))
+    })
+    .await;
+    assert_eq!(voices_played(&sam), 0, "{:?}", sam.played());
+
+    // The selected channel is heard.
+    kim.send(Command::TalkStart(lobby.clone()));
+    sam.wait_say("Kim talking in Lobby").await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    assert_eq!(voices_played(&sam), 1, "{:?}", sam.played());
+
+    // Selecting the other channel makes it the live one at once, with
+    // nothing to connect, and the count follows.
+    sam.send(Command::Select(Some(den.clone())));
+    kim.send(Command::TalkStart(den.clone()));
+    sam.wait_say("Kim talking in Den").await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    assert_eq!(voices_played(&sam), 2, "{:?}", sam.played());
+    kim.wait_lists(hears("Den", 1)).await;
+    kim.wait_lists(hears("Lobby", 0)).await;
+
+    // Back to all channels: both are heard, and both count.
+    sam.send(Command::Listen(ListenAct::Mode(ListenMode::All)));
+    sam.wait_say("Listening to all channels.").await;
+    kim.wait_lists(hears("Lobby", 1)).await;
+    kim.wait_lists(hears("Den", 1)).await;
+    kim.send(Command::TalkStart(lobby.clone()));
+    sam.wait_say("Kim talking in Lobby").await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    assert_eq!(voices_played(&sam), 3, "{:?}", sam.played());
+}
+
+/// Scanning and talking back: after a voice on a channel, the
+/// push-to-talk key talks there for the hold time, then to the selected
+/// conversation again, and each move is announced.
+#[tokio::test(flavor = "multi_thread")]
+async fn scanning_and_talking_back_hold_the_push_to_talk_key() {
+    use heimdall_core::engine::{ListenAct, ListenMode, SwitchAnnounce};
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let held = |want: Option<Target>| move |e: &Event| matches!(e, Event::TalkTargets { held, .. } if *held == want);
+    sam.send(Command::Select(Some(lobby.clone())));
+    sam.wait(|e| {
+        matches!(
+            e,
+            Event::TalkTargets {
+                selected: Some(_),
+                ..
+            }
+        )
+    })
+    .await;
+
+    // With all channels and talking back off, as an account starts, a
+    // voice elsewhere moves nothing.
+    kim.send(Command::TalkStart(den.clone()));
+    sam.wait_say("Kim talking in Den").await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    sam.send(Command::Talk);
+    assert_eq!(sam.wait(is_talking).await, talking(true, &lobby));
+    sam.send(Command::TalkStop);
+    assert_eq!(sam.wait(is_talking).await, talking(false, &lobby));
+
+    // Talking back on, with a hold time of two seconds.
+    sam.send(Command::Listen(ListenAct::Hold(31)));
+    sam.wait_say("The hold time is 0 to 30 seconds.").await;
+    sam.send(Command::Listen(ListenAct::Hold(2)));
+    sam.wait_say("The hold time is 2 seconds.").await;
+    sam.send(Command::Listen(ListenAct::TalkBack(true)));
+    sam.wait_say("Talk back to the last channel heard is on.")
+        .await;
+    kim.send(Command::TalkStart(den.clone()));
+    // The move is said, and the apps are told.
+    sam.wait_all(&[
+        &held(Some(den.clone())),
+        &|e| matches!(e, Event::Say(t) if t == "To Den."),
+    ])
+    .await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    // During the hold time the key talks to Den.
+    sam.send(Command::Talk);
+    assert_eq!(sam.wait(is_talking).await, talking(true, &den));
+    sam.send(Command::TalkStop);
+    assert_eq!(sam.wait(is_talking).await, talking(false, &den));
+    // After it, to the selected channel again: said, and told.
+    sam.wait_all(&[
+        &held(None),
+        &|e| matches!(e, Event::Say(t) if t == "Back to Lobby."),
+    ])
+    .await;
+    sam.send(Command::Talk);
+    assert_eq!(sam.wait(is_talking).await, talking(true, &lobby));
+    sam.send(Command::TalkStop);
+    assert_eq!(sam.wait(is_talking).await, talking(false, &lobby));
+
+    // Scanning Den, with a sound in place of the name. The selected
+    // channel is heard too.
+    sam.send(Command::Listen(ListenAct::TalkBack(false)));
+    sam.wait_say("Talk back to the last channel heard is off.")
+        .await;
+    sam.send(Command::Listen(ListenAct::Scan {
+        channels: vec!["Den".into()],
+        priority: Some("Den".into()),
+        hold: 1,
+        announce: SwitchAnnounce::Sound,
+    }));
+    sam.wait_say(
+        "The scan list has 1 channel, Den is the priority channel, and the hold time is 1 second.",
+    )
+    .await;
+    sam.send(Command::Listen(ListenAct::Mode(ListenMode::Scan)));
+    sam.wait_say("Scanning 1 channel, one voice at a time.")
+        .await;
+    sam.wait(|e| {
+        matches!(e, Event::Listening { mode: ListenMode::Scan, scan, priority: Some(p), hold: 1, .. }
+            if scan == &["Den".to_string()] && p == "Den")
+    })
+    .await;
+    let tones = |c: &Client| {
+        c.played()
+            .iter()
+            .filter(|p| *p == "tone ChannelChanged")
+            .count()
+    };
+    let before = tones(&sam);
+    kim.send(Command::TalkStart(den.clone()));
+    sam.wait(held(Some(den.clone()))).await;
+    kim.send(Command::TalkStop);
+    sam.wait(held(None)).await;
+    // A sound each way, and nothing said of the move.
+    assert_eq!(tones(&sam), before + 2, "{:?}", sam.played());
+    assert!(
+        !sam.earlier()
+            .iter()
+            .rev()
+            .take(12)
+            .any(|e| e.contains("Back to Lobby")),
+        "{:?}",
+        sam.earlier()
+    );
+}
+
+/// How an account listens is the account's: its other devices follow.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_device_of_an_account_listens_the_same_way() {
+    use heimdall_core::engine::{ListenAct, ListenMode};
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut laptop = Client::logged_in(&server, "Sam").await;
+    let _lobby = share_channel(&mut kim, &mut laptop, "Lobby").await;
+    let mut phone = Client::start(&server, "Sam", PASSWORD);
+    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    else {
+        unreachable!()
+    };
+    laptop.wait(|e| *e == Event::LinkRequested).await;
+    laptop.send(Command::LinkDevice(code));
+    phone.wait(|e| *e == Event::Linked).await;
+    // As an account starts: all channels, four seconds, no talking back.
+    phone
+        .wait(|e| {
+            matches!(e, Event::Listening { mode: ListenMode::All, scan, priority: None, hold: 4, talk_back: false, .. }
+                if scan.is_empty())
+        })
+        .await;
+
+    laptop.send(Command::Listen(ListenAct::ScanAdd("lobby".into())));
+    laptop
+        .wait_say("Added Lobby to the scan list. It has 1 channel.")
+        .await;
+    laptop.send(Command::Listen(ListenAct::Hold(7)));
+    laptop.send(Command::Listen(ListenAct::TalkBack(true)));
+    laptop.send(Command::Listen(ListenAct::Mode(ListenMode::Scan)));
+    phone
+        .wait(|e| {
+            matches!(e, Event::Listening { mode: ListenMode::Scan, scan, hold: 7, talk_back: true, .. }
+                if scan == &["Lobby".to_string()])
+        })
+        .await;
+    // Taking the channel off the list on the phone reaches the laptop.
+    phone.send(Command::Listen(ListenAct::ScanRemove("Lobby".into())));
+    phone.wait_say("Took Lobby off the scan list.").await;
+    laptop
+        .wait(|e| matches!(e, Event::Listening { scan, .. } if scan.is_empty()))
+        .await;
+    phone.send(Command::Listen(ListenAct::ScanAdd("Nowhere".into())));
+    phone.wait_say("Nowhere is not in your channels.").await;
+}
+
+/// Connect all and Disconnect all act on every channel at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn all_channels_are_connected_or_disconnected_at_once() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let _lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let _den = share_channel(&mut kim, &mut sam, "Den").await;
+
+    sam.send(Command::SetAllConnected(true));
+    sam.wait_say("Every channel is connected already.").await;
+    sam.send(Command::SetAllConnected(false));
+    sam.wait_say("Disconnected 2 channels. You stay a member of each.")
+        .await;
+    sam.wait_lists(|c, _| c.len() == 2 && c.iter().all(|c| c.disconnected))
+        .await;
+    kim.wait_lists(|c, _| c.iter().all(|c| c.can_hear == 0 && c.online == 0))
+        .await;
+    sam.send(Command::SetAllConnected(false));
+    sam.wait_say("Every channel is disconnected already.").await;
+    sam.send(Command::SetAllConnected(true));
+    sam.wait_say("Connected 2 channels.").await;
+    sam.wait_lists(|c, _| c.len() == 2 && c.iter().all(|c| !c.disconnected))
+        .await;
+    kim.wait_lists(|c, _| c.iter().all(|c| c.can_hear == 1))
+        .await;
+}
+
+/// Scanning plays one voice at a time: a voice that starts while
+/// another plays is kept as a missed voice message, and the priority
+/// channel's voice cuts in on another channel's.
+#[tokio::test(flavor = "multi_thread")]
+async fn while_scanning_the_priority_channel_cuts_in() {
+    use heimdall_core::engine::{ListenAct, ListenMode, SwitchAnnounce};
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let den = share_channel(&mut bo, &mut sam, "Den").await;
+    sam.send(Command::Listen(ListenAct::Scan {
+        channels: vec!["Lobby".into(), "Den".into()],
+        priority: Some("Den".into()),
+        hold: 0,
+        announce: SwitchAnnounce::Off,
+    }));
+    sam.send(Command::Listen(ListenAct::Mode(ListenMode::Scan)));
+    sam.wait_say("Scanning 2 channels, one voice at a time.")
+        .await;
+    let missed = |n: u32| {
+        let lobby = lobby.clone();
+        move |e: &Event| matches!(e, Event::Missed(counts) if counts.iter().any(|(t, m)| *t == lobby && *m == n))
+    };
+
+    // Kim is heard in Lobby until Bo talks in the priority channel.
+    kim.send(Command::TalkStart(lobby.clone()));
+    sam.wait_say("Kim talking in Lobby").await;
+    bo.send(Command::TalkStart(den.clone()));
+    sam.wait_say("Den cuts in. What Kim was saying is kept as a missed voice message.")
+        .await;
+    sam.wait_say("Bo talking in Den").await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    kim.send(Command::TalkStop);
+    sam.wait(missed(1)).await;
+
+    // While Bo talks, another voice in Lobby is not played either, and
+    // nothing is said of it: it waits as a missed voice message.
+    kim.send(Command::TalkStart(lobby.clone()));
+    assert_eq!(kim.wait(is_talking).await, talking(true, &lobby));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    kim.send(Command::TalkStop);
+    let first = sam
+        .wait(|e| {
+            matches!(e, Event::Missed(_))
+                || matches!(e, Event::Say(t) if t.contains("talking in Lobby"))
+        })
+        .await;
+    assert!(missed(2)(&first), "{first:?}");
+    bo.send(Command::TalkStop);
+    sam.wait_say("Bo done").await;
+
+    // With nothing playing, Lobby is heard again.
+    kim.send(Command::TalkStart(lobby.clone()));
+    sam.wait_say("Kim talking in Lobby").await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
 }

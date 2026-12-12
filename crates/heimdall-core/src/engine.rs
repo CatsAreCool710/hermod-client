@@ -44,6 +44,8 @@ use crate::transport::{self, Frame, QuicDoc};
 mod channels;
 mod connect;
 mod links;
+pub mod listen;
+mod listening;
 mod listing;
 mod messages;
 mod moderation;
@@ -91,6 +93,8 @@ pub struct NewChannel {
     #[serde(default)]
     pub anyway: bool,
 }
+pub use listen::{ListenMode, Listening, SwitchAnnounce};
+pub use listening::{ListenAct, listening_lines};
 pub use people::{Hearer, describe_audience};
 
 /// How to log in.
@@ -675,6 +679,16 @@ pub enum Command {
     /// comes from the channel's history when it is connected again. A
     /// contact is refused.
     SetConnected(Target, bool),
+    /// Connect every channel, or disconnect every one, as
+    /// [`Command::SetConnected`] does one.
+    SetAllConnected(bool),
+    /// Change how the account listens to its channels, or say how it
+    /// does: all channels, one channel at a time or scanning, the scan
+    /// list, the priority channel, the hold time, talking back to the
+    /// last channel heard, and how a change of channel is announced.
+    /// Kept for the whole account. The settings come back as
+    /// [`Event::Listening`].
+    Listen(ListenAct),
     /// Get a contact's attention, or a channel's for its admins.
     Nudge(Target),
     /// Send a text message. With `reply_to`, it answers that item of the
@@ -1177,6 +1191,12 @@ pub enum Event {
         /// there until they connect it again.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         disconnected: Vec<String>,
+        /// Members of a channel who are in it now and play another
+        /// channel on every device they have there: they are not among
+        /// `hearers`, and what is said is kept for them as a missed
+        /// voice message.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        elsewhere: Vec<String>,
     },
     /// Something important enough to stop and tell the user, as in a
     /// message box: someone who should not be is in a conversation, or
@@ -1375,6 +1395,25 @@ pub enum Event {
         mode: TalkMode,
         selected: Option<Target>,
         last_heard: Option<Target>,
+        /// The channel the push-to-talk key talks to now in place of
+        /// the selected conversation: one a voice plays from, or was
+        /// just heard from, while the account scans or talks back to
+        /// the last channel heard. It comes before `mode`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<Target>,
+    },
+    /// How the account listens to its channels ([`Command::Listen`]),
+    /// with channels as the lists name them. Sent when it changes, and
+    /// once the account's settings are read.
+    Listening {
+        mode: ListenMode,
+        scan: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        priority: Option<String>,
+        /// The hold time in seconds.
+        hold: u8,
+        talk_back: bool,
+        announce: SwitchAnnounce,
     },
     /// This device is not linked to the account yet. Show `code`, to be
     /// typed on a device the account has ([`Command::LinkDevice`]), or
@@ -1941,6 +1980,12 @@ enum Note {
         hello: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<heimdall_e2ee::ProfileShare>,
+        /// This device does not play the channel live: the account
+        /// listens to one channel at a time or scans, and this is not a
+        /// channel the device plays. Members whose devices in a channel
+        /// all say so do not count among those who can hear it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        elsewhere: bool,
     },
     /// Sent with a request to talk, so listeners know who it is. `turn`
     /// is the turn's random id: its audio opens only with it. `codec` is
@@ -2159,6 +2204,10 @@ struct Vault {
     /// them once it has the channel open.
     #[serde(default)]
     connection_owed: std::collections::BTreeSet<String>,
+    /// How the account listens to its channels: all of them, one at a
+    /// time, or scanning, with the scan list and the hold time.
+    #[serde(default)]
+    listening: listen::Listening,
     /// The display name and the profile key.
     #[serde(default)]
     profile: people::OwnProfile,
@@ -2718,6 +2767,25 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// When to say again which group this device sees, where a split
     /// was seen: see [`Session::split_due`].
     split_check: Option<tokio::time::Instant>,
+    /// The voices playing from channels and the channel the push-to-talk
+    /// key is held on, as the listening settings decide.
+    scanner: listen::Scanner,
+    /// When the hold time ends.
+    listen_at: Option<tokio::time::Instant>,
+    /// When to tell the channels which of them this device plays live.
+    tell_at: Option<tokio::time::Instant>,
+    /// Where the push-to-talk key talked when that was last looked at.
+    key_now: Option<Target>,
+    /// The held channel the apps were last told.
+    held_said: Option<Target>,
+    /// The listening settings the apps were last told.
+    listening_told: Option<listen::Listening>,
+    /// The connections of each room that said their device plays
+    /// another channel, by room.
+    elsewhere: HashMap<String, HashSet<u32>>,
+    /// Whether this device last told each room that it plays another
+    /// channel.
+    told_elsewhere: HashMap<String, bool>,
     /// Logged out for good: delete the keys when the session ends.
     wipe: bool,
     /// The server's message of the day, as it last said.
@@ -3821,6 +3889,14 @@ async fn session<M: Mic, S: Speaker>(
         refreshing: HashSet::new(),
         recheck: HashMap::new(),
         split_check: None,
+        scanner: listen::Scanner::default(),
+        listen_at: None,
+        tell_at: None,
+        key_now: None,
+        held_said: None,
+        listening_told: None,
+        elsewhere: HashMap::new(),
+        told_elsewhere: HashMap::new(),
         outbox: HashSet::new(),
         outbox_at: None,
         settling: HashMap::new(),
@@ -3927,6 +4003,13 @@ async fn session<M: Mic, S: Speaker>(
             _ = sleep_until(recheck_at) => s.recheck_due(),
 
             _ = sleep_until(s.split_check) => s.split_due(),
+
+            _ = sleep_until(s.listen_at) => {
+                s.listen_due();
+                Vec::new()
+            }
+
+            _ = sleep_until(s.tell_at) => s.tell_due(),
 
             _ = sleep_until(s.outbox_at) => {
                 s.outbox_due();
@@ -4854,6 +4937,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// The vault changed: follow its rooms and show its lists.
     fn vault_changed(&mut self) -> Vec<Out> {
         let mut out = self.sync_rooms();
+        self.listening_changed();
         self.presence_changed();
         out.extend(self.profile_changed());
         out
@@ -5856,12 +5940,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         {
             r.announced = true;
         }
+        let elsewhere = !self.plays_live(id);
         let note = Note::Presence {
             availability: self.shown_availability(),
             hello,
             profile: self.own_share(),
+            elsewhere,
         };
         let data = self.seal(id, &note)?;
+        self.told_elsewhere.insert(id.to_string(), elsewhere);
         Some(room(RoomRequest::Post {
             room: id.to_string(),
             to,
@@ -5951,8 +6038,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             availability,
             hello,
             profile,
+            elsewhere,
         } = note
         {
+            let quiet = self.elsewhere.entry(id.clone()).or_default();
+            let changed = if elsewhere {
+                quiet.insert(from)
+            } else {
+                quiet.remove(&from)
+            };
+            if changed {
+                // Who can hear follows what each device plays.
+                self.lists_changed();
+            }
             let Some(r) = self.rooms.get_mut(&id) else {
                 return out;
             };
@@ -6731,7 +6829,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.reopen_due {
             self.device_gone();
         }
-        self.talk_target = None;
+        // The hold time starts again where this device just talked.
+        if let Some(to) = self.talk_target.take() {
+            self.talked_to(&to);
+        }
         self.talk_scripted = false;
         self.my_stream = None;
     }
@@ -6993,15 +7094,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             mode: self.talk_mode,
             selected: self.selected.clone(),
             last_heard: self.last_heard.clone(),
+            held: self.held_target(),
         });
     }
 
     /// Talks where the [`TalkMode`] says.
     fn talk(&mut self, scripted: bool) -> Vec<Out> {
-        let to = match self.talk_mode {
+        // A channel held after a voice, as the account scans or talks
+        // back, comes first.
+        let to = self.held_target().or_else(|| match self.talk_mode {
             TalkMode::LastHeard => self.last_heard.clone().or_else(|| self.selected.clone()),
             TalkMode::Selected => self.selected.clone(),
-        };
+        });
         match to {
             Some(to) => self.talk_start(to, scripted),
             None => {
@@ -7652,6 +7756,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.echo_turn = new_turn();
         }
         if incoming.ignored {
+            self.scanner.dropped(stream);
             return;
         }
         let speaker_stream = stream;
@@ -7678,6 +7783,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Some(why) => self.say(format!("{} stopped: {why}.", incoming.from)),
             None => self.say(format!("{} done.", incoming.from)),
         }
+        // The hold time starts where the account scans or talks back.
+        self.voice_over(stream);
     }
 
     // --- linking ------------------------------------------------------------
@@ -8081,6 +8188,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 who: person(who)?,
             },
             Command::ChannelLink(channel) => Command::ChannelLink(self.typed_channel(&channel)?),
+            Command::Listen(ListenAct::ScanAdd(channel)) => {
+                Command::Listen(ListenAct::ScanAdd(self.typed_channel(&channel)?))
+            }
+            Command::Listen(ListenAct::ScanRemove(channel)) => {
+                Command::Listen(ListenAct::ScanRemove(self.typed_channel(&channel)?))
+            }
+            Command::Listen(ListenAct::Priority(Some(channel))) => {
+                Command::Listen(ListenAct::Priority(Some(self.typed_channel(&channel)?)))
+            }
             Command::SetNickname { channel, nickname } => Command::SetNickname {
                 channel: self.typed_channel(&channel)?,
                 nickname,
@@ -8194,6 +8310,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     }
                     self.selected = chosen;
                     self.emit_talk_targets();
+                    // Which channel is live follows the selection where
+                    // the account listens to one at a time or scans.
+                    self.listening_changed();
                 }
                 Vec::new()
             }
@@ -8401,6 +8520,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Vec::new()
             }
             Command::SetConnected(to, connected) => self.set_connected(to, connected),
+            Command::SetAllConnected(connected) => self.set_all_connected(connected),
+            Command::Listen(act) => self.listen(act),
             Command::Solo(target) => {
                 match &target {
                     Some(t) => self.say(format!("Solo: only {} is heard.", target_words(t))),
@@ -9765,6 +9886,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     // Solo on another conversation: not heard, not said,
                     // and its audio dropped as it comes.
                     tracing::debug!(%from, "not heard: solo");
+                    self.ignore_stream(stream, from, Source::Room(id), talker);
+                    return out;
+                }
+                if !self.voice_starts(&id, stream) {
+                    // A channel this device does not play live, or a
+                    // voice that starts while another plays as the
+                    // account scans: not heard, not said, and kept as
+                    // a missed voice message.
+                    tracing::debug!(%from, "not heard: not played live");
                     self.ignore_stream(stream, from, Source::Room(id), talker);
                     return out;
                 }

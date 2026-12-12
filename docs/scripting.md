@@ -119,7 +119,8 @@ Heimdall develops: do not rely on them staying the same between versions.
 ## What the socket takes
 
 Everyday commands are taken: talking, contacts and channels, channel
-invites, channel links, connecting and disconnecting channels, solo,
+invites, channel links, connecting and disconnecting channels,
+listening modes and the scan list, solo,
 nudges, messages, history and playing
 missed voice messages, stored-history settings, status, display name,
 who can hear, Mute notifications, Mute voice and read aloud, announcing

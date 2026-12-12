@@ -25,6 +25,9 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Added
 
+- **Connect all channels** and **Disconnect all channels...** in **Talk > Listening**, and `channel connect all` and `channel disconnect all`.
+- **Talk back to the last channel heard**, off by default: while you listen to all channels, the push-to-talk key talks to the channel a voice came from for the hold time (4 seconds to start with, 0 to 30), then to the selected conversation again. Scanning holds the push-to-talk key the same way. Each move is said, as in "To General." and "Back to Lobby.", or plays a sound, or is silent.
+- Listening modes for channels, kept for your account: **All channels** (the default), **One channel at a time**, which plays only the selected channel live and keeps the voice of the others as missed voice messages, and **Scan**, which plays the channels of a scan list one voice at a time, with a priority channel whose voice cuts in. They are in **Talk > Listening**, and `listen all`, `listen one`, `listen scan` and `scan add`, `remove`, `priority`, `hold` and `announce` in the terminal clients.
 - Channels can be disconnected and connected again: **Channel > Connect or disconnect**, **Disconnect** in a channel's own menu, and `channel disconnect` and `channel connect` in the terminal clients. A disconnected channel stays in your list and you stay a member. No voice, messages or notifications come from it on any device of your account, and you do not count among those who can hear. Connecting it again brings what was said from the channel's history. The other members' apps say who disconnected the channel.
 - Owners can keep a kind of channel to the server's admins and owners: **Who can create public channels** and **Who can create invite-only channels** in **Server settings** have the choice **The server's admins and owners, not its moderators**, and `server set public-channels admins` and `server set private-channels admins` do the same in the terminal clients. For public channels it also covers putting an invite-only channel on the public list.
 - A nickname for a channel: **Channel > Nickname...**, and `channel nickname TEXT` or `channel nickname off` in the terminal clients. It is said and shown before the channel's real name, as in "Friends (test, private, made by Kim, this server only)". It is kept with your account's encrypted settings, so your other devices get it and no server and no other member learns it.
@@ -91,6 +94,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Changed
 
+- Who can hear leaves out a member who is in the channel now and listens to another channel, and names them: "Sam listens to another channel now. What is said here is kept for them as a missed voice message."
 - Solo is for contacts only. With a channel it says "Solo is for contacts. To stop hearing General, disconnect it or mute its voice." Disconnect the channel, or mute its voice, instead.
 - Joining a channel from a link always asks first, in every app. As one command, `heimdall-cli --yes channel join LINK` answers yes.
 - A channel's row in the conversation list starts with its name and kind, as in "Testers, public, this server only: channel, 4 can hear, 2 online". An invite-only channel reads "private" there, with who made it.

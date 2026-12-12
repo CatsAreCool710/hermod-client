@@ -461,7 +461,9 @@ fn toggle(state: &Arc<Mutex<State>>, engine: &Engine, printer: &Printer) {
             // while the engine's event is on its way.
             s.talking = false;
             Some(Command::TalkStop)
-        } else if let Some(target) = s.current.clone() {
+        } else if let Some(target) = s.talk.held.clone().or_else(|| s.current.clone()) {
+            // A channel held while the account scans or talks back
+            // comes before the selected conversation.
             s.talking = true;
             Some(Command::TalkStart(target))
         } else {
@@ -2012,7 +2014,7 @@ pub(crate) fn on_event(
         say(line);
     }
     match event {
-        Event::TalkTargets { .. } => {}
+        Event::TalkTargets { .. } | Event::Listening { .. } => {}
         // Kept by the State's tokens.
         Event::DeviceToken(_) | Event::PasswordChanged => {}
         // The connection is down; the engine has said so, and gets it

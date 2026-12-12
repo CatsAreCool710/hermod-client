@@ -107,6 +107,8 @@ pub fn allowed(command: &Command) -> bool {
             | Command::Moderate { .. }
             | Command::Solo(_)
             | Command::SetConnected(..)
+            | Command::SetAllConnected(_)
+            | Command::Listen(_)
             | Command::Nudge(_)
             | Command::SendMessage { .. }
             | Command::History(_)
@@ -403,6 +405,7 @@ impl State {
             Event::Missed(_) => "5 missed",
             Event::Talking { .. } => "6 talking",
             Event::TalkTargets { .. } => "6 targets",
+            Event::Listening { .. } => "6 listening",
             Event::Motd(_) => "7 motd",
             Event::Keep(_) => "8 keep",
             // What `NeedsLink` becomes for the socket.
@@ -1277,6 +1280,7 @@ mod tests {
                 mode: crate::engine::TalkMode::Selected,
                 selected: Some(Target::Channel("Lobby".into())),
                 last_heard: None,
+                held: None,
             })
             .unwrap(),
             r#"{"TalkTargets":{"mode":"selected","selected":{"kind":"channel","name":"Lobby"},"last_heard":null}}"#

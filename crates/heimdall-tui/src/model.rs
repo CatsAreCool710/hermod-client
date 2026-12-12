@@ -10,8 +10,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use heimdall_core::commands::{self, Context, Input, Item};
 use heimdall_core::control;
 use heimdall_core::engine::{
-    self, Command, ContactRequestInfo, Event, InvitationInfo, LoginLink, Refusal, TalkMode,
-    describe_status, printable,
+    self, Command, ContactRequestInfo, Event, InvitationInfo, LoginLink, Refusal, describe_status,
+    printable,
 };
 use heimdall_core::history::{HistoryItem, ItemKind};
 use heimdall_core::links::{self, HeimdallLink};
@@ -1461,10 +1461,9 @@ impl Model {
     /// Starts talking: to the chosen conversation, or in reply mode to
     /// whoever talked last.
     fn start_now(&mut self) -> Vec<Action> {
-        let to = match self.talk.mode {
-            TalkMode::LastHeard => self.talk.last_heard.clone().or(self.current.clone()),
-            TalkMode::Selected => self.current.clone(),
-        };
+        // A channel held while the account scans or talks back comes
+        // first.
+        let to = self.talk.key_target(self.current.as_ref());
         match to {
             Some(target) => {
                 self.talking = true;
@@ -1831,7 +1830,11 @@ impl Model {
             self.say(line);
         }
         match event {
-            Event::DeviceToken(_) | Event::Secured(_) | Event::Linked | Event::TalkTargets { .. } => {}
+            Event::DeviceToken(_)
+            | Event::Secured(_)
+            | Event::Linked
+            | Event::TalkTargets { .. }
+            | Event::Listening { .. } => {}
             // The connection is down; the engine has said so, and gets it
             // back by itself. The status line shows it meanwhile.
             Event::Reconnecting => {

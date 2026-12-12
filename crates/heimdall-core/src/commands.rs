@@ -163,12 +163,13 @@ pub fn event_lines(event: &Event, attached: bool) -> Vec<String> {
             online,
             strangers,
             disconnected,
+            elsewhere,
         } => vec![audience_lines(
             conversation,
             hearers,
             *online,
             strangers,
-            disconnected,
+            (disconnected, elsewhere),
         )],
         Event::ChannelLink {
             channel,
@@ -796,9 +797,22 @@ pub struct TalkState {
     pub mode: TalkMode,
     pub selected: Option<Target>,
     pub last_heard: Option<Target>,
+    /// The channel the push-to-talk key talks to now in place of the
+    /// selected conversation, while the account scans or talks back.
+    pub held: Option<Target>,
 }
 
 impl TalkState {
+    /// Where the push-to-talk key talks, with `current` selected in the
+    /// app: a held channel first, then whoever talked last in reply
+    /// mode, then the selected conversation.
+    pub fn key_target(&self, current: Option<&Target>) -> Option<Target> {
+        self.held.clone().or_else(|| match self.mode {
+            TalkMode::LastHeard => self.last_heard.clone().or(current.cloned()),
+            TalkMode::Selected => current.cloned(),
+        })
+    }
+
     /// Takes in what an engine event says about talking.
     pub fn event(&mut self, event: &Event) {
         match event {
@@ -809,10 +823,12 @@ impl TalkState {
                 mode,
                 selected,
                 last_heard,
+                held,
             } => {
                 self.mode = *mode;
                 self.selected = selected.clone();
                 self.last_heard = last_heard.clone();
+                self.held = held.clone();
             }
             Event::Reconnecting | Event::Closed(_) => self.talking_to = None,
             _ => {}
@@ -826,8 +842,12 @@ impl TalkState {
                 crate::engine::target_name(t).to_string()
             })
         };
+        let held = match &self.held {
+            Some(t) => format!("\nheld: {}", crate::engine::target_name(t)),
+            None => String::new(),
+        };
         format!(
-            "connected: {}\ntalking: {}\nmode: {}\nselected: {}\nlast heard: {}",
+            "connected: {}\ntalking: {}\nmode: {}\nselected: {}\nlast heard: {}{held}",
             if connected { "yes" } else { "no" },
             self.talking_to
                 .as_ref()
@@ -1653,6 +1673,8 @@ Talking: F1, or Enter on an empty line, starts talking to the selected conversat
   talk NAME talks to a conversation; talk to NAME if it is called on, off or the like. talk on starts talking where talking goes; talk off stops; talk toggle does either. talk reply talks to whoever talked last. talk mode reply makes talking go to whoever talked last, talk mode selected to the selected conversation. talk status says whether you are talking and where talking goes.
 Everyday: list (or l) numbers the conversations; go NAME or go NUMBER selects one, and a name can be shortened. msg TEXT writes to the selected conversation, msg NAME: TEXT to another. nudge [NAME] gets a contact's attention, or a whole channel's if you are on its staff.
   play [NAME] plays missed voice messages; play again repeats the last; play stop stops; missed says where they wait. solo [NAME] hears only that contact; solo off hears everyone again. Solo is for contacts: disconnect a channel, or mute its voice, to stop hearing it. status available, away, busy or invisible, optionally followed by a status message. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them.
+Listening: listen all hears every connected channel; listen one hears only the selected channel live, and keeps the voice of the others as missed voice messages; listen scan hears the channels of the scan list, one voice at a time. listen alone says how you listen. listen talkback on makes the push-to-talk key talk to the channel last heard for the hold time while you listen to all channels; listen talkback off stops that.
+  scan add [CHANNEL] and scan remove [CHANNEL] change the scan list. scan priority CHANNEL names the channel whose voice cuts in; scan priority off names none. scan hold SECONDS sets the hold time, 0 to 30, 4 to start. scan announce speech, sound or off chooses how a change of channel is announced. channel connect all and channel disconnect all connect or disconnect every channel.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
 Channels: channel create NAME, or channel create private NAME for an invite-only one. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create private open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK; a link is asked about first, with what the channel is and who made it. channel leave [CHANNEL]. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their owners put there. channel ask NAME asks the admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
   channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel invite NAME. channel link (or share) makes a link to it; for an invite-only channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires 1h, 1d, 7d or never, uses 1, 5, 25 or unlimited, label NOTE, as in channel link create expires 1d uses 5 label Choir. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
@@ -1768,6 +1790,8 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
         "audio" => return Input::Audio(rest.to_string()),
         "requests" | "request" | "req" => return Input::Requests(rest.to_string()),
         "block" | "unblock" | "blocked" => return blocking(&word, rest),
+        "listen" | "listening" => return listening(rest),
+        "scan" => return scanning(rest, ctx),
         "settings" | "setting" | "set" => {
             return match crate::settings::parse(rest) {
                 Ok(ask) => Input::Settings(ask),
@@ -2441,7 +2465,7 @@ pub fn audience_lines(
     hearers: &[crate::engine::Hearer],
     online: u32,
     strangers: &[String],
-    disconnected: &[String],
+    (disconnected, elsewhere): (&[String], &[String]),
 ) -> String {
     let name = crate::engine::target_name(conversation);
     let mut lines = vec![format!(
@@ -2460,6 +2484,9 @@ pub fn audience_lines(
         ));
     }
     if let Some(line) = disconnected_line(disconnected) {
+        lines.push(line);
+    }
+    if let Some(line) = elsewhere_line(elsewhere) {
         lines.push(line);
     }
     lines.join("\n")
@@ -2483,6 +2510,99 @@ pub fn disconnected_line(disconnected: &[String]) -> Option<String> {
                 .join(", ")
         )),
     }
+}
+
+/// The members of a channel who are in it now and listen to another
+/// channel, in a sentence: what is said is kept for them as a missed
+/// voice message. `None` when there are none.
+pub fn elsewhere_line(elsewhere: &[String]) -> Option<String> {
+    match elsewhere {
+        [] => None,
+        [one] => Some(format!(
+            "{} listens to another channel now. What is said here is kept for them as a missed voice message.",
+            crate::engine::printable(one)
+        )),
+        many => Some(format!(
+            "These members listen to other channels now. What is said here is kept for them as missed voice messages: {}.",
+            many.iter()
+                .map(|name| crate::engine::printable(name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+/// `listen`: how the account listens to its channels.
+fn listening(rest: &str) -> Input {
+    use crate::engine::{ListenAct, ListenMode};
+    let (sub, args) = split_word(rest);
+    let act = match (sub.as_str(), args.to_lowercase().as_str()) {
+        ("" | "show" | "status", "") => ListenAct::Show,
+        ("all", "") => ListenAct::Mode(ListenMode::All),
+        ("one", "") => ListenAct::Mode(ListenMode::One),
+        ("scan", "") => ListenAct::Mode(ListenMode::Scan),
+        ("talkback" | "talk-back", "on") => ListenAct::TalkBack(true),
+        ("talkback" | "talk-back", "off") => ListenAct::TalkBack(false),
+        ("talkback" | "talk-back", _) => {
+            return Input::Say("Type listen talkback followed by on or off.".into());
+        }
+        _ => {
+            return Input::Say(
+                "Type listen followed by all, one or scan, or by talkback on or talkback off. listen alone says how you listen."
+                    .into(),
+            );
+        }
+    };
+    Input::Engine(Command::Listen(act))
+}
+
+/// `scan`: the scan list, the priority channel, the hold time and how a
+/// change of channel is announced.
+fn scanning(rest: &str, ctx: &Context) -> Input {
+    use crate::engine::{ListenAct, ListenMode, SwitchAnnounce};
+    let (sub, args) = split_word(rest);
+    let named = |args: &str| channel(args, ctx);
+    let act = match sub.as_str() {
+        "" | "list" | "show" => ListenAct::Show,
+        "on" if args.is_empty() => ListenAct::Mode(ListenMode::Scan),
+        "off" if args.is_empty() => ListenAct::Mode(ListenMode::All),
+        "add" => match named(args) {
+            Ok(channel) => ListenAct::ScanAdd(channel),
+            Err(e) => return Input::Say(e),
+        },
+        "remove" | "rm" => match named(args) {
+            Ok(channel) => ListenAct::ScanRemove(channel),
+            Err(e) => return Input::Say(e),
+        },
+        "priority" if matches!(args.to_lowercase().as_str(), "off" | "none") => {
+            ListenAct::Priority(None)
+        }
+        "priority" => match named(args) {
+            Ok(channel) => ListenAct::Priority(Some(channel)),
+            Err(e) => return Input::Say(e),
+        },
+        "hold" => match args.parse::<u8>() {
+            Ok(seconds) => ListenAct::Hold(seconds),
+            Err(_) => {
+                return Input::Say("Type scan hold followed by the seconds, 0 to 30.".into());
+            }
+        },
+        "announce" => match args.to_lowercase().as_str() {
+            "speech" | "name" => ListenAct::Announce(SwitchAnnounce::Speech),
+            "sound" => ListenAct::Announce(SwitchAnnounce::Sound),
+            "off" | "none" => ListenAct::Announce(SwitchAnnounce::Off),
+            _ => {
+                return Input::Say("Type scan announce followed by speech, sound or off.".into());
+            }
+        },
+        _ => {
+            return Input::Say(
+                "Type scan followed by add, remove, priority, hold or announce. scan alone says how you listen; scan on and scan off start and stop scanning."
+                    .into(),
+            );
+        }
+    };
+    Input::Engine(Command::Listen(act))
 }
 
 /// `msg TEXT` for the chosen conversation, or `msg NAME: TEXT`. The name
@@ -2595,6 +2715,10 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
             }
         }
         "limits" => Input::Engine(Command::ChannelLimits),
+        // Every channel at once.
+        "connect" | "disconnect" if args.eq_ignore_ascii_case("all") => {
+            Input::Engine(Command::SetAllConnected(sub == "connect"))
+        }
         // A server's public list: this account's own, or another's.
         "browse" | "public-list" => match args {
             "" => Input::Engine(Command::PublicChannels(None)),
@@ -5251,6 +5375,7 @@ mod tests {
             mode: TalkMode::LastHeard,
             selected: Some(Target::Channel("Lobby".into())),
             last_heard: Some(Target::Contact("kim@example.org".into())),
+            held: None,
         });
         t.event(&Event::Talking {
             on: true,
@@ -6210,8 +6335,137 @@ mod tests {
                 "These members disconnected this channel, and do not hear what is said in it now: Ana, Sam."
             )
         );
-        let lines = audience_lines(&lobby, &[], 0, &[], &["Sam".into()]);
+        let lines = audience_lines(&lobby, &[], 0, &[], (&["Sam".into()], &[]));
         assert!(lines.ends_with("in it now."), "{lines}");
+    }
+
+    /// The listening modes, the scan list and connecting every channel
+    /// at once are typed as commands, and where the push-to-talk key
+    /// talks puts a held channel first.
+    #[test]
+    fn listening_and_scanning_are_typed() {
+        use crate::engine::{ListenAct, ListenMode, SwitchAnnounce, listening_lines};
+        let lobby = Target::Channel("Lobby".into());
+        let act = |line: &str, current: Option<&Target>| match run(line, current) {
+            Input::Engine(Command::Listen(act)) => Some(act),
+            _ => None,
+        };
+        assert_eq!(act("listen", None), Some(ListenAct::Show));
+        assert_eq!(
+            act("listen all", None),
+            Some(ListenAct::Mode(ListenMode::All))
+        );
+        assert_eq!(
+            act("listen one", None),
+            Some(ListenAct::Mode(ListenMode::One))
+        );
+        assert_eq!(
+            act("listen scan", None),
+            Some(ListenAct::Mode(ListenMode::Scan))
+        );
+        assert_eq!(
+            act("scan on", None),
+            Some(ListenAct::Mode(ListenMode::Scan))
+        );
+        assert_eq!(
+            act("scan off", None),
+            Some(ListenAct::Mode(ListenMode::All))
+        );
+        assert_eq!(
+            act("listen talkback on", None),
+            Some(ListenAct::TalkBack(true))
+        );
+        assert_eq!(
+            act("listen talkback off", None),
+            Some(ListenAct::TalkBack(false))
+        );
+        assert_eq!(act("listen loudly", None), None);
+        assert_eq!(act("scan", None), Some(ListenAct::Show));
+        assert_eq!(
+            act("scan add", Some(&lobby)),
+            Some(ListenAct::ScanAdd("Lobby".into()))
+        );
+        assert_eq!(
+            act("scan remove lobby", None),
+            Some(ListenAct::ScanRemove("Lobby".into()))
+        );
+        assert_eq!(
+            act("scan priority Lobby", None),
+            Some(ListenAct::Priority(Some("Lobby".into())))
+        );
+        assert_eq!(
+            act("scan priority off", None),
+            Some(ListenAct::Priority(None))
+        );
+        assert_eq!(act("scan hold 12", None), Some(ListenAct::Hold(12)));
+        assert_eq!(act("scan hold long", None), None);
+        assert_eq!(
+            act("scan announce sound", None),
+            Some(ListenAct::Announce(SwitchAnnounce::Sound))
+        );
+        assert_eq!(
+            act("scan announce off", None),
+            Some(ListenAct::Announce(SwitchAnnounce::Off))
+        );
+        assert_eq!(act("scan announce loudly", None), None);
+        // A contact is not scanned.
+        assert!(matches!(run("scan add sam", None), Input::Say(_)));
+        assert!(matches!(
+            run("channel disconnect all", None),
+            Input::Engine(Command::SetAllConnected(false))
+        ));
+        assert!(matches!(
+            run("ch connect all", None),
+            Input::Engine(Command::SetAllConnected(true))
+        ));
+
+        // A held channel comes first, then reply mode, then the choice.
+        let den = Target::Channel("Den".into());
+        let sam = Target::Contact("Sam@example.org".into());
+        let mut talk = TalkState::default();
+        assert_eq!(talk.key_target(Some(&lobby)), Some(lobby.clone()));
+        talk.event(&Event::TalkTargets {
+            mode: TalkMode::LastHeard,
+            selected: Some(lobby.clone()),
+            last_heard: Some(sam.clone()),
+            held: None,
+        });
+        assert_eq!(talk.key_target(Some(&lobby)), Some(sam.clone()));
+        talk.event(&Event::TalkTargets {
+            mode: TalkMode::LastHeard,
+            selected: Some(lobby.clone()),
+            last_heard: Some(sam),
+            held: Some(den.clone()),
+        });
+        assert_eq!(talk.key_target(Some(&lobby)), Some(den));
+        assert!(talk.describe(true).ends_with("\nheld: Den"));
+
+        assert_eq!(elsewhere_line(&[]), None);
+        assert_eq!(
+            elsewhere_line(&["Sam".into()]).as_deref(),
+            Some(
+                "Sam listens to another channel now. What is said here is kept for them as a missed voice message."
+            )
+        );
+        let lines = listening_lines(
+            ListenMode::Scan,
+            &["Den".into(), "Lobby".into()],
+            Some("Den"),
+            1,
+            true,
+            SwitchAnnounce::Sound,
+        );
+        assert_eq!(
+            lines,
+            [
+                "Scanning: the channels of the scan list are heard, one voice at a time.",
+                "Scan list: Den, Lobby.",
+                "Priority channel: Den.",
+                "Hold time: 1 second.",
+                "Talk back to the last channel heard: on.",
+                "A change of channel plays a sound.",
+            ]
+        );
     }
 
     /// A channel is always said and shown with its kind, so that two of

@@ -356,7 +356,7 @@ lists them.
 
 | Item | Shortcut | What it does |
 |------|----------|--------------|
-| Talk or stop talking | Ctrl+T | Talks to the selected conversation, or in reply mode to whoever talked last. |
+| Talk or stop talking | Ctrl+T | Talks to the selected conversation, or in reply mode to whoever talked last. While you scan, or talk back to the last channel heard, it talks to the channel just heard for the hold time. |
 | Reply: talk to whoever talked last | Ctrl+R | Talks to the conversation you last heard; again stops. |
 | Reply mode: the push-to-talk key talks to whoever talked last | | A check box: the push-to-talk keys talk to whoever talked last. Off by default. |
 | Select Echo test | Ctrl+E | Selects Echo, which plays back what you say. |
@@ -369,6 +369,19 @@ lists them.
 | Play again | Ctrl+Shift+P | Replays the last voice message played. |
 | Stop playing | Ctrl+Shift+X | |
 | Read the newest unread message | Ctrl+Shift+R | |
+| Listening | | A submenu: how you listen to your channels. See the next table and [listening to channels](settings.md#listening-to-channels-all-one-at-a-time-or-scan). |
+
+The **Listening** submenu:
+
+| Item | What it does |
+|------|--------------|
+| All channels | A radio item, selected by default: every connected channel is heard. |
+| One channel at a time | A radio item: only the selected channel is heard live. The other channels stay connected, their messages arrive, and their voice is kept as missed voice messages. |
+| Scan | A radio item: the channels of the scan list are heard, one voice at a time. |
+| Scan list... | A dialog with **Channels heard while you scan**, a list of check boxes; **Priority channel**, None by default; **Hold time in seconds**, 0 to 30, 4 by default; and **When the push-to-talk key moves to another channel**: Say the channel's name (the default), Play a sound, or Do nothing. **Save** keeps them for your account. |
+| Talk back to the last channel heard | A check box, off by default. While you listen to all channels, the push-to-talk key talks to the channel a voice came from for the hold time, then to the selected conversation again. |
+| Connect all channels | Connects every channel you disconnected. |
+| Disconnect all channels... | Asks, then disconnects every channel. You stay a member of each. |
 
 ### Conversations
 

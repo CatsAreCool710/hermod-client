@@ -528,10 +528,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .map(|l| self.display(&l.address))
             .collect();
         disconnected.sort();
+        // So are members who are in it now and play another channel on
+        // every device they have there.
+        let quiet = self.listening_elsewhere(&id);
+        let mut elsewhere: Vec<String> = self
+            .listeners(&id)
+            .iter()
+            .filter(|l| !away.contains_key(&l.address) && quiet.contains(&l.address))
+            .map(|l| self.display(&l.address))
+            .collect();
+        elsewhere.sort();
         let hearers = self
             .listeners(&id)
             .into_iter()
-            .filter(|l| !away.contains_key(&l.address))
+            .filter(|l| !away.contains_key(&l.address) && !quiet.contains(&l.address))
             .map(|l| Hearer {
                 display_name: self.display_name_of(&l.address),
                 verified: self
@@ -553,6 +563,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             online,
             strangers,
             disconnected,
+            elsewhere,
         });
     }
 

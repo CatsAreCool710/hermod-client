@@ -129,7 +129,9 @@ keys changed, talking there waits and it says nobody can hear; the count
 comes back once the check is done, usually within a few seconds.
 **Online** is who is connected now. A member who
 [disconnected the channel](#connecting-and-disconnecting-channels) is
-not counted, and Who can hear names them apart.
+not counted, and Who can hear names them apart. Neither is a member who
+is in the channel now and
+[listens to another channel](#listening-to-channels-all-one-at-a-time-or-scan).
 
 - Who can hear (Ctrl+Shift+W; `channel hear`, `contact hear`) lists them
   with their display name, address, how many devices and whether you
@@ -364,6 +366,124 @@ Two limits to know about:
 - A member who was offline when you disconnected learns of it from the
   channel's history. In a channel that keeps no messages on the server,
   that member's app goes on counting you until you connect again.
+
+## Listening to channels: all, one at a time, or scan
+
+The Listening setting chooses which of your connected channels you hear
+live. It belongs to your account, so every device of your account
+follows it. It has three modes. Contacts are heard in every mode. Solo
+is how you hear one contact only.
+
+In the desktop app the modes are in **Talk > Listening**. In the
+terminal clients they are `listen all`, `listen one` and `listen scan`.
+`listen` alone says how you listen.
+
+### All channels
+
+This is the default. You hear every connected channel.
+
+**Connect all channels** and **Disconnect all channels...** in **Talk >
+Listening** connect or disconnect every channel at once; so do `channel
+connect all` and `channel disconnect all`. Disconnect all asks first in
+the desktop app. A channel that is not open on the device yet stays
+connected, and the app names it.
+
+**Talk back to the last channel heard** is off by default. While it is
+on, and you listen to all channels, the push-to-talk key follows what
+you hear. When someone talks in a channel, the push-to-talk key talks to
+that channel while they talk and for the hold time after they stop. Then
+it talks to the selected conversation again. The hold time is 4 seconds
+to start with. You can set it from 0 to 30 seconds. It is the same hold
+time that scanning uses. Turn the setting on with **Talk > Listening >
+Talk back to the last channel heard** or `listen talkback on`, and off
+with the same item or `listen talkback off`.
+
+### One channel at a time
+
+You hear only the selected channel live. Nothing is disconnected:
+
+- Every channel stays connected.
+- Messages from the other channels still arrive.
+- Voice from the other channels is not played. It is kept as missed
+  voice messages, which you play when you choose.
+- Selecting another channel makes that channel the live one at once.
+  A voice that was already under way there when you selected it is not
+  played: it is kept as a missed voice message.
+- The push-to-talk key talks to the selected conversation.
+- The other members' apps count you among those who can hear only in
+  the channel you have selected.
+
+The app does not ask before it changes channel.
+
+Which channel is selected belongs to each device. Two devices of your
+account can have different channels selected, and each plays its own.
+
+### Scan
+
+You choose a scan list from your channels. All of them stay connected.
+
+- You hear the channels of the scan list, and the selected channel
+  whether it is on the list or not.
+- One voice plays at a time. A voice that starts while another plays is
+  not played: it is kept as a missed voice message.
+- Voice from a channel that is neither on the scan list nor selected is
+  kept as missed voice messages. Its messages still arrive.
+- After a voice ends, the push-to-talk key talks to that channel for the
+  hold time, then to the selected conversation again. The hold time is 4
+  seconds to start with, from 0 to 30. The hold time starts again when
+  you stop talking to that channel.
+- A voice on another scanned channel during the hold time plays, and
+  the push-to-talk key moves with it.
+- One channel can be the priority channel. Its voice cuts in on another
+  channel's voice. The app says "General cuts in. What Kim was saying is
+  kept as a missed voice message." Nothing cuts in on the priority
+  channel. There is no priority channel to start with.
+- While you scan, the other members' apps count you among those who can
+  hear every channel on your scan list and the selected channel.
+
+In the desktop app, **Talk > Listening > Scan list...** has the channels
+to scan as check boxes, the priority channel, the hold time and how a
+change of channel is announced. In the terminal clients:
+
+- `scan add [CHANNEL]` and `scan remove [CHANNEL]` change the scan list.
+  Without a name they act on the selected channel.
+- `scan priority CHANNEL` sets the priority channel and puts it on the
+  scan list. `scan priority off` sets none.
+- `scan hold SECONDS` sets the hold time.
+- `scan announce speech`, `scan announce sound` and `scan announce off`
+  choose the announcement.
+- `scan on` is `listen scan`, and `scan off` is `listen all`.
+- `scan` alone says how you listen.
+
+### When the push-to-talk key moves
+
+When talking back or scanning moves the push-to-talk key to another
+channel, the app says "To General." When the hold time ends, it says
+"Back to Lobby." with the name of the selected conversation. Your screen
+reader reads both. You can replace the words with a short sound, the one
+that plays when you select another conversation, or turn the
+announcement off: **Scan list...** in the desktop app, or `scan
+announce`. The default is the spoken name.
+
+`talk status` in the terminal clients adds a `held:` line while the
+push-to-talk key is on a channel in this way.
+
+### What this reveals
+
+A device that does not play a channel live says so to that channel's
+members, in a note only they can read. Their apps use it to leave you
+out of those who can hear. So the members of a channel can tell whether
+you listen to it now. The server cannot read the note. While you are
+invisible, your devices say nothing, and you are counted as any member
+who is offline.
+
+A member's app shows this in **Who can hear**: "Sam listens to another
+channel now. What is said here is kept for them as a missed voice
+message."
+
+Missed voice messages come from what the channel's server keeps. In a
+channel that keeps no voice on the server, voice that is not played live
+is lost.
 
 ## Mute notifications, Mute voice, volume and read aloud
 

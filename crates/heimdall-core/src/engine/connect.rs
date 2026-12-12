@@ -133,9 +133,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // The others are told first, so that nobody counts this account
         // among those who can hear once it is gone. A channel that
         // cannot be told now stays connected.
-        let ready =
-            self.rooms.get(&id).is_some_and(|r| r.opened && r.secured) && self.room_clean(&id);
-        let Some(note) = ready.then(|| self.connection_note(&id, false)).flatten() else {
+        let Some(note) = self.disconnect_note(&id) else {
             self.say(format!(
                 "{shown} is not open on this device yet, so its members cannot be told. Try again in a moment."
             ));
@@ -150,6 +148,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             v.connection_owed.remove(&key);
         }));
         out
+    }
+
+    /// The note that says this account disconnects room `id`, if the
+    /// room is open here and everyone in it checks out: only then can
+    /// its members be told.
+    pub(super) fn disconnect_note(&mut self, id: &str) -> Option<Out> {
+        let ready =
+            self.rooms.get(id).is_some_and(|r| r.opened && r.secured) && self.room_clean(id);
+        ready.then(|| self.connection_note(id, false)).flatten()
     }
 
     /// The note that tells a channel's members whether this account is
@@ -242,12 +249,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// Who would hear a turn started now: the listeners, without the
-    /// members who disconnected the channel.
+    /// members who disconnected the channel and those whose devices in
+    /// it all play another channel.
     pub(super) fn hearing_now(&mut self, id: &str) -> Vec<heimdall_e2ee::audience::Listener> {
         let away = self.away(id).clone();
+        let elsewhere = self.listening_elsewhere(id);
         self.hearing(id)
             .into_iter()
-            .filter(|l| !away.contains_key(&l.address))
+            .filter(|l| !away.contains_key(&l.address) && !elsewhere.contains(&l.address))
             .collect()
     }
 
