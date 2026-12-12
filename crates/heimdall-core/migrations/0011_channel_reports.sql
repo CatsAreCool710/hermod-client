@@ -4,7 +4,8 @@
 -- channel's history: clearing the history leaves them, and leaving the
 -- channel deletes them.
 CREATE TABLE channel_reports (
-    id INTEGER PRIMARY KEY,
+    -- The number the staff name it by: never given to another report.
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     room TEXT NOT NULL,
     -- The id its reporter's app gave it: one that comes twice is kept
     -- once.

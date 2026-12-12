@@ -1483,6 +1483,16 @@ fn input_loop(
                     Err(text) => out!("{}", printable(&text)),
                 }
             }
+            Input::PlayItem(item) => {
+                let command = {
+                    let s = state.lock();
+                    commands::play_item(s.shown_of.clone(), item.of(&s.shown))
+                };
+                match command {
+                    Ok(command) => send(&engine, command),
+                    Err(text) => out!("{}", printable(&text)),
+                }
+            }
             Input::React { item, emoji } => {
                 let command = {
                     let s = state.lock();
@@ -2100,6 +2110,15 @@ pub(crate) fn on_event(
         Event::ChannelReports { channel, reports } => {
             for line in commands::channel_report_lines(&channel, &reports) {
                 say(line);
+            }
+        }
+        // The list is shown when it was asked for. The engine says each
+        // change in words.
+        Event::ReportDrafts { drafts, asked } => {
+            if asked {
+                for line in commands::report_draft_lines(&drafts) {
+                    say(line);
+                }
             }
         }
         Event::ServerChannels(channels) => {

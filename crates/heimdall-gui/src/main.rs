@@ -155,6 +155,7 @@ const ID_REPORT_CHANNEL: i32 = 1111;
 const ID_SENT_REPORTS: i32 = 1112;
 const ID_CH_REPORTS: i32 = 1113;
 const ID_CH_TAKE_REPORTS: i32 = 1114;
+const ID_REPORT_DRAFTS: i32 = 1115;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -449,6 +450,14 @@ struct App {
     /// A report filled in here, while the engine makes it for reading:
     /// the review opens when it comes, and Back brings this back.
     report_draft: Option<staff::ReportDraft>,
+    /// The reports that were not sent, which this computer keeps, as
+    /// the engine last gave them, and the Report drafts dialog's list
+    /// while it is open.
+    report_drafts: Vec<heimdall_core::engine::ReportDraftShown>,
+    drafts_view: Option<staff::ToolView>,
+    /// A draft chosen in the Report drafts dialog, while the engine
+    /// makes its report for reading.
+    draft_review: Option<heimdall_core::engine::ReportRequest>,
     /// The Reports you sent dialog's list, while it is open, and the
     /// reports it shows.
     sent_view: Option<staff::ToolView>,
@@ -1529,10 +1538,11 @@ impl App {
             // Shown only for a report filled in here, not one a script
             // asked for.
             Event::ReportReview { request, text } => {
-                if self.report_draft.is_some() {
+                if self.report_draft.is_some() || self.draft_review.as_ref() == Some(&request) {
                     account::soon(move |app| staff::review_dialog(app, request, text));
                 }
             }
+            Event::ReportDrafts { drafts, .. } => self.report_drafts_came(drafts),
             Event::SentReports { reports, lines } => self.sent_reports_came(reports, lines),
             Event::ChannelReports { channel, reports } => {
                 self.channel_reports_came(&channel, reports)
@@ -2921,6 +2931,7 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
         ID_REPORT_PERSON => staff::report_from_selection(app),
         ID_REPORT_CHANNEL => staff::report_channel(app),
         ID_SENT_REPORTS => staff::sent_reports_dialog(app),
+        ID_REPORT_DRAFTS => staff::report_drafts_dialog(app),
         ID_CH_REPORTS => staff::channel_reports_dialog(app),
         ID_ADMIN_ANNOUNCE => {
             if let Some(text) = ask(
@@ -4067,6 +4078,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "Repor&ts you sent...",
             "The reports your server holds from you, to take one back",
         )
+        .append_item(
+            ID_REPORT_DRAFTS,
+            "Report dra&fts...",
+            "The reports that were not sent, which this computer keeps, to send or delete one",
+        )
         .append_separator()
         .append_item(
             ID_LOG_OUT,
@@ -5054,6 +5070,9 @@ fn main() {
             sent_reports: Vec::new(),
             channel_reports_view: None,
             channel_reports: Vec::new(),
+            report_drafts: Vec::new(),
+            drafts_view: None,
+            draft_review: None,
             requests_seen: std::collections::HashSet::new(),
             server_channels: Vec::new(),
             invitations: Vec::new(),

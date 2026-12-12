@@ -595,6 +595,23 @@ fn aad(room: &str, uid: &str, column: &str) -> Vec<u8> {
 /// the oldest are deleted.
 pub const MAX_CHANNEL_REPORTS: i64 = 100;
 
+/// Most reports kept as drafts on this device: past it, the oldest are
+/// deleted.
+pub const MAX_REPORT_DRAFTS: i64 = 20;
+
+/// A report that was not sent, as this device keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptDraft {
+    /// This device's number for it.
+    pub id: i64,
+    /// The id the report was sent with.
+    pub uid: String,
+    /// When it was last tried.
+    pub at: i64,
+    /// What the engine keeps of it.
+    pub body: Vec<u8>,
+}
+
 /// A report sent to this account as one of a channel's staff, as this
 /// device keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1566,6 +1583,72 @@ impl History {
         Ok(())
     }
 
+    /// Keeps a report that was not sent, or what is new of one kept
+    /// already, which keeps its number. Past [`MAX_REPORT_DRAFTS`], the
+    /// oldest are deleted.
+    pub fn put_report_draft(&mut self, uid: &str, at: i64, body: &[u8]) -> anyhow::Result<()> {
+        let body = self.seal(&aad("", uid, "report-draft"), body)?;
+        let changed = block(
+            sqlx::query("UPDATE report_drafts SET at = ?, body = ? WHERE uid = ?")
+                .bind(at)
+                .bind(&body)
+                .bind(uid)
+                .execute(&mut self.conn),
+        )?
+        .rows_affected();
+        if changed == 0 {
+            block(
+                sqlx::query("INSERT INTO report_drafts (uid, at, body) VALUES (?, ?, ?)")
+                    .bind(uid)
+                    .bind(at)
+                    .bind(&body)
+                    .execute(&mut self.conn),
+            )?;
+            block(
+                sqlx::query(
+                    "DELETE FROM report_drafts WHERE id NOT IN
+                     (SELECT id FROM report_drafts ORDER BY id DESC LIMIT ?)",
+                )
+                .bind(MAX_REPORT_DRAFTS)
+                .execute(&mut self.conn),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The reports kept as drafts, oldest first. One that this device's
+    /// key does not open is left out.
+    pub fn report_drafts(&mut self) -> anyhow::Result<Vec<KeptDraft>> {
+        let rows: Vec<(i64, String, i64, Vec<u8>)> = block(
+            sqlx::query_as("SELECT id, uid, at, body FROM report_drafts ORDER BY id")
+                .fetch_all(&mut self.conn),
+        )?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, uid, at, body)| {
+                let body = self.open_sealed(&aad("", &uid, "report-draft"), &body)?;
+                Some(KeptDraft {
+                    id,
+                    uid,
+                    at,
+                    body: body.to_vec(),
+                })
+            })
+            .collect())
+    }
+
+    /// Deletes a draft, by the id its report was sent with. False if
+    /// there was none.
+    pub fn remove_report_draft(&mut self, uid: &str) -> anyhow::Result<bool> {
+        Ok(block(
+            sqlx::query("DELETE FROM report_drafts WHERE uid = ?")
+                .bind(uid)
+                .execute(&mut self.conn),
+        )?
+        .rows_affected()
+            > 0)
+    }
+
     /// A room is gone from this device: its items, cursors, what was
     /// deleted in it, its welcome message and the reports sent to its
     /// staff.
@@ -1642,6 +1725,49 @@ mod tests {
 
     async fn open() -> History {
         History::open(None, [7; 32], None).await.unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn report_drafts_are_kept_sealed_and_only_so_many() {
+        let mut h = open().await;
+        h.put_report_draft("a", 10, b"the first note").unwrap();
+        h.put_report_draft("b", 11, b"another").unwrap();
+        // One kept already keeps its number, and holds what is new.
+        h.put_report_draft("a", 12, b"the note, changed").unwrap();
+        let kept = h.report_drafts().unwrap();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(
+            (kept[0].uid.as_str(), kept[0].at, kept[0].body.as_slice()),
+            ("a", 12, &b"the note, changed"[..])
+        );
+        assert!(kept[0].id < kept[1].id);
+        // Nothing of it is readable in the store.
+        let stored: Vec<u8> = block(
+            sqlx::query_scalar("SELECT body FROM report_drafts WHERE uid = 'a'")
+                .fetch_one(&mut h.conn),
+        )
+        .unwrap();
+        assert!(!stored.windows(4).any(|w| w == b"note"));
+        // A body moved under another id does not open.
+        block(
+            sqlx::query("UPDATE report_drafts SET body = ? WHERE uid = 'b'")
+                .bind(&stored)
+                .execute(&mut h.conn),
+        )
+        .unwrap();
+        assert_eq!(h.report_drafts().unwrap().len(), 1);
+        assert!(h.remove_report_draft("b").unwrap());
+        assert!(!h.remove_report_draft("b").unwrap());
+        // The oldest go past the most kept. Clearing the history
+        // leaves them.
+        for n in 0..MAX_REPORT_DRAFTS {
+            h.put_report_draft(&format!("n{n}"), 20, b"x").unwrap();
+        }
+        let kept = h.report_drafts().unwrap();
+        assert_eq!(kept.len(), MAX_REPORT_DRAFTS as usize);
+        assert_eq!(kept[0].uid, "n0");
+        h.clear(None).unwrap();
+        assert_eq!(h.report_drafts().unwrap().len(), MAX_REPORT_DRAFTS as usize);
     }
 
     #[tokio::test(flavor = "multi_thread")]

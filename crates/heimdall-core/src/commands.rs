@@ -679,6 +679,9 @@ pub enum Input {
     /// Show the message an item of the history last shown answers
     /// (`history original N`).
     Original(Pick),
+    /// Play a voice message of the history last shown (`history play
+    /// N`): [`play_item`] makes the command.
+    PlayItem(Pick),
     /// React to an item of the history last shown, or take the reaction
     /// back if it is there (`history react N EMOJI`).
     React {
@@ -847,6 +850,11 @@ fn history_item(sub: &str, args: &str) -> Input {
             "Type history react, the number of the item in the history shown (or last), then an emoji or a short word. The same again takes it back."
                 .into(),
         ),
+        ("play", Some(Pick::Number(n))) if text.is_empty() => Input::PlayItem(Pick::Number(n)),
+        ("play", _) => Input::Say(
+            "Type history play and the number of a voice message in the history shown. It is downloaded first if it is not on this device. Type play stop to stop it."
+                .into(),
+        ),
         (_, Some(item)) if text.is_empty() => Input::Original(item),
         _ => Input::Say(
             "Type history original and the number of the reply in the history shown (or last)."
@@ -899,6 +907,8 @@ pub struct ReportOptions {
     /// in. `admins-named`: with the reporter's address.
     pub channel_staff: bool,
     pub channel_staff_named: bool,
+    /// `block`: whoever it is about is blocked too, once it is sent.
+    pub block: bool,
     pub note: String,
 }
 
@@ -911,13 +921,14 @@ impl Default for ReportOptions {
             audio: true,
             channel_staff: false,
             channel_staff_named: false,
+            block: false,
             note: String::new(),
         }
     }
 }
 
 /// How the report commands read, after what each names.
-pub const REPORT_OPTIONS: &str = "Add as and what happened: spam, harassment, hate, sexual, impersonation, illegal or other. Add note and your own words, last. When the person, the channel or the conversation is on another server, your server's moderators may pass the report on to that server's, without your name and without your note: add here to keep it on your server, named to let your name go with it, and with-note to let your note go with it. Add no-recordings to leave the recordings of voice messages out. For someone in a channel, add admins to send the words, without recordings and without your name, to the channel's admins too, or admins-named to send them with your name. You read the report before anything is sent.";
+pub const REPORT_OPTIONS: &str = "Add as and what happened: spam, harassment, hate, sexual, impersonation, illegal or other. Add note and your own words, last. When the person, the channel or the conversation is on another server, your server's moderators may pass the report on to that server's, without your name and without your note: add here to keep it on your server, named to let your name go with it, and with-note to let your note go with it. Add no-recordings to leave the recordings of voice messages out. For someone in a channel, add admins to send the words, without recordings and without your name, to the channel's admins too, or admins-named to send them with your name. Add block to block the person too, once the report is sent. You read the report before anything is sent.";
 
 /// What a terminal says before a report is sent, after showing it.
 pub const REPORT_ASK: &str = "Type yes to send it. Anything else cancels, and nothing is sent.";
@@ -949,10 +960,25 @@ pub fn sent_report_lines(lines: Vec<String>) -> Vec<String> {
     lines
 }
 
+/// What a terminal shows of the reports that were not sent
+/// ([`crate::engine::Event::ReportDrafts`]) and how to send or delete
+/// one.
+pub fn report_draft_lines(drafts: &[crate::engine::ReportDraftShown]) -> Vec<String> {
+    if drafts.is_empty() {
+        return vec!["No report drafts on this device.".into()];
+    }
+    let mut lines: Vec<String> = drafts.iter().map(|d| d.line.clone()).collect();
+    lines.push(
+        "Type account reports draft and a draft's number to read it and send it, or account reports draft delete and its number to delete it."
+            .into(),
+    );
+    lines
+}
+
 /// Splits what follows a report command into what it names (the words
 /// before the first option) and its options.
 fn report_options(args: &str) -> Result<(String, ReportOptions), String> {
-    const WORDS: [&str; 8] = [
+    const WORDS: [&str; 9] = [
         "as",
         "here",
         "named",
@@ -960,6 +986,7 @@ fn report_options(args: &str) -> Result<(String, ReportOptions), String> {
         "no-recordings",
         "admins",
         "admins-named",
+        "block",
         "note",
     ];
     let mut options = ReportOptions::default();
@@ -994,6 +1021,7 @@ fn report_options(args: &str) -> Result<(String, ReportOptions), String> {
                 options.channel_staff = true;
                 options.channel_staff_named = true;
             }
+            "block" => options.block = true,
             "note" => {
                 options.note = rest.to_string();
                 break;
@@ -1015,6 +1043,7 @@ fn review(about: ReportWho, conversation: Option<Target>, options: ReportOptions
         forward_note: options.forward_note,
         channel_staff: options.channel_staff,
         channel_staff_named: options.channel_staff_named,
+        block: options.block,
         ..ReportRequest::about(about, conversation)
     }
 }
@@ -1137,6 +1166,25 @@ pub fn reaction(
         emoji,
         on,
     })
+}
+
+/// `history play N`: plays the voice message `found` of the history
+/// last shown, which is of conversation `to`.
+pub fn play_item(
+    to: Option<Target>,
+    found: Result<&crate::history::HistoryItem, String>,
+) -> Result<Command, String> {
+    let found = found?;
+    let to = to.ok_or("Show the conversation's history first: type history.")?;
+    match found.kind {
+        crate::history::ItemKind::Voice { .. } => Ok(Command::PlayItem {
+            conversation: to,
+            id: found.id,
+        }),
+        crate::history::ItemKind::Text { .. } => {
+            Err("That item is a message, not a voice message.".into())
+        }
+    }
 }
 
 /// What the terminal clients say of a new request to be marked as a bot.
@@ -1501,8 +1549,8 @@ Channels: channel create NAME, or channel create private NAME for an invite-only
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
 Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report [NAME] reports someone, by name or address, to your server's moderators; channel report [in CHANNEL] reports a channel. history report shows them what was said. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. settings set sort added, name, online or recent orders the lists on every device; settings set sort-here does it on this device only, or account to follow the account's.
-History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N reports whoever sent item N to your server's moderators, with that item and up to 4 earlier ones of theirs; history report N N N sends exactly those items. Words go as plain text and voice messages as plain recordings, never as signed messages. After any report command, add as and what happened (spam, harassment, hate, sexual, impersonation, illegal or other), then note and your own words. For someone, or a conversation, on another server, here keeps the report on your server, named lets your name be passed on with it, and with-note your note; no-recordings leaves recordings out. The report is shown first: yes sends it. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. history keep [NAME] DAYS HOURS sets how long the server keeps a conversation's messages and voice; history keep [NAME] off keeps none.
-Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Heimdall link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover WORDS restores keys on an unlinked device. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the moderators have not resolved it.
+History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history play N plays voice message N of the history last shown, downloading it first if it is not on this device. history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N reports whoever sent item N to your server's moderators, with that item and up to 4 earlier ones of theirs; history report N N N sends exactly those items. Words go as plain text and voice messages as plain recordings, never as signed messages. After any report command, add as and what happened (spam, harassment, hate, sexual, impersonation, illegal or other), then note and your own words. For someone, or a conversation, on another server, here keeps the report on your server, named lets your name be passed on with it, and with-note your note; no-recordings leaves recordings out. The report is shown first: yes sends it. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. history keep [NAME] DAYS HOURS sets how long the server keeps a conversation's messages and voice; history keep [NAME] off keeps none.
+Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Heimdall link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover WORDS restores keys on an unlinked device. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the moderators have not resolved it. account reports drafts lists the reports that were not sent, which this device keeps; account reports draft N reads one again and sends it, and account reports draft delete N deletes it.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys lists passkeys; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
 Channel staff: channel info lists the staff (owners, admins and moderators) and the rules. Moderators: channel kick NAME removes someone; they can rejoin. channel reports lists the reports members sent to the channel's admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
 Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, channel any-server deletes the list, and channel servers shows it with the rest of the rules. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role. channel reports off stops members sending reports to the channel's admins, and channel reports on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
@@ -1587,7 +1635,7 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
         "history" | "hist" => {
             let (sub, args) = split_word(rest);
             match sub.as_str() {
-                "reply" | "original" | "react" | "delete" => {
+                "reply" | "original" | "react" | "delete" | "play" => {
                     return history_item(&sub, args);
                 }
                 "report" => return history_report(args),
@@ -2568,9 +2616,34 @@ pub fn channel_report_lines(
     lines
 }
 
-/// `account reports` and `account reports withdraw N`.
+/// `account reports` and `account reports withdraw N`, and the drafts:
+/// `account reports drafts`, `account reports draft N` and `account
+/// reports draft delete N`.
 fn sent_reports(args: &str) -> Input {
+    use crate::engine::ReportDraftAct;
     let (word, rest) = split_word(args);
+    if word == "drafts" && rest.is_empty() {
+        return Input::Engine(Command::ReportDrafts(ReportDraftAct::List));
+    }
+    if word == "draft" {
+        let (first, second) = split_word(rest);
+        let number = |text: &str| text.parse::<i64>().ok().filter(|n| *n > 0);
+        return match (first.as_str(), number(&first), number(second)) {
+            // The engine gives the report back in words, and the app
+            // asks before it goes.
+            (_, Some(n), _) if second.is_empty() => {
+                Input::Engine(Command::ReportDrafts(ReportDraftAct::Review(n)))
+            }
+            ("delete", _, Some(n)) => Input::Confirm(
+                Command::ReportDrafts(ReportDraftAct::Delete(n)),
+                format!("Delete draft {n} from this device? The report in it is not sent."),
+            ),
+            _ => Input::Say(
+                "Type account reports drafts for the reports that were not sent, account reports draft and a number from that list to read one and send it, or account reports draft delete and its number."
+                    .into(),
+            ),
+        };
+    }
     match (word.as_str(), rest.parse::<usize>()) {
         ("", _) | ("list", _) => Input::Engine(Command::SentReports),
         ("withdraw", Ok(n)) if n > 0 => Input::Confirm(
@@ -2580,7 +2653,7 @@ fn sent_reports(args: &str) -> Input {
             ),
         ),
         _ => Input::Say(
-            "Type account reports for the reports you sent, or account reports withdraw and a report's number from that list to take it back."
+"Type account reports for the reports you sent, account reports withdraw and a report's number from that list to take it back, or account reports drafts for the reports that were not sent."
                 .into(),
         ),
     }
@@ -3599,6 +3672,39 @@ mod tests {
             run("account reports withdraw", None),
             Input::Say(_)
         ));
+        // The reports that were not sent.
+        use crate::engine::ReportDraftAct;
+        assert!(matches!(
+            run("account reports drafts", None),
+            Input::Engine(Command::ReportDrafts(ReportDraftAct::List))
+        ));
+        assert!(matches!(
+            run("account reports draft 4", None),
+            Input::Engine(Command::ReportDrafts(ReportDraftAct::Review(4)))
+        ));
+        assert!(matches!(
+            run("account reports draft delete 4", None),
+            Input::Confirm(Command::ReportDrafts(ReportDraftAct::Delete(4)), q)
+                if q.contains("is not sent")
+        ));
+        for wrong in [
+            "account reports draft",
+            "account reports draft 0",
+            "account reports draft -1",
+            "account reports draft delete",
+            "account reports draft delete x",
+            "account reports draft 4 5",
+            "account reports drafts 4",
+        ] {
+            assert!(matches!(run(wrong, None), Input::Say(_)), "{wrong}");
+        }
+        assert_eq!(
+            report_draft_lines(&[]),
+            ["No report drafts on this device."]
+        );
+        // Blocking goes with a report only when it is asked for.
+        assert!(report_options("kim block").unwrap().1.block);
+        assert!(!report_options("kim note block").unwrap().1.block);
 
         use crate::history::{HistoryItem, ItemKind};
         let item = |id: i64, from: &str, own: bool| HistoryItem {
@@ -4386,6 +4492,63 @@ mod tests {
             Input::React { item: Pick::Number(2), emoji } if emoji == "👍"
         ));
         assert!(matches!(run("history react 2", None), Input::Say(_)));
+        // A voice message of the history shown is played by its number.
+        assert!(matches!(
+            run("history play 2", None),
+            Input::PlayItem(Pick::Number(2))
+        ));
+        for line in [
+            "history play",
+            "history play last",
+            "history play 0",
+            "history play 2 3",
+        ] {
+            assert!(
+                matches!(run(line, None), Input::Say(e) if e.starts_with("Type history play")),
+                "{line}"
+            );
+        }
+        let shown = |voice: bool| crate::history::HistoryItem {
+            id: 9,
+            room: "r".into(),
+            seq: 1,
+            uid: "u".into(),
+            at: 0,
+            from: "kim@example.org".into(),
+            name: "Kim".into(),
+            own: false,
+            kind: if voice {
+                crate::history::ItemKind::Voice {
+                    millis: 8000,
+                    heard: true,
+                    downloaded: false,
+                }
+            } else {
+                crate::history::ItemKind::Text { text: "hi".into() }
+            },
+            reply: None,
+            reactions: Vec::new(),
+            unsent: None,
+            spoken: None,
+        };
+        let lobby_shown = Some(Target::Channel("Lobby".into()));
+        assert!(matches!(
+            play_item(lobby_shown.clone(), Ok(&shown(true))),
+            Ok(Command::PlayItem { conversation: Target::Channel(c), id: 9 }) if c == "Lobby"
+        ));
+        assert_eq!(
+            play_item(lobby_shown.clone(), Ok(&shown(false))).unwrap_err(),
+            "That item is a message, not a voice message."
+        );
+        assert!(play_item(None, Ok(&shown(true))).is_err());
+        assert_eq!(
+            play_item(
+                lobby_shown,
+                Err("The history shown has items 1 to 3.".into())
+            )
+            .unwrap_err(),
+            "The history shown has items 1 to 3."
+        );
         assert!(matches!(
             run("history emoji thumbs up", None),
             Input::Say(text) if text.contains("👍 thumbs up (:+1:") || text.contains("👍 thumbs up (:thumbsup:")

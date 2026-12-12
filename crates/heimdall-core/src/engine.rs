@@ -51,8 +51,8 @@ mod split;
 pub use moderation::Moderate;
 pub use reporting::{
     AccountAct, CHANNEL_REPORT_CAUTION, ChannelReportAct, ChannelReportShown, ReportAct,
-    ReportPick, ReportRequest, ReportWho, channel_report_words, forward_words, item_line,
-    items_words, listed_for, state_words,
+    ReportDraftAct, ReportDraftShown, ReportPick, ReportRequest, ReportWho, channel_report_words,
+    forward_words, item_line, items_words, listed_for, state_words,
 };
 
 /// A new channel, and how it starts: see [`Command::NewChannel`].
@@ -502,6 +502,10 @@ pub enum Command {
     /// Never a signed message: a report proves nothing about who said
     /// what.
     Report(ReportRequest),
+    /// List the reports that were not sent, which this device keeps as
+    /// drafts, read one again before sending it, or delete one
+    /// ([`Event::ReportDrafts`]).
+    ReportDrafts(ReportDraftAct),
     /// List the reports this account sent ([`Event::SentReports`]).
     SentReports,
     /// Take back a report this account sent, by its number in the list
@@ -1127,6 +1131,13 @@ pub enum Event {
     ChannelReports {
         channel: String,
         reports: Vec<ChannelReportShown>,
+    },
+    /// The reports that were not sent, which this device keeps as
+    /// drafts, oldest first: whenever they change, and with `asked`
+    /// as the answer to [`ReportDraftAct::List`].
+    ReportDrafts {
+        drafts: Vec<ReportDraftShown>,
+        asked: bool,
     },
     /// A report for the staff of `channel` arrived and is kept. The
     /// engine says so, once for those that arrive together.
@@ -7766,6 +7777,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Vec::new()
             }
             Command::Report(request) => self.send_report(request),
+            Command::ReportDrafts(act) => {
+                self.report_drafts(act);
+                Vec::new()
+            }
             Command::SentReports => vec![account(ClientMessage::SentReports)],
             Command::WithdrawReport(number) => self.withdraw_report(number),
             Command::StaffReport { number, act } => self.staff_report(number, act),
@@ -8170,6 +8185,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         .await?,
                 );
                 self.missed_changed();
+                self.unanswered_drafts();
                 out.extend(self.join_server_channels(auto_join));
             }
             ServerMessage::Announcement { at, text, .. } => self.announcement(at, text),
@@ -8387,6 +8403,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ServerMessage::ReportSent { id, added_to } => {
                 self.report_sent(&id, added_to.is_some());
             }
+            ServerMessage::ReportRefused { id, reason } => self.report_refused(&id, &reason),
             ServerMessage::ReportWithdrawn { .. } => self.report_withdrawn(),
             ServerMessage::ReportReviewed { about, .. } => self.report_reviewed(&about),
             ServerMessage::SentReports { reports } => self.sent_reports(reports),

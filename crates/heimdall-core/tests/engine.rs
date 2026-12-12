@@ -1213,6 +1213,193 @@ async fn a_ban_moves_an_invite_only_channel_to_a_new_key() {
     bo.wait_say("The server says Den changed its key").await;
 }
 
+/// The drafts an app is next given. Logging in gives them, so the
+/// wait is as long as a login can take.
+async fn drafts_of(client: &mut Client) -> Vec<heimdall_core::engine::ReportDraftShown> {
+    match client
+        .wait_up_to(Duration::from_secs(60), |e| {
+            matches!(e, Event::ReportDrafts { .. })
+        })
+        .await
+    {
+        Event::ReportDrafts { drafts, .. } => drafts,
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
+    use heimdall_core::engine::{ReportDraftAct, ReportRequest, ReportWho};
+    const KEPT: &str = "It is kept as a draft; Report again to send it.";
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let _kim = Client::logged_in(&server, "Kim").await;
+    let _bo = Client::logged_in(&server, "Bo").await;
+    let about = |who: &str, note: &str| ReportRequest {
+        note: note.into(),
+        ..ReportRequest::about(ReportWho::Person(who.into()), None)
+    };
+    // Sam's app, with its keys and what it keeps in `store`. What it
+    // says while logging in is waited for in order.
+    let login = || {
+        Client::start_with(Login {
+            server: server.to_string(),
+            username: "Sam".into(),
+            secret: Secret::Password(PASSWORD.into()),
+            remember_as: None,
+            key_store: Some(store.clone()),
+            keep_trying: false,
+        })
+    };
+
+    // The connection closes before the server answers: the report is
+    // kept, and said when Sam is next logged in.
+    let mut sam = login();
+    assert!(drafts_of(&mut sam).await.is_empty());
+    let first = about("Kim", "a private note");
+    sam.send(Command::Report(first.clone()));
+    quit(sam).await;
+    let mut sam = login();
+    // Someone who is no contact goes by the name in their address.
+    let unanswered = format!(
+        "The report about kim was not sent: The connection to your server closed before it answered. {KEPT}"
+    );
+    sam.wait_up_to(
+        Duration::from_secs(60),
+        |e| matches!(e, Event::Say(said) if *said == unanswered),
+    )
+    .await;
+    let drafts = drafts_of(&mut sam).await;
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].request, first);
+    assert!(
+        drafts[0].line.starts_with(&format!("Draft {}, ", drafts[0].number))
+            && drafts[0].line.ends_with(
+                ": About kim. No items, with a note. Not sent: The connection to your server closed before it answered."
+            ),
+        "{}",
+        drafts[0].line
+    );
+    assert!(!drafts[0].line.contains("private"));
+    // Asked for, the list says so.
+    sam.send(Command::ReportDrafts(ReportDraftAct::List));
+    sam.wait(|e| matches!(e, Event::ReportDrafts { drafts, asked: true } if drafts.len() == 1))
+        .await;
+    // Read again and sent as it was, it goes under the id it had: the
+    // server, which did get it, keeps one report.
+    sam.send(Command::ReportDrafts(ReportDraftAct::Review(
+        drafts[0].number,
+    )));
+    let Event::ReportReview { request, text } =
+        sam.wait(|e| matches!(e, Event::ReportReview { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(request, first);
+    assert!(text.contains("Your note: a private note"), "{text}");
+    sam.send(Command::Report(request));
+    sam.wait_say("Report sent to example.org").await;
+    assert!(drafts_of(&mut sam).await.is_empty());
+    sam.send(Command::SentReports);
+    let Event::SentReports { reports, .. } =
+        sam.wait(|e| matches!(e, Event::SentReports { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(reports.len(), 1);
+
+    // The server refuses one: it is kept with the reason, and is not
+    // said again at the next login.
+    server.run(&["user", "no-reports", "Sam"], "");
+    const REFUSED: &str = "Your server does not take reports from your account.";
+    let second = about("Bo", "about Bo");
+    sam.send(Command::Report(second.clone()));
+    sam.wait_say(&format!(
+        "The report about Bo was not sent: {REFUSED} {KEPT}"
+    ))
+    .await;
+    let drafts = drafts_of(&mut sam).await;
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].reason, REFUSED);
+    let number = drafts[0].number;
+    quit(sam).await;
+    let mut sam = login();
+    let drafts = drafts_of(&mut sam).await;
+    assert_eq!(drafts.len(), 1);
+    assert_eq!((drafts[0].number, &drafts[0].request), (number, &second));
+    assert!(
+        !sam.earlier().iter().any(|e| e.contains("was not sent")),
+        "{:?}",
+        sam.earlier()
+    );
+    // Sent again as it was, it keeps its place in the list.
+    sam.send(Command::Report(second.clone()));
+    sam.wait_say(&format!("was not sent: {REFUSED} {KEPT}"))
+        .await;
+    let drafts = drafts_of(&mut sam).await;
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].number, number);
+
+    // Blocking goes with a report only when asked, the review says so,
+    // and it is done once: the draft of a report that was not taken
+    // does not block again. One draft is kept for each person.
+    let third = ReportRequest {
+        block: true,
+        ..about("Bo", "about Bo, again")
+    };
+    sam.send(Command::ReportReview(third.clone()));
+    let Event::ReportReview { text, .. } =
+        sam.wait(|e| matches!(e, Event::ReportReview { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        text.lines().last(),
+        Some(
+            "Sending this also blocks bo@example.org: their contact requests and channel invites no longer reach you. They are not told."
+        )
+    );
+    assert!(!sam.earlier().iter().any(|e| e.contains("Blocked bo")));
+    sam.send(Command::Report(third));
+    sam.wait_all(&[
+        &|e| matches!(e, Event::Say(said) if said.starts_with("Blocked bo@example.org.")),
+        &|e| matches!(e, Event::Blocked { people, .. } if people == &["bo@example.org".to_string()]),
+        &|e| matches!(e, Event::Say(said) if said.contains("The report about bo was not sent")),
+    ])
+    .await;
+    sam.send(Command::ReportDrafts(ReportDraftAct::List));
+    let Event::ReportDrafts { drafts, .. } = sam
+        .wait(|e| matches!(e, Event::ReportDrafts { asked: true, .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(drafts[0].request.note, "about Bo, again");
+    assert_eq!(drafts.len(), 1);
+    assert!(!drafts[0].request.block);
+    assert_ne!(drafts[0].number, number);
+
+    // A channel is not blocked, and a draft that is not there is not
+    // read or deleted.
+    sam.send(Command::ReportReview(ReportRequest {
+        block: true,
+        ..ReportRequest::about(ReportWho::Channel("Lobby".into()), None)
+    }));
+    sam.wait_say("Only a person can be blocked. Send the report without that.")
+        .await;
+    for act in [ReportDraftAct::Review(999), ReportDraftAct::Delete(-1)] {
+        sam.send(Command::ReportDrafts(act));
+        sam.wait_say("There is no draft").await;
+    }
+    sam.send(Command::ReportDrafts(ReportDraftAct::Delete(
+        drafts[0].number,
+    )));
+    sam.wait_say(&format!("Deleted draft {}.", drafts[0].number))
+        .await;
+    assert!(drafts_of(&mut sam).await.is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn channels_turn_invite_only_and_public_again() {
     let server = start_server().await;

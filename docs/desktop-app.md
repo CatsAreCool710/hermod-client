@@ -323,6 +323,7 @@ lists them.
 | Log in on a phone... | | Shows a QR code that Heimdall on your phone scans to log in as you, and the link itself to copy. It works once, for ten minutes; anyone who has it can log in as you. Then link the phone with Link a device. |
 | Link a device... | Ctrl+Shift+L | Gives a new device your account's keys, with the code it shows. See [keys and devices](keys-and-devices.md). |
 | Reports you sent... | | Lists the reports your server holds from you, newest first, each with whom it is about, when, and whether it was received, looked at or taken back. Withdraw takes back one that no moderator has resolved, after asking: what it held is deleted from the server. |
+| Report drafts... | | Lists the reports that were not sent, which this computer keeps, oldest first. Review and send shows one exactly as it goes, and Send sends it. Delete deletes one from this computer. See [report drafts](reporting.md#report-drafts). |
 | Log out | Ctrl+L | Logs out. If this computer stays logged in, it asks first: logging out then also deletes this computer's encryption keys and history for the account, so using the account here again needs another of your devices or your recovery key. |
 | Quit | Ctrl+Q | Closes Heimdall. Closing the window does the same; both keep a saved login. |
 

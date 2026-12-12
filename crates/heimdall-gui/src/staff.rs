@@ -507,6 +507,38 @@ pub(crate) struct ReportDraft {
     /// report about a person with items from a channel.
     to_staff: bool,
     staff_named: bool,
+    /// Whoever it is about is blocked too, once it is sent. Asked about
+    /// only for a person.
+    block: bool,
+    /// Why the draft this was filled in from was not sent, if it was
+    /// filled in from one.
+    resumed: Option<String>,
+}
+
+/// Whether two reports name the same person or the same channel. `own`
+/// is this account's server.
+fn same_who(a: &ReportWho, b: &ReportWho, own: &str) -> bool {
+    match (a, b) {
+        (ReportWho::Person(a), ReportWho::Person(b)) => {
+            heimdall_proto::same_address(&full_address(a.trim(), own), &full_address(b.trim(), own))
+        }
+        (ReportWho::Channel(a), ReportWho::Channel(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
+        _ => false,
+    }
+}
+
+/// A listed item as the Report dialog reads it: as in the history, and
+/// for a voice message whether its recording is here to send.
+pub(crate) fn report_line(item: &HistoryItem) -> String {
+    match item.kind {
+        ItemKind::Voice {
+            downloaded: false, ..
+        } => format!(
+            "{}, recording not on this computer: Play the recording downloads it",
+            item.line()
+        ),
+        _ => item.line(),
+    }
 }
 
 impl ReportDraft {
@@ -541,7 +573,36 @@ impl ReportDraft {
             pass_note: false,
             to_staff: false,
             staff_named: false,
+            block: false,
+            resumed: None,
         }
+    }
+
+    /// Fills this in from the draft of a report about the same person
+    /// or channel that was not sent: what happened, the note and the
+    /// choices as they were, and the same items ticked where they are
+    /// listed. What is listed stays as it is.
+    pub(crate) fn resume(&mut self, kept: &engine::ReportDraftShown) {
+        let was = &kept.request;
+        if let Some(category) = was.category {
+            self.category = category;
+        }
+        self.note = was.note.clone();
+        if !was.items.is_empty() {
+            self.recordings = was.items.iter().any(|pick| pick.audio);
+            if was.conversation == self.conversation {
+                for (item, ticked) in &mut self.listed {
+                    *ticked = was.items.iter().any(|pick| pick.item == item.id);
+                }
+            }
+        }
+        self.pass = was.forward != ReportForward::No;
+        self.named = was.forward == ReportForward::WithName;
+        self.pass_note = was.forward_note;
+        self.to_staff = was.channel_staff;
+        self.staff_named = was.channel_staff_named;
+        self.block = was.block;
+        self.resumed = Some(kept.reason.clone());
     }
 
     /// The channel whose staff the report can also go to: the one its
@@ -560,13 +621,21 @@ impl ReportDraft {
 
     /// What the dialog says before anything else.
     pub(crate) fn intro(&self) -> String {
-        let mut said = match &self.about {
+        let mut said = match self.resumed.as_deref() {
+            Some("") => "This is filled in from your draft, which your server has not answered. "
+                .to_string(),
+            Some(reason) => {
+                format!("This is filled in from your draft, which was not sent: {reason} ")
+            }
+            None => String::new(),
+        };
+        said.push_str(&match &self.about {
             ReportWho::Person(_) => format!(
                 "Only what you tick below is sent, with your note. {} is not told who reported.",
                 self.name
             ),
             ReportWho::Channel(_) => "Only what you tick below is sent, with your note. The channel's staff are not told who reported.".to_string(),
-        };
+        });
         if let (ReportWho::Person(_), Some(Target::Contact(_))) = (&self.about, &self.conversation)
         {
             said.push_str(&format!(
@@ -612,6 +681,7 @@ impl ReportDraft {
             channel_staff_named: self.to_staff
                 && self.staff_named
                 && self.staff_channel().is_some(),
+            block: self.block && matches!(self.about, ReportWho::Person(_)),
             ..ReportRequest::about(self.about.clone(), self.conversation.clone())
         }
     }
@@ -681,7 +751,7 @@ pub(crate) fn report_person(app: &Shared, who: &str, conversation: Option<Target
         }
     };
     match draft {
-        Some(draft) => report_dialog(app, draft),
+        Some(draft) => report_dialog(app, resumed(app, draft)),
         None => app.borrow_mut().say("You cannot report yourself."),
     }
 }
@@ -721,7 +791,28 @@ pub(crate) fn report_item(app: &Shared, item: &HistoryItem, conversation: Target
             other,
         )
     };
+    // Reported from an item, its items are the ones meant: a draft
+    // gives the note and the choices, not the ticks.
+    let listed = draft.listed.clone();
+    let mut draft = resumed(app, draft);
+    draft.listed = listed;
     report_dialog(app, draft);
+}
+
+/// `draft` filled in from the draft this computer keeps of a report
+/// about the same person or channel that was not sent, if there is one.
+fn resumed(app: &Shared, mut draft: ReportDraft) -> ReportDraft {
+    let a = app.borrow();
+    let own = engine::domain_of(&a.address).unwrap_or_default();
+    if let Some(kept) = a
+        .report_drafts
+        .iter()
+        .rev()
+        .find(|kept| same_who(&kept.request.about, &draft.about, &own))
+    {
+        draft.resume(kept);
+    }
+    draft
 }
 
 /// Reports someone from the selected conversation: the contact itself, or
@@ -778,7 +869,7 @@ pub(crate) fn report_channel(app: &Shared) {
         }
     };
     match draft {
-        Some(draft) => report_dialog(app, draft),
+        Some(draft) => report_dialog(app, resumed(app, draft)),
         None => app.borrow_mut().say("Select a channel first."),
     }
 }
@@ -876,12 +967,48 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
             .with_size(dialog.from_dip(Size::new(REPORT_WIDTH, 140)))
             .build();
         for (n, (item, ticked)) in draft.listed.iter().enumerate() {
-            list.append(&item.line());
+            list.append(&report_line(item));
             list.check(n as u32, *ticked);
         }
         sizer.add(&list, 1, SizerFlag::Expand | SizerFlag::All, gap);
         list
     });
+    // A voice message can be heard before it goes: the recording
+    // played is the one the report copies. One that is not here is
+    // downloaded first, and is then here to send.
+    let playing = match (&items, &draft.conversation) {
+        (Some(list), Some(conversation)) if draft.has_voice() => {
+            let voices: Vec<Option<i64>> = draft
+                .listed
+                .iter()
+                .map(|(item, _)| matches!(item.kind, ItemKind::Voice { .. }).then_some(item.id))
+                .collect();
+            let row = button_row(&dialog, &sizer);
+            let play = button(&dialog, &row, "&Play the recording");
+            let stop = button(&dialog, &row, "S&top playing");
+            {
+                let (app, list, conversation) = (app.clone(), *list, conversation.clone());
+                play.on_click(move |_| {
+                    let voice = list
+                        .get_selection()
+                        .and_then(|i| voices.get(i as usize).copied().flatten());
+                    match voice {
+                        Some(id) => app.borrow().send(Command::PlayItem {
+                            conversation: conversation.clone(),
+                            id,
+                        }),
+                        None => tell(&app, "Select a voice message in the list first.", false),
+                    }
+                });
+            }
+            {
+                let app = app.clone();
+                stop.on_click(move |_| app.borrow().send(Command::StopPlaying));
+            }
+            true
+        }
+        _ => false,
+    };
     let recordings = draft.has_voice().then(|| {
         let b = CheckBox::builder(&dialog)
             .with_label("Include the &recordings of voice messages you tick")
@@ -929,6 +1056,14 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
         sizer.add(&named, 0, SizerFlag::All, gap);
         (also, named)
     });
+    let block = matches!(draft.about, ReportWho::Person(_)).then(|| {
+        let b = CheckBox::builder(&dialog)
+            .with_label(&format!("&Block {} too", draft.name))
+            .build();
+        b.set_value(draft.block);
+        sizer.add(&b, 0, SizerFlag::All, gap);
+        b
+    });
     let row = button_row(&dialog, &sizer);
     let review = Button::builder(&dialog)
         .with_id(ID_OK)
@@ -967,6 +1102,9 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
             draft.to_staff = also.get_value();
             draft.staff_named = named.get_value();
         }
+        if let Some(b) = &block {
+            draft.block = b.get_value();
+        }
         if draft.note.trim().chars().count() > heimdall_proto::MAX_REPORT_NOTE {
             MessageDialog::builder(
                 &dialog,
@@ -982,6 +1120,10 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
         break true;
     };
     dialog.destroy();
+    if playing {
+        // Nothing plays on over what comes next.
+        app.borrow().send(Command::StopPlaying);
+    }
     if !filled {
         return;
     }
@@ -996,15 +1138,16 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
 /// The report came back in words: shows it for reading, exactly as it
 /// goes. Send sends it; Back returns to the Report dialog as it was.
 pub(crate) fn review_dialog(app: &Shared, request: ReportRequest, report: String) {
-    let (frame, draft) = {
+    let (frame, draft, kept) = {
         let mut a = app.borrow_mut();
-        (a.w.frame, a.report_draft.take())
+        (a.w.frame, a.report_draft.take(), a.draft_review.take())
     };
-    // Only a report filled in here is shown, not one another program
-    // working Heimdall asked for.
-    let Some(draft) = draft.filter(|d| d.request() == request) else {
+    // Only a report filled in here, or a draft chosen here, is shown:
+    // not one another program working Heimdall asked for.
+    let draft = draft.filter(|d| d.request() == request);
+    if draft.is_none() && kept.as_ref() != Some(&request) {
         return;
-    };
+    }
     let dialog = Dialog::builder(&frame, "Review the report").build();
     let gap = dialog.from_dip_int(crate::GAP);
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
@@ -1023,17 +1166,105 @@ pub(crate) fn review_dialog(app: &Shared, request: ReportRequest, report: String
         .build();
     row.add(&send, 0, SizerFlag::All, gap / 2);
     send.set_default();
-    cancel_button(&dialog, &row, "&Back");
+    // A draft from the list has no dialog to go back to.
+    cancel_button(
+        &dialog,
+        &row,
+        if draft.is_some() { "&Back" } else { "Cancel" },
+    );
     finish(&dialog, sizer);
     shown.set_focus();
     let answer = dialog.show_modal();
     dialog.destroy();
     if answer == ID_OK {
         app.borrow().send(Command::Report(request));
-    } else {
+    } else if let Some(draft) = draft {
         report_dialog(app, draft);
     }
 }
+
+/// File, Report drafts: the reports that were not sent, which this
+/// computer keeps, to read one again and send it, or to delete it.
+pub(crate) fn report_drafts_dialog(app: &Shared) {
+    let frame = app.borrow().w.frame;
+    let dialog = Dialog::builder(&frame, "Report drafts").build();
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    text(
+        &dialog,
+        &sizer,
+        "The reports that were not sent, oldest first. This computer keeps them; your server does not have them. Review and send shows one exactly as it goes, and nothing is sent until you choose Send there.",
+    );
+    let list = labelled_list(&dialog, &sizer, "&Drafts", 160);
+    let row = button_row(&dialog, &sizer);
+    let review = button(&dialog, &row, "&Review and send...");
+    let delete = button(&dialog, &row, "D&elete...");
+    cancel_button(&dialog, &row, "Close");
+    finish(&dialog, sizer);
+    {
+        let mut a = app.borrow_mut();
+        let rows: Vec<String> = a.report_drafts.iter().map(|d| d.line.clone()).collect();
+        fill(&list, &rows, NO_DRAFTS);
+        a.drafts_view = Some(ToolView { list });
+        // The engine answers with the list as it stands.
+        a.send(Command::ReportDrafts(engine::ReportDraftAct::List));
+    }
+    let selected = {
+        let app = app.clone();
+        move || {
+            let a = app.borrow();
+            list.get_selection()
+                .and_then(|i| a.report_drafts.get(i as usize).cloned())
+        }
+    };
+    {
+        let (app, selected) = (app.clone(), selected.clone());
+        review.on_click(move |_| {
+            let Some(draft) = selected() else {
+                tell(&app, "Select a draft first.", false);
+                return;
+            };
+            {
+                let mut a = app.borrow_mut();
+                a.draft_review = Some(draft.request.clone());
+                a.send(Command::ReportDrafts(engine::ReportDraftAct::Review(
+                    draft.number,
+                )));
+            }
+            // The review opens on the main window when the report comes.
+            dialog.end_modal(ID_CANCEL);
+        });
+    }
+    {
+        let app = app.clone();
+        delete.on_click(move |_| {
+            let Some(draft) = selected() else {
+                tell(&app, "Select a draft first.", false);
+                return;
+            };
+            if confirm(
+                &dialog,
+                &format!(
+                    "Delete draft {} from this computer? The report in it is not sent.",
+                    draft.number
+                ),
+                "Delete",
+            ) {
+                // The engine answers with the list as it then stands.
+                app.borrow()
+                    .send(Command::ReportDrafts(engine::ReportDraftAct::Delete(
+                        draft.number,
+                    )));
+            }
+        });
+    }
+    list.set_focus();
+    dialog.show_modal();
+    app.borrow_mut().drafts_view = None;
+    dialog.destroy();
+}
+
+/// What the Report drafts dialog's list says when there is none.
+const NO_DRAFTS: &str = "No report drafts on this computer.";
 
 /// File, Reports you sent: the reports this account's server still
 /// holds, to take one back while the moderators have not resolved it.
@@ -1573,6 +1804,16 @@ impl App {
             fill(&view.list, &lines, "Your server holds no report from you.");
         }
         self.sent_reports = reports;
+    }
+
+    /// The reports that were not sent came: kept for the Report dialog
+    /// to fill in from, and for the Report drafts dialog, if it is open.
+    pub(crate) fn report_drafts_came(&mut self, drafts: Vec<engine::ReportDraftShown>) {
+        if let Some(view) = &self.drafts_view {
+            let rows: Vec<String> = drafts.iter().map(|d| d.line.clone()).collect();
+            fill(&view.list, &rows, NO_DRAFTS);
+        }
+        self.report_drafts = drafts;
     }
 
     /// The reports kept for a channel's staff came: for the Reports
@@ -2188,6 +2429,152 @@ mod tests {
         assert_eq!(
             channel_names(&channel_names_text(&["A".into(), "B".into()])),
             ["A", "B"]
+        );
+    }
+
+    #[test]
+    fn a_report_is_filled_in_from_the_draft_about_the_same_person() {
+        let lobby = Target::Channel("Lobby".into());
+        let fresh = || {
+            ReportDraft::new(
+                ReportWho::Person("kim".into()),
+                "Kim".into(),
+                Some(lobby.clone()),
+                vec![
+                    (said(1, "kim@example.org", false, false), true),
+                    (said(2, "kim@example.org", false, true), false),
+                    (said(3, "kim@example.org", false, false), true),
+                ],
+                false,
+                Some("example.net".into()),
+            )
+        };
+        let kept = |request: ReportRequest, reason: &str| engine::ReportDraftShown {
+            number: 4,
+            at: 0,
+            line: String::new(),
+            reason: reason.into(),
+            request,
+        };
+        let was = ReportRequest {
+            category: Some(ReportCategory::Hate),
+            note: "every day".into(),
+            items: vec![ReportPick {
+                item: 2,
+                audio: false,
+            }],
+            forward: ReportForward::WithName,
+            forward_note: true,
+            channel_staff: true,
+            channel_staff_named: true,
+            block: true,
+            ..ReportRequest::about(
+                ReportWho::Person("Kim@example.org".into()),
+                Some(lobby.clone()),
+            )
+        };
+        let mut draft = fresh();
+        assert!(!draft.request().block);
+        draft.resume(&kept(was.clone(), "Try again later."));
+        assert_eq!(draft.category, ReportCategory::Hate);
+        assert_eq!(draft.note, "every day");
+        // The items it had are the ones ticked, and nothing else.
+        let ticked: Vec<bool> = draft.listed.iter().map(|(_, t)| *t).collect();
+        assert_eq!(ticked, [false, true, false]);
+        assert!(!draft.recordings);
+        assert!(draft.pass && draft.named && draft.pass_note);
+        assert!(draft.to_staff && draft.staff_named && draft.block);
+        assert!(
+            draft
+                .intro()
+                .starts_with("This is filled in from your draft, which was not sent: Try again later. Only what you tick"),
+            "{}",
+            draft.intro()
+        );
+        // What it asks for is what the draft asked for.
+        let request = draft.request();
+        assert_eq!(
+            (
+                request.category,
+                request.note.as_str(),
+                request.items.clone()
+            ),
+            (was.category, "every day", was.items.clone())
+        );
+        assert!(request.block && request.channel_staff && request.channel_staff_named);
+        assert_eq!(request.forward, ReportForward::WithName);
+
+        // A draft from another conversation, or with no items, leaves
+        // the ticks as they are. One the server never answered says so.
+        let mut elsewhere = fresh();
+        elsewhere.resume(&kept(
+            ReportRequest {
+                conversation: Some(Target::Contact("Kim".into())),
+                ..was.clone()
+            },
+            "",
+        ));
+        let ticked: Vec<bool> = elsewhere.listed.iter().map(|(_, t)| *t).collect();
+        assert_eq!(ticked, [true, false, true]);
+        assert!(elsewhere.intro().starts_with(
+            "This is filled in from your draft, which your server has not answered. "
+        ),);
+        let mut bare = fresh();
+        bare.resume(&kept(
+            ReportRequest::about(ReportWho::Person("kim".into()), None),
+            "x",
+        ));
+        assert!(bare.recordings && bare.pass && !bare.named && !bare.block);
+
+        // The same person, however they are named; never a channel of
+        // that name, and never someone on another server.
+        let who = |name: &str| ReportWho::Person(name.into());
+        assert!(same_who(
+            &who("kim"),
+            &who(" Kim@Example.org"),
+            "example.org"
+        ));
+        assert!(!same_who(
+            &who("kim"),
+            &who("kim@example.net"),
+            "example.org"
+        ));
+        assert!(!same_who(
+            &who("kim"),
+            &ReportWho::Channel("kim".into()),
+            "example.org"
+        ));
+        assert!(same_who(
+            &ReportWho::Channel("Lobby".into()),
+            &ReportWho::Channel("lobby ".into()),
+            "example.org"
+        ));
+
+        // A channel is never blocked, whatever the draft says.
+        let mut channel = ReportDraft::new(
+            ReportWho::Channel("Lobby".into()),
+            "the channel Lobby".into(),
+            Some(lobby),
+            Vec::new(),
+            true,
+            None,
+        );
+        channel.block = true;
+        assert!(!channel.request().block);
+
+        // A voice message whose recording is not here says so, and how
+        // to get it.
+        let mut voice = said(2, "kim@example.org", false, true);
+        assert_eq!(report_line(&voice), voice.line());
+        if let ItemKind::Voice { downloaded, .. } = &mut voice.kind {
+            *downloaded = false;
+        }
+        assert_eq!(
+            report_line(&voice),
+            format!(
+                "{}, recording not on this computer: Play the recording downloads it",
+                voice.line()
+            )
         );
     }
 

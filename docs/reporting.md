@@ -73,6 +73,13 @@ example.org is your server. It has, in order:
   item, your own items between the others are listed too, not checked,
   so that you can show what you answered. The list is left out when
   there is nothing to list.
+- **Play the recording** and **Stop playing**: there only when a voice
+  message is listed. Select a voice message in the list and choose
+  **Play the recording** to hear it. What plays is the recording that
+  the report copies. A voice message whose recording is not on this
+  computer reads "recording not on this computer: Play the recording
+  downloads it" in the list. Playing it downloads it, and the report
+  can then include it. Playing stops when the dialog closes.
 - **Include the recordings of voice messages you tick**: checked by
   default. It is there only when a voice message is listed.
 - **Note for the moderators (optional)**: several lines of your own
@@ -85,7 +92,18 @@ example.org is your server. It has, in order:
   admins**, where General is the channel. Neither is checked. They are
   left out for a channel that takes no such reports. See
   [reports to a channel's admins](#reports-to-a-channels-admins).
+- **Block Kim too**: not checked. It is there only for a report about a
+  person. When it is checked, sending the report also blocks them: their
+  contact requests and channel invites no longer reach you, and they
+  are not told. The review ends with a line that says so. The block is
+  made when you choose **Send**, whether or not your server takes the
+  report. To undo it, see [blocking](other-servers.md#blocking).
 - **Review...**, the default button, and **Cancel**.
+
+When this computer keeps a draft of a report about the same person or
+channel, the dialog opens filled in from it, and starts with "This is
+filled in from your draft, which was not sent:" and the reason. See
+[report drafts](#report-drafts).
 
 **Review...** sends nothing. It opens "Review the report", a read-only
 text field with the whole report, exactly as it goes:
@@ -125,6 +143,7 @@ After what each command names, you can add these words:
 | `with-note` | Lets your note go with it if it is passed on. | Your note does not go. |
 | `admins` | For `history report` in a channel: also sends the words to the channel's admins, without recordings and without your name. See [reports to a channel's admins](#reports-to-a-channels-admins). | Nothing goes to them. |
 | `admins-named` | The same, with your name. | Nothing goes to them. |
+| `block` | For a report about a person: also blocks them when the report is sent. | Nobody is blocked. |
 | `note TEXT` | Your note. It must come last. | No note. |
 
 The app then shows "This will be sent:" and the report, line for line
@@ -133,6 +152,11 @@ nothing is sent." Any other answer gives "The report was not sent."
 
 In `heimdall-tui`, Control+R on an item of the history starts
 `history report` for that item.
+
+To hear a voice message before you report it, type `history play N`
+with its number in the history last shown. What plays is the recording
+that the report copies. Playing downloads a recording that is not on
+this device, and the report can then include it. `play stop` stops it.
 
 A one-shot command asks the same question. When it does not run in a
 terminal, as in a script, nothing is sent: "A report goes only after a
@@ -150,6 +174,9 @@ it. Your server may refuse it:
 - "Your server does not take reports from your account." Your server's
   operators can set this for an account that sends false reports.
 
+A report that your server refuses is kept as a draft. See
+[report drafts](#report-drafts).
+
 When you report the same person or channel again within a day, and
 your first report is still open, your server adds the new items and
 your new note to the first report. The app then says "Added to your
@@ -159,6 +186,72 @@ many you may send, and **Reports you sent** shows one report.
 When a moderator resolves your report, you are told "example.org's
 moderators have looked at your report about kim@example.net." You are
 not told what they did.
+
+## Report drafts
+
+A report that was not sent is kept on this device as a draft, so that
+you do not have to fill it in again. This happens when:
+
+- Your server refuses it. The app says "The report about Kim was not
+  sent:", the reason, and "It is kept as a draft; Report again to send
+  it."
+- The app cannot make the report when you send it, for example because
+  a recording is too large. The app says "The report was not sent:",
+  the reason, and the same.
+- The connection closes before your server answers. When you are next
+  logged in on this device, the app says "The report about Kim was not
+  sent: The connection to your server closed before it answered. It is
+  kept as a draft; Report again to send it."
+
+A draft holds what you filled in: whom or what it is about, what
+happened, which items you ticked, your note and your choices. It is
+encrypted like the history. It never leaves the device: your server
+does not have it, and your other devices do not get it. Clearing the
+history leaves the drafts.
+
+This device keeps one draft for each person or channel, and 20 drafts
+at most. A newer draft about the same person or channel replaces the
+older one, and past 20 the oldest is deleted. A draft is deleted when
+its report is sent, and when another report about the same person or
+channel is sent. Nothing else deletes a draft: it stays until you send
+it or delete it.
+
+What goes besides the report goes once. If the report was to block the
+person, or to go to a channel's admins too, that was done when you
+chose to send it, and the draft no longer asks for it.
+
+To send a draft in the desktop app, do one of these:
+
+- Report the same person or channel again. The Report dialog opens
+  filled in from the draft: what happened, your note and your choices
+  are as they were, and the same items are ticked if you start from
+  the same conversation. Started from an item of the history, the
+  items ticked are the ones for that item. Change what you want, then
+  choose **Review...** and **Send**.
+- Choose **File > Report drafts...**. The dialog lists the drafts,
+  oldest first, as in "Draft 3, 12 December 14:02: Spam. About Kim. 2
+  items, with a note. Not sent: You have sent many reports recently.
+  Try again later." The buttons are:
+  - **Review and send...**: closes the dialog and opens "Review the
+    report" with the report exactly as it goes. **Send** sends it.
+    **Cancel** sends nothing and keeps the draft.
+  - **Delete...**: deletes the draft from this computer, after asking.
+  - **Close**.
+
+In the terminal clients:
+
+| Command | What it does |
+|---------|--------------|
+| `account reports drafts` | Lists the drafts this device keeps, oldest first, each with its number. |
+| `account reports draft N` | Shows the report of draft N as it goes, then asks "Type yes to send it. Anything else cancels, and nothing is sent." |
+| `account reports draft delete N` | Deletes draft N from this device, after asking. |
+
+A draft sent as it was goes under the same number it had for your
+server. If your server did get the report the first time, it keeps one
+report, not two.
+
+A draft names its items by where they are in this device's history. If
+an item is no longer there, the review does not list it.
 
 ## Reports to a channel's admins
 

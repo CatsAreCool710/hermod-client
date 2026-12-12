@@ -1699,6 +1699,12 @@ impl Model {
                     Err(e) => self.say(e),
                 }
             }
+            Input::PlayItem(item) => {
+                match commands::play_item(self.history_of.clone(), item.of(&self.history)) {
+                    Ok(command) => return self.engine_command(command),
+                    Err(e) => self.say(e),
+                }
+            }
             Input::Original(item) => match item.of(&self.history).map(|i| i.id) {
                 Ok(id) => {
                     if let Some(at) = self.history.iter().position(|i| i.id == id) {
@@ -1922,6 +1928,15 @@ impl Model {
             Event::ChannelReports { channel, reports } => {
                 for line in commands::channel_report_lines(&channel, &reports) {
                     self.say(line);
+                }
+            }
+            // The list is shown when it was asked for. The engine says
+            // each change in words.
+            Event::ReportDrafts { drafts, asked } => {
+                if asked {
+                    for line in commands::report_draft_lines(&drafts) {
+                        self.say(line);
+                    }
                 }
             }
             Event::ServerChannels(channels) => {
@@ -3244,6 +3259,47 @@ mod tests {
         assert!(matches!(
             &m.submit("account reports")[..],
             [Action::Engine(Command::SentReports)]
+        ));
+
+        // The drafts are listed when asked for, not each time they
+        // change: the engine says each change in words.
+        let draft = heimdall_core::engine::ReportDraftShown {
+            number: 2,
+            at: 0,
+            line: "Draft 2, 10 December 14:06: About Sam. No items. Not sent: Try again later."
+                .into(),
+            reason: "Try again later.".into(),
+            request: request.clone(),
+        };
+        let before = m.log.len();
+        m.event(Event::ReportDrafts {
+            drafts: vec![draft.clone()],
+            asked: false,
+        });
+        assert_eq!(m.log.len(), before);
+        m.event(Event::ReportDrafts {
+            drafts: vec![draft],
+            asked: true,
+        });
+        assert_eq!(m.log.len(), before + 2);
+        assert!(m.log[before].starts_with("Draft 2, "));
+        assert!(
+            m.log
+                .last()
+                .unwrap()
+                .contains("account reports draft delete")
+        );
+        m.event(Event::ReportDrafts {
+            drafts: Vec::new(),
+            asked: true,
+        });
+        assert_eq!(m.log.last().unwrap(), "No report drafts on this device.");
+        // Reading a draft again asks before it goes, like any report.
+        assert!(matches!(
+            &m.submit("account reports draft 2")[..],
+            [Action::Engine(Command::ReportDrafts(
+                heimdall_core::engine::ReportDraftAct::Review(2)
+            ))]
         ));
     }
 

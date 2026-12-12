@@ -98,6 +98,9 @@ pub struct ReportRequest {
     /// The channel's staff are told who sent it.
     #[serde(default)]
     pub channel_staff_named: bool,
+    /// For a report about a person: block them too, once it is sent.
+    #[serde(default)]
+    pub block: bool,
 }
 
 impl std::fmt::Debug for ReportRequest {
@@ -113,6 +116,7 @@ impl std::fmt::Debug for ReportRequest {
             .field("forward_note", &self.forward_note)
             .field("channel_staff", &self.channel_staff)
             .field("channel_staff_named", &self.channel_staff_named)
+            .field("block", &self.block)
             .finish()
     }
 }
@@ -131,8 +135,98 @@ impl ReportRequest {
             forward_note: false,
             channel_staff: false,
             channel_staff_named: false,
+            block: false,
         }
     }
+}
+
+/// What to do with the reports that were not sent, which this device
+/// keeps as drafts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportDraftAct {
+    /// List them ([`Event::ReportDrafts`]).
+    List,
+    /// Make the report of draft N again and give it back in words
+    /// ([`Event::ReportReview`]), to read before it is sent.
+    Review(i64),
+    /// Delete draft N from this device.
+    Delete(i64),
+}
+
+/// A report that was not sent, as this device shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportDraftShown {
+    /// This device's number for it.
+    pub number: i64,
+    /// When it was last tried.
+    pub at: i64,
+    /// One line that says what it is.
+    pub line: String,
+    /// Why it was not sent.
+    pub reason: String,
+    /// The report as it was filled in. [`Command::Report`] with it sends
+    /// it again.
+    pub request: ReportRequest,
+}
+
+/// A report that was not sent, as this device keeps it.
+#[derive(Clone, Serialize, Deserialize)]
+struct Draft {
+    request: ReportRequest,
+    /// What it is about, as it is said.
+    about: String,
+    /// What it is about as its server names it: one draft is kept for
+    /// each.
+    subject: String,
+    /// Why it was not sent. Empty while the server has not answered.
+    #[serde(default)]
+    reason: String,
+}
+
+/// Said of a draft whose report the server never answered.
+const NO_ANSWER: &str = "The connection to your server closed before it answered.";
+
+/// What follows the reason a report was not sent.
+const KEPT_AS_DRAFT: &str = "It is kept as a draft; Report again to send it.";
+
+/// `reason` as a sentence that others can follow: it ends in a period,
+/// a question mark or an exclamation mark.
+fn sentence(reason: &str) -> String {
+    let reason = reason.trim();
+    match reason.chars().last() {
+        Some('.' | '?' | '!') => reason.to_string(),
+        _ => format!("{reason}."),
+    }
+}
+
+/// One line for a draft: "Draft 3, 12 December 14:02: Spam. About Kim.
+/// 2 items, with a note. Not sent: REASON"
+fn draft_line(number: i64, at: i64, draft: &Draft) -> String {
+    let request = &draft.request;
+    format!(
+        "Draft {number}, {}: {}About {}. {}{}. Not sent: {}",
+        crate::history::when_full(at),
+        match request.category {
+            Some(category) => format!("{}. ", category.label()),
+            None => String::new(),
+        },
+        draft.about,
+        match request.items.len() {
+            0 => "No items".to_string(),
+            n => items_words(n),
+        },
+        if request.note.trim().is_empty() {
+            ""
+        } else {
+            ", with a note"
+        },
+        if draft.reason.is_empty() {
+            "your server has not answered yet."
+        } else {
+            &draft.reason
+        },
+    )
 }
 
 /// What a channel's staff do with the reports sent to them
@@ -653,6 +747,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 copy.report.from.is_some(),
             ));
         }
+        if request.block {
+            let ReportAbout::Person { address } = &report.about else {
+                return Err("Only a person can be blocked. Send the report without that.".into());
+            };
+            review.push(block_words(&self.full_address(address)));
+        }
         Ok(Made {
             report,
             review: review.join("\n"),
@@ -1013,22 +1113,70 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
-    /// [`Command::Report`]: sends the report.
-    pub(super) fn send_report(&mut self, request: ReportRequest) -> Vec<Out> {
-        match self.make_report(&request, new_report_id()) {
+    /// [`Command::Report`]: sends the report. It is kept as a draft
+    /// until the server says that it has it.
+    pub(super) fn send_report(&mut self, mut request: ReportRequest) -> Vec<Out> {
+        // What it is about, to keep one draft for each. A request that
+        // names nobody is not kept.
+        let (subject, about) = match self.report_about(&request) {
+            Ok((about, said)) => (subject_of(&about), said),
+            Err(problem) => {
+                self.say(format!("The report was not sent: {problem}"));
+                return Vec::new();
+            }
+        };
+        // A draft sent again as it was keeps its id, so a server that
+        // did take it the first time keeps it once. One that changed
+        // is a new report.
+        let id = self
+            .drafts()
+            .into_iter()
+            .find(|(_, draft)| draft.request == request)
+            .map(|(kept, _)| kept.uid)
+            .unwrap_or_else(new_report_id);
+        match self.make_report(&request, id.clone()) {
             Ok(made) => {
-                let about = self.about_said(&made.report.about);
-                self.reports_out.insert(made.report.id.clone(), about);
                 let mut out = vec![account(ClientMessage::Report {
                     report: made.report,
                 })];
+                // What goes besides the report goes once: a draft of
+                // this report does not do it again.
                 if let Some(copy) = made.staff {
                     out.extend(self.send_staff_copy(copy));
+                    request.channel_staff = false;
+                    request.channel_staff_named = false;
                 }
+                if request.block {
+                    if let ReportWho::Person(who) = &request.about {
+                        out.extend(self.block(super::BlockTarget::Person(who.clone()), true));
+                    }
+                    request.block = false;
+                }
+                self.keep_draft(
+                    &id,
+                    Draft {
+                        request,
+                        about: about.clone(),
+                        subject,
+                        reason: String::new(),
+                    },
+                );
+                self.reports_out.insert(id, about);
                 out
             }
             Err(problem) => {
-                self.say(format!("The report was not sent: {problem}"));
+                let reason = sentence(&problem);
+                self.say(format!("The report was not sent: {reason} {KEPT_AS_DRAFT}"));
+                self.keep_draft(
+                    &id,
+                    Draft {
+                        request,
+                        about,
+                        subject,
+                        reason,
+                    },
+                );
+                self.drafts_changed(false);
                 Vec::new()
             }
         }
@@ -1036,11 +1184,157 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// The server keeps a report this device sent: by itself, or
     /// `added` to the open report this account sent about the same
-    /// person or channel within the last day.
+    /// person or channel within the last day. Its draft goes, and so
+    /// does an older draft about the same person or channel.
     pub(super) fn report_sent(&mut self, id: &str, added: bool) {
         let about = self.reports_out.remove(id);
         let own = self.domain.clone();
         self.say(report_sent_words(&own, about.as_deref(), added));
+        let drafts = self.drafts();
+        let subject = drafts
+            .iter()
+            .find(|(kept, _)| kept.uid == id)
+            .map(|(_, draft)| draft.subject.clone());
+        let mut gone = false;
+        for (kept, draft) in drafts {
+            if kept.uid == id || Some(&draft.subject) == subject.as_ref() {
+                gone |= self.history.remove_report_draft(&kept.uid).unwrap_or(false);
+            }
+        }
+        if gone {
+            self.drafts_changed(false);
+        }
+    }
+
+    /// The server did not take a report this device sent: it stays as
+    /// a draft, with why. A refusal of a report this device has no
+    /// draft of says nothing.
+    pub(super) fn report_refused(&mut self, id: &str, reason: &str) {
+        let waited = self.reports_out.remove(id);
+        let Some((_, mut draft)) = self.drafts().into_iter().find(|(kept, _)| kept.uid == id)
+        else {
+            if waited.is_some() {
+                let reason = sentence(&one_line(reason, MAX_SERVER_TEXT));
+                self.say(format!("The report was not sent: {reason}"));
+            }
+            return;
+        };
+        draft.reason = sentence(&one_line(reason, MAX_SERVER_TEXT));
+        self.say(format!(
+            "The report about {} was not sent: {} {KEPT_AS_DRAFT}",
+            draft.about, draft.reason
+        ));
+        self.keep_draft(id, draft);
+        self.drafts_changed(false);
+    }
+
+    /// After logging in: the drafts whose report the server never
+    /// answered are said, once, and an app that shows drafts gets the
+    /// ones this account has on this device.
+    pub(super) fn unanswered_drafts(&mut self) {
+        for (kept, mut draft) in self.drafts() {
+            if !draft.reason.is_empty() || self.reports_out.contains_key(&kept.uid) {
+                continue;
+            }
+            draft.reason = NO_ANSWER.into();
+            self.say(format!(
+                "The report about {} was not sent: {NO_ANSWER} {KEPT_AS_DRAFT}",
+                draft.about
+            ));
+            self.keep_draft(&kept.uid, draft);
+        }
+        self.drafts_changed(false);
+    }
+
+    /// The drafts this device keeps, oldest first.
+    fn drafts(&mut self) -> Vec<(crate::history::KeptDraft, Draft)> {
+        match self.history.report_drafts() {
+            Ok(kept) => kept
+                .into_iter()
+                .filter_map(|kept| {
+                    let draft = serde_json::from_slice(&kept.body).ok()?;
+                    Some((kept, draft))
+                })
+                .collect(),
+            Err(e) => {
+                tracing::warn!("could not read the report drafts: {e:#}");
+                Vec::new()
+            }
+        }
+    }
+
+    /// Keeps a draft under the id its report was sent with. An older
+    /// draft about the same person or channel goes: there is one for
+    /// each.
+    fn keep_draft(&mut self, id: &str, draft: Draft) {
+        for (kept, other) in self.drafts() {
+            if kept.uid != id && other.subject == draft.subject {
+                let _ = self.history.remove_report_draft(&kept.uid);
+                self.reports_out.remove(&kept.uid);
+            }
+        }
+        let kept = serde_json::to_vec(&draft)
+            .map_err(anyhow::Error::from)
+            .and_then(|body| {
+                self.history
+                    .put_report_draft(id, super::unix_now() as i64, &body)
+            });
+        if let Err(e) = kept {
+            tracing::warn!("could not keep a report as a draft: {e:#}");
+        }
+    }
+
+    /// The drafts as an app shows them.
+    fn drafts_shown(&mut self) -> Vec<ReportDraftShown> {
+        self.drafts()
+            .into_iter()
+            .map(|(kept, draft)| ReportDraftShown {
+                number: kept.id,
+                at: kept.at,
+                line: draft_line(kept.id, kept.at, &draft),
+                reason: draft.reason,
+                request: draft.request,
+            })
+            .collect()
+    }
+
+    /// Gives an app the drafts as they are now. `asked` says that the
+    /// person asked for the list.
+    fn drafts_changed(&mut self, asked: bool) {
+        let drafts = self.drafts_shown();
+        self.emit(Event::ReportDrafts { drafts, asked });
+    }
+
+    /// [`Command::ReportDrafts`]: lists the drafts, makes one's report
+    /// again to read before it is sent, or deletes one.
+    pub(super) fn report_drafts(&mut self, act: ReportDraftAct) {
+        let number = match act {
+            ReportDraftAct::List => return self.drafts_changed(true),
+            ReportDraftAct::Review(n) | ReportDraftAct::Delete(n) => n,
+        };
+        let Some((kept, draft)) = self
+            .drafts()
+            .into_iter()
+            .find(|(kept, _)| kept.id == number)
+        else {
+            self.say(format!(
+                "There is no draft {number}. Type account reports drafts for the list."
+            ));
+            return;
+        };
+        match act {
+            ReportDraftAct::Review(_) => self.review_report(draft.request),
+            _ => {
+                if let Err(e) = self.history.remove_report_draft(&kept.uid) {
+                    tracing::warn!("could not delete a report draft: {e:#}");
+                    self.say("The draft could not be deleted.");
+                    return;
+                }
+                self.reports_out.remove(&kept.uid);
+                self.say(format!("Deleted draft {number}."));
+                self.drafts_changed(false);
+            }
+        }
     }
 
     /// The moderators looked at a report this account sent.
@@ -1286,6 +1580,23 @@ fn staff_copy_words(channel: &str, people: usize, named: bool) -> String {
     )
 }
 
+/// What a review says of a report that also blocks whom it is about.
+fn block_words(address: &str) -> String {
+    format!(
+        "Sending this also blocks {address}: their contact requests and channel invites no longer reach you. They are not told."
+    )
+}
+
+/// What a report is about, as one string: a person's address or a
+/// channel's, whatever its capitals.
+fn subject_of(about: &ReportAbout) -> String {
+    match about {
+        ReportAbout::Person { address } => format!("person {}", address.to_lowercase()),
+        ReportAbout::Channel { address } => format!("channel {}", address.to_lowercase()),
+        ReportAbout::PrivateChannel { room } => format!("room {room}"),
+    }
+}
+
 fn new_report_id() -> String {
     uuid::Uuid::now_v7().as_hyphenated().to_string()
 }
@@ -1490,6 +1801,75 @@ mod tests {
         assert_eq!(
             staff_copy_words("Lobby", 1, true),
             "Also to Lobby's admins, 1 person, with your name: the words, and no recordings."
+        );
+    }
+
+    #[test]
+    fn a_draft_is_one_line_that_keeps_the_note_to_itself() {
+        let mut request = ReportRequest::about(ReportWho::Person("Kim".into()), None);
+        request.note = "something private".into();
+        request.category = Some(ReportCategory::Spam);
+        request.items = vec![
+            ReportPick {
+                item: 4,
+                audio: true,
+            },
+            ReportPick {
+                item: 5,
+                audio: true,
+            },
+        ];
+        let mut draft = Draft {
+            request,
+            about: "Kim".into(),
+            subject: "person kim@example.org".into(),
+            reason: sentence("Try again later"),
+        };
+        let line = draft_line(3, 0, &draft);
+        assert!(
+            line.starts_with("Draft 3, ")
+                && line.ends_with(
+                    ": Spam. About Kim. 2 items, with a note. Not sent: Try again later."
+                ),
+            "{line}"
+        );
+        assert!(!line.contains("private"));
+        // One the server has not answered, with nothing in it.
+        draft.reason.clear();
+        draft.request.note = " ".into();
+        draft.request.items.clear();
+        draft.request.category = None;
+        let line = draft_line(3, 0, &draft);
+        assert!(
+            line.ends_with(": About Kim. No items. Not sent: your server has not answered yet."),
+            "{line}"
+        );
+        // A draft kept by an app from before blocking was asked about
+        // reads as one that does not block.
+        let old: Draft = serde_json::from_str(
+            r#"{"request":{"about":{"person":"Kim"}},"about":"Kim","subject":"person kim@example.org"}"#,
+        )
+        .unwrap();
+        assert!(!old.request.block && old.reason.is_empty());
+        // A reason ends as a sentence, however the server wrote it.
+        assert_eq!(sentence(" Try again later. "), "Try again later.");
+        assert_eq!(sentence("Why?"), "Why?");
+        // One draft for each person or channel, whatever the capitals.
+        assert_eq!(
+            subject_of(&ReportAbout::Person {
+                address: "Kim@Example.org".into()
+            }),
+            subject_of(&ReportAbout::Person {
+                address: "kim@example.org".into()
+            })
+        );
+        assert_ne!(
+            subject_of(&ReportAbout::Channel {
+                address: "kim@example.org".into()
+            }),
+            subject_of(&ReportAbout::Person {
+                address: "kim@example.org".into()
+            })
         );
     }
 

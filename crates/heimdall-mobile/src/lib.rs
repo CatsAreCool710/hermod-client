@@ -1640,6 +1640,37 @@ mod tests {
             review["ReportReview"]["text"],
             "To: the moderators of example.org"
         );
+        // The reports that were not sent, which the device keeps.
+        let drafts = json(&Event::ReportDrafts {
+            drafts: vec![heimdall_core::engine::ReportDraftShown {
+                number: 2,
+                at: 7,
+                line: "Draft 2".into(),
+                reason: "Try again later.".into(),
+                request: heimdall_core::engine::ReportRequest {
+                    block: true,
+                    ..heimdall_core::engine::ReportRequest::about(
+                        heimdall_core::engine::ReportWho::Person("Kim".into()),
+                        None,
+                    )
+                },
+            }],
+            asked: true,
+        });
+        assert_eq!(drafts["ReportDrafts"]["asked"], true);
+        assert_eq!(drafts["ReportDrafts"]["drafts"][0]["number"], 2);
+        assert_eq!(
+            drafts["ReportDrafts"]["drafts"][0]["reason"],
+            "Try again later."
+        );
+        assert_eq!(
+            drafts["ReportDrafts"]["drafts"][0]["request"]["about"],
+            serde_json::json!({"person": "Kim"})
+        );
+        assert_eq!(
+            drafts["ReportDrafts"]["drafts"][0]["request"]["block"],
+            true
+        );
         let sent = json(&Event::SentReports {
             reports: vec![heimdall_proto::SentReport {
                 id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),

@@ -177,6 +177,7 @@ voice messages heard, sent or missed, encrypted with a key only it has.
 | `history reply N TEXT` | Answers item N of the history last shown. Which item it answers is encrypted with the message, and those who get it hear "replying to" and the start of that item. |
 | `history reply last TEXT` | Answers the newest message from someone else in the history last shown, counting those that came since. |
 | `history original N` | Shows the message that item N answers. |
+| `history play N` | Plays voice message N of the history last shown. It is downloaded first if it is not on this device. `play stop` stops it. |
 | `history report N` | Reports whoever sent item N of the history last shown to your server's moderators, with that item and up to 4 earlier ones of theirs. `history report N N N` sends exactly the items you number. The app shows the report, and sends it only when you type `yes`. See [reporting](reporting.md#sending-a-report-in-the-terminal-clients) for the words you can add. |
 | `history react N EMOJI` | Reacts to item N of the history last shown with an emoji or a short word; the same again takes it back. The reaction is encrypted like a message, so the server does not learn who reacted to what. |
 | `history emoji WORDS` | Lists the emoji whose names have the words, such as `history emoji thumbs up`, each with its name and short codes. A short code such as `:thumbsup:` becomes its emoji in messages and reactions; emoji typed or pasted in work as they are. |
@@ -309,6 +310,9 @@ See [messages, nudges and history](#messages-nudges-and-history).
 | `account changekeys` | Makes new keys and logs out every other device. |
 | `account login` | Logs in again after a disconnect. |
 | `account reports` | Lists the reports your server holds from you, numbered, newest first. |
+| `account reports drafts` | Lists the reports that were not sent, which this device keeps, numbered, oldest first. See [report drafts](reporting.md#report-drafts). |
+| `account reports draft N` | Shows the report of draft N as it goes, and sends it after you type yes. |
+| `account reports draft delete N` | Deletes draft N from this device, after asking. |
 | `account reports withdraw N` | Takes back report N of that list, after asking, if no moderator has resolved it. What it held is deleted from your server. |
 | `account logout` | Forgets this computer's login and keys, after asking. |
 
