@@ -120,8 +120,8 @@ not changed, so going invisible looks the same as going offline.
 
 ## Who can hear
 
-Each conversation in the list reads like "Testers: channel, 4 can hear, 2
-online". **Can hear** counts every other account with a device in the
+Each conversation in the list reads like "Testers, public, this server
+only: channel, 4 can hear, 2 online". **Can hear** counts every other account with a device in the
 conversation's encrypted group, worked out on your computer: they get the
 keys to what is said there, online or not, visible or not. While the app
 is still checking who is in a conversation, such as just after someone's

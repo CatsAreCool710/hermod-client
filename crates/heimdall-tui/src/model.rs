@@ -1597,7 +1597,7 @@ impl Model {
     /// line.
     fn open_pasted(&mut self, text: &str) -> Vec<Action> {
         match pasted(text) {
-            Pasted::Join(link) => self.engine_command(Command::JoinLink(link)),
+            Pasted::Join(link) => self.engine_command(Command::AskJoinLink(link)),
             Pasted::Say(text) => {
                 self.say(text);
                 Vec::new()
@@ -1921,6 +1921,13 @@ impl Model {
                     self.say(line);
                 }
                 self.pending = Some(Pending::Report(Box::new(request)));
+                self.focus = Focus::Command;
+            }
+            // The engine asks before going on: yes on the command line
+            // sends what it held back.
+            Event::Confirm { question, command } => {
+                self.say(format!("{question} Type yes to go ahead."));
+                self.pending = Some(Pending::Command(command));
                 self.focus = Focus::Command;
             }
             Event::SentReports { lines, .. } => {
@@ -2506,6 +2513,8 @@ mod tests {
                 private: true,
                 contact: true,
                 verified: false,
+                maker: None,
+                on: "example.org".into(),
             }],
             auto_join: false,
             from: Default::default(),
@@ -2517,7 +2526,7 @@ mod tests {
         assert!(
             m.log
                 .iter()
-                .any(|l| l == "1: sam@example.org invites you to the invite-only channel Garden.")
+                .any(|l| l == "1: sam@example.org invites you to Garden. A private channel. It is not one of example.org's own channels.")
         );
         type_text(&mut m, "ch invitations join 1");
         let a = m.key(key(KeyCode::Enter));
@@ -2977,7 +2986,7 @@ mod tests {
         assert!(m.hides_input());
         let a = m.submit(CHANNEL);
         assert!(
-            matches!(&a[..], [Action::Engine(Command::JoinLink(l))] if l == CHANNEL),
+            matches!(&a[..], [Action::Engine(Command::AskJoinLink(l))] if l == CHANNEL),
             "{a:?}"
         );
         // A login link or invitation pasted on the command line itself.

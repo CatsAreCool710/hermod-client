@@ -1059,6 +1059,29 @@ pub fn history_line(item_json: String) -> String {
         .unwrap_or_default()
 }
 
+/// A channel as it is said and shown, from one entry of the channels in
+/// a `Lists` event, as JSON: its name with its kind, who made an
+/// invite-only one, and its server or "this server only", after the
+/// nickname the account gave it. "test, public, this server only",
+/// "test on example.org, private, made by Kim", "Friends (test, private,
+/// made by Kim, this server only)". Never with a sign in front. Empty
+/// for JSON that is not a channel.
+#[uniffi::export]
+pub fn channel_spoken(channel_json: String) -> String {
+    serde_json::from_str::<heimdall_proto::ChannelInfo>(&channel_json)
+        .map(|channel| heimdall_core::commands::channel_spoken(&channel))
+        .unwrap_or_default()
+}
+
+/// What a channel is, said before someone joins it from an invitation:
+/// "One of example.org's public channels.", or "A private channel made
+/// by kim@example.org. It is not one of example.org's own channels."
+/// `maker` and `on` are the invitation's own fields.
+#[uniffi::export]
+pub fn channel_about(private: bool, maker: Option<String>, on: String) -> String {
+    engine::channel_about(private, maker.as_deref(), &on)
+}
+
 #[uniffi::export]
 impl Session {
     /// Sends a [`Command`], as the control socket's JSON, such as
@@ -1205,6 +1228,33 @@ mod tests {
         // The item still reads back, and its line can be made again.
         let json = one.to_string();
         assert_eq!(history_line(json), item.line());
+    }
+
+    #[test]
+    fn a_channel_is_said_with_its_kind() {
+        let channel = heimdall_proto::ChannelInfo {
+            name: "test".into(),
+            private: true,
+            local: true,
+            on: Some("example.org".into()),
+            maker: Some("kim@example.org".into()),
+            maker_name: Some("Kim".into()),
+            nickname: Some("Friends".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            channel_spoken(serde_json::to_string(&channel).unwrap()),
+            "Friends (test, private, made by Kim, this server only)"
+        );
+        assert_eq!(channel_spoken("not a channel".into()), "");
+        assert_eq!(
+            channel_about(true, Some("kim@example.org".into()), "example.org".into()),
+            "A private channel made by kim@example.org. It is not one of example.org's own channels."
+        );
+        assert_eq!(
+            channel_about(false, None, "example.org".into()),
+            "One of example.org's public channels."
+        );
     }
 
     #[test]

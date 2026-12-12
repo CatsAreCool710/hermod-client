@@ -83,6 +83,12 @@ pub struct NewChannel {
     /// or `#` in front says which, whatever this says.
     #[serde(default)]
     pub open: bool,
+    /// Make an invite-only channel though the server's public list, as
+    /// this app last got it, has a public channel of the same name or
+    /// one that looks like it. Without this the engine asks first
+    /// ([`Event::Confirm`]).
+    #[serde(default)]
+    pub anyway: bool,
 }
 pub use people::{Hearer, describe_audience};
 
@@ -478,9 +484,23 @@ pub enum Command {
     ListBlocked,
     /// Add a channel from a link someone shared.
     JoinLink(String),
+    /// Ask before adding a channel from a link: [`Event::Confirm`] says
+    /// what the channel is, as in "Join test? A private channel made by
+    /// kim@example.org. It is not one of example.org's own channels.",
+    /// and yes sends [`Command::JoinLink`]. For a link a person opened,
+    /// pasted or typed.
+    AskJoinLink(String),
     /// Make a link to a channel, to share: [`Event::ChannelLink`]. For
     /// an invite-only channel it lasts 7 days and lets 25 people in.
     ChannelLink(String),
+    /// Give a channel in the lists a name of this account's own, said
+    /// and shown before its real one, or take it away with `None`. It
+    /// is kept with the account's other settings, on its own devices
+    /// only: no server and no other member learns it.
+    SetNickname {
+        channel: String,
+        nickname: Option<String>,
+    },
     /// Make a link to a channel that lasts and lets in what `terms`
     /// say. A public channel's link has no such limits.
     CreateChannelLink {
@@ -942,21 +962,64 @@ pub fn gap_text(conversation: &str, from: i64, to: i64, domain: &str) -> String 
 /// kim@example.net, who is not a contact, to Lobby.", or "Kim invites you
 /// to Lobby." from a contact.
 pub fn invitation_text(invitation: &InvitationInfo) -> String {
-    let kind = if invitation.private {
-        "the invite-only channel "
-    } else {
-        ""
-    };
     let channel = &channel_words(&invitation.channel);
+    // What the channel is, so that one name is not taken for another:
+    // whose it is, and who made it.
+    let about = if invitation.on.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " {}",
+            channel_about(
+                invitation.private,
+                invitation.maker.as_deref(),
+                &invitation.on
+            )
+        )
+    };
     if invitation.contact {
-        return format!("{} invites you to {kind}{channel}.", invitation.from);
+        return format!("{} invites you to {channel}.{about}", invitation.from);
     }
     let from = if invitation.address.is_empty() {
         &invitation.from
     } else {
         &invitation.address
     };
-    format!("Invitation from {from}, who is not a contact, to {kind}{channel}.")
+    format!("Invitation from {from}, who is not a contact, to {channel}.{about}")
+}
+
+/// What a channel is, said before someone joins it: "One of
+/// example.org's public channels.", or "A private channel made by
+/// kim@example.org. It is not one of example.org's own channels." A
+/// public channel is its server's, by name. An invite-only one is
+/// whoever's made it, and can have any name, a public channel's too.
+/// `maker` is the address of who made it, if that is known, and
+/// `domain` the server the channel is on.
+pub fn channel_about(private: bool, maker: Option<&str>, domain: &str) -> String {
+    if !private {
+        return format!("One of {domain}'s public channels.");
+    }
+    match maker {
+        Some(maker) => {
+            format!("A private channel made by {maker}. It is not one of {domain}'s own channels.")
+        }
+        None => format!("A private channel. It is not one of {domain}'s own channels."),
+    }
+}
+
+/// What is asked before a channel link is joined: "Join test? A private
+/// channel made by kim@example.org. It is not one of example.org's own
+/// channels." Who made it is what the link says.
+pub fn link_question(link: &heimdall_proto::ChannelLink) -> String {
+    format!(
+        "Join {}? {}",
+        one_line(&link.name, 64),
+        channel_about(
+            link.key.is_some(),
+            link.maker.as_deref().map(|m| one_line(m, 320)).as_deref(),
+            &link.domain
+        )
+    )
 }
 
 /// The server someone is on, for blocking everyone there: none for an
@@ -984,6 +1047,14 @@ pub struct InvitationInfo {
     /// The sender is a contact you verified, and the invitation is signed
     /// with the key you verified for them.
     pub verified: bool,
+    /// The address of the account that made the channel, as the sender
+    /// says: a claim, shown before joining. The channel's staff list
+    /// says who did once it is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<String>,
+    /// The domain of the server the channel is on.
+    #[serde(default)]
+    pub on: String,
 }
 
 /// Someone who added you as a contact, waiting for you to accept (add
@@ -1204,6 +1275,16 @@ pub enum Event {
         channels: Vec<heimdall_proto::ListedChannel>,
         more: bool,
         lines: Vec<String>,
+    },
+    /// The engine did not do what a command asked, and asks first:
+    /// `question` is put to the user, and `command` is sent if they say
+    /// yes. Nothing is sent otherwise. An invite-only channel whose name
+    /// a public channel of this account's server has is asked about
+    /// this way: "There is already a public channel called test on this
+    /// server. Use the name anyway?"
+    Confirm {
+        question: String,
+        command: Box<Command>,
     },
     /// Who waits to join a channel this account is an admin or owner
     /// of, with `lines` to say or show. Sent when it changes, and, with
@@ -2446,6 +2527,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     revoking_all: HashSet<String>,
     /// This account's own server's public list, as it last gave it.
     public_list: Option<Vec<heimdall_proto::ListedChannel>>,
+    /// The asks for this account's own server's public list that wait
+    /// for an answer, oldest first: whether the user asked. The engine
+    /// asks by itself as it logs in, and that answer is only kept.
+    list_asks: std::collections::VecDeque<bool>,
     /// How the invite-only channels that are open stand on their
     /// server's public list, by room.
     listed: HashMap<String, heimdall_proto::Listing>,
@@ -3630,6 +3715,7 @@ async fn session<M: Mic, S: Speaker>(
         pending_links: HashMap::new(),
         revoking_all: HashSet::new(),
         public_list: None,
+        list_asks: std::collections::VecDeque::new(),
         listed: HashMap::new(),
         join_requests: HashMap::new(),
         requests_said: HashSet::new(),
@@ -4440,6 +4526,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .channel_makers
                     .get(&heimdall_proto::channel_key(&name))
                     .cloned(),
+                maker_name: self
+                    .vault
+                    .channel_makers
+                    .get(&heimdall_proto::channel_key(&name))
+                    .map(|maker| {
+                        if self.contact_address(maker) == self.address {
+                            "you".to_string()
+                        } else {
+                            self.display(maker)
+                        }
+                    }),
                 nickname: self
                     .vault
                     .nicknames
@@ -7923,6 +8020,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 who: person(who)?,
             },
             Command::ChannelLink(channel) => Command::ChannelLink(self.typed_channel(&channel)?),
+            Command::SetNickname { channel, nickname } => Command::SetNickname {
+                channel: self.typed_channel(&channel)?,
+                nickname,
+            },
             Command::CreateChannelLink { channel, terms } => Command::CreateChannelLink {
                 channel: self.typed_channel(&channel)?,
                 terms,
@@ -8060,10 +8161,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .copied();
                 vec![room(RoomRequest::ChannelFind { name, reach })]
             }
-            Command::CreatePrivateChannel(name) => {
-                let reach = self.made_reach(&name, false);
-                self.create_private_channel(name, &[], reach)
-            }
+            Command::CreatePrivateChannel(name) => self.new_channel(NewChannel {
+                name,
+                invite_only: true,
+                ..Default::default()
+            }),
             Command::InviteToChannel { channel, who } => self.invite_to_channel(&channel, &who),
             Command::AcceptInvitation(id) => self.answer_invitation(&id, true),
             Command::DeclineContact(who) => self.decline_contact(&who),
@@ -8087,7 +8189,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::DeclineInvitation(id) => self.answer_invitation(&id, false),
             Command::SetAutoJoin(on) => self.set_auto_join(on),
             Command::JoinLink(text) => self.join_link(&text),
+            Command::AskJoinLink(text) => {
+                match text.parse::<heimdall_proto::ChannelLink>() {
+                    Ok(link) => self.emit(Event::Confirm {
+                        question: link_question(&link),
+                        command: Box::new(Command::JoinLink(text)),
+                    }),
+                    Err(e) => self.say(e),
+                }
+                Vec::new()
+            }
             Command::ChannelLink(channel) => self.create_link(&channel, LinkTerms::default()),
+            Command::SetNickname { channel, nickname } => self.set_nickname(&channel, nickname),
             Command::CreateChannelLink { channel, terms } => self.create_link(&channel, terms),
             Command::ChannelLinks(channel) => self.list_links(&channel),
             Command::RevokeChannelLink { channel, link } => self.revoke_link(&channel, link),
@@ -8713,6 +8826,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 out.extend(self.join_server_channels(auto_join));
                 // For the New channel dialog, which shows them.
                 out.push(account(ClientMessage::ChannelLimits));
+                // The server's public list, kept to warn of an
+                // invite-only channel named like a public one. Nobody
+                // asked for it, so it is not shown.
+                self.list_asks.clear();
+                self.list_asks.push_back(false);
+                out.push(room(RoomRequest::ChannelList { domain: None }));
             }
             ServerMessage::Announcement { at, text, .. } => self.announcement(at, text),
             ServerMessage::Warning { at, text, .. } => self.warning(at, text),

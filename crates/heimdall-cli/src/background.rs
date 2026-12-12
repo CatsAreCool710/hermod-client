@@ -95,6 +95,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
     let state = Arc::new(Mutex::new(State {
         attached: true,
         quitting: true,
+        one_shot: true,
         ..State::default()
     }));
     let heard = Arc::new(Mutex::new(Heard::default()));
@@ -426,7 +427,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
             match rpassword::prompt_password("Paste the link (it is not shown): ") {
                 Ok(text) if !text.trim().is_empty() => match pasted(&text) {
                     Pasted::Join(link) => {
-                        remote.send(Command::JoinLink(link));
+                        remote.send(Command::AskJoinLink(link));
                         wait = true;
                     }
                     Pasted::Say(text) => out!("{}", printable(&text)),
@@ -469,6 +470,21 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
         // same wait for quiet tells.
         while start.elapsed() < MOST && last.lock().elapsed() < QUIET {
             std::thread::sleep(Duration::from_millis(50));
+        }
+        // The engine asked before going on, as before joining a channel
+        // from a link: --yes answers, since nobody is here to.
+        let asked = state.lock().confirm.take();
+        if let Some((question, command)) = asked {
+            if args.yes {
+                remote.send(command);
+                *last.lock() = Instant::now();
+                let start = Instant::now();
+                while start.elapsed() < MOST && last.lock().elapsed() < QUIET {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            } else {
+                fail(&mut code, &format!("{question} Add --yes to go ahead."));
+            }
         }
         let h = heard.lock();
         if h.refused || h.closed.is_some() {

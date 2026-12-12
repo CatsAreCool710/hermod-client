@@ -246,7 +246,7 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
         who: at("Kim", NET),
     });
     kim.wait_say(&format!(
-        "Invitation from Sam@{ORG}, who is not a contact, to Lobby on {ORG}. Join, decline or block it in Invites and requests."
+        "Invitation from Sam@{ORG}, who is not a contact, to Lobby on {ORG}. One of {ORG}'s public channels. Join, decline or block it in Invites and requests."
     ))
     .await;
     let Event::Invitations { waiting, .. } = kim
@@ -554,7 +554,7 @@ async fn a_channel_on_another_server() {
     let (channels, _) = kim.wait_lists(|channels, _| !channels.is_empty()).await;
     let label = heimdall_core::commands::Item::Channel(channels[0].clone()).label();
     assert!(
-        label.starts_with(&format!("Lobby on {ORG}: channel")),
+        label.starts_with(&format!("Lobby on {ORG}, public: channel")),
         "{label}"
     );
 
@@ -2141,7 +2141,10 @@ async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
         let_in: true,
     });
     root.wait_say("Invited kim").await;
-    kim.wait_say("to the invite-only channel Den").await;
+    kim.wait_say(&format!(
+        "to Den on {ORG}. A private channel made by Root@{ORG}. It is not one of {ORG}'s own channels."
+    ))
+    .await;
     let Event::Invitations { waiting, .. } = kim
         .wait(|e| matches!(e, Event::Invitations { waiting, .. } if !waiting.is_empty()))
         .await

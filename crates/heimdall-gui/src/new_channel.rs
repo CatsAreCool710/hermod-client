@@ -169,6 +169,7 @@ pub fn ask(
             rules,
             invite,
             open: at(&reach) == 1,
+            anyway: false,
         });
     };
     dialog.destroy();

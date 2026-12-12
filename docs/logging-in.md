@@ -110,7 +110,7 @@ Three kinds of `heimdall://` link:
 |------|--------------|
 | A login link, `heimdall://login?...` | Logs the app in as its account. Made on the server's account web page, with "Get a login link"; works once, within ten minutes. It works like a password. |
 | An invite link, `heimdall://invite?...` | Opens sign-up with the server and invite code filled in. It works like a password until used up. |
-| A channel link, `heimdall://channel/...` | Joins the channel; for an invite-only channel, lets you join it. |
+| A channel link, `heimdall://channel/...` or `heimdall://local-channel/...` | Joins the channel; for an invite-only channel, lets you join it. The app asks first, and says what the channel is and who made it. |
 
 Since any web page can open a link, the apps always ask before using a
 login link, naming the address and the server's host, and say if it would

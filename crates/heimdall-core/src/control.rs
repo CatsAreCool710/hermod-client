@@ -98,6 +98,8 @@ pub fn allowed(command: &Command) -> bool {
             | Command::UseDevices { .. }
             | Command::SetAutoJoin(_)
             | Command::JoinLink(_)
+            | Command::AskJoinLink(_)
+            | Command::SetNickname { .. }
             | Command::ChannelLink(_)
             | Command::AddContact(_)
             | Command::Remove(_)

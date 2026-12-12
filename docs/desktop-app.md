@@ -107,11 +107,35 @@ what you say, is in your list by default. Remove it like any contact
 (Ctrl+D), and
 add a contact named echo to bring it back. A row reads like:
 
-- `Testers: channel, 4 can hear, 2 online`
+- `Testers, public, this server only: channel, 4 can hear, 2 online`
 - `Sam Jones (sam@example.org): contact, online, available`
 
-A channel whose staff you are on says your level, as in `Testers:
-channel, you are a moderator, 4 can hear, 2 online`. Rows come
+A channel's row starts with its name and its kind, so that two channels
+of one name are not taken for each other:
+
+- `Testers, public, this server only` is one of your server's public
+  channels, on your server only.
+- `Testers on example.org, public` is a public channel that other
+  servers can reach, on your server or on another.
+- `Testers, private, made by Kim, this server only` is an invite-only
+  channel. Anyone can give an invite-only channel any name, the name of
+  a public channel too, so the row says who made it: the name of a
+  contact, their address, or `made by you`. The app learns who made a
+  channel from the channel's staff list when it opens. Until then the
+  row says `Testers, private, this server only`.
+- `Testers on example.net, private, made by Sam (example.net)` is an
+  invite-only channel that other servers can reach.
+
+**Channel > Nickname...** gives the selected channel a name of your own.
+It comes first in the row and in what the app says, with the rest after
+it, as in `Friends (Testers, private, made by Kim, this server only)`.
+A nickname is kept with your account's encrypted settings: your other
+devices get it, and no server and no other member learns it. Leave the
+box empty to take it away. A channel has no nickname by default.
+
+A channel whose staff you are on says your level, as in `Testers,
+public, this server only: channel, you are a moderator, 4 can hear, 2
+online`. Rows come
 with `, 2 unread` and `, 1 missed` added for messages not read aloud and
 voice messages not heard, and `, pinned`, `, notifications muted` or
 `, voice muted` when those are on. "Can hear" counts everyone with a device in the
@@ -350,7 +374,7 @@ lists them.
 | Item | Shortcut | What it does |
 |------|----------|--------------|
 | New channel... | Ctrl+N | One dialog: its name; who can join, anyone on the server (they find it by name; the server can see who is in it) or only people its members invite (the server does not know its name), and each of the two choices ends with how many channels of that kind you have created on this server and how many you can have, as in "Private channels: 2 of 25 used.", once the server has said; where only the server's staff create public channels, the choice reads "Public channels: you cannot create them on this server." and the invite-only choice is selected; **Open to**, which is **This server only** to start with, or **People on other servers too** (see [channels on your server only](other-servers.md#channels-on-your-server-only)); the talk time limit; how much history the server keeps for offline members; a welcome message for people who join; and contacts to invite. Everything but the name can be left as it is and changed later in Channel, Channel settings. Its rules are set, and then the invites sent, as soon as the channel is created. |
-| Join channel... | Ctrl+Shift+A | Joins an existing channel by its name, or by a link to it. A channel on another server is typed by its address, as in `#Lobby@example.org`; see [people on other servers](other-servers.md#channels-on-other-servers). On your own server, `Lobby` finds a channel of either kind, `&Lobby` only one that is on your server only, and `#Lobby` only one that is open to other servers. |
+| Join channel... | Ctrl+Shift+A | Joins an existing channel by its name, or by a link to it. Before it joins from a link, the app asks, and says what the channel is and who made it, as in "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels." or "Join test? One of example.org's public channels." A channel on another server is typed by its address, as in `#Lobby@example.org`; see [people on other servers](other-servers.md#channels-on-other-servers). On your own server, `Lobby` finds a channel of either kind, `&Lobby` only one that is on your server only, and `#Lobby` only one that is open to other servers. |
 | Public channels... | | Opens the list of channels on your server's public list: its public channels, and the invite-only channels their owners put there. **Join** joins a public channel, **Ask to join** asks the admins of an invite-only one to let you in, and **Another server...** shows another server's list. See [the public list and asking to join](#the-public-list-and-asking-to-join). |
 | Add contact... | Ctrl+K | Adds a person by name or address, as in `kim` or `kim@example.org`. You can talk once they accept. Someone on another server needs their whole address; see [people on other servers](other-servers.md). |
 | Invites and requests... | Ctrl+Shift+J | Lists contact requests and the channel invites waiting for you. Accept, decline or block a contact request; join or decline an invite, or block its sender when they are not a contact. Block asks whether to block the person or everyone on their server. Declining and blocking do not tell them. |
@@ -377,7 +401,8 @@ These act on the selected channel.
 | Item | Shortcut | What it does |
 |------|----------|--------------|
 | Channel info | Ctrl+I | Says its staff (owners, admins and moderators), rules, welcome message and bans, and the most history the server lets channels keep. |
-| Invite someone... | Ctrl+Shift+I | Invites a contact, or `name@server`. They choose whether to join. |
+| Nickname... | | Asks for your own name for the channel, which is then said and shown before its real one. Only your own devices know it. See [the conversation list](#the-conversation-list). |
+| Invite someone... | Ctrl+Shift+I | Invites a contact, or `name@server`. They choose whether to join. The invitation says what the channel is and who made it, as in "Kim invites you to test. A private channel made by kim@example.org. It is not one of example.org's own channels." |
 | Copy invite link... | | Copies a link to the channel, to share. Pasting it in Join channel joins it. For an invite-only channel it first asks how long the link lasts and how many people it lets in: see [invite links to an invite-only channel](#invite-links-to-an-invite-only-channel). |
 | Invite links... | | For an invite-only channel: lists its open invite links, to revoke them. |
 | Requests to join... | | For the admins and owners of an invite-only channel that is on the public list: lists who asked to join. **Let in** sends the selected person an invitation, and **Decline** declines after asking. |
@@ -602,8 +627,8 @@ the server can take a channel off the list.
 Requests go to the channel's admins and owners. When someone asks, the
 app plays the invitation sound and says "Kim asks to join General." The
 channel's line in the conversation list then ends its level with the
-number waiting, as in "General: invite-only channel, you are an admin,
-1 request to join".
+number waiting, as in "General, private, made by you, this server only:
+channel, you are an admin, 1 request to join".
 
 **Channel > Requests to join...** lists them, one line each: "Kim
 (kim@example.org) asks to join General, 2 hours ago." With none, the

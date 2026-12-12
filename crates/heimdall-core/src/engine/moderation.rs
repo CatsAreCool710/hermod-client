@@ -473,6 +473,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // from then on, as a contact's key is.
         let trusted = self.vault.channel_rosters.get(&key).cloned();
         let found = state.admins(trusted.as_ref().map(|t| &t.pin));
+        // Who made it: the owner who signed its first staff list, where
+        // the lists kept still start there and check out.
+        if found.is_some()
+            && let Some(maker) = state.maker()
+            && self.vault.channel_makers.get(&key) != Some(&maker)
+        {
+            let k = key.clone();
+            out.extend(self.edit(move |v| {
+                v.channel_makers.insert(k.clone(), maker.clone());
+            }));
+            // Its row says who made it.
+            self.lists_changed();
+        }
         let mut broken = false;
         let (admins, roster, next) = match (found, trusted) {
             (Some(found), trusted) => {

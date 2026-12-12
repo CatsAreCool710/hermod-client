@@ -388,14 +388,12 @@ Log out of {address} and create a new account with it? This computer keeps its s
     signup_dialog(app, form, Some((SignupField::Address, opened)));
 }
 
-/// A channel link: joined at once if pasted while logged in, after asking
-/// if the system opened it, or saved until logged in.
-fn channel_link(app: &Shared, channel: &ChannelLink, from_system: bool) {
+/// A channel link: asked about first, with what the channel is and who
+/// made it, or saved until logged in and asked about then. Any web page
+/// can open a link, and an invite-only channel can have any name.
+fn channel_link(app: &Shared, channel: &ChannelLink, _from_system: bool) {
     let what = HeimdallLink::Channel(channel.clone()).describe();
-    let (frame, logged_in) = {
-        let a = app.borrow();
-        (a.w.frame, a.logged_in())
-    };
+    let logged_in = app.borrow().logged_in();
     if !logged_in {
         let mut a = app.borrow_mut();
         a.pending_link = Some(channel.to_string());
@@ -404,18 +402,8 @@ fn channel_link(app: &Shared, channel: &ChannelLink, from_system: bool) {
         ));
         return;
     }
-    // Any web page can open a link: ask before joining from one.
-    if from_system
-        && !confirm(
-            &frame,
-            &format!("Join {}? From {what}.", channel.name),
-            "Channel link",
-        )
-    {
-        app.borrow_mut().say("Did not join the channel.");
-        return;
-    }
-    app.borrow().send(Command::JoinLink(channel.to_string()));
+    // The engine asks, with what the channel is.
+    app.borrow().send(Command::AskJoinLink(channel.to_string()));
 }
 
 /// File, Paste a link: opens the Heimdall link on the clipboard.

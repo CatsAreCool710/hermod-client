@@ -92,6 +92,52 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .cloned()
     }
 
+    /// The public channel of this account's own server whose name `name`
+    /// is, or looks like, by the public list this app last got: its
+    /// name as the list has it. Nothing is asked of the server.
+    pub(super) fn public_named_like(&self, name: &str) -> Option<String> {
+        let key = heimdall_proto::channel_key(name);
+        let skeleton = heimdall_proto::channel_skeleton(name);
+        self.public_list
+            .as_ref()?
+            .iter()
+            .filter(|c| !c.invite_only)
+            .find(|c| {
+                heimdall_proto::channel_key(&c.name) == key
+                    || heimdall_proto::channel_skeleton(&c.name) == skeleton
+            })
+            .map(|c| c.name.clone())
+    }
+
+    /// Gives a channel in the lists a name of this account's own, or
+    /// takes it away. It is kept in the account's settings, which only
+    /// its own devices can read.
+    pub(super) fn set_nickname(&mut self, channel: &str, nickname: Option<String>) -> Vec<Out> {
+        if !self.has_channel(channel) {
+            self.say(format!("{channel} is not in your channels."));
+            return Vec::new();
+        }
+        let key = heimdall_proto::channel_key(channel);
+        let shown = super::channel_words(channel);
+        let nickname = nickname
+            .map(|n| one_line(&n, heimdall_proto::MAX_NAME_CHARS))
+            .filter(|n| !n.is_empty());
+        self.say(match &nickname {
+            Some(nickname) => format!(
+                "{nickname} is your nickname for {shown} now. It is kept on your own devices only."
+            ),
+            None => format!("{shown} has no nickname now."),
+        });
+        let out = self.edit(move |v| {
+            match &nickname {
+                Some(nickname) => v.nicknames.insert(key.clone(), nickname.clone()),
+                None => v.nicknames.remove(&key),
+            };
+        });
+        self.lists_changed();
+        out
+    }
+
     /// What is said when something that is for people on other servers
     /// is asked of a channel that lives on this account's own server
     /// only.
@@ -188,6 +234,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let name = new.name.clone();
         let invite_only = new.invite_only;
+        // An invite-only channel can have any name, a public channel's
+        // too, and could then be taken for it: asked about first. The
+        // list is the one this app has, so the server is not asked, and
+        // does not learn the name.
+        if invite_only
+            && !new.anyway
+            && let Some(public) = self.public_named_like(&name)
+        {
+            // What a sign in front of the name said goes along.
+            let open = self.made_reach(&name, new.open) == Reach::Federated;
+            self.emit(super::Event::Confirm {
+                question: format!(
+                    "There is already a public channel called {public} on this server. Use the name anyway?"
+                ),
+                command: Box::new(super::Command::NewChannel(NewChannel {
+                    anyway: true,
+                    open,
+                    ..new
+                })),
+            });
+            return Vec::new();
+        }
         // Its longest turn and history go with it as its first rules; the
         // rest, as its welcome needs the channel's keys, once it is made.
         let (first, later): (Vec<Moderate>, Vec<Moderate>) =
@@ -582,8 +650,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return answered;
         }
         let public = self.named_reach(&channel, hub.as_deref(), &bytes).is_some();
+        // Who made it, as the sender says: an address, or nothing.
+        let maker = invite
+            .maker
+            .as_deref()
+            .map(|m| one_line(m, 320))
+            .filter(|m| {
+                !public && heimdall_proto::typed_person(m).is_ok_and(|(_, domain)| domain.is_some())
+            });
         self.speaker.tone(Tone::Invitation);
         let text = invitation_text(&InvitationInfo {
+            maker: maker.as_deref().map(|m| self.full_address(m)),
+            on: hub.clone().unwrap_or_else(|| self.domain.clone()),
             id: String::new(),
             from: self.display(&address),
             address: self.full_address(&address),
@@ -609,6 +687,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             at: invite.time,
             hub,
             ticket: invite.ticket.as_ref().map(|t| t.to_text()),
+            maker,
         };
         answered.extend(self.edit(move |v| {
             v.invitations.retain(|i| i.key != invitation.key);
@@ -991,6 +1070,10 @@ pub(super) struct Invitation {
     /// The join ticket it carries for an invite-only channel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ticket: Option<String>,
+    /// The address of the account that made the channel, as the sender
+    /// says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maker: Option<String>,
 }
 
 impl Invitation {
@@ -1542,6 +1625,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let verified = from_b64(&i.identity)
                     .is_some_and(|key| self.trust(&i.from, &key) == Trust::Verified);
                 InvitationInfo {
+                    maker: i
+                        .maker
+                        .as_deref()
+                        .filter(|_| !public)
+                        .map(|m| self.full_address(m)),
+                    on: i.hub.clone().unwrap_or_else(|| self.domain.clone()),
                     id: i.id(),
                     from: self.display(&i.from),
                     address: self.full_address(&i.from),

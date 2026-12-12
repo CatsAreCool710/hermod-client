@@ -1087,7 +1087,7 @@ async fn invite_only_channels_and_their_sealed_welcome() {
     });
     kim.wait_say("Invited Sam to Book club").await;
     // It waits for Sam to choose.
-    sam.wait_say("Kim invites you to the invite-only channel Book club")
+    sam.wait_say("Kim invites you to Book club. A private channel made by kim@example.org. It is not one of example.org's own channels.")
         .await;
     accept_invitation(&mut sam, "Book club").await;
     sam.wait_say("Joined the invite-only channel Book club")
@@ -1125,6 +1125,7 @@ async fn a_new_channel_starts_with_its_rules_and_invitations() {
 
     kim.send(Command::NewChannel(engine::NewChannel {
         open: false,
+        anyway: false,
         name: "Garden".into(),
         invite_only: true,
         rules: vec![
@@ -1137,7 +1138,7 @@ async fn a_new_channel_starts_with_its_rules_and_invitations() {
     kim.wait_say("Talk time limit in Garden: 30 seconds").await;
     kim.wait_say("Invited Sam to Garden").await;
 
-    sam.wait_say("Kim invites you to the invite-only channel Garden")
+    sam.wait_say("Kim invites you to Garden. A private channel made by kim@example.org.")
         .await;
     accept_invitation(&mut sam, "Garden").await;
     sam.wait_say("Welcome to Garden: Bring gloves.").await;
@@ -1446,7 +1447,8 @@ async fn invitations_wait_unless_from_verified_contacts_with_auto_join() {
         channel: "Lobby".into(),
         who: "Sam".into(),
     });
-    sam.wait_say("Kim invites you to Lobby").await;
+    sam.wait_say("Kim invites you to Lobby. One of example.org's public channels.")
+        .await;
     let Event::Invitations { waiting, .. } = sam
         .wait(|e| matches!(e, Event::Invitations { waiting, .. } if !waiting.is_empty()))
         .await
@@ -4795,7 +4797,7 @@ async fn an_invitation_carries_a_ticket_for_one_and_members_invite_unless_the_ru
         who: "Sam".into(),
     });
     kim.wait_say("Invited Sam to Den").await;
-    sam.wait_say("Kim invites you to the invite-only channel Den")
+    sam.wait_say("Kim invites you to Den. A private channel made by kim@example.org.")
         .await;
     let open = invite_links(&mut kim, "Den").await;
     assert_eq!(open.len(), 1);
@@ -4851,7 +4853,7 @@ async fn an_invitation_carries_a_ticket_for_one_and_members_invite_unless_the_ru
         who: "Bo".into(),
     });
     sam.wait_say("Invited Bo to Den").await;
-    bo.wait_say("Sam invites you to the invite-only channel Den")
+    bo.wait_say("Sam invites you to Den. A private channel made by kim@example.org.")
         .await;
     accept_invitation(&mut bo, "Den").await;
     bo.wait(|e| *e == Event::Secured(den.clone())).await;
@@ -5004,7 +5006,8 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
         who: "sam@example.org".into(),
         let_in: true,
     });
-    sam.wait_say("to the invite-only channel Den").await;
+    sam.wait_say("to Den. A private channel made by Kim@example.org.")
+        .await;
     accept_invitation(&mut sam, "Den").await;
     sam.wait(|e| *e == Event::Secured(den.clone())).await;
     let (waiting, lines) = join_requests(&mut kim, "Den").await;
@@ -5245,4 +5248,235 @@ async fn a_new_channel_is_on_its_server_only() {
     let (channels, _) = kim.wait_lists(|c, _| local(c, "Lobby").is_some()).await;
     assert_eq!(local(&channels, "Lobby"), here);
     assert!(local(&channels, "Wide").is_none() && local(&channels, "Wider").is_none());
+}
+
+/// Channels of one name are told apart: by their kind, by who made
+/// them, and by a nickname of the account's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn channels_of_one_name_are_told_apart() {
+    use heimdall_core::commands::channel_spoken;
+    let server = start_server().await;
+    let mut root = Client::logged_in(&server, "Root").await;
+    root.send(Command::CreateChannel("Help".into()));
+    root.wait_say("Created Help, a public channel on this server only.")
+        .await;
+    // A public name that looks like another is refused, and the app
+    // says which: these are Cyrillic letters.
+    root.send(Command::CreateChannel("\u{41d}\u{435}lp".into()));
+    root.wait_say("That name looks too much like Help, which already exists.")
+        .await;
+
+    // Sam logs in after that. The app gets the server's public list by
+    // itself, and shows none of it.
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    sam.send(Command::AddChannel("&nothing".into()));
+    let first = sam
+        .wait(|e| {
+            matches!(e, Event::PublicChannels { .. })
+                || matches!(e, Event::Say(t) if t.contains("no channel called nothing"))
+        })
+        .await;
+    assert!(matches!(first, Event::Say(_)), "{first:?}");
+
+    // An invite-only channel with a public one's name is asked about
+    // first, from the list the app has.
+    sam.send(Command::CreatePrivateChannel("help".into()));
+    let Event::Confirm { question, command } =
+        sam.wait(|e| matches!(e, Event::Confirm { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        question,
+        "There is already a public channel called Help on this server. Use the name anyway?"
+    );
+    // So is one whose name only looks like it.
+    sam.send(Command::NewChannel(engine::NewChannel {
+        name: "\u{41d}\u{435}lp".into(),
+        invite_only: true,
+        ..Default::default()
+    }));
+    let Event::Confirm {
+        question: looks, ..
+    } = sam.wait(|e| matches!(e, Event::Confirm { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(looks, question);
+    // Nothing was made, and a name no public channel has is not asked
+    // about.
+    sam.send(Command::CreatePrivateChannel("Den".into()));
+    let first = sam
+        .wait(|e| {
+            matches!(e, Event::Confirm { .. })
+                || matches!(e, Event::Say(t) if t.contains("Created the invite-only channel"))
+        })
+        .await;
+    assert!(
+        matches!(&first, Event::Say(t) if t.starts_with("Created the invite-only channel Den, on this server only.")),
+        "{first:?}"
+    );
+    let (channels, _) = sam
+        .wait_lists(|c, _| c.iter().any(|c| c.name == "Den"))
+        .await;
+    assert_eq!(channels.len(), 1, "{channels:?}");
+    // Yes sends what the app held back.
+    assert!(
+        matches!(&*command, Command::NewChannel(new) if new.anyway && new.invite_only && !new.open),
+        "{command:?}"
+    );
+    sam.send(*command);
+    sam.wait_say("Created the invite-only channel help, on this server only.")
+        .await;
+
+    // Its row says what it is and who made it.
+    let (channels, _) = sam
+        .wait_lists(|c, _| c.iter().any(|c| c.name == "help" && c.maker.is_some()))
+        .await;
+    let help = channels.iter().find(|c| c.name == "help").unwrap();
+    assert_eq!(help.maker.as_deref(), Some("sam@example.org"));
+    assert_eq!(
+        channel_spoken(help),
+        "help, private, made by you, this server only"
+    );
+
+    // Kim is in the public one, and is invited to the other: the
+    // invitation says what it is, and who made it.
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    kim.send(Command::AddChannel("Help".into()));
+    kim.wait_say("Added Help, a public channel on this server only.")
+        .await;
+    befriend(&mut kim, &mut sam).await;
+    sam.send(Command::InviteToChannel {
+        channel: "help".into(),
+        who: "Kim".into(),
+    });
+    kim.wait_say(
+        "Sam invites you to help. A private channel made by sam@example.org. It is not one of example.org's own channels.",
+    )
+    .await;
+    let Event::Invitations { waiting, .. } = kim
+        .wait(|e| matches!(e, Event::Invitations { waiting, .. } if !waiting.is_empty()))
+        .await
+    else {
+        unreachable!()
+    };
+    // As the directory writes the name.
+    assert_eq!(waiting[0].maker.as_deref(), Some("Sam@example.org"));
+    assert_eq!(waiting[0].on, "example.org");
+    assert!(waiting[0].private);
+    kim.send(Command::AcceptInvitation(waiting[0].id.clone()));
+
+    // Both are in the list, each with its kind.
+    let (channels, _) = kim
+        .wait_lists(|c, _| c.iter().any(|c| c.private && c.maker.is_some()))
+        .await;
+    let mut said: Vec<String> = channels.iter().map(channel_spoken).collect();
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            "Help, public, this server only",
+            "help (2), private, made by Sam, this server only"
+        ]
+    );
+    let private = channels.iter().find(|c| c.private).unwrap().name.clone();
+
+    // A nickname comes first. It is kept with the account's settings.
+    kim.send(Command::SetNickname {
+        channel: private.clone(),
+        nickname: Some("Friends".into()),
+    });
+    kim.wait_say("Friends is your nickname for help (2) now. It is kept on your own devices only.")
+        .await;
+    let (channels, _) = kim
+        .wait_lists(|c, _| c.iter().any(|c| c.nickname.is_some()))
+        .await;
+    assert_eq!(
+        channel_spoken(channels.iter().find(|c| c.private).unwrap()),
+        "Friends (help (2), private, made by Sam, this server only)"
+    );
+    kim.send(Command::SetNickname {
+        channel: "Nowhere".into(),
+        nickname: Some("Friends".into()),
+    });
+    kim.wait_say("Nowhere is not in your channels.").await;
+
+    // Another device of the account gets it, and who made the channel.
+    let mut phone = Client::start(&server, "Kim", PASSWORD);
+    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    else {
+        unreachable!()
+    };
+    kim.wait(|e| *e == Event::LinkRequested).await;
+    kim.send(Command::LinkDevice(code));
+    phone.wait(|e| *e == Event::Linked).await;
+    phone
+        .wait_lists(|c, _| {
+            c.iter().any(|c| {
+                c.nickname.as_deref() == Some("Friends")
+                    && c.maker.as_deref() == Some("sam@example.org")
+            })
+        })
+        .await;
+    // Taken away on one device, it is gone on the other.
+    phone.send(Command::SetNickname {
+        channel: private.clone(),
+        nickname: None,
+    });
+    phone.wait_say("help (2) has no nickname now.").await;
+    kim.wait_lists(|c, _| c.iter().all(|c| c.nickname.is_none()))
+        .await;
+
+    // A link says what the channel is and who made it, and the app asks
+    // before joining.
+    sam.send(Command::ChannelLink("help".into()));
+    let Event::ChannelLink { link, .. } =
+        sam.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    bo.send(Command::AskJoinLink(link.clone()));
+    let Event::Confirm { question, command } =
+        bo.wait(|e| matches!(e, Event::Confirm { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        question,
+        "Join help? A private channel made by sam@example.org. It is not one of example.org's own channels."
+    );
+    assert_eq!(*command, Command::JoinLink(link));
+    root.send(Command::ChannelLink("Help".into()));
+    let Event::ChannelLink { link, .. } =
+        root.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    bo.send(Command::AskJoinLink(link));
+    let Event::Confirm { question, .. } = bo.wait(|e| matches!(e, Event::Confirm { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(question, "Join Help? One of example.org's public channels.");
+    // What is not a channel link is not asked about.
+    bo.send(Command::AskJoinLink("hello".into()));
+    let first = bo
+        .wait(|e| matches!(e, Event::Confirm { .. } | Event::Say(_)))
+        .await;
+    assert!(matches!(first, Event::Say(_)), "{first:?}");
+    // Nothing was joined before the answer. Yes joins.
+    let (channels, _) = bo.wait_lists(|_, _| true).await;
+    assert!(channels.is_empty(), "{channels:?}");
+    bo.send(*command);
+    let (channels, _) = bo
+        .wait_lists(|c, _| c.iter().any(|c| c.name == "help" && c.maker.is_some()))
+        .await;
+    let said = channel_spoken(&channels[0]);
+    assert!(
+        said.starts_with("help, private, made by ") && said.ends_with(", this server only"),
+        "{said}"
+    );
+    assert_eq!(channels[0].maker.as_deref(), Some("sam@example.org"));
 }

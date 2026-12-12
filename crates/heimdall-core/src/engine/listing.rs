@@ -144,6 +144,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(format!("{domain} is not a server's domain."));
             return Vec::new();
         }
+        if domain.is_none() {
+            self.list_asks.push_back(true);
+        }
         vec![room(RoomRequest::ChannelList { domain })]
     }
 
@@ -157,7 +160,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         problem: Option<LookupProblem>,
     ) {
         let domain = domain.filter(|d| !d.eq_ignore_ascii_case(&self.domain));
+        // The list the engine asked for by itself is kept, not shown.
+        let asked = domain.is_some() || self.list_asks.pop_front().unwrap_or(true);
         if let Some(problem) = problem {
+            if !asked {
+                return;
+            }
             let server = domain.as_deref().unwrap_or(&self.domain).to_string();
             self.say(cannot_list_text(&server, problem));
             return;
@@ -180,6 +188,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .collect();
         if domain.is_none() {
             self.public_list = Some(channels.clone());
+        }
+        if !asked {
+            return;
         }
         let lines = public_list_lines(domain.as_deref(), &channels, more);
         self.emit(Event::PublicChannels {

@@ -555,7 +555,7 @@ impl App {
         }
         // The channel from a link pasted before logging in.
         if connected && let Some(link) = self.model.login.join_after.take() {
-            self.send(Command::JoinLink(link));
+            self.send(Command::AskJoinLink(link));
         }
     }
 

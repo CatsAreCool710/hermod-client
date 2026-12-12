@@ -520,7 +520,7 @@ mod tests {
         let (rows, cursor) = screen(&mut m);
         assert!(rows[0].starts_with("Connected as kim@example.org."));
         assert_eq!(rows[1], "Conversations, 2:");
-        assert_eq!(rows[2], "  Lobby: channel, 1 can hear, 1 online");
+        assert_eq!(rows[2], "  Lobby, public: channel, 1 can hear, 1 online");
         assert!(rows[3].starts_with("> Echo: test contact"));
         assert!(rows[3].ends_with(", selected"));
         assert_eq!(cursor, Position::new(0, 3));

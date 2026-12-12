@@ -187,9 +187,53 @@ Where your server does not talk to other servers, every channel is on
 it only. Creating or opening one for other servers says "This server
 does not talk to other servers, so its channels live on it only."
 
-One account's lists hold one channel of a name on its own server. If
-`&General` is in your channels, leave it before you join a
+One account's lists hold one public channel of a name on its own
+server. If `&General` is in your channels, leave it before you join a
 `#General@example.org` on your own server.
+
+## Channels with the same name
+
+A server has one public channel of a name. The name counts once for
+channels on that server only and channels open to other servers
+together: where `&General` exists, nobody can create
+`#General@example.org`, and an owner cannot open another channel under
+that name.
+
+A public channel, and an invite-only channel on the public list, cannot
+have a name that looks like one that exists. Letters that look the same
+count as the same: capital and small letters, letters of another
+alphabet that look like Latin ones, and a capital I, a small l and the
+digit 1. The app says "That name looks too much like Help, which
+already exists." Names that are in use when the server is updated are
+all kept.
+
+An invite-only channel that is not on the public list can have any
+name. The server does not know the name, so it cannot compare it. Three
+things tell such a channel from a public one of the same name:
+
+- Its row and what the app says always name its kind and who made it:
+  "test, public, this server only", "test on example.org, public" or
+  "test, private, made by Kim, this server only". See [the conversation
+  list](desktop-app.md#the-conversation-list).
+- Before you join one from a link or an invitation, the app says what
+  it is: "Join test? A private channel made by kim@example.org. It is
+  not one of example.org's own channels." For a public channel it says
+  "Join test? One of example.org's public channels." Who made the
+  channel is what the link or invitation says. Once the channel is
+  open, the row takes it from the channel's signed staff list.
+- When you create an invite-only channel with the name of a public
+  channel on your server, or a name that looks like one, the app asks:
+  "There is already a public channel called test on this server. Use
+  the name anyway?" The app compares the name with the public list it
+  fetched when you logged in. It does not ask the server, so the server
+  does not learn the name.
+
+When you join an invite-only channel whose name is in your channels
+already, the app keeps it with a number after the name, as in "test
+(2)". Give it a name of your own with **Channel > Nickname...** or
+`channel nickname TEXT`. A nickname is kept with your account's
+encrypted settings on your own devices. No server and no other member
+learns it.
 
 ## Channels on other servers
 

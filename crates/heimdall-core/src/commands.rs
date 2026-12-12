@@ -38,11 +38,8 @@ impl Item {
     pub fn label(&self) -> String {
         match self {
             Item::Channel(c) => {
-                let kind = if c.private {
-                    "invite-only channel"
-                } else {
-                    "channel"
-                };
+                // Public or private is said with its name.
+                let kind = "channel";
                 let muted = if c.muted { ", notifications muted" } else { "" };
                 let mut staff = match c.level {
                     Some(level) => format!(", you are {}", level_article(level)),
@@ -108,16 +105,43 @@ impl Item {
     }
 }
 
-/// A channel in the list as it is said and shown, never with its sign:
-/// "General, this server only" for one that lives on the account's own
-/// server only, "General on example.org" for one that other servers can
-/// reach, on the account's own server or another.
+/// A channel in the list as it is said and shown, never with its sign
+/// and always with its kind, so that two channels of one name are not
+/// taken for each other:
+///
+/// * "test, public, this server only" and "test, private, made by Kim,
+///   this server only" for channels that live on the account's own
+///   server only;
+/// * "test on example.org, public" and "test on example.org, private,
+///   made by Kim" for channels that other servers can reach, on the
+///   account's own server or another.
+///
+/// Who made an invite-only channel is said once the app knows, and as
+/// "made by you" for the account's own. A nickname the account gave the
+/// channel comes first, with the rest after it: "Friends (test,
+/// private, made by Kim, this server only)".
 pub fn channel_spoken(c: &ChannelInfo) -> String {
     let (name, domain) = crate::engine::channel_parts(&c.name);
-    match (c.local, domain.or(c.on.as_deref())) {
-        (true, _) => format!("{name}, this server only"),
-        (false, Some(domain)) => format!("{name} on {domain}"),
-        (false, None) => name.to_string(),
+    let mut spoken = name.to_string();
+    if !c.local
+        && let Some(domain) = domain.or(c.on.as_deref())
+    {
+        spoken.push_str(&format!(" on {domain}"));
+    }
+    if c.private {
+        spoken.push_str(", private");
+        if let Some(maker) = c.maker_name.as_deref().or(c.maker.as_deref()) {
+            spoken.push_str(&format!(", made by {maker}"));
+        }
+    } else {
+        spoken.push_str(", public");
+    }
+    if c.local {
+        spoken.push_str(", this server only");
+    }
+    match c.nickname.as_deref().filter(|n| !n.trim().is_empty()) {
+        Some(nickname) => format!("{nickname} ({spoken})"),
+        None => spoken,
     }
 }
 
@@ -148,6 +172,8 @@ pub fn event_lines(event: &Event, attached: bool) -> Vec<String> {
         }],
         Event::ChannelLinks { lines, .. } => lines.clone(),
         Event::PublicChannels { lines, .. } => lines.clone(),
+        // Each program asks it its own way.
+        Event::Confirm { question, .. } => vec![question.clone()],
         // Each new request is said as it comes: the list only when asked.
         Event::JoinRequests {
             lines, asked: true, ..
@@ -1618,8 +1644,9 @@ Talking: F1, or Enter on an empty line, starts talking to the selected conversat
 Everyday: list (or l) numbers the conversations; go NAME or go NUMBER selects one, and a name can be shortened. msg TEXT writes to the selected conversation, msg NAME: TEXT to another. nudge [NAME] gets a contact's attention, or a whole channel's if you are on its staff.
   play [NAME] plays missed voice messages; play again repeats the last; play stop stops; missed says where they wait. solo [NAME] hears only that conversation; solo off hears them all. status available, away, busy or invisible, optionally followed by a status message. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
-Channels: channel create NAME, or channel create private NAME for an invite-only one. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create private open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK. channel leave [CHANNEL]. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their owners put there. channel ask NAME asks the admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
+Channels: channel create NAME, or channel create private NAME for an invite-only one. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create private open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK; a link is asked about first, with what the channel is and who made it. channel leave [CHANNEL]. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their owners put there. channel ask NAME asks the admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
   channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel invite NAME. channel link (or share) makes a link to it; for an invite-only channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires 1h, 1d, 7d or never, uses 1, 5, 25 or unlimited, label NOTE, as in channel link create expires 1d uses 5 label Choir. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
+  channel nickname TEXT gives the selected channel a name of your own, said and shown before its real one, as in Friends (test, private, made by Kim); channel nickname off takes it away. Only your own devices know it, and go and the other commands take it too. The list says each channel's kind: public or private, who made a private one, and this server only or the server it is on.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
 Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server, and what they say or write in any channel is not played, shown or kept; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report [NAME] reports someone, by name or address, to your server's admins; channel report [in CHANNEL] reports a channel. history report shows them what was said. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. settings set sort added, name, online or recent orders the lists on every device; settings set sort-here does it on this device only, or account to follow the account's.
@@ -2545,8 +2572,9 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
             need("the name of an invite-only channel on the public list, as channel browse shows it")
         }
         "ask" => Input::Engine(Command::AskToJoin(args.to_string())),
+        // The app says what the channel is and asks before joining.
         "join" | "add" if args.to_lowercase().starts_with("heimdall:") => {
-            Input::Engine(Command::JoinLink(args.to_string()))
+            Input::Engine(Command::AskJoinLink(args.to_string()))
         }
         "join" | "add" if !args.is_empty() => Input::Engine(Command::AddChannel(args.to_string())),
         "join" | "add" => need("the channel's name, or a link to it"),
@@ -2563,6 +2591,17 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
         },
         "report" => report_channel(args, ctx),
         // Free text: for the chosen channel only.
+        "nickname" | "nick" => {
+            let channel = match channel("", ctx) {
+                Ok(c) => c,
+                Err(e) => return Input::Say(e),
+            };
+            if args.is_empty() {
+                return need("your own name for the channel, or off");
+            }
+            let nickname = (!args.eq_ignore_ascii_case("off")).then(|| args.to_string());
+            Input::Engine(Command::SetNickname { channel, nickname })
+        }
         "welcome" => {
             let channel = match channel("", ctx) {
                 Ok(c) => c,
@@ -3232,10 +3271,26 @@ pub fn find<'a>(name: &str, items: &'a [Item]) -> Result<&'a Item, String> {
     if let Some(item) = items.iter().find(|i| i.name().eq_ignore_ascii_case(name)) {
         return Ok(item);
     }
-    // A channel may be typed with its # in front, and one on another
-    // server may be found by the start of its name without it.
+    // A channel goes by the nickname this account gave it too.
+    let nickname = |i: &Item| match i {
+        Item::Channel(c) => c.nickname.as_deref().map(str::to_lowercase),
+        Item::Contact(_) => None,
+    };
+    if let Some(item) = items
+        .iter()
+        .find(|i| nickname(i).is_some_and(|n| n == name.to_lowercase()))
+    {
+        return Ok(item);
+    }
+    // A channel may be typed with its # or & in front, and one on
+    // another server may be found by the start of its name without it.
     let sign = heimdall_proto::CHANNEL_SIGN;
-    let unsigned = |text: &str| text.strip_prefix(sign).unwrap_or(text).to_lowercase();
+    let unsigned = |text: &str| {
+        text.strip_prefix(sign)
+            .or_else(|| text.strip_prefix(heimdall_proto::LOCAL_CHANNEL_SIGN))
+            .unwrap_or(text)
+            .to_lowercase()
+    };
     let channels = || {
         items
             .iter()
@@ -3244,7 +3299,10 @@ pub fn find<'a>(name: &str, items: &'a [Item]) -> Result<&'a Item, String> {
     let typed = unsigned(name);
     if let Some(item) = channels().find(|i| unsigned(i.name()) == typed) {
         // Without the sign, `General@example.org` reads as a person.
-        if name.starts_with(sign) || !name.contains('@') {
+        if name.starts_with(sign)
+            || name.starts_with(heimdall_proto::LOCAL_CHANNEL_SIGN)
+            || !name.contains('@')
+        {
             return Ok(item);
         }
         return Err(format!(
@@ -3256,6 +3314,7 @@ pub fn find<'a>(name: &str, items: &'a [Item]) -> Result<&'a Item, String> {
         .iter()
         .filter(|i| {
             i.name().to_lowercase().starts_with(&lower)
+                || nickname(i).is_some_and(|n| n.starts_with(&lower))
                 || (matches!(i.target(), Target::Channel(_))
                     && !name.contains('@')
                     && unsigned(i.name()).starts_with(&typed))
@@ -3803,6 +3862,8 @@ mod tests {
             private: false,
             contact,
             verified: false,
+            maker: None,
+            on: String::new(),
         };
         let invites = vec![
             invite("Lee (example.net)", "lee@example.net", false),
@@ -4825,7 +4886,7 @@ mod tests {
             })
             .label()
         };
-        assert!(row(Some(Level::Admin)).starts_with("Lobby: channel, you are an admin, "));
+        assert!(row(Some(Level::Admin)).starts_with("Lobby, public: channel, you are an admin, "));
         assert!(row(Some(Level::Owner)).contains("you are an owner"));
         assert!(!row(None).contains("you are"));
     }
@@ -5418,7 +5479,7 @@ mod tests {
         );
         assert!(matches!(
             run("channel join heimdall://channel/example.org/Lab", None),
-            Input::Engine(Command::JoinLink(_))
+            Input::Engine(Command::AskJoinLink(_))
         ));
         assert!(matches!(
             run("channel join Lab", None),
@@ -5754,10 +5815,13 @@ mod tests {
     #[test]
     fn labels_read_like_the_desktop_app() {
         let items = items();
-        assert_eq!(items[0].label(), "Lobby: channel, 3 can hear, 2 online");
+        assert_eq!(
+            items[0].label(),
+            "Lobby, public: channel, 3 can hear, 2 online"
+        );
         assert_eq!(
             items[1].label(),
-            "Lab: invite-only channel, nobody else can hear, nobody online, notifications muted"
+            "Lab, private: channel, nobody else can hear, nobody online, notifications muted"
         );
         assert_eq!(
             items[2].label(),
@@ -5924,7 +5988,7 @@ mod tests {
         assert!(
             items[1]
                 .label()
-                .starts_with("Lab: invite-only channel, you are an admin, 2 requests to join, "),
+                .starts_with("Lab, private: channel, you are an admin, 2 requests to join, "),
             "{}",
             items[1].label()
         );
@@ -6032,12 +6096,12 @@ mod tests {
         assert!(
             items[0]
                 .label()
-                .starts_with("General, this server only: channel, ")
+                .starts_with("General, public, this server only: channel, ")
         );
         assert!(
             items[1]
                 .label()
-                .starts_with("Wide on example.org: channel, ")
+                .starts_with("Wide on example.org, public: channel, ")
         );
         let far = Item::Channel(ChannelInfo {
             name: "#Lobby@example.net".into(),
@@ -6045,9 +6109,197 @@ mod tests {
             ..Default::default()
         });
         assert!(
-            far.label().starts_with("Lobby on example.net: channel, "),
+            far.label()
+                .starts_with("Lobby on example.net, public: channel, "),
             "{}",
             far.label()
+        );
+    }
+
+    /// A channel is always said and shown with its kind, so that two of
+    /// one name are not taken for each other, and with the nickname the
+    /// account gave it first.
+    #[test]
+    fn a_channel_is_said_with_its_kind_its_maker_and_its_nickname() {
+        use crate::engine::{channel_about, invitation_text};
+        let channel = |name: &str| ChannelInfo {
+            name: name.into(),
+            on: Some("example.org".into()),
+            ..Default::default()
+        };
+        let public_here = ChannelInfo {
+            local: true,
+            ..channel("test")
+        };
+        let private_here = ChannelInfo {
+            local: true,
+            private: true,
+            maker: Some("kim@example.org".into()),
+            maker_name: Some("Kim".into()),
+            ..channel("test")
+        };
+        let private_open = ChannelInfo {
+            private: true,
+            maker: Some("sam@example.net".into()),
+            maker_name: Some("Sam (example.net)".into()),
+            on: Some("example.net".into()),
+            ..channel("#test@example.net")
+        };
+        for (c, said) in [
+            (&public_here, "test, public, this server only"),
+            (&channel("test"), "test on example.org, public"),
+            (
+                &private_here,
+                "test, private, made by Kim, this server only",
+            ),
+            (
+                &private_open,
+                "test on example.net, private, made by Sam (example.net)",
+            ),
+            // Its own, and one whose maker is not known yet.
+            (
+                &ChannelInfo {
+                    maker_name: Some("you".into()),
+                    ..private_here.clone()
+                },
+                "test, private, made by you, this server only",
+            ),
+            (
+                &ChannelInfo {
+                    maker: None,
+                    maker_name: None,
+                    ..private_here.clone()
+                },
+                "test, private, this server only",
+            ),
+            // The address, where the app has no name for the maker.
+            (
+                &ChannelInfo {
+                    maker_name: None,
+                    ..private_here.clone()
+                },
+                "test, private, made by kim@example.org, this server only",
+            ),
+            // A nickname comes first, with the rest after it.
+            (
+                &ChannelInfo {
+                    nickname: Some("Friends".into()),
+                    ..private_here.clone()
+                },
+                "Friends (test, private, made by Kim, this server only)",
+            ),
+            (
+                &ChannelInfo {
+                    nickname: Some("  ".into()),
+                    ..public_here.clone()
+                },
+                "test, public, this server only",
+            ),
+        ] {
+            assert_eq!(channel_spoken(c), said);
+            // No sign is said or shown.
+            assert!(!said.contains('#') && !said.contains('&'));
+        }
+        // The row starts with it.
+        let friends = Item::Channel(ChannelInfo {
+            nickname: Some("Friends".into()),
+            ..private_here.clone()
+        });
+        assert!(
+            friends
+                .label()
+                .starts_with("Friends (test, private, made by Kim, this server only): channel, "),
+            "{}",
+            friends.label()
+        );
+
+        // Two channels of one name are told apart, and each is found by
+        // its nickname, in any letter case and by its start.
+        let items = vec![
+            friends,
+            Item::Channel(private_open.clone()),
+            Item::Channel(ChannelInfo {
+                nickname: Some("Work".into()),
+                ..channel("Lobby")
+            }),
+        ];
+        let named = |typed: &str| find(typed, &items).map(|i| i.name().to_string());
+        assert_eq!(named("friends"), Ok("test".into()));
+        assert_eq!(named("FRI"), Ok("test".into()));
+        assert_eq!(named("work"), Ok("Lobby".into()));
+        assert_eq!(named("&test"), Ok("test".into()));
+        assert_eq!(named("#test@example.net"), Ok("#test@example.net".into()));
+
+        // The nickname command is for the selected channel.
+        let test = Target::Channel("test".into());
+        let typed = |line: &str| {
+            parse(
+                line,
+                &Context {
+                    items: &items,
+                    current: Some(&test),
+                },
+            )
+        };
+        assert!(matches!(
+            typed("channel nickname Old friends"),
+            Input::Engine(Command::SetNickname { channel, nickname: Some(n) })
+                if channel == "test" && n == "Old friends"
+        ));
+        assert!(matches!(
+            typed("ch nick OFF"),
+            Input::Engine(Command::SetNickname { channel, nickname: None }) if channel == "test"
+        ));
+        assert!(matches!(typed("channel nickname"), Input::Say(e) if e.contains("or off")));
+
+        // What a channel is, before it is joined.
+        assert_eq!(
+            channel_about(false, Some("kim@example.org"), "example.org"),
+            "One of example.org's public channels."
+        );
+        assert_eq!(
+            channel_about(true, Some("kim@example.org"), "example.org"),
+            "A private channel made by kim@example.org. It is not one of example.org's own channels."
+        );
+        assert_eq!(
+            channel_about(true, None, "example.org"),
+            "A private channel. It is not one of example.org's own channels."
+        );
+        let link = |text: &str| {
+            crate::engine::link_question(&text.parse::<heimdall_proto::ChannelLink>().unwrap())
+        };
+        assert_eq!(
+            link("heimdall://channel/example.org/test"),
+            "Join test? One of example.org's public channels."
+        );
+        assert_eq!(
+            link("heimdall://local-channel/example.org/test"),
+            "Join test? One of example.org's public channels."
+        );
+        let invitation = crate::engine::InvitationInfo {
+            id: String::new(),
+            from: "Kim".into(),
+            address: "kim@example.org".into(),
+            channel: "test".into(),
+            private: true,
+            contact: true,
+            verified: false,
+            maker: Some("ana@example.org".into()),
+            on: "example.org".into(),
+        };
+        assert_eq!(
+            invitation_text(&invitation),
+            "Kim invites you to test. A private channel made by ana@example.org. It is not one of example.org's own channels."
+        );
+        assert_eq!(
+            invitation_text(&crate::engine::InvitationInfo {
+                private: false,
+                contact: false,
+                channel: "#test@example.net".into(),
+                on: "example.net".into(),
+                ..invitation
+            }),
+            "Invitation from kim@example.org, who is not a contact, to test on example.net. One of example.net's public channels."
         );
     }
 

@@ -205,6 +205,12 @@ pub(crate) struct State {
     /// A report that was shown and waits for yes: nothing of it is sent
     /// before.
     pub(crate) report: Option<heimdall_core::engine::ReportRequest>,
+    /// What the engine asked before going on, and the command that yes
+    /// sends: nothing of it is sent before.
+    pub(crate) confirm: Option<(String, Command)>,
+    /// One command is run and the program ends: nobody is there to type
+    /// yes, so --yes answers what is asked.
+    pub(crate) one_shot: bool,
     /// This account's place on the server's staff, as of the last word
     /// from the server.
     pub(crate) role: Option<ServerRole>,
@@ -1093,7 +1099,7 @@ fn hosted(
                     if let Some(link) = join
                         && let Some(s) = sender.lock().as_ref()
                     {
-                        s.send(Command::JoinLink(link));
+                        s.send(Command::AskJoinLink(link));
                     }
                 }
                 if let Some(ready) = ready {
@@ -1366,6 +1372,16 @@ fn input_loop(
                 send(&engine, Command::Report(request));
             } else {
                 out!("{}", commands::REPORT_NOT_SENT);
+            }
+            continue;
+        }
+        // The engine asked before going on: the same.
+        let asked = state.lock().confirm.take();
+        if let Some((_, command)) = asked {
+            if text.trim().eq_ignore_ascii_case("yes") {
+                send(&engine, command);
+            } else {
+                out!("Nothing changed.");
             }
             continue;
         }
@@ -1945,7 +1961,7 @@ fn open_pasted(text: &str, state: &Mutex<State>, engine: &Engine) {
             let s = state.lock();
             if s.connected {
                 drop(s);
-                send(engine, Command::JoinLink(link));
+                send(engine, Command::AskJoinLink(link));
             } else {
                 out!("{}", not_connected(&s));
             }
@@ -2103,6 +2119,17 @@ pub(crate) fn on_event(
             state.lock().report = Some(request);
             for line in commands::review_lines(&text) {
                 say(line);
+            }
+        }
+        // The engine asks before going on: it goes when the next line
+        // typed is yes. Run for one command, --yes answers instead.
+        Event::Confirm { question, command } => {
+            let mut s = state.lock();
+            let one_shot = s.one_shot;
+            s.confirm = Some((question.clone(), *command));
+            drop(s);
+            if !one_shot {
+                say(format!("{question} Type yes to go ahead."));
             }
         }
         Event::SentReports { lines, .. } => {

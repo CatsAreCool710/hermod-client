@@ -166,6 +166,7 @@ const ID_CH_LIST: i32 = 1120;
 const ID_CH_UNLIST: i32 = 1121;
 const ID_CH_ASK_TO_JOIN: i32 = 1122;
 const ID_CH_OPEN_SERVERS: i32 = 1123;
+const ID_CH_NICKNAME: i32 = 1124;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -1499,7 +1500,7 @@ impl App {
                     self.say(staff_greeting(role));
                 }
                 if let Some(link) = self.pending_link.take() {
-                    self.send(Command::JoinLink(link));
+                    self.send(Command::AskJoinLink(link));
                 }
                 self.speech.focus_moved();
             }
@@ -1638,6 +1639,18 @@ impl App {
             // comes by itself is said, and shows in the channel's row.
             event @ (Event::PublicChannels { .. } | Event::JoinRequests { asked: true, .. }) => {
                 return Some(event);
+            }
+            // The engine asks before going on: joining a channel from a
+            // link, or giving an invite-only channel a public one's name.
+            Event::Confirm { question, command } => {
+                account::soon(move |app| {
+                    let frame = app.borrow().w.frame;
+                    if confirm(&frame, &question, "Heimdall") {
+                        app.borrow().send(*command);
+                    } else {
+                        app.borrow_mut().say("Nothing changed.");
+                    }
+                });
             }
             Event::JoinRequests { .. } => {}
             Event::Talking { on, to, scripted } => {
@@ -2474,7 +2487,7 @@ fn action(app: &Shared, id: i32) {
                 if account::pasted_link(&text) {
                     account::open_link(app, &text, false);
                 } else if text.trim().to_lowercase().starts_with("heimdall:") {
-                    app.borrow().send(Command::JoinLink(text));
+                    app.borrow().send(Command::AskJoinLink(text));
                 } else {
                     app.borrow().send(Command::AddChannel(text));
                 }
@@ -2685,6 +2698,28 @@ fn action(app: &Shared, id: i32) {
             a.send(Command::Solo(target));
         }
         ID_CH_INFO => channel_command(app, id),
+        ID_CH_NICKNAME => {
+            let selected = app.borrow().selected().cloned();
+            let Some(Item::Channel(c)) = selected else {
+                app.borrow_mut().say("Select a channel first.");
+                return;
+            };
+            let question = format!(
+                "Your own name for {}. It is said and shown before the channel's real name, and only your own devices know it. Leave it empty for none:",
+                engine::channel_words(&c.name)
+            );
+            if let Some(text) = ask_with(
+                &frame,
+                &question,
+                "Nickname",
+                c.nickname.as_deref().unwrap_or_default(),
+            ) {
+                app.borrow().send(Command::SetNickname {
+                    channel: c.name,
+                    nickname: (!text.is_empty()).then_some(text),
+                });
+            }
+        }
         ID_AVAILABLE => app.borrow().set_availability(Availability::Available),
         ID_AWAY => app.borrow().set_availability(Availability::Away),
         ID_BUSY => app.borrow().set_availability(Availability::Busy),
@@ -4292,6 +4327,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         "Staff, rules and bans of the selected channel",
     );
     channel = channel
+        .append_item(
+            ID_CH_NICKNAME,
+            "Nickna&me...",
+            "Your own name for the selected channel, said and shown before its real one; only your own devices know it",
+        )
         .append_item(
             ID_CH_INVITE,
             "Invite some&one...\tCtrl+Shift+I",

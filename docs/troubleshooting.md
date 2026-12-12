@@ -247,6 +247,33 @@ the suspension, the channel opens the next time you connect.
 The domain in the message is the server that hosts the channel. For a
 channel on another server, it is that server's staff, not your own.
 
+### "That name looks too much like Help, which already exists."
+
+You created a public channel, put an invite-only channel on the public
+list, or made a channel public, and its name looks like the name of a
+public or listed channel on the same server. Letters that look the same
+count as the same: capital and small letters, letters of another
+alphabet, and a capital I, a small l and the digit 1. Choose another
+name. Some names that read differently count as looking alike, such as
+"Modern" and "Modem", because "rn" looks like "m".
+
+### "There is already a public channel called test on this server. Use the name anyway?"
+
+You are creating an invite-only channel, and your server has a public
+channel with that name or with a name that looks like it. Answer no and
+choose another name if people could take your channel for the public
+one. Answer yes to create it. Its row then reads "test, private, made
+by you, this server only", and the public one reads "test, public, this
+server only".
+
+### Two channels in my list have the same name
+
+A row always says what the channel is: public or private, who made a
+private one, and its server or "this server only". A public channel is
+its server's own channel of that name. A private one was made by the
+person the row names. To tell two apart at once, give one a name of
+your own: **Channel > Nickname...**, or `channel nickname TEXT`.
+
 ## People on other servers
 
 ### "You can't add kim@example.net: your server does not talk to example.net."
