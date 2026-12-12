@@ -15,7 +15,9 @@
 //! longer share an epoch's keys. A member in the same epoch number with
 //! another group is a split. It is believed only when it is seen again a
 //! few seconds later, so that a group being set up again does not raise a
-//! false alarm. Then the user is warned once, and nothing more is sent
+//! false alarm: in a mark that was signed that much later than the first
+//! one, since the server could hold a mark back and give it twice. Then
+//! the user is warned once, and nothing more is sent
 //! there until this device's group changes or those members see the same
 //! group again.
 //!
@@ -56,6 +58,9 @@ pub(super) struct Split {
     epoch: u64,
     /// When the first of them said so.
     first: Instant,
+    /// When that device signed its saying so, by its own clock (seconds
+    /// since 1970).
+    signed: u64,
     /// The devices, by their keys.
     who: HashMap<Vec<u8>, Differs>,
     /// The user was warned. Nothing is sent to the room while so.
@@ -138,12 +143,19 @@ pub(super) fn seen(
             let s = split.get_or_insert_with(|| Split {
                 epoch,
                 first: now,
+                signed: who.at,
                 who: HashMap::new(),
                 told: false,
                 rechecked: false,
                 refuted: HashSet::new(),
             });
             let first = s.who.is_empty();
+            // A mark is good for some minutes, and the server carries
+            // it: one this device was given before, or an older one,
+            // says nothing new, whenever it arrives.
+            if s.who.get(who.device).is_some_and(|d| who.at <= d.at) {
+                return Seen::Nothing;
+            }
             let differs = s.who.entry(who.device.to_vec()).or_insert(Differs {
                 address: who.address.to_string(),
                 at: who.at,
@@ -151,10 +163,14 @@ pub(super) fn seen(
             differs.at = differs.at.max(who.at);
             if first {
                 s.first = now;
+                s.signed = who.at;
                 s.told = false;
                 s.rechecked = false;
                 Seen::Reply
-            } else if !s.told && now.duration_since(s.first) >= SPLIT_CONFIRM {
+            } else if !s.told
+                && now.duration_since(s.first) >= SPLIT_CONFIRM
+                && who.at >= s.signed.saturating_add(SPLIT_CONFIRM.as_secs())
+            {
                 s.told = true;
                 Seen::Warn
             } else {
@@ -438,6 +454,11 @@ mod tests {
         at: 100,
     };
 
+    /// The same device and account, in a mark signed at `at`.
+    fn at(said: Said<'static>, at: u64) -> Said<'static> {
+        Said { at, ..said }
+    }
+
     #[tokio::test]
     async fn a_split_is_believed_once_it_lasts_and_ends_with_the_epoch() {
         let start = Instant::now();
@@ -474,11 +495,11 @@ mod tests {
         assert!(!split.as_ref().unwrap().told);
         // Seen again after a while, it is: the user is warned, once.
         assert_eq!(
-            seen(&mut split, 5, SAM, GroupView::Split, later),
+            seen(&mut split, 5, at(SAM, 104), GroupView::Split, later),
             Seen::Warn
         );
         assert_eq!(
-            seen(&mut split, 5, KIM, GroupView::Split, later),
+            seen(&mut split, 5, at(KIM, 104), GroupView::Split, later),
             Seen::Nothing
         );
         assert!(split.as_ref().unwrap().told);
@@ -527,7 +548,6 @@ mod tests {
     async fn a_device_that_is_in_this_group_after_all_is_not_believed() {
         let start = Instant::now();
         let later = start + SPLIT_CONFIRM;
-        let at = |said: Said<'static>, at: u64| Said { at, ..said };
         let mut split = None;
 
         // Kim's device says it sees another group, and the user is
@@ -537,16 +557,16 @@ mod tests {
             Seen::Reply
         );
         assert_eq!(
-            seen(&mut split, 5, KIM, GroupView::Split, later),
+            seen(&mut split, 5, at(KIM, 104), GroupView::Split, later),
             Seen::Warn
         );
         assert_eq!(who_differs(split.as_ref().unwrap()), ["kim@example.org"]);
 
-        // A message it signed before its mark, or in the same second,
-        // shows nothing: the server may have held it back, and a device
-        // can have left this group since.
-        assert_eq!(sealed_here(&mut split, 5, at(KIM, 99)), Seen::Nothing);
-        assert_eq!(sealed_here(&mut split, 5, at(KIM, 100)), Seen::Nothing);
+        // A message it signed before its latest mark, or in the same
+        // second, shows nothing: the server may have held it back, and
+        // a device can have left this group since.
+        assert_eq!(sealed_here(&mut split, 5, at(KIM, 101)), Seen::Nothing);
+        assert_eq!(sealed_here(&mut split, 5, at(KIM, 104)), Seen::Nothing);
         // Nor does one from someone else, or one read in another epoch.
         assert_eq!(sealed_here(&mut split, 5, at(SAM, 200)), Seen::Nothing);
         assert_eq!(sealed_here(&mut split, 6, at(KIM, 200)), Seen::Nothing);
@@ -554,7 +574,7 @@ mod tests {
 
         // One it signed afterwards does: it is in this group, so its
         // mark was false, and the split is over.
-        assert_eq!(sealed_here(&mut split, 5, at(KIM, 101)), Seen::Healed);
+        assert_eq!(sealed_here(&mut split, 5, at(KIM, 105)), Seen::Healed);
         assert!(!split.as_ref().unwrap().told);
         // What it says of the group counts for nothing from then on.
         assert_eq!(
@@ -579,7 +599,13 @@ mod tests {
             Seen::Reply
         );
         assert_eq!(
-            seen(&mut split, 5, SAM, GroupView::Split, later + SPLIT_CONFIRM),
+            seen(
+                &mut split,
+                5,
+                at(SAM, 110),
+                GroupView::Split,
+                later + SPLIT_CONFIRM
+            ),
             Seen::Warn
         );
         // The latest mark counts: a message signed between two marks
@@ -604,6 +630,78 @@ mod tests {
         );
     }
 
+    /// A mark is good for five minutes, and the server carries it. One
+    /// it holds back and gives again, or marks that several devices
+    /// signed in the one moment a group was set up again, must not pass
+    /// for a split that lasted.
+    #[tokio::test]
+    async fn marks_given_again_or_signed_in_one_moment_do_not_confirm_a_split() {
+        let start = Instant::now();
+        let later = start + SPLIT_CONFIRM;
+        let much_later = later + Duration::from_secs(60);
+        let mut split = None;
+        assert_eq!(
+            seen(&mut split, 5, KIM, GroupView::Split, start),
+            Seen::Reply
+        );
+        // The same mark again, and an older one of the same device.
+        for when in [later, much_later] {
+            assert_eq!(
+                seen(&mut split, 5, KIM, GroupView::Split, when),
+                Seen::Nothing
+            );
+            assert_eq!(
+                seen(&mut split, 5, at(KIM, 60), GroupView::Split, when),
+                Seen::Nothing
+            );
+        }
+        // Another device's mark from the same moment, held back, and
+        // given again.
+        for when in [later, much_later] {
+            assert_eq!(
+                seen(&mut split, 5, at(SAM, 101), GroupView::Split, when),
+                Seen::Nothing
+            );
+        }
+        let s = split.as_ref().unwrap();
+        assert!(!s.told);
+        // Both are remembered as seeing another group all the same.
+        assert_eq!(who_differs(s), ["kim@example.org", "sam@example.net"]);
+        // A mark signed after the split has lasted is believed, even
+        // one that arrives at once: the wait is counted by the clocks
+        // of those who signed, and by this device's own.
+        assert_eq!(
+            seen(&mut split, 5, at(KIM, 103), GroupView::Split, much_later),
+            Seen::Nothing
+        );
+        assert_eq!(
+            seen(&mut split, 5, at(KIM, 104), GroupView::Split, much_later),
+            Seen::Warn
+        );
+
+        // And not before this device has waited itself, however late
+        // the mark says it was signed.
+        let mut split = None;
+        assert_eq!(
+            seen(&mut split, 5, KIM, GroupView::Split, start),
+            Seen::Reply
+        );
+        assert_eq!(
+            seen(
+                &mut split,
+                5,
+                at(KIM, 200),
+                GroupView::Split,
+                start + Duration::from_secs(1)
+            ),
+            Seen::Nothing
+        );
+        assert_eq!(
+            seen(&mut split, 5, at(KIM, 201), GroupView::Split, later),
+            Seen::Warn
+        );
+    }
+
     #[tokio::test]
     async fn two_devices_of_one_account_are_told_apart() {
         let start = Instant::now();
@@ -623,7 +721,7 @@ mod tests {
             Seen::Nothing
         );
         assert_eq!(
-            seen(&mut split, 5, other, GroupView::Split, later),
+            seen(&mut split, 5, at(other, 104), GroupView::Split, later),
             Seen::Warn
         );
         // She is named once.
