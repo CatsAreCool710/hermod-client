@@ -1052,9 +1052,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         // The server that hosts the conversation does not answer: the
-        // message waits on this device until it does.
+        // message waits on this device until it does. So does one for a
+        // channel that just changed its key, until its people arrive.
         let held = match self.known_room(&to) {
-            Ok(id) => self.unreachable_why(&id).map(|why| (id, why)),
+            Ok(id) => self
+                .unreachable_why(&id)
+                .or_else(|| self.settling_why(&id).map(str::to_string))
+                .map(|why| (id, why)),
             Err(_) => None,
         };
         let id = match &held {

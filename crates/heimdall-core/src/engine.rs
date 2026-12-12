@@ -2292,6 +2292,11 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// of them is given up on: see [`Session::flush_outbox`].
     outbox: HashSet<String>,
     outbox_at: Option<tokio::time::Instant>,
+    /// The rooms that channels just moved to, where messages wait for
+    /// the people who were there to arrive, and when the first of those
+    /// waits is over: see [`Session::settling_why`].
+    settling: HashMap<String, outbox::Settling>,
+    settle_at: Option<tokio::time::Instant>,
     /// When to say again which group this device sees, where a split
     /// was seen: see [`Session::split_due`].
     split_check: Option<tokio::time::Instant>,
@@ -3378,6 +3383,8 @@ async fn session<M: Mic, S: Speaker>(
         split_check: None,
         outbox: HashSet::new(),
         outbox_at: None,
+        settling: HashMap::new(),
+        settle_at: None,
         wipe: false,
         motd_now: None,
         early: Vec::new(),
@@ -3485,6 +3492,8 @@ async fn session<M: Mic, S: Speaker>(
                 s.outbox_due();
                 Vec::new()
             }
+
+            _ = sleep_until(s.settle_at) => s.settle_due(),
 
             _ = sleep_until(s.arrivals_due) => {
                 s.arrivals_counted();

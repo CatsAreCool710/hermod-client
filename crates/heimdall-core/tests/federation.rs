@@ -828,13 +828,18 @@ async fn a_channels_staff_on_another_server() {
     kim.send(from_afar(Moderate::MakePrivate));
     kim.wait_say(&format!("Lobby@{ORG} is invite-only now"))
         .await;
-    sam.wait_say("Lobby is invite-only now").await;
-    // The group starts afresh in the new room: once both are in it,
-    // they read each other.
-    kim.wait_online(&at("Lobby", ORG), 1).await;
-    sam.wait_online("Lobby", 1).await;
+    // The group starts afresh in the new room, and each device joins
+    // it by itself. What she writes at once waits on her device until
+    // Sam, who was there, has arrived: he could not read it otherwise.
     write(&kim, &there, "behind the door");
+    kim.wait_say(&format!(
+        "Waiting to send to Lobby on {ORG}: the channel changed its key, and its people are joining again."
+    ))
+    .await;
+    sam.wait_say("Lobby is invite-only now").await;
     assert_eq!(next_message(&mut sam).await.2, "behind the door");
+    kim.wait_say(&format!("Sent your waiting message to Lobby on {ORG}."))
+        .await;
     write(&sam, &here, "heard");
     assert_eq!(next_message(&mut kim).await.2, "heard");
     kim.send(from_afar(Moderate::MakePublic));

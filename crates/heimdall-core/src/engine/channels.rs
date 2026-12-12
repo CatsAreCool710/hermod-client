@@ -1141,6 +1141,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     fn follow_move(&mut self, id: &str, name: &str, new_room: &str, key: [u8; 32]) -> Vec<Out> {
         self.moves.remove(id);
+        // Those of the group who are connected follow the move too, each
+        // by itself, and read nothing sealed in the new room before they
+        // have joined it: messages there wait for them a moment.
+        let present: HashSet<String> = self
+            .rooms
+            .get(id)
+            .map(|r| r.subs.values().flatten().cloned().collect())
+            .unwrap_or_default();
+        let who: HashSet<String> = self
+            .keys
+            .members(id)
+            .into_iter()
+            .map(|m| m.address)
+            .filter(|a| *a != self.address && present.contains(a))
+            .collect();
+        self.settle(new_room, who);
         let was_private = self.is_private(name);
         let public = self.public_room(name).to_bytes() == key;
         if let Err(e) = self.history.move_room(id, new_room) {

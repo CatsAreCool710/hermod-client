@@ -412,6 +412,33 @@ own account's keys. There is no channel password, someone removed from
 the staff loses all staff rights at once, and a channel always keeps an
 owner.
 
+#### When a channel's key changes
+
+A channel's key changes when an owner makes it invite-only or public,
+and when an admin bans someone from an invite-only channel. The app
+says "Lobby is invite-only now: the channel has a new key, and others
+need an invite.", "Lobby is public now: anyone on the server can find
+and join it by name." or "Lobby changed its key, so anyone shut out
+cannot rejoin with the old one."
+
+The encryption of the channel then starts again, and the app of each
+person in the channel joins it again by itself. This takes a few
+seconds. An app cannot read what was written before it joined. So:
+
+- A message you write in those seconds waits on your device until the
+  people who were connected to the channel have joined again, and for
+  10 seconds at most. The app says "Waiting to send to Lobby: the
+  channel changed its key, and its people are joining again." and then
+  "Sent your waiting message to Lobby."
+- Someone who was not connected when the key changed joins again when
+  their app next connects. They cannot read or hear what was sent in
+  the channel between the change and that moment. The app does not wait
+  for them, because it cannot encrypt for a device before that device
+  has joined.
+- The history that was already on each device stays there.
+
+There is no setting for this.
+
 ### Status
 
 | Item | Shortcut | What your contacts see |

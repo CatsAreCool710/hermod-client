@@ -140,6 +140,9 @@ allows:
 
 The channel stays on the server that hosts it. When an owner on another
 server makes it invite-only or public again, it gets its new key there.
+The apps of people on every server then join it again, and a message
+written in those seconds waits for them: see
+[when a channel's key changes](desktop-app.md#when-a-channels-key-changes).
 
 When staff delete someone else's item for everyone, the devices of the
 channel's people delete it, and the servers delete their copy. For a
@@ -347,10 +350,12 @@ server. It is encrypted when it goes, not before.
   app is connected and the conversation is back, if less than one hour
   passed since you wrote it.
 
-There is no setting for this. Messages wait only when the server that
-hosts the conversation does not answer. When your own server cannot be
-reached, the app is disconnected and says so, and nothing can be
-written.
+There is no setting for this. Messages wait when the server that hosts
+the conversation does not answer, and for a few seconds after a channel
+changed its key: see
+[when a channel's key changes](desktop-app.md#when-a-channels-key-changes).
+When your own server cannot be reached, the app is disconnected and
+says so, and nothing can be written.
 
 When the two servers do not talk to each other, the app says instead
 "Lobby on example.org cannot be opened: your server does not talk to

@@ -10,6 +10,15 @@
 //! group as it is when it goes, and the group may have changed by then,
 //! so nothing sealed is kept. And while it waits, its writer can still
 //! delete it.
+//!
+//! A message also waits, for a few seconds, in a channel that just
+//! changed its key. The channel's group starts anew in another room, and
+//! each device joins it by itself. A device reads nothing that was
+//! sealed before it joined, so what is written in those seconds waits
+//! until the people who were in the channel have arrived, or until
+//! [`MOVE_SETTLE`] is over. Someone who was not connected when the
+//! channel moved is not waited for: nothing can be sealed for a device
+//! before it joins.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -21,6 +30,30 @@ use crate::history::{HistoryItem, ItemKind, Kept, NewContent, NewItem, Unsent};
 
 /// How long a message waits before this device gives up on it.
 pub(super) const OUTBOX_KEEP: Duration = Duration::from_secs(3600);
+
+/// How long messages wait in a channel that just changed its key, for
+/// the people who were there to arrive.
+pub(super) const MOVE_SETTLE: Duration = Duration::from_secs(10);
+
+/// Why messages wait in a channel that just changed its key.
+pub(super) const SETTLING_WHY: &str =
+    "the channel changed its key, and its people are joining again";
+
+/// A room a channel just moved to, while the people who were in the
+/// channel arrive.
+#[derive(Debug)]
+pub(super) struct Settling {
+    /// When messages go, whoever has arrived.
+    pub until: tokio::time::Instant,
+    /// The accounts that were connected to the channel when it moved.
+    pub who: HashSet<String>,
+}
+
+/// Whether everyone in `who` is among `members`, the accounts in the
+/// new room's group.
+pub(super) fn arrived(who: &HashSet<String>, members: &HashSet<String>) -> bool {
+    who.is_subset(members)
+}
 
 /// Whether a message written at `at` has waited too long at `now`, both
 /// in seconds since 1970. A clock set back does not make it wait longer
@@ -112,7 +145,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(to) = self.conversation_of(id) else {
             return Vec::new();
         };
-        if self.ready_room(&to).is_err() {
+        if self.settling_why(id).is_some() || self.ready_room(&to).is_err() {
             return Vec::new();
         }
         let waiting: Vec<HistoryItem> = self
@@ -172,6 +205,64 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         self.arm_outbox();
         out
+    }
+
+    /// A channel moved to room `new_room`: messages there wait until the
+    /// accounts in `who`, who were connected to it, have arrived.
+    pub(super) fn settle(&mut self, new_room: &str, who: HashSet<String>) {
+        if who.is_empty() {
+            return;
+        }
+        self.settling.insert(
+            new_room.to_string(),
+            Settling {
+                until: tokio::time::Instant::now() + MOVE_SETTLE,
+                who,
+            },
+        );
+        self.arm_settle();
+    }
+
+    /// Why a message for room `id` waits, if the channel just moved
+    /// there and not everyone who was connected to it has arrived: see
+    /// [`SETTLING_WHY`]. Over once they have, or when the time is up.
+    pub(super) fn settling_why(&mut self, id: &str) -> Option<&'static str> {
+        let s = self.settling.get(id)?;
+        let waiting = tokio::time::Instant::now() < s.until && {
+            let members: HashSet<String> = self
+                .keys
+                .members(id)
+                .into_iter()
+                .map(|m| m.address)
+                .collect();
+            !arrived(&self.settling[id].who, &members)
+        };
+        if waiting {
+            return Some(SETTLING_WHY);
+        }
+        self.settling.remove(id);
+        self.arm_settle();
+        None
+    }
+
+    /// The time is up in a room a channel moved to: what waited goes.
+    pub(super) fn settle_due(&mut self) -> Vec<Out> {
+        let now = tokio::time::Instant::now();
+        let over: Vec<String> = self
+            .settling
+            .iter()
+            .filter(|(_, s)| s.until <= now)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &over {
+            self.settling.remove(id);
+        }
+        self.arm_settle();
+        over.iter().flat_map(|id| self.flush_outbox(id)).collect()
+    }
+
+    fn arm_settle(&mut self) {
+        self.settle_at = self.settling.values().map(|s| s.until).min();
     }
 
     /// Gives up on the messages that have waited too long.
@@ -240,6 +331,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_channel_waits_for_those_who_were_there() {
+        let set = |all: &[&str]| {
+            all.iter()
+                .map(|a| a.to_string())
+                .collect::<HashSet<String>>()
+        };
+        let who = set(&["kim@example.net", "sam@example.org"]);
+        assert!(!arrived(&who, &set(&[])));
+        assert!(!arrived(&who, &set(&["kim@example.net", "bo@example.org"])));
+        assert!(arrived(
+            &who,
+            &set(&["kim@example.net", "bo@example.org", "sam@example.org"])
+        ));
+        // Nobody to wait for.
+        assert!(arrived(&set(&[]), &set(&[])));
+        assert_eq!(
+            waiting_text("Lobby", SETTLING_WHY),
+            "Waiting to send to Lobby: the channel changed its key, and its people are joining again."
+        );
+    }
 
     #[test]
     fn a_message_waits_an_hour() {

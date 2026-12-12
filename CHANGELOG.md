@@ -62,6 +62,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Fixed
 
+- A message written just after a channel changed its key (made invite-only or public, or someone banned from an invite-only channel) waits on your device until the people who were connected to the channel have joined it again, for 10 seconds at most. The app says "Waiting to send to Lobby: the channel changed its key, and its people are joining again." Before, the message went at once, and people whose apps had not joined again yet, mostly those on other servers, could never read it, or the app refused it with "Encryption for Lobby is still being set up." Someone who was not connected when the key changed still cannot read what was sent before their app joins again: an app cannot encrypt for a device that has not joined.
 - A browser login stays logged in when Stay logged in is checked, asks whether to stay logged in when it wasn't, and sets up a first device's keys.
 
 ### Security

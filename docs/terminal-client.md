@@ -255,6 +255,13 @@ Staff act under their own account's keys; staff can interrupt someone
 who is talking. A channel always keeps at least
 one owner.
 
+After `channel private`, `channel public`, or a ban in an invite-only
+channel, the channel has a new key and everyone's app joins it again.
+A message you write in those seconds waits, for 10 seconds at most,
+and the program says "Waiting to send to Lobby: the channel changed
+its key, and its people are joining again." See
+[when a channel's key changes](desktop-app.md#when-a-channels-key-changes).
+
 ### `contact`
 
 | Command | What it does |
