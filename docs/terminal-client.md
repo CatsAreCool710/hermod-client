@@ -178,7 +178,7 @@ voice messages heard, sent or missed, encrypted with a key only it has.
 | `history reply last TEXT` | Answers the newest message from someone else in the history last shown, counting those that came since. |
 | `history original N` | Shows the message that item N answers. |
 | `history play N` | Plays voice message N of the history last shown. It is downloaded first if it is not on this device. `play stop` stops it. |
-| `history report N` | Reports whoever sent item N of the history last shown to your server's moderators, with that item and up to 4 earlier ones of theirs. `history report N N N` sends exactly the items you number. The app shows the report, and sends it only when you type `yes`. See [reporting](reporting.md#sending-a-report-in-the-terminal-clients) for the words you can add. |
+| `history report N` | Reports whoever sent item N of the history last shown to your server's admins, with that item and up to 4 earlier ones of theirs. `history report N N N` sends exactly the items you number. The app shows the report, and sends it only when you type `yes`. See [reporting](reporting.md#sending-a-report-in-the-terminal-clients) for the words you can add. |
 | `history react N EMOJI` | Reacts to item N of the history last shown with an emoji or a short word; the same again takes it back. The reaction is encrypted like a message, so the server does not learn who reacted to what. |
 | `history emoji WORDS` | Lists the emoji whose names have the words, such as `history emoji thumbs up`, each with its name and short codes. A short code such as `:thumbsup:` becomes its emoji in messages and reactions; emoji typed or pasted in work as they are. |
 | `history clear [NAME]` | Deletes a conversation's history from this computer, after asking. |
@@ -219,7 +219,7 @@ unless you name one. Type the group's name alone for a hint.
 | `channel volume PERCENT` | How loud the channel plays on every device of your account, 0 to 200, or `default` for 100. A contact's own volume counts as well: 50 here and 150 for Kim plays Kim at 75. |
 | `channel volume here PERCENT`, `channel volume here account` | This computer's own volume for the channel, counted instead of the account's; `account` follows the account's again. |
 | `channel info` | Its staff (owners, admins and moderators), rules and welcome message, and the most history the server lets channels keep. |
-| `channel report [in CHANNEL]` | Reports the channel to your server's moderators: the selected one, or the one you name. Its welcome message goes with the report if this computer has it. The app shows the report, and sends it only when you type `yes`. To report someone in the channel, use `history report` or `contact report`. See [reporting](reporting.md). |
+| `channel report [in CHANNEL]` | Reports the channel to your server's admins: the selected one, or the one you name. Its welcome message goes with the report if this computer has it. The app shows the report, and sends it only when you type `yes`. To report someone in the channel, use `history report` or `contact report`. See [reporting](reporting.md). |
 | `channel share` | The channel's invite link. For an invite-only channel, anyone with it can join until the channel's key changes. |
 | `channel invite NAME` | Invites a contact. |
 | `channel invitations` (or `channel invites`) | Lists invites waiting. `join N` or `decline N` answers one; `auto on` joins those from verified contacts automatically, `auto off` has them wait. |
@@ -279,7 +279,7 @@ its key, and its people are joining again." See
 | `block ADDRESS`, `block @DOMAIN` | Stops contact requests and channel invites from a person, or from everyone on a server. With `@DOMAIN`, what the people on that server say or write in any channel or conversation is also not played, shown or kept on your devices. They are not told. `contact block` does the same. See [blocking](other-servers.md#blocking). |
 | `unblock ADDRESS`, `unblock @DOMAIN` | Removes the block. |
 | `blocked` | Says whom you block. |
-| `contact report [NAME]` | Reports someone to your server's moderators: a contact, or anyone by their address. Without a name, the selected contact. No item goes with it: to show what they said, use `history report`. The app shows the report, and sends it only when you type `yes`. See [reporting](reporting.md). |
+| `contact report [NAME]` | Reports someone to your server's admins: a contact, or anyone by their address. Without a name, the selected contact. No item goes with it: to show what they said, use `history report`. The app shows the report, and sends it only when you type `yes`. See [reporting](reporting.md). |
 | `contact hear [NAME]` | Who can hear your conversation with them: anyone besides the two of you is a warning. |
 | `contact mute [NAME]`, `contact unmute [NAME]` | Mutes or unmutes notifications: their messages and nudges make no sound and are not printed as they arrive. |
 | `contact read on`, `off` or `default` `[NAME]` | Reads their messages aloud as they arrive, or not. |
@@ -313,7 +313,7 @@ See [messages, nudges and history](#messages-nudges-and-history).
 | `account reports drafts` | Lists the reports that were not sent, which this device keeps, numbered, oldest first. See [report drafts](reporting.md#report-drafts). |
 | `account reports draft N` | Shows the report of draft N as it goes, and sends it after you type yes. |
 | `account reports draft delete N` | Deletes draft N from this device, after asking. |
-| `account reports withdraw N` | Takes back report N of that list, after asking, if no moderator has resolved it. What it held is deleted from your server. |
+| `account reports withdraw N` | Takes back report N of that list, after asking, if no staff member has resolved it. What it held is deleted from your server. |
 | `account logout` | Forgets this computer's login and keys, after asking. |
 
 The two-step verification commands (`account security`, `totp`, `backup-codes`,
@@ -339,7 +339,7 @@ do what the roles below it may; `help` lists what yours allows.
 | `server report N` | Moderators | Reads report N in full: who reported whom, what happened, the items the reporter chose, and their note. |
 | `server resolve N acted`, `server resolve N no-action`, `server resolve N false` | Moderators | Resolves report N: you acted on it, you looked and did nothing, or it was false, which counts against its reporter. The reporter is told that it was looked at, never which. |
 | `server delete-report N` | Moderators | Deletes report N and what it holds, after asking. Its reporter is not told. |
-| `server forward N` | Moderators | Passes report N on to the moderators of the other server it concerns, if the reporter allowed that. The server says what happened, as in "Passed report 4 on to example.net, without the reporter's name and without their note." See [reporting](reporting.md#for-server-staff). |
+| `server forward N` | Moderators | Passes report N on to the admins of the other server it concerns, if the reporter allowed that. The server says what happened, as in "Passed report 4 on to example.net, without the reporter's name and without their note." See [reporting](reporting.md#for-server-staff). |
 | `server channels` | Moderators | Lists the server's channels: name (or ID, for an invite-only one), owners, members, who is online now, and who is blocked from it. Never what is said in them. |
 | `server delete CHANNEL` (or `server close CHANNEL`) | Moderators | Deletes a channel for everyone, after asking: its history and settings are deleted, and this cannot be undone. |
 | `server channel-remove NAME from CHANNEL` | Moderators | Removes an account from a channel and stops it rejoining. |

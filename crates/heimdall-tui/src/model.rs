@@ -38,7 +38,7 @@ pub const KEYS: &str = "\
 Keys: Tab and Shift+Tab move between the conversation list, the history, the activity log and the command line.
 In a list, the Up and Down arrows, Home, End, Page Up and Page Down move. In the conversation list, a letter moves to the next conversation starting with it.
 Enter on a conversation selects it: talking goes there, and its history is shown.
-Enter on a voice message in the history plays it; on a message, it starts a reply to that message on the command line (history reply and its number; type your answer after it). Control+O on a reply goes to the message it answers. Control+R on an item starts a report of whoever sent it to your server's moderators: the report is shown in the activity log, and yes on the command line sends it.
+Enter on a voice message in the history plays it; on a message, it starts a reply to that message on the command line (history reply and its number; type your answer after it). Control+O on a reply goes to the message it answers. Control+R on an item starts a report of whoever sent it to your server's admins: the report is shown in the activity log, and yes on the command line sends it.
 F1 talks to the selected conversation. In a terminal that reports when a key is let go (one that supports the kitty keyboard protocol), hold it to talk and let go to stop; double-tap to lock talking on, and press again to stop. In other terminals, and with Control+T, press to start and again to stop.
 F2 goes to the command line. Up and Down there bring back commands typed before. Enter on an empty command line starts or stops talking, as F1 does.
 Escape stops playback, or closes this help or the settings. F12 shows or hides this help. F9 shows or hides the settings: Up and Down move, and Enter on one puts settings set and its name on the command line, to type its new value.
@@ -3210,7 +3210,7 @@ mod tests {
         let shown = |m: &mut Model, request: &ReportRequest| {
             m.event(Event::ReportReview {
                 request: request.clone(),
-                text: "To: the moderators of example.org\nNo items.".into(),
+                text: "To: the admins of example.org\nNo items.".into(),
             });
         };
         shown(&mut m, request);
@@ -3219,7 +3219,7 @@ mod tests {
             m.log[n - 4..],
             [
                 "This will be sent:",
-                "To: the moderators of example.org",
+                "To: the admins of example.org",
                 "No items.",
                 commands::REPORT_ASK
             ]

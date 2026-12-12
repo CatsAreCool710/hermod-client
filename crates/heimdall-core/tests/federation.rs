@@ -1615,7 +1615,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     // He reads it first, exactly as it goes. Nothing is sent by that.
     let text = review(&mut sam, &request).await;
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines[0], format!("To: the moderators of {ORG}"));
+    assert_eq!(lines[0], format!("To: the admins of {ORG}"));
     assert!(
         lines[1].eq_ignore_ascii_case(&format!("From: you, sam@{ORG}")),
         "{text}"
@@ -1647,7 +1647,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     assert_eq!(
         lines[11],
         format!(
-            "{ORG}'s moderators may pass this on to {NET}'s moderators, without your name and without your note."
+            "{ORG}'s admins may pass this on to {NET}'s admins, without your name and without your note."
         )
     );
     assert_eq!(lines.len(), 12, "{text}");
@@ -1687,7 +1687,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     }
 
     sam.send(Command::Report(request));
-    sam.wait_say(&format!("Report sent to {ORG}'s moderators."))
+    sam.wait_say(&format!("Report sent to {ORG}'s admins."))
         .await;
     // An account made in the last day sends one report a day.
     sam.send(Command::Report(ReportRequest::about(
@@ -1697,7 +1697,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     sam.wait_say("You have sent many reports recently. Try again later.")
         .await;
 
-    // His server's moderators are sent it without being asked, with a
+    // His server's admins are sent it without being asked, with a
     // number that is its own on this device.
     root.wait_say("A new report is waiting.").await;
     let reports = reports_of(&mut root, 1).await;
@@ -1752,7 +1752,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     });
     root.wait_say("There is no report 2 waiting.").await;
 
-    // Passed on: the other server's moderators get what Kim wrote under
+    // Passed on: the other server's admins get what Kim wrote under
     // her address, what Sam wrote without his, and no note.
     let forward = Command::StaffReport {
         number: 1,
@@ -1810,7 +1810,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     });
     root.wait_say("Report 1 is resolved: acted on.").await;
     sam.wait_say(&format!(
-        "{ORG}'s moderators have looked at your report about Kim"
+        "{ORG}'s admins have looked at your report about Kim"
     ))
     .await;
     sam.send(Command::SentReports);
@@ -1832,7 +1832,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     sam.wait_say("That report is no longer open, so it cannot be taken back.")
         .await;
 
-    // Bo reports a channel, then takes the report back: the moderators
+    // Bo reports a channel, then takes the report back: the admins
     // no longer have it.
     bo.send(Command::CreateChannel("Lobby".into()));
     let lobby = Target::Channel("Lobby".into());
@@ -1848,7 +1848,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     assert!(text.contains("No items."), "{text}");
     assert!(text.ends_with("Not passed on to other servers."), "{text}");
     bo.send(Command::Report(about_lobby));
-    bo.wait_say(&format!("Report sent to {ORG}'s moderators."))
+    bo.wait_say(&format!("Report sent to {ORG}'s admins."))
         .await;
     let waiting = reports_of(&mut root, 1).await;
     assert!(

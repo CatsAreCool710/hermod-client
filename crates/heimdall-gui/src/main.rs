@@ -3367,18 +3367,18 @@ fn conversation_menu(app: &Shared) {
         menu = menu.append_item(
             ID_REPORT_PERSON,
             if matches!(item, Item::Contact(_)) {
-                "Report to the server'&s moderators..."
+                "Report to the server'&s admins..."
             } else {
-                "Report someone to the server'&s moderators..."
+                "Report someone to the server'&s admins..."
             },
-            "Show the server's moderators what someone did",
+            "Show the server's admins what someone did",
         );
     }
     if matches!(item, Item::Channel(_)) {
         menu = menu.append_item(
             ID_REPORT_CHANNEL,
-            "Report this &channel to the server's moderators...",
-            "Show the server's moderators what this channel is",
+            "Report this &channel to the server's admins...",
+            "Show the server's admins what this channel is",
         );
     }
     if let Item::Channel(c) = &item
@@ -3476,7 +3476,7 @@ fn history_menu(app: &Shared) {
         menu = menu.append_item(
             ID_H_REPORT,
             &label,
-            "Show this to your server's moderators: you choose what is sent, and read it first",
+            "Show this to your server's admins: you choose what is sent, and read it first",
         );
     }
     if item.seq > 0 && (item.own || staff) {
@@ -4178,12 +4178,12 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_item(
             ID_REPORT_PERSON,
             "&Report someone...",
-            "Show the server's moderators what someone in the selected channel did",
+            "Show the server's admins what someone in the selected channel did",
         )
         .append_item(
             ID_REPORT_CHANNEL,
             "Report this c&hannel...",
-            "Show the server's moderators what the selected channel is",
+            "Show the server's admins what the selected channel is",
         );
     if channel_level.is_some() {
         channel = channel
@@ -4343,7 +4343,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             .append_item(
                 ID_ADMIN_REPORTS,
                 "&Reports...",
-                "What people showed the server's moderators, to read and resolve",
+                "What people showed the server's admins, to read and resolve",
             )
             .append_item(
                 ID_ADMIN_CHANNELS,

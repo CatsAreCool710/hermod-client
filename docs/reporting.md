@@ -1,6 +1,6 @@
-# Reporting to your server's moderators
+# Reporting to your server's admins
 
-A report shows the moderators of your own server what someone did, or
+A report shows the admins of your own server what someone did, or
 what a channel is. You choose what goes into it, and you read it before
 it is sent. This page covers what a report holds, how to send one from
 each app, how to take one back, and what the server's staff do with it.
@@ -11,10 +11,14 @@ Messages and voice are end-to-end encrypted. Your server cannot read or
 hear them, and neither can its staff. A report is the only way they see
 any of it, and they see only what you put in.
 
-A report goes to your own server. Its moderators, admins and owners can
-read it. The person you report is not told that there is a report, or
-who sent it. In a conversation with only the two of you, they may still
-work out that it was you.
+A report goes to your own server. The apps call the people who read it
+there the server's admins. They are the server's staff: its Owners, its
+Admins and its Moderators. Each of them can read a report. This page
+says "a staff member" where one of them does something.
+
+The person you report is not told that there is a report, or who sent
+it. In a conversation with only the two of you, they may still work out
+that it was you.
 
 A report holds:
 
@@ -29,7 +33,7 @@ A report holds:
   device has it.
 - Your note, up to 1,000 characters. It is optional.
 - Which conversation the items come from.
-- Whether the moderators may pass it on to another server, as below.
+- Whether the admins may pass it on to another server, as below.
 
 A report holds nothing else. Items you did not choose are not sent.
 
@@ -54,12 +58,12 @@ There are three ways to start:
   with the Applications key or Shift+F10, and choose **Report Kim...**,
   where Kim is its sender.
 - Select a contact or a channel, then choose **Channel > Report
-  someone...**, or **Report to the server's moderators...** in the
+  someone...**, or **Report to the server's admins...** in the
   conversation's menu. For a channel, the app asks whom, by name or
   `name@server`.
 - Select a channel, then choose **Channel > Report this channel...**.
 
-The dialog is called "Report Kim to example.org's moderators", where
+The dialog is called "Report Kim to example.org's admins", where
 example.org is your server. It has, in order:
 
 - **What happened**: a list with the seven choices above. It starts on
@@ -82,7 +86,7 @@ example.org is your server. It has, in order:
   can then include it. Playing stops when the dialog closes.
 - **Include the recordings of voice messages you tick**: checked by
   default. It is there only when a voice message is listed.
-- **Note for the moderators (optional)**: several lines of your own
+- **Note for the admins (optional)**: several lines of your own
   words.
 - When the report concerns another server, three checkboxes about
   passing it on. See
@@ -109,7 +113,7 @@ filled in from your draft, which was not sent:" and the reason. See
 text field with the whole report, exactly as it goes:
 
 ```text
-To: the moderators of example.org
+To: the admins of example.org
 From: you, sam@example.org
 About: kim@example.net
 What happened: Harassment or threats
@@ -118,7 +122,7 @@ In: your conversation with Kim
 Kim, 10 December 14:02: last chance
 Kim, 10 December 14:03, voice, 8 seconds, recording included
 Your note: Every day.
-example.org's moderators may pass this on to example.net's moderators, without your name and without your note.
+example.org's admins may pass this on to example.net's admins, without your name and without your note.
 ```
 
 **Send** sends it. **Back** returns to the dialog as you left it.
@@ -138,7 +142,7 @@ After what each command names, you can add these words:
 |------|--------------|---------|
 | `as WHAT` | What happened: `spam`, `harassment`, `hate`, `sexual`, `impersonation`, `illegal` or `other`. | `spam` for someone who is not your contact, `harassment` otherwise. |
 | `no-recordings` | Leaves the recordings of voice messages out. | Recordings are included. |
-| `here` | Keeps the report on your server. | The moderators may pass it on. |
+| `here` | Keeps the report on your server. | The admins may pass it on. |
 | `named` | Lets your name go with it if it is passed on. | Your name does not go. |
 | `with-note` | Lets your note go with it if it is passed on. | Your note does not go. |
 | `admins` | For `history report` in a channel: also sends the words to the channel's admins, without recordings and without your name. See [reports to a channel's admins](#reports-to-a-channels-admins). | Nothing goes to them. |
@@ -164,7 +168,7 @@ person reads it and types yes. Run this in a terminal."
 
 ## After you send it
 
-"Report sent to example.org's moderators." says that your server has
+"Report sent to example.org's admins." says that your server has
 it. Your server may refuse it:
 
 - "You have sent many reports recently. Try again later." By default
@@ -183,8 +187,8 @@ your new note to the first report. The app then says "Added to your
 earlier report about Kim." The second report still counts toward how
 many you may send, and **Reports you sent** shows one report.
 
-When a moderator resolves your report, you are told "example.org's
-moderators have looked at your report about kim@example.net." You are
+When a staff member resolves your report, you are told "example.org's
+admins have looked at your report about kim@example.net." You are
 not told what they did.
 
 ## Report drafts
@@ -359,8 +363,8 @@ reports` in the terminal clients, list the reports your server still
 holds from you, newest first, as in "1. To example.org, about
 kim@example.net, 10 December 14:05, received". The last word is one of:
 
-- "received": no moderator has resolved it.
-- "looked at": a moderator resolved it.
+- "received": no staff member has resolved it.
+- "looked at": a staff member resolved it.
 - "taken back": you withdrew it.
 
 You can take back a report that reads "received". In the desktop app,
@@ -379,13 +383,13 @@ default. See [people on other servers](other-servers.md).
 
 A report concerns another server when the person is on one, the channel
 is on one, or the conversation is hosted on one. Your own server's
-moderators cannot act on an account or a channel of another server.
-They can pass the report on to that server's moderators, if you allow
+admins cannot act on an account or a channel of another server.
+They can pass the report on to that server's admins, if you allow
 it.
 
 In the desktop app, the Report dialog then has three more checkboxes:
 
-- **Let example.org pass this on to example.net's moderators**, checked
+- **Let example.org pass this on to example.net's admins**, checked
   by default.
 - **Include my name if it is passed on**, not checked by default.
 - **Pass my note on too**, not checked by default.
@@ -394,13 +398,13 @@ The last two count only when the first is checked. In the terminal
 clients, `here`, `named` and `with-note` choose the same.
 
 The last line of the review says what you chose: "Not passed on to
-other servers." or "example.org's moderators may pass this on to
-example.net's moderators, without your name and without your note.",
+other servers." or "example.org's admins may pass this on to
+example.net's admins, without your name and without your note.",
 with "with" in place of either "without".
 
-Your choice only allows. A moderator of your server decides whether to
+Your choice only allows. A staff member of your server decides whether to
 pass the report on, and it is passed on once. You are not told when
-that happens. The other server's moderators cannot pass it on again.
+that happens. The other server's admins cannot pass it on again.
 
 What the other server gets:
 
@@ -418,7 +422,7 @@ The conversation is named only to the server that hosts it.
 ## For server staff
 
 Moderators, admins and owners of a server read its reports. A new one
-is announced as "A new report is waiting for the server's moderators:
+is announced as "A new report is waiting for the server's admins:
 see Admin, Reports." in the desktop app, and as
 "New report 4: sam@example.org reported kim@example.net. Type server
 report 4 to read it." in the terminal clients. The number is this
@@ -427,6 +431,11 @@ device's own, and it stays the same while the app runs.
 What a report holds is what its reporter copied. It is not proof of
 what was said, and the server never saw the conversation. Staff see the
 items the reporter chose and nothing more of the conversation.
+
+A server that has its web pages on also shows the reports in a browser,
+at `/admin/reports` on the server's web address, to the same staff. The
+page has the same actions, and it is where a recording is downloaded.
+The server's operator guide describes it.
 
 In the desktop app, **Admin > Reports...** lists the reports that are
 waiting, oldest first, as in "Report 4, 14:02: Spam. sam@example.org
@@ -438,9 +447,9 @@ where it came from. The buttons are:
 - **Resolve...**: asks what was made of it: "Acted on it", "Looked at
   it, and did nothing", or "It was false: this counts against its
   reporter". The reporter is told that it was looked at, never which.
-- **Pass on...**: sends it to the moderators of the other server it
+- **Pass on...**: sends it to the admins of the other server it
   concerns, if the reporter allowed that. It asks first, as in "Pass
-  report 4 on to the moderators of example.net, without the reporter's
+  report 4 on to the admins of example.net, without the reporter's
   name and without their note? They get the items the reporter chose,
   with nobody named but the person reported. This cannot be taken
   back."
@@ -462,7 +471,7 @@ In the terminal clients:
 | `server reports` | Lists the reports that are waiting, numbered. |
 | `server report N` | Reads report N in full. |
 | `server resolve N acted`, `server resolve N no-action`, `server resolve N false` | Resolves report N. The reporter is told that it was looked at, never which. |
-| `server forward N` | Passes report N on to the other server's moderators, if the reporter allowed that. |
+| `server forward N` | Passes report N on to the other server's admins, if the reporter allowed that. |
 | `server delete-report N` | Deletes report N and what it holds, after asking. |
 
 The apps do not play a report's recordings, and do not download them.

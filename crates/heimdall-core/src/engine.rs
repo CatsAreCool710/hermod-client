@@ -367,8 +367,8 @@ impl std::fmt::Debug for PushTarget {
     }
 }
 
-/// Whether the moderators of this account's server may pass a report on
-/// to the moderators of another server: the one the reported person is
+/// Whether the admins of this account's server may pass a report on
+/// to the admins of another server: the one the reported person is
 /// on, or the one that hosts the conversation.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -497,7 +497,7 @@ pub enum Command {
     /// ([`Event::ReportReview`]), to read before it is sent. Nothing is
     /// sent.
     ReportReview(ReportRequest),
-    /// Send a report to this account's server's moderators: what the
+    /// Send a report to this account's server's admins: what the
     /// request names, copied out as plain text and plain recordings.
     /// Never a signed message: a report proves nothing about who said
     /// what.
@@ -509,7 +509,7 @@ pub enum Command {
     /// List the reports this account sent ([`Event::SentReports`]).
     SentReports,
     /// Take back a report this account sent, by its number in the list
-    /// last shown, while the moderators have not resolved it.
+    /// last shown, while the admins have not resolved it.
     WithdrawReport(usize),
     /// As server staff, read, resolve, delete or pass on a report, by
     /// the number [`Event::Admin`] gave it.

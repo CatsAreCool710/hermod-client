@@ -1,5 +1,5 @@
-//! Reports: showing this account's server's moderators what was said,
-//! and the moderators' side of them.
+//! Reports: showing this account's server's admins what was said,
+//! and the admins' side of them.
 //!
 //! A report holds only what its reporter chose: plain text copied out
 //! of this device's history, and plain recordings made from what this
@@ -83,7 +83,7 @@ pub struct ReportRequest {
     /// For a report about a channel: its welcome message goes too.
     #[serde(default)]
     pub welcome: bool,
-    /// Whether the moderators may pass it on to another server's, and
+    /// Whether the admins may pass it on to another server's, and
     /// whether with the reporter's address. Counts only when the person,
     /// the channel or the conversation is on another server.
     #[serde(default)]
@@ -366,7 +366,7 @@ pub enum ReportAct {
     Resolve(ReportOutcome),
     /// Delete it and what it holds.
     Delete,
-    /// Pass it on to the moderators of the other server it concerns.
+    /// Pass it on to the admins of the other server it concerns.
     Forward,
 }
 
@@ -470,7 +470,7 @@ pub fn forward_words(own: &str, other: Option<&str>, forward: ReportForward, not
     match (other, forward) {
         (None, _) | (_, ReportForward::No) => "Not passed on to other servers.".into(),
         (Some(other), forward) => format!(
-            "{own}'s moderators may pass this on to {other}'s moderators, {} your name and {} your note.",
+            "{own}'s admins may pass this on to {other}'s admins, {} your name and {} your note.",
             if forward == ReportForward::WithName {
                 "with"
             } else {
@@ -706,7 +706,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
 
         let mut review = vec![
-            format!("To: the moderators of {own}"),
+            format!("To: the admins of {own}"),
             format!("From: you, {}", self.address),
             format!(
                 "About: {}",
@@ -1337,12 +1337,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
-    /// The moderators looked at a report this account sent.
+    /// The admins looked at a report this account sent.
     pub(super) fn report_reviewed(&mut self, about: &ReportAbout) {
         let about = one_line(&self.about_said(about), MAX_SERVER_TEXT);
         let own = self.domain.clone();
         self.say(format!(
-            "{own}'s moderators have looked at your report about {about}."
+            "{own}'s admins have looked at your report about {about}."
         ));
     }
 
@@ -1388,7 +1388,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         ));
     }
 
-    /// The reports waiting for this server's moderators, made safe to
+    /// The reports waiting for this server's admins, made safe to
     /// show, each with a number that stays its own while the app runs.
     pub(super) fn staff_reports(&mut self, reports: Vec<Report>) -> (Vec<Report>, Vec<u32>) {
         // Reports come from anyone, about anyone: each part on one
@@ -1563,7 +1563,7 @@ fn report_sent_words(own: &str, about: Option<&str>, added: bool) -> String {
             one_line(about, MAX_SERVER_TEXT)
         ),
         (true, None) => "Added to your earlier report.".into(),
-        (false, _) => format!("Report sent to {own}'s moderators."),
+        (false, _) => format!("Report sent to {own}'s admins."),
     }
 }
 
@@ -1637,7 +1637,7 @@ mod tests {
     fn a_report_is_said_to_be_sent_or_added_to_an_earlier_one() {
         assert_eq!(
             report_sent_words("example.org", Some("Kim"), false),
-            "Report sent to example.org's moderators."
+            "Report sent to example.org's admins."
         );
         assert_eq!(
             report_sent_words("example.org", Some("the channel Lobby"), true),
@@ -1712,11 +1712,11 @@ mod tests {
         );
         assert_eq!(
             forward_words(own, Some("example.net"), ReportForward::Allowed, false),
-            "example.org's moderators may pass this on to example.net's moderators, without your name and without your note."
+            "example.org's admins may pass this on to example.net's admins, without your name and without your note."
         );
         assert_eq!(
             forward_words(own, Some("example.net"), ReportForward::WithName, true),
-            "example.org's moderators may pass this on to example.net's moderators, with your name and with your note."
+            "example.org's admins may pass this on to example.net's admins, with your name and with your note."
         );
     }
 

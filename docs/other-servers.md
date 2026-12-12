@@ -531,17 +531,18 @@ In the terminal clients:
 
 ## Reporting someone on another server
 
-A report always goes to the moderators of your own server. When the
+A report always goes to the admins of your own server: its staff, who
+are its Owners, Admins and Moderators. When the
 person you report is on another server, the channel is on another
 server, or the conversation is hosted on another server, your server's
-moderators cannot act on that account or that channel. They can pass
-the report on to the moderators of the other server, if you allow it.
+admins cannot act on that account or that channel. They can pass
+the report on to the admins of the other server, if you allow it.
 
 You choose three things when you make the report:
 
 | In the desktop app | In the terminal clients | Default |
 |--------------------|-------------------------|---------|
-| **Let example.org pass this on to example.net's moderators** | Leave `here` out. `here` keeps the report on your server. | It may be passed on. |
+| **Let example.org pass this on to example.net's admins** | Leave `here` out. `here` keeps the report on your server. | It may be passed on. |
 | **Include my name if it is passed on** | `named` | Your name does not go. |
 | **Pass my note on too** | `with-note` | Your note does not go. |
 
@@ -549,8 +550,8 @@ Here example.org is your server and example.net is the other one. The
 last two count only when the report may be passed on.
 
 The report you read before sending ends with what you chose: "Not
-passed on to other servers." or "example.org's moderators may pass this
-on to example.net's moderators, without your name and without your
+passed on to other servers." or "example.org's admins may pass this
+on to example.net's admins, without your name and without your
 note."
 
 A report that is passed on carries whom or what it is about, what
@@ -559,19 +560,19 @@ and plain recordings. Items from the person reported keep that person's
 address. Your own items read "The reporter", and items from anyone else
 read "Another member". It carries your address and your note only if
 you chose that. It never carries a signed message, so it proves
-nothing: the other server's moderators read it as what someone copied.
+nothing: the other server's admins read it as what someone copied.
 The conversation is named only to the server that hosts it.
 
 A report about someone on your own server, in a conversation your own
 server hosts, is not asked about and is never passed on.
 
-Your choice only allows. A moderator of your server decides whether to
+Your choice only allows. A staff member of your server decides whether to
 pass the report on, and it is passed on once. You are not told when
-that happens. The other server's moderators cannot pass it on again.
+that happens. The other server's admins cannot pass it on again.
 Taking a report back deletes it from your server; a copy that was
 already passed on stays on the other server.
 
-[Reporting to your server's moderators](reporting.md) has the whole
+[Reporting to your server's admins](reporting.md) has the whole
 dialog, every command, and what a report holds.
 
 ### For server staff
@@ -594,7 +595,7 @@ with what it has to do with other servers:
 
 **Pass on...** in the desktop app, and `server forward N` in the
 terminal clients, pass a report on. The desktop app asks first: "Pass
-report 4 on to the moderators of example.net, without the reporter's
+report 4 on to the admins of example.net, without the reporter's
 name and without their note? They get the items the reporter chose,
 with nobody named but the person reported. This cannot be taken back."
 The server answers "Passed report 4 on to example.net, without the
@@ -649,7 +650,7 @@ more about who is in touch with whom:
   as it does for people on your own server.
 - Your server keeps your block list, to drop what blocked people send.
   It sees whom you block.
-- When your server's moderators pass a report of yours on, the other
+- When your server's admins pass a report of yours on, the other
   server learns whom or what the report is about, what happened, the
   items you chose with their recordings, and that it came from your
   server. It learns your address only if you chose that, and your note

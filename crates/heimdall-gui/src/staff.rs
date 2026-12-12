@@ -371,11 +371,9 @@ pub(crate) fn account_actions(
 pub(crate) fn new_reports_words(new: usize) -> Option<String> {
     match new {
         0 => None,
-        1 => {
-            Some("A new report is waiting for the server's moderators: see Admin, Reports.".into())
-        }
+        1 => Some("A new report is waiting for the server's admins: see Admin, Reports.".into()),
         n => Some(format!(
-            "{n} new reports are waiting for the server's moderators: see Admin, Reports."
+            "{n} new reports are waiting for the server's admins: see Admin, Reports."
         )),
     }
 }
@@ -614,9 +612,9 @@ impl ReportDraft {
         }
     }
 
-    /// The dialog's title: "Report Kim to example.org's moderators".
+    /// The dialog's title: "Report Kim to example.org's admins".
     pub(crate) fn title(&self, own: &str) -> String {
-        format!("Report {} to {own}'s moderators", self.name)
+        format!("Report {} to {own}'s admins", self.name)
     }
 
     /// What the dialog says before anything else.
@@ -900,7 +898,7 @@ fn text_box(
 }
 
 /// The Report dialog: what happened, what is sent, a note, and whether
-/// another server's moderators may get it. Review asks the engine for
+/// another server's admins may get it. Review asks the engine for
 /// the report in words; nothing is sent from here.
 pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
     let (frame, own, staff_channel) = {
@@ -1020,14 +1018,14 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
     let note = text_box(
         &dialog,
         &sizer,
-        "&Note for the moderators (optional)",
+        "&Note for the admins (optional)",
         NOTE_HEIGHT,
         TextCtrlStyle::empty(),
     );
     note.change_value(&draft.note);
     let passing = draft.other.clone().map(|other| {
         let pass = CheckBox::builder(&dialog)
-            .with_label(&format!("&Let {own} pass this on to {other}'s moderators"))
+            .with_label(&format!("&Let {own} pass this on to {other}'s admins"))
             .build();
         pass.set_value(draft.pass);
         sizer.add(&pass, 0, SizerFlag::All, gap);
@@ -1267,7 +1265,7 @@ pub(crate) fn report_drafts_dialog(app: &Shared) {
 const NO_DRAFTS: &str = "No report drafts on this computer.";
 
 /// File, Reports you sent: the reports this account's server still
-/// holds, to take one back while the moderators have not resolved it.
+/// holds, to take one back while the admins have not resolved it.
 pub(crate) fn sent_reports_dialog(app: &Shared) {
     let frame = app.borrow().w.frame;
     let dialog = Dialog::builder(&frame, "Reports you sent").build();
@@ -1275,7 +1273,7 @@ pub(crate) fn sent_reports_dialog(app: &Shared) {
     text(
         &dialog,
         &sizer,
-        "The reports your server holds from you, newest first. One that reads received can be taken back: what it held is deleted from the server. One that reads looked at was resolved by the moderators; you are not told what they did.",
+        "The reports your server holds from you, newest first. One that reads received can be taken back: what it held is deleted from the server. One that reads looked at was resolved by the admins; you are not told what they did.",
     );
     let list = labelled_list(&dialog, &sizer, "&Reports", 160);
     let row = button_row(&dialog, &sizer);
@@ -1305,14 +1303,14 @@ pub(crate) fn sent_reports_dialog(app: &Shared) {
             if state != ReportState::Open {
                 tell(
                     &app,
-                    "Only a report the moderators have not resolved can be taken back.",
+                    "Only a report the admins have not resolved can be taken back.",
                     false,
                 );
                 return;
             }
             if confirm(
                 &dialog,
-                "Take this report back? What it held is deleted from your server, and its moderators no longer see it.",
+                "Take this report back? What it held is deleted from your server, and its admins no longer see it.",
                 "Withdraw",
             ) {
                 let a = app.borrow();
@@ -1888,13 +1886,13 @@ pub(crate) fn pass_on_question(report: &Report, number: u32, own: &str) -> Resul
     }
     let with = |on: bool| if on { "with" } else { "without" };
     Ok(format!(
-        "Pass report {number} on to the moderators of {other}, {} the reporter's name and {} their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back.",
+        "Pass report {number} on to the admins of {other}, {} the reporter's name and {} their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back.",
         with(report.forward_with_name),
         with(report.forward_note)
     ))
 }
 
-/// Admin, Reports: what people showed the server's moderators, to read,
+/// Admin, Reports: what people showed the server's admins, to read,
 /// resolve, pass on or delete.
 pub(crate) fn reports_dialog(app: &Shared) {
     let frame = app.borrow().w.frame;
@@ -1903,7 +1901,7 @@ pub(crate) fn reports_dialog(app: &Shared) {
     text(
         &dialog,
         &sizer,
-        "What people showed the server's moderators, oldest first. What a report holds is what its reporter copied out, not proof of what was said: messages are end-to-end encrypted, so the server never saw them. Recordings stay on the server, where heimdall-server report show saves them as files.",
+        "What people showed the server's admins, oldest first. What a report holds is what its reporter copied out, not proof of what was said: messages are end-to-end encrypted, so the server never saw them. Recordings stay on the server, where heimdall-server report show saves them as files.",
     );
     let list = labelled_list(&dialog, &sizer, "&Reports", 180);
     let row = button_row(&dialog, &sizer);
@@ -2641,7 +2639,7 @@ mod tests {
         );
         assert_eq!(
             draft.title("example.org"),
-            "Report Kim to example.org's moderators"
+            "Report Kim to example.org's admins"
         );
         // In a conversation of two, the person may tell who reported.
         assert!(draft.intro().starts_with(
@@ -2724,7 +2722,7 @@ mod tests {
         );
         assert_eq!(
             channel.title("example.org"),
-            "Report the channel Lobby to example.org's moderators"
+            "Report the channel Lobby to example.org's admins"
         );
         assert!(channel.request().welcome);
         assert!(
@@ -2763,7 +2761,7 @@ mod tests {
         let own = "example.org";
         assert_eq!(
             pass_on_question(&report, 3, own).unwrap(),
-            "Pass report 3 on to the moderators of example.net, without the reporter's name and with their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back."
+            "Pass report 3 on to the admins of example.net, without the reporter's name and with their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back."
         );
         let kept = Report {
             forward: false,
