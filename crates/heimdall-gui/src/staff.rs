@@ -726,6 +726,22 @@ pub(crate) fn reports_dialog(app: &Shared) {
                 return;
             };
             // What cannot be passed on, said without asking the server.
+            if let Some(by) = &report.forwarded_by {
+                tell(
+                    &app,
+                    format!("This report was passed on by {by}. It is not passed on again."),
+                    false,
+                );
+                return;
+            }
+            if let Some(to) = &report.passed_to {
+                tell(
+                    &app,
+                    format!("This report was already passed on to {to}."),
+                    false,
+                );
+                return;
+            }
             let Some(other) = report.other_server(&own) else {
                 tell(
                     &app,
