@@ -146,6 +146,29 @@ The password was changed, this device was logged out from another one or
 from the web page, or the account was disabled or deleted. Log in again
 with your password. If the account was disabled, ask the server's admins.
 
+## People on other servers
+
+### "You can't add kim@example.net: your server does not talk to example.net."
+
+Your server has federation off, which is the default, or its operators
+do not allow that server. Only they can change it.
+
+### "You can't add kim@example.net: example.net does not talk to your server."
+
+Their server has federation off, or does not allow yours. Only its
+operators can change it.
+
+### "You can't add kim@example.net: example.net could not be reached. Try again later."
+
+Their server did not answer. Check the domain for typing mistakes, then
+try again later.
+
+### "Talking across servers is not supported yet: you can compare safety words."
+
+A contact on another server can be added, verified and blocked. Talking
+and messages across servers are not built yet. See [people on other
+servers](other-servers.md).
+
 ## Logging in on Linux
 
 ### It asks for the password every time

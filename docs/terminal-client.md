@@ -255,12 +255,16 @@ one owner.
 
 | Command | What it does |
 |---------|--------------|
-| `contact add ADDRESS` | Adds a contact. |
+| `contact add ADDRESS` | Adds a contact. Someone on another server needs their whole address, as in `kim@example.net`; see [people on other servers](other-servers.md). |
 | `contact remove [NAME]` | Removes one, after asking; your conversation is closed for both of you. |
 | `contact words [NAME]` | Shows the safety words. |
 | `contact verify [NAME]`, `contact unverify [NAME]` | Marks the contact verified, or not. |
 | `contact accept [NAME]` | Accepts their new keys. |
 | `contact requests` | Lists contact requests. `accept N` accepts one, so you can talk; `decline N` declines it without telling them. |
+| `requests` | Lists contact requests and channel invites in one numbered list. `requests accept N` accepts or joins one; `requests decline N` declines it; `requests block N` blocks its sender; `requests block N server` blocks everyone on their server. They are not told. |
+| `block ADDRESS`, `block @DOMAIN` | Stops contact requests and channel invites from a person, or from everyone on a server. They are not told. `contact block` does the same. |
+| `unblock ADDRESS`, `unblock @DOMAIN` | Removes the block. |
+| `blocked` | Says whom you block. |
 | `contact report NAME REASON` | Tells the server's moderators about someone: a contact, or anyone by their address. To quote what they said, use `history report`. |
 | `contact hear [NAME]` | Who can hear your conversation with them: anyone besides the two of you is a warning. |
 | `contact mute [NAME]`, `contact unmute [NAME]` | Mutes or unmutes notifications: their messages and nudges make no sound and are not printed as they arrive. |

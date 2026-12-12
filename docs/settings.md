@@ -23,7 +23,7 @@ Account:
 | Category | What is in it |
 |----------|---------------|
 | Profile | Display name, status (available, away, busy or invisible) and status message. |
-| Invites | Auto-join channels when a verified contact invites you; the invites waiting. Inviting someone to this server is in Admin, Invite someone to this server. |
+| Invites | Auto-join channels when a verified contact invites you; the invites waiting; whose contact requests and channel invites reach you (anyone, by default); the people and servers you block. Inviting someone to this server is in Admin, Invite someone to this server. |
 | Security | Change password; authenticator app, backup codes and passkeys; your account page. |
 | Keys and devices | Devices; linking a device; creating a new recovery key; changing keys; starting over. |
 | Lists | How the conversation lists are sorted on every device. |
@@ -60,6 +60,7 @@ Enter on one puts `settings set NAME ` on the command line.
 | `status` | account | `available`, `away`, `busy` or `invisible` |
 | `status-message` | account | up to 100 characters, or `none` |
 | `auto-join` | account | `on` or `off` |
+| `invites-from` | account | `anyone`, `server` or `contacts`: whose contact requests and channel invites reach you. `anyone` by default. See [people on other servers](other-servers.md#whose-requests-and-invites-reach-you). |
 | `sort` | account | `added`, `name`, `online` or `recent` |
 | `sort-here` | this computer | `added`, `name`, `online` or `recent`, or `account` |
 | `say-listeners` | this computer | `on` or `off` |

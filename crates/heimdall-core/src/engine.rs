@@ -24,11 +24,11 @@ use heimdall_e2ee::{
     link_code, new_turn, safety_words,
 };
 use heimdall_proto::{
-    AccountInfo, AdminRequest, AudioDown, AudioUp, Availability, ChannelInfo, ClientMessage,
-    ContactInfo, DEFAULT_PORT, DeviceCert, DeviceInfo, ECHO, IdentityInfo, InboxItem, InviteInfo,
-    MAX_STATUS_MESSAGE, PROTOCOL_VERSION, PendingBot, PendingSignup, Retention, RoomCommit,
-    RoomEvent, RoomRequest, SecurityEvent, ServerMessage, ServerRole, SortOrder, Status, Target,
-    address_key, is_echo, same_address, user_key,
+    AccountInfo, AdminRequest, AudioDown, AudioUp, Availability, BlockTarget, ChannelInfo,
+    ClientMessage, ContactInfo, DEFAULT_PORT, DeviceCert, DeviceInfo, ECHO, IdentityInfo,
+    InboxItem, InviteInfo, MAX_STATUS_MESSAGE, PROTOCOL_VERSION, PendingBot, PendingSignup,
+    Retention, RoomCommit, RoomEvent, RoomRequest, SecurityEvent, ServerMessage, ServerRole,
+    SortOrder, Status, Target, address_key, is_echo, same_address, user_key,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -406,6 +406,15 @@ pub enum Command {
     /// from [`Event::ContactRequests`]). They are not told. To accept,
     /// add them back: [`Command::AddContact`].
     DeclineContact(String),
+    /// Take no more contact requests or channel invites from a person, or
+    /// from everyone on another server. They are not told.
+    Block(BlockTarget),
+    /// Take them again.
+    Unblock(BlockTarget),
+    /// Whose contact requests and channel invites reach this account.
+    SetInvitesFrom(InvitesFrom),
+    /// Say whom this account blocks.
+    ListBlocked,
     /// Add a channel from a link someone shared.
     JoinLink(String),
     /// Make a link to a channel, to share: [`Event::ChannelLink`].
@@ -626,6 +635,128 @@ pub enum Command {
     Scripted(Box<Command>),
 }
 
+/// Whose contact requests and channel invites reach an account. The app
+/// applies it, not the server, which does not know who the account's
+/// contacts are: what does not pass is dropped, and its sender is not
+/// told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InvitesFrom {
+    /// Anyone, on this server or another.
+    #[default]
+    Anyone,
+    /// Only people on the account's own server.
+    Server,
+    /// Only the account's contacts: channel invites from them, and no
+    /// contact requests.
+    Contacts,
+}
+
+impl InvitesFrom {
+    pub const ALL: [InvitesFrom; 3] = [
+        InvitesFrom::Anyone,
+        InvitesFrom::Server,
+        InvitesFrom::Contacts,
+    ];
+
+    /// The word commands name it by.
+    pub fn name(self) -> &'static str {
+        match self {
+            InvitesFrom::Anyone => "anyone",
+            InvitesFrom::Server => "server",
+            InvitesFrom::Contacts => "contacts",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<InvitesFrom> {
+        InvitesFrom::ALL
+            .into_iter()
+            .find(|from| from.name().eq_ignore_ascii_case(word.trim()))
+    }
+
+    /// How a list of choices names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            InvitesFrom::Anyone => "Anyone",
+            InvitesFrom::Server => "People on my server",
+            InvitesFrom::Contacts => "My contacts",
+        }
+    }
+
+    /// What is said when it is chosen.
+    pub fn said(self) -> &'static str {
+        match self {
+            InvitesFrom::Anyone => {
+                "Contact requests and channel invites now reach you from anyone."
+            }
+            InvitesFrom::Server => {
+                "Contact requests and channel invites now reach you only from people on your server. Others are dropped, and their senders are not told."
+            }
+            InvitesFrom::Contacts => {
+                "Channel invites now reach you only from your contacts, and contact requests from nobody. Others are dropped, and their senders are not told."
+            }
+        }
+    }
+}
+
+/// How someone blocked reads in a list: their address, or "everyone at
+/// example.net" for a server.
+pub fn blocked_lines(people: &[String], domains: &[String]) -> Vec<String> {
+    people
+        .iter()
+        .cloned()
+        .chain(domains.iter().map(|domain| format!("everyone at {domain}")))
+        .collect()
+}
+
+/// Why someone on another server cannot be added, or a channel there
+/// cannot be joined: "You can't add kim@example.net: your server does not
+/// talk to example.net."
+pub fn cannot_add_text(address: &str, problem: heimdall_proto::LookupProblem) -> String {
+    use heimdall_proto::LookupProblem;
+    let domain = heimdall_proto::split_address(address).1.unwrap_or_default();
+    match problem {
+        LookupProblem::NotFederating => {
+            format!("You can't add {address}: your server does not talk to {domain}.")
+        }
+        LookupProblem::Refused => {
+            format!("You can't add {address}: {domain} does not talk to your server.")
+        }
+        LookupProblem::Unreachable => {
+            format!("You can't add {address}: {domain} could not be reached. Try again later.")
+        }
+    }
+}
+
+/// How an invitation to a channel reads: "Invitation from
+/// kim@example.net, who is not a contact, to Lobby.", or "Kim invites you
+/// to Lobby." from a contact.
+pub fn invitation_text(invitation: &InvitationInfo) -> String {
+    let kind = if invitation.private {
+        "the invite-only channel "
+    } else {
+        ""
+    };
+    let channel = &invitation.channel;
+    if invitation.contact {
+        return format!("{} invites you to {kind}{channel}.", invitation.from);
+    }
+    let from = if invitation.address.is_empty() {
+        &invitation.from
+    } else {
+        &invitation.address
+    };
+    format!("Invitation from {from}, who is not a contact, to {kind}{channel}.")
+}
+
+/// The server someone is on, for blocking everyone there: none for an
+/// address without one.
+pub fn domain_of(address: &str) -> Option<String> {
+    heimdall_proto::split_address(address)
+        .1
+        .map(str::to_ascii_lowercase)
+}
+
 /// An invitation to a channel, waiting for an answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvitationInfo {
@@ -633,6 +764,9 @@ pub struct InvitationInfo {
     pub id: String,
     /// Who sent it.
     pub from: String,
+    /// The sender's full address, name@domain, to block them by.
+    #[serde(default)]
+    pub address: String,
     pub channel: String,
     pub private: bool,
     /// The sender is in your contacts.
@@ -785,11 +919,20 @@ pub enum Event {
         channels: Vec<ChannelInfo>,
         contacts: Vec<ContactInfo>,
     },
-    /// Invitations to channels waiting to be joined or declined, and
-    /// whether those from verified contacts join at once.
+    /// Invitations to channels waiting to be joined or declined,
+    /// whether those from verified contacts join at once, and whose
+    /// invitations and contact requests reach this account at all.
     Invitations {
         waiting: Vec<InvitationInfo>,
         auto_join: bool,
+        from: InvitesFrom,
+    },
+    /// The people and the servers this account takes no contact requests
+    /// or channel invites from: when logged in, if there are any, and
+    /// whenever the list changes. Addresses are `name@domain`.
+    Blocked {
+        people: Vec<String>,
+        domains: Vec<String>,
     },
     /// People who added you as a contact and wait for an answer.
     ContactRequests { waiting: Vec<ContactRequestInfo> },
@@ -1111,6 +1254,11 @@ pub fn volume_words(volume: Option<u16>, local: Option<u16>) -> String {
         _ => String::new(),
     }
 }
+
+/// Said of a contact on another server, until conversations cross
+/// servers: adding them and comparing safety words is all there is.
+const NO_TALK_ACROSS: &str =
+    "Talking across servers is not supported yet: you can compare safety words.";
 
 /// What is said when someone adds you as a contact.
 pub fn contact_request_text(address: &str) -> String {
@@ -1495,6 +1643,9 @@ struct Vault {
     /// Invitations from verified contacts join at once.
     #[serde(default)]
     auto_join: bool,
+    /// Whose contact requests and channel invites are taken.
+    #[serde(default)]
+    invites_from: InvitesFrom,
     /// Channels the server has everyone join that were offered to this
     /// account already, by channel key: each is joined once, so one left
     /// stays left.
@@ -1586,6 +1737,10 @@ struct SavedContact {
     /// invitation older than this is an old one played again.
     #[serde(default)]
     since: u64,
+    /// The domain of the server that hosts the room, where that is not
+    /// this account's own: the contact's, when they added first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hub: Option<String>,
 }
 
 impl SavedContact {
@@ -1608,6 +1763,9 @@ struct Room {
     key: RoomKey,
     conversation: Target,
     closable: bool,
+    /// The domain of the server that hosts it, where that is not this
+    /// account's own.
+    hub: Option<String>,
     /// The server said we are in.
     opened: bool,
     /// The room's other connections, by number, with whose they are once
@@ -1893,6 +2051,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     looked_up: HashMap<String, Instant>,
     /// Accounts being added, waiting for the directory.
     adding: HashSet<String>,
+    /// The people (by address) and the servers this account takes no
+    /// notes from, as the server last said.
+    blocked_people: Vec<String>,
+    blocked_domains: Vec<String>,
     /// Channel lookups: query to whether it was to create the channel.
     channel_asks: HashMap<String, bool>,
     /// The first rosters of channels asked to be made, until the server
@@ -2980,6 +3142,8 @@ async fn session<M: Mic, S: Speaker>(
         directory: HashMap::new(),
         looked_up: HashMap::new(),
         adding: HashSet::new(),
+        blocked_people: Vec::new(),
+        blocked_domains: Vec::new(),
         channel_asks: HashMap::new(),
         creating: HashMap::new(),
         creating_private: HashMap::new(),
@@ -3398,10 +3562,129 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     fn contact(&self, name: &str) -> Option<&SavedContact> {
+        // By address, so a contact on this server is found with or
+        // without its domain, and one on another only with it.
+        let address = self.contact_address(name);
         self.vault
             .contacts
             .iter()
-            .find(|c| c.name.eq_ignore_ascii_case(name.trim()))
+            .find(|c| self.contact_address(&c.name) == address)
+    }
+
+    /// The domain of an address, if it is another server's.
+    fn elsewhere(&self, address: &str) -> Option<String> {
+        heimdall_proto::split_address(address)
+            .1
+            .filter(|domain| !domain.eq_ignore_ascii_case(&self.domain))
+            .map(str::to_ascii_lowercase)
+    }
+
+    /// Whether this account takes no notes from `address`: it blocked
+    /// them, or their whole server.
+    fn is_blocked(&self, address: &str) -> bool {
+        let address = self.contact_address(address);
+        let domain = heimdall_proto::split_address(&address)
+            .1
+            .unwrap_or_default();
+        self.blocked_people.contains(&address) || self.blocked_domains.iter().any(|d| d == domain)
+    }
+
+    /// Whether a contact request or a channel invite from `address` is
+    /// taken at all, as the account chose ([`InvitesFrom`]). `contact`:
+    /// they are in the contacts.
+    fn takes_from(&self, address: &str, contact: bool) -> bool {
+        if self.is_blocked(address) {
+            return false;
+        }
+        match self.vault.invites_from {
+            InvitesFrom::Anyone => true,
+            InvitesFrom::Server => self.elsewhere(address).is_none(),
+            InvitesFrom::Contacts => contact,
+        }
+    }
+
+    /// Blocks a person or a server, or takes the block away. The server
+    /// keeps the list and answers with all of it.
+    fn block(&mut self, who: BlockTarget, blocked: bool) -> Vec<Out> {
+        let (who, shown) = match who {
+            BlockTarget::Person(name) => {
+                let name = name.trim();
+                if name.is_empty() || is_echo(name) {
+                    self.say("Say whom to block: an address, or @ and a server's domain.");
+                    return Vec::new();
+                }
+                let address = self.contact_address(name);
+                if address == self.address {
+                    self.say("That is you.");
+                    return Vec::new();
+                }
+                let shown = self.full_address(&address);
+                (BlockTarget::Person(address), shown)
+            }
+            BlockTarget::Domain(domain) => {
+                let Ok(domain) = heimdall_proto::validate_domain(&domain) else {
+                    self.say(format!("{} is not a server's domain.", domain.trim()));
+                    return Vec::new();
+                };
+                if domain == self.domain {
+                    self.say("You cannot block your own server.");
+                    return Vec::new();
+                }
+                let shown = format!("everyone at {domain}");
+                (BlockTarget::Domain(domain), shown)
+            }
+        };
+        self.say(if blocked {
+            format!(
+                "Blocked {shown}. Their contact requests and channel invites no longer reach you. They are not told."
+            )
+        } else {
+            format!("Unblocked {shown}.")
+        });
+        vec![account(ClientMessage::Block { who, blocked })]
+    }
+
+    /// The server's word on whom this account blocks: what waits from
+    /// them goes.
+    fn blocked_changed(&mut self, people: Vec<String>, domains: Vec<String>) -> Vec<Out> {
+        self.blocked_people = people;
+        self.blocked_domains = domains;
+        self.emit(Event::Blocked {
+            people: self
+                .blocked_people
+                .iter()
+                .map(|a| self.full_address(a))
+                .collect(),
+            domains: self.blocked_domains.clone(),
+        });
+        let requests: Vec<String> = self
+            .vault
+            .contacts
+            .iter()
+            .filter(|c| !c.added && self.is_blocked(&c.name))
+            .map(|c| c.name.clone())
+            .collect();
+        let invitations: Vec<String> = self
+            .vault
+            .invitations
+            .iter()
+            .filter(|i| self.is_blocked(&i.from))
+            .map(|i| i.key.clone())
+            .collect();
+        if requests.is_empty() && invitations.is_empty() {
+            return Vec::new();
+        }
+        self.edit(move |v| {
+            for name in &requests {
+                v.remove_contact(name);
+            }
+            v.invitations.retain(|i| !invitations.contains(&i.key));
+        })
+    }
+
+    fn set_invites_from(&mut self, from: InvitesFrom) -> Vec<Out> {
+        self.say(from.said());
+        self.edit(move |v| v.invites_from = from)
     }
 
     fn contact_address(&self, name: &str) -> String {
@@ -3431,23 +3714,31 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// How to call someone: the display name they shared, their contact
     /// name, the directory's spelling, or the start of their address.
     /// Short, as it is said often; lists and requests show the full address.
+    /// Someone on another server is called with it, as in "Kim
+    /// (example.net)": a display name never hides where they are.
     fn display(&self, address: &str) -> String {
         let address = self.contact_address(address);
-        if let Some(name) = self.display_name_of(&address) {
+        let name = self.short_name(&address);
+        match self.elsewhere(&address) {
+            Some(domain) => format!("{name} ({domain})"),
+            None => name,
+        }
+    }
+
+    fn short_name(&self, address: &str) -> String {
+        if let Some(name) = self.display_name_of(address) {
             return name;
         }
-        if let Some(c) = self
+        let spelled = self
             .vault
             .contacts
             .iter()
             .find(|c| self.contact_address(&c.name) == address)
-        {
-            return c.name.clone();
-        }
-        if let Some(l) = self.directory.get(&address) {
-            return l.name.clone();
-        }
-        heimdall_proto::split_address(&address).0.to_string()
+            .map(|c| &c.name)
+            .or_else(|| self.directory.get(address).map(|l| &l.name));
+        heimdall_proto::split_address(spelled.map_or(address, |name| name.as_str()))
+            .0
+            .to_string()
     }
 
     // --- the lists --------------------------------------------------------
@@ -3548,6 +3839,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.emit(Event::Invitations {
             waiting: self.invitations(),
             auto_join: self.vault.auto_join,
+            from: self.vault.invites_from,
         });
         let requests = self.contact_requests();
         self.emit(Event::ContactRequests { waiting: requests });
@@ -3755,9 +4047,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     // --- rooms --------------------------------------------------------------
 
-    /// The rooms to follow: every channel, and contacts we added.
-    fn wanted(&self) -> Vec<(RoomKey, Target, bool)> {
-        let mut want: Vec<(RoomKey, Target, bool)> = self
+    /// The rooms to follow: every channel, and contacts we added. With
+    /// each, whether it can be closed and the server that hosts it, if
+    /// not this account's own.
+    fn wanted(&self) -> Vec<(RoomKey, Target, bool, Option<String>)> {
+        let mut want: Vec<(RoomKey, Target, bool, Option<String>)> = self
             .vault
             .channels
             .iter()
@@ -3766,12 +4060,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.channel_room(name),
                     Target::Channel(name.clone()),
                     false,
+                    None,
                 )
             })
             .collect();
         for c in self.vault.contacts.iter().filter(|c| c.added) {
             if let Some(key) = c.room_key() {
-                want.push((key, Target::Contact(c.name.clone()), true));
+                want.push((key, Target::Contact(c.name.clone()), true, c.hub.clone()));
             }
         }
         want
@@ -3782,7 +4077,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let want = self.wanted();
-        let ids: HashSet<String> = want.iter().map(|(k, _, _)| k.id()).collect();
+        let ids: HashSet<String> = want.iter().map(|(k, _, _, _)| k.id()).collect();
         let gone: Vec<String> = self
             .rooms
             .keys()
@@ -3803,11 +4098,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             out.push(room(RoomRequest::Leave { room: id }));
         }
-        for (key, conversation, closable) in want {
+        for (key, conversation, closable, hub) in want {
             let id = key.id();
             if let Some(r) = self.rooms.get_mut(&id) {
                 // A channel's spelling, or a contact's name, may change.
                 r.conversation = conversation;
+                r.hub = hub;
                 continue;
             }
             self.rooms.insert(
@@ -3816,6 +4112,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     key,
                     conversation,
                     closable,
+                    hub,
                     opened: false,
                     subs: HashMap::new(),
                     avail: HashMap::new(),
@@ -3844,6 +4141,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn open_room(&self, id: &str) -> Option<Out> {
         let challenge = self.challenge.as_ref()?;
         let r = self.rooms.get(id)?;
+        // A room another server hosts is opened through this account's
+        // own server, which cannot do that yet.
+        if r.hub.is_some() {
+            return None;
+        }
         Some(room(RoomRequest::Open {
             room: id.to_string(),
             auth_key: r.key.auth_key(),
@@ -4760,6 +5062,30 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.lookup(&address, true)
     }
 
+    /// Another server could not be asked about `name`: nothing is known
+    /// that was not known before.
+    fn lookup_failed(&mut self, name: &str, problem: heimdall_proto::LookupProblem) -> Vec<Out> {
+        let address = self.contact_address(name);
+        self.refreshing.remove(&address);
+        if self.adding.remove(&address) {
+            self.say(cannot_add_text(&address, problem));
+        }
+        let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.invites)
+            .into_iter()
+            .partition(|(_, i)| same_address(&i.from, &address));
+        self.invites = rest;
+        // A server that could not be reached may be back later: its
+        // notes stay in the inbox, and are looked at again after the next
+        // login. One this server does not talk to never will be.
+        if problem == heimdall_proto::LookupProblem::Unreachable {
+            return Vec::new();
+        }
+        theirs
+            .into_iter()
+            .map(|(id, _)| account(ClientMessage::InboxAck { id }))
+            .collect()
+    }
+
     fn directory_entry(
         &mut self,
         name: String,
@@ -5067,7 +5393,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     fn add_contact(&mut self, name: &str) -> Vec<Out> {
-        let (local, domain) = heimdall_proto::split_address(name.trim());
+        let (local, _) = heimdall_proto::split_address(name.trim());
         let local = local.trim().to_string();
         if is_echo(&local) {
             if !self.vault.echo_removed {
@@ -5081,22 +5407,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.lists_changed();
             return out;
         }
-        if domain.is_some_and(|d| !d.eq_ignore_ascii_case(&self.domain)) {
-            self.say("Contacts on other servers are not supported yet.");
-            return Vec::new();
-        }
         if local.is_empty() {
             return Vec::new();
         }
-        let address = self.contact_address(&local);
+        let address = self.contact_address(name.trim());
+        if let Some(domain) = self.elsewhere(&address)
+            && heimdall_proto::federation::federation_domain(&domain).is_err()
+        {
+            self.say(format!("{domain} is not a server's domain."));
+            return Vec::new();
+        }
         if address == self.address {
             self.say("That is you.");
             return Vec::new();
         }
-        if let Some(c) = self.contact(&local)
+        if let Some(c) = self.contact(&address)
             && c.added
         {
-            let name = c.name.clone();
+            let name = self.full_address(&c.name);
             self.say(format!("{name} is already in your contacts."));
             return Vec::new();
         }
@@ -5112,9 +5440,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         let name = listing.name.clone();
         let Some(identity) = listing.identity.clone() else {
+            // On another server, the whole address says where there is
+            // none.
             self.say(format!(
                 "There is no account called {}.",
-                heimdall_proto::split_address(address).0
+                match self.elsewhere(address) {
+                    Some(_) => address,
+                    None => heimdall_proto::split_address(address).0,
+                }
             ));
             return Vec::new();
         };
@@ -5126,7 +5459,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             && (c.keys().contains(&identity.identity_key) || c.new_key.as_ref() == Some(&key))
         {
             let shown = self.full_address(address);
-            self.say(format!("Added {shown}. You can talk to each other now."));
+            self.say(if self.elsewhere(address).is_some() {
+                format!("Added {shown}. {NO_TALK_ACROSS}")
+            } else {
+                format!("Added {shown}. You can talk to each other now.")
+            });
             return self.edit(move |v| {
                 if let Some(c) = v
                     .contacts
@@ -5140,12 +5477,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(secret) = self.keys.secret() else {
             return Vec::new();
         };
+        // Whoever adds first hosts the conversation: this account's
+        // server.
         let room_key = RoomKey::random();
         let invite = match secret.invite(
             &self.address,
             address,
             &identity,
             &room_key.to_bytes(),
+            &self.domain,
             None,
             self.vault.profile.share.as_ref(),
         ) {
@@ -5155,10 +5495,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return Vec::new();
             }
         };
-        self.say(format!(
-            "Added {}. You can talk once they accept your contact request.",
-            self.full_address(address)
-        ));
+        let shown = self.full_address(address);
+        self.say(if self.elsewhere(address).is_some() {
+            format!("Added {shown}. They can accept your contact request. {NO_TALK_ACROSS}")
+        } else {
+            format!("Added {shown}. You can talk once they accept your contact request.")
+        });
         let (key, verified, new_key) = self.trust_for(&name, &key);
         let saved = SavedContact {
             name: name.clone(),
@@ -5168,6 +5510,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             room: heimdall_proto::to_b64(&room_key.to_bytes()),
             added: true,
             since: unix_now(),
+            hub: None,
         };
         let mut out = vec![room(RoomRequest::Deliver {
             to: address.to_string(),
@@ -5193,15 +5536,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let mut out = Vec::new();
         for item in std::mem::take(&mut self.inbox) {
             match secret.open_invite(&self.address, &item.data) {
+                // One being looked into already: the server sends the
+                // inbox again after each login.
+                Ok(_) if self.invites.iter().any(|(id, _)| *id == item.id) => {}
                 Ok(invite)
-                    if heimdall_proto::split_address(&invite.from)
-                        .1
-                        .is_some_and(|d| d.eq_ignore_ascii_case(&self.domain)) =>
+                    if heimdall_proto::split_address(&invite.from).1.is_some()
+                        && !self.is_blocked(&invite.from)
+                        && (self.vault.invites_from != InvitesFrom::Server
+                            || self.elsewhere(&invite.from).is_none()) =>
                 {
                     out.extend(self.lookup(&invite.from, true));
                     self.invites.push((item.id, invite));
                 }
-                // Not for us, or not readable: nothing to keep.
+                // Not for us, not readable, or from someone whose notes
+                // are not taken: nothing to keep.
                 _ => out.push(account(ClientMessage::InboxAck { id: item.id })),
             }
         }
@@ -5243,7 +5591,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let theirs = RoomKey::from_bytes(bytes);
         let room_b64 = heimdall_proto::to_b64(&bytes);
         let key = heimdall_proto::to_b64(&invite.identity.identity_key);
-        match self.contact(&name).cloned() {
+        // Where the room is, if not on this account's own server: on
+        // theirs, as they added first.
+        let hub = self.elsewhere(&format!("@{}", invite.hub));
+        let known = self.contact(&name).cloned();
+        // A contact request from someone whose requests are not taken is
+        // dropped, and they are not told.
+        if !known.as_ref().is_some_and(|c| c.added) && !self.takes_from(&address, false) {
+            tracing::debug!("a contact request this account does not take");
+            return out;
+        }
+        match known {
             None => {
                 self.speaker.tone(Tone::ContactRequest);
                 {
@@ -5262,6 +5620,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     room: room_b64,
                     added: false,
                     since: invite.time,
+                    hub,
                 };
                 out.extend(self.edit(move |v| {
                     if !v
@@ -5313,6 +5672,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     {
                         c.room = room_b64.clone();
                         c.since = invite.time;
+                        c.hub = hub.clone();
                     }
                 }));
             }
@@ -6635,6 +6995,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.say(format!("{} is already in your channels.", name.trim()));
                 Vec::new()
             }
+            // Channels on other servers come with talking across servers.
+            Command::AddChannel(name) | Command::CreateChannel(name)
+                if self.elsewhere(&name).is_some() =>
+            {
+                self.say("Channels on other servers are not supported yet.");
+                Vec::new()
+            }
             Command::AddChannel(name) => {
                 self.channel_asks.insert(name.clone(), false);
                 vec![room(RoomRequest::ChannelFind { name })]
@@ -6643,6 +7010,23 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::InviteToChannel { channel, who } => self.invite_to_channel(&channel, &who),
             Command::AcceptInvitation(id) => self.answer_invitation(&id, true),
             Command::DeclineContact(who) => self.decline_contact(&who),
+            Command::Block(who) => self.block(who, true),
+            Command::Unblock(who) => self.block(who, false),
+            Command::SetInvitesFrom(from) => self.set_invites_from(from),
+            Command::ListBlocked => {
+                let people: Vec<String> = self
+                    .blocked_people
+                    .iter()
+                    .map(|a| self.full_address(a))
+                    .collect();
+                let lines = blocked_lines(&people, &self.blocked_domains);
+                self.say(if lines.is_empty() {
+                    "You block nobody.".to_string()
+                } else {
+                    format!("You block {}.", lines.join(", "))
+                });
+                Vec::new()
+            }
             Command::DeclineInvitation(id) => self.answer_invitation(&id, false),
             Command::SetAutoJoin(on) => self.set_auto_join(on),
             Command::JoinLink(text) => self.join_link(&text),
@@ -7299,6 +7683,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             // Our sealed profile is kept; nothing to tell.
             ServerMessage::ProfileSaved => {}
+            ServerMessage::Blocked { people, domains } => {
+                out.extend(self.blocked_changed(people, domains));
+            }
             ServerMessage::VaultSaved { version } => {
                 self.vault_version = version;
                 if let Some(sent) = self.sent_vault.take() {
@@ -7600,11 +7987,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             RoomEvent::DirectoryEntry {
                 name,
+                problem: Some(problem),
+                ..
+            } => out.extend(self.lookup_failed(&name, problem)),
+            RoomEvent::DirectoryEntry {
+                name,
                 identity,
                 devices,
                 device_list,
                 profile,
                 bot,
+                problem: None,
             } => {
                 let address = self.contact_address(&name);
                 let changed = if bot {
@@ -7619,8 +8012,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             RoomEvent::Channel {
                 query,
+                problem: Some(problem),
+                ..
+            } => {
+                self.channel_asks.remove(&query);
+                self.creating.remove(&query);
+                self.say(cannot_add_text(query.trim(), problem));
+            }
+            RoomEvent::Channel {
+                query,
                 name,
                 created,
+                problem: None,
             } => {
                 let create = self.channel_asks.remove(&query).unwrap_or(false);
                 match name {

@@ -450,11 +450,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ) else {
                 continue;
             };
+            // The room they share already, wherever it is.
             match secret.invite(
                 &self.address,
                 &address,
                 &identity,
                 &room_key.to_bytes(),
+                c.hub.as_deref().unwrap_or(&self.domain),
                 None,
                 Some(&share),
             ) {

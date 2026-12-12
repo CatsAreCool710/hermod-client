@@ -11,7 +11,7 @@ use heimdall_core::audio::Tone;
 use heimdall_core::audio_settings::{
     Duplex, NoiseSuppression, QualityChoice, VoxSensitivity, WhenTooSlow, WhileTalking,
 };
-use heimdall_core::engine::{self, Command, Hearer};
+use heimdall_core::engine::{self, Command, Hearer, InvitesFrom};
 use heimdall_core::history::Limits;
 use heimdall_core::logs;
 use heimdall_core::sound_styles::{self, SoundStyle};
@@ -216,7 +216,7 @@ impl Paged {
 /// File, Account: what the account shows of you and what it does on every
 /// device, and its security.
 pub(crate) fn account_dialog(app: &Shared) {
-    let (frame, logged_in, name, status, auto_join, web) = {
+    let (frame, logged_in, name, status, auto_join, invites_from, web) = {
         let a = app.borrow();
         (
             a.w.frame,
@@ -224,6 +224,7 @@ pub(crate) fn account_dialog(app: &Shared) {
             a.display_name.clone(),
             a.status.clone(),
             a.auto_join,
+            a.invites_from,
             a.web,
         )
     };
@@ -269,6 +270,22 @@ pub(crate) fn account_dialog(app: &Shared) {
         "Otherwise each invite waits in Conversations, Invites and requests, for you to join or decline it.",
     );
     paged.command(1, "Invites &waiting...", app, crate::ID_INVITATIONS);
+    let from_labels: Vec<&str> = InvitesFrom::ALL.iter().map(|from| from.label()).collect();
+    let from_at = InvitesFrom::ALL
+        .iter()
+        .position(|from| *from == invites_from)
+        .unwrap_or(0);
+    let from = paged.choice(
+        1,
+        "&Take contact requests and channel invites from",
+        &from_labels,
+        from_at,
+    );
+    paged.text(
+        1,
+        "Requests and invites from anyone else are dropped, and their senders are not told. With My contacts, no contact request reaches you.",
+    );
+    paged.command(1, "&Blocked people and servers...", app, crate::ID_BLOCKED);
 
     paged.command(2, "Change pass&word...", app, crate::ID_CHANGE_PASSWORD);
     paged.command(
@@ -357,6 +374,14 @@ pub(crate) fn account_dialog(app: &Shared) {
         }
         if auto.get_value() != a.auto_join {
             a.send(Command::SetAutoJoin(auto.get_value()));
+        }
+        let wanted = from
+            .get_selection()
+            .and_then(|i| InvitesFrom::ALL.get(i as usize).copied())
+            .unwrap_or_default();
+        if wanted != a.invites_from {
+            a.invites_from = wanted;
+            a.send(Command::SetInvitesFrom(wanted));
         }
         true
     });

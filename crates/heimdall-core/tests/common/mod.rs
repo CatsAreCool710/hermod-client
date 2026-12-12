@@ -215,7 +215,54 @@ pub async fn start_server_logging(
     level: &str,
     keep_log: bool,
 ) -> Server {
-    let port = own_port();
+    start_server_on(own_port(), domain, advertise, quic, extra, level, keep_log).await
+}
+
+/// A domain no test server answers for: the others are told to look for
+/// it where nothing listens.
+pub const UNREACHABLE: &str = "example.com.heimdall.test";
+
+/// Starts a server for each of `domains`, which must be under `.test`:
+/// each federates and knows where the others are. `more` gives lines to
+/// add to a domain's `[federation]` table, such as a block list.
+pub async fn start_federated(domains: &[&str], more: impl Fn(&str) -> String) -> Vec<Server> {
+    heimdall_core::audio_settings::in_memory_only();
+    let log = std::env::var("HEIMDALL_TEST_LOG").ok();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(log.clone().unwrap_or_else(|| "off".into()))
+        .with_test_writer()
+        .try_init();
+    let level = if log.is_some() { "info" } else { "warn" };
+    let ports: Vec<u16> = domains.iter().map(|_| own_port()).collect();
+    let mut servers = Vec::new();
+    for (domain, port) in domains.iter().zip(&ports) {
+        let peers: String = domains
+            .iter()
+            .zip(&ports)
+            .filter(|(other, _)| other != &domain)
+            .map(|(other, port)| format!("\"{other}\" = \"http://127.0.0.1:{port}\"\n"))
+            .collect();
+        // Nobody here is new to anybody: the limits are the full ones.
+        let extra = format!(
+            "\n[federation]\nenabled = true\nendpoint = \"http://127.0.0.1:{port}/s2s/1\"\n{}\n\
+             [federation.limits]\nnew_peer_percent = 100\n\n\
+             [federation.test_peers]\n{peers}\"{UNREACHABLE}\" = \"http://127.0.0.1:9\"\n",
+            more(domain)
+        );
+        servers.push(start_server_on(*port, domain, false, true, &extra, level, false).await);
+    }
+    servers
+}
+
+async fn start_server_on(
+    port: u16,
+    domain: &str,
+    advertise: bool,
+    quic: bool,
+    extra: &str,
+    level: &str,
+    keep_log: bool,
+) -> Server {
     let addr = format!("127.0.0.1:{port}");
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("heimdall.toml");

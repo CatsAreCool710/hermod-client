@@ -7,6 +7,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 ### Breaking changes
 
 - The apps need a Heimdall server of the same release. Before version 1.0, the protocol changes between releases while its version on the wire stays 1, so an older server or app may refuse to connect, or work only in part.
+- Contact requests and channel invites now name the server that hosts the conversation. Apps from before this change cannot read those from apps after it, or the other way around, and a request still waiting when you update is lost: send it again.
 
 ### Upgrading
 
@@ -36,6 +37,9 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 - Connecting over QUIC first, so lost audio is skipped instead of stalling, falling back to the WebSocket when UDP is blocked, and keeping the session through a lost connection.
 - Each build's version, commit and protocol, in `heimdall --version` and Help, About Heimdall.
 - A user guide, in docs/, with a guide to making sound packs.
+- Contacts on other servers, where both servers have federation on: add someone by their whole address, as in `kim@example.net`, answer their contact request, and compare safety words. The app says why when it cannot: "You can't add kim@example.net: your server does not talk to example.net." Talking across servers is not supported yet.
+- Blocking a person, or everyone on another server: Block in Invites and requests, Conversations, Blocked people and servers, and `block`, `unblock` and `blocked` in the terminal clients. They are not told.
+- A choice of whose contact requests and channel invites reach you: anyone, people on your server, or your contacts, in File, Account, Invites and as the `invites-from` setting. `requests` in the terminal clients lists contact requests and channel invites together.
 
 ### Changed
 

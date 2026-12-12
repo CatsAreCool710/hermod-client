@@ -17,8 +17,8 @@ use std::time::Instant;
 use heimdall_core::commands::{self, Item};
 use heimdall_core::control;
 use heimdall_core::engine::{
-    self, Command, ContactRequestInfo, Event, Handle, InvitationInfo, Login, LoginLink, Moderate,
-    Secret, describe_status,
+    self, Command, ContactRequestInfo, Event, Handle, InvitationInfo, InvitesFrom, Login,
+    LoginLink, Moderate, Secret, describe_status,
 };
 use heimdall_core::history::{HistoryItem, ItemKind, Placed};
 use heimdall_core::links;
@@ -44,8 +44,8 @@ mod tray;
 
 use heimdall_proto::moderation::{Level, QualityRange, VoiceQuality};
 use heimdall_proto::{
-    AccountInfo, AdminRequest, Availability, ChannelInfo, ClientMessage, ContactInfo, PendingBot,
-    PendingSignup, Retention, ServerRole, Status, Target, is_echo,
+    AccountInfo, AdminRequest, Availability, BlockTarget, ChannelInfo, ClientMessage, ContactInfo,
+    PendingBot, PendingSignup, Retention, ServerRole, Status, Target, is_echo,
 };
 use scripting::ControlChange;
 use speech::Speech;
@@ -147,6 +147,7 @@ const ID_H_REPORT: i32 = 1103;
 const ID_ADMIN_REPORTS: i32 = 1104;
 const ID_ADMIN_CHANNELS: i32 = 1105;
 const ID_ADMIN_BLOCKED: i32 = 1106;
+const ID_BLOCKED: i32 = 1107;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -448,6 +449,10 @@ struct App {
     contact_requests: Vec<ContactRequestInfo>,
     /// Invitations from verified contacts join at once.
     auto_join: bool,
+    /// Whose contact requests and channel invites reach the account.
+    invites_from: InvitesFrom,
+    /// The people, by address, and the servers the account blocks.
+    blocked: (Vec<String>, Vec<String>),
     status: Status,
     /// The login kept on this computer: device tokens handed over at
     /// login, saved once the address is known, and the saved login this
@@ -1509,10 +1514,16 @@ impl App {
             // The engine has said what changed.
             Event::AdminChanged { role } => self.role_changed(role),
             Event::Say(text) => self.say(&text),
-            Event::Invitations { waiting, auto_join } => {
+            Event::Invitations {
+                waiting,
+                auto_join,
+                from,
+            } => {
                 self.invitations = waiting;
                 self.auto_join = auto_join;
+                self.invites_from = from;
             }
+            Event::Blocked { people, domains } => self.blocked = (people, domains),
             Event::ContactRequests { waiting } => self.contact_requests = waiting,
             Event::Deafened(on) => {
                 self.deafened = on;
@@ -2095,6 +2106,31 @@ fn ask(parent: &dyn WxWidget, question: &str, title: &str) -> Option<String> {
     ask_with(parent, question, title, "").filter(|v| !v.is_empty())
 }
 
+/// Blocks whoever sent a contact request or a channel invite: them
+/// alone, or everyone on their server when that is not this account's
+/// own.
+fn block_sender(app: &Shared, frame: &Frame, address: &str) {
+    let own = engine::domain_of(&app.borrow().address);
+    let who = match engine::domain_of(address).filter(|domain| Some(domain) != own.as_ref()) {
+        Some(domain) => {
+            let choices = ["This person".to_string(), format!("Everyone at {domain}")];
+            match choose(
+                frame,
+                &format!("Block {address}, or everyone on their server?"),
+                "Block",
+                &choices,
+                0,
+            ) {
+                Some(0) => BlockTarget::Person(address.to_string()),
+                Some(_) => BlockTarget::Domain(domain),
+                None => return,
+            }
+        }
+        None => BlockTarget::Person(address.to_string()),
+    };
+    app.borrow().send(Command::Block(who));
+}
+
 fn confirm(parent: &dyn WxWidget, question: &str, title: &str) -> bool {
     let dialog = MessageDialog::builder(parent, question, title)
         .with_style(
@@ -2381,19 +2417,7 @@ fn action(app: &Shared, id: i32) {
                 .iter()
                 .map(|r| format!("{}: wants to add you as a contact", r.who()))
                 .collect();
-            labels.extend(waiting.iter().map(|i| {
-                let kind = if i.private {
-                    "the invite-only channel "
-                } else {
-                    ""
-                };
-                let stranger = if i.contact {
-                    ""
-                } else {
-                    ", not in your contacts"
-                };
-                format!("{}{stranger}: {kind}{}", i.from, i.channel)
-            }));
+            labels.extend(waiting.iter().map(engine::invitation_text));
             let Some(n) = choose(
                 &frame,
                 "Waiting for an answer:",
@@ -2404,18 +2428,23 @@ fn action(app: &Shared, id: i32) {
                 return;
             };
             if let Some(request) = requests.get(n) {
-                let answers = ["Accept".to_string(), "Decline".to_string()];
+                let answers = [
+                    "Accept".to_string(),
+                    "Decline".to_string(),
+                    "Block".to_string(),
+                ];
                 let question = format!(
-                    "Accept {}'s contact request? Declining does not tell them.",
+                    "Accept {}'s contact request? Declining and blocking do not tell them.",
                     request.address
                 );
                 match choose(&frame, &question, "Contact request", &answers, 0) {
                     Some(0) => app
                         .borrow()
                         .send(Command::AddContact(request.address.clone())),
-                    Some(_) => app
+                    Some(1) => app
                         .borrow()
                         .send(Command::DeclineContact(request.address.clone())),
+                    Some(_) => block_sender(app, &frame, &request.address),
                     None => {}
                 }
                 return;
@@ -2423,16 +2452,60 @@ fn action(app: &Shared, id: i32) {
             let Some(invitation) = waiting.get(n - requests.len()) else {
                 return;
             };
-            let answers = ["Join".to_string(), "Decline".to_string()];
-            let question = format!("Join {}?", invitation.channel);
+            // Someone who is not a contact can be blocked from here.
+            let mut answers = vec!["Join".to_string(), "Decline".to_string()];
+            if !invitation.contact && !invitation.address.is_empty() {
+                answers.push("Block".to_string());
+            }
+            let question = engine::invitation_text(invitation);
             match choose(&frame, &question, "Invite", &answers, 0) {
                 Some(0) => app
                     .borrow()
                     .send(Command::AcceptInvitation(invitation.id.clone())),
-                Some(_) => app
+                Some(1) => app
                     .borrow()
                     .send(Command::DeclineInvitation(invitation.id.clone())),
+                Some(_) => block_sender(app, &frame, &invitation.address),
                 None => {}
+            }
+        }
+        ID_BLOCKED => {
+            if !app.borrow().logged_in() {
+                app.borrow_mut().say("Log in first.");
+                return;
+            }
+            let (people, domains) = app.borrow().blocked.clone();
+            let mut labels = vec!["Block someone...".to_string()];
+            labels.extend(engine::blocked_lines(&people, &domains));
+            let Some(n) = choose(
+                &frame,
+                "Contact requests and channel invites from these do not reach you. Choose one to unblock it:",
+                "Blocked people and servers",
+                &labels,
+                0,
+            ) else {
+                return;
+            };
+            if n == 0 {
+                let question = "Block whom? Type an address, as in kim@example.net, or @ and a server's domain, as in @example.net, for everyone on that server. They are not told:";
+                if let Some(text) = ask(&frame, question, "Block") {
+                    let who = match text.trim().strip_prefix('@') {
+                        Some(domain) => BlockTarget::Domain(domain.trim().to_string()),
+                        None => BlockTarget::Person(text.trim().to_string()),
+                    };
+                    app.borrow().send(Command::Block(who));
+                }
+                return;
+            }
+            let who = match people.get(n - 1) {
+                Some(address) => BlockTarget::Person(address.clone()),
+                None => match domains.get(n - 1 - people.len()) {
+                    Some(domain) => BlockTarget::Domain(domain.clone()),
+                    None => return,
+                },
+            };
+            if confirm(&frame, &format!("Unblock {}?", labels[n]), "Unblock") {
+                app.borrow().send(Command::Unblock(who));
             }
         }
         ID_CH_LINK => {
@@ -4016,6 +4089,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "Answer contact requests and channel invites",
         )
         .append_item(
+            ID_BLOCKED,
+            "&Blocked people and servers...",
+            "Whose contact requests and channel invites do not reach you",
+        )
+        .append_item(
             ID_REMOVE,
             "Leave or &remove...\tCtrl+D",
             "Leave the selected channel, or remove the selected contact",
@@ -4865,6 +4943,8 @@ fn main() {
             sort_here: None,
             contact_requests: Vec::new(),
             auto_join: false,
+            invites_from: InvitesFrom::default(),
+            blocked: (Vec::new(), Vec::new()),
             status: Status::default(),
             tokens: links::Tokens::default(),
             reconnecting: false,

@@ -308,6 +308,19 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
                 Err(text) => out!("{}", printable(&text)),
             }
         }
+        Input::Requests(arg) => {
+            let (contacts, invites) = {
+                let s = state.lock();
+                (s.contact_requests.clone(), s.invitations.clone())
+            };
+            match commands::requests(&arg, &contacts, &invites) {
+                Ok(command) => {
+                    remote.send(command);
+                    wait = true;
+                }
+                Err(text) => out!("{}", printable(&text)),
+            }
+        }
         Input::Invitations(arg) => {
             let (waiting, auto_join) = {
                 let s = state.lock();

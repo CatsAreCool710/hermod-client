@@ -217,6 +217,8 @@ pub(crate) struct State {
     pub(crate) sort: heimdall_proto::SortOrder,
     pub(crate) sort_here: Option<heimdall_proto::SortOrder>,
     pub(crate) auto_join: bool,
+    /// Whose contact requests and channel invites reach the account.
+    pub(crate) invites_from: heimdall_core::engine::InvitesFrom,
     /// The user is leaving, or the program says what to do next itself:
     /// no hint to log in again.
     pub(crate) quitting: bool,
@@ -272,6 +274,7 @@ pub(crate) fn settings(
             display_name: s.display_name.clone(),
             status: s.status.clone(),
             auto_join: s.auto_join,
+            invites_from: s.invites_from,
             sort: s.sort,
             sort_here: s.sort_here,
             ..Saved::load().settings()
@@ -1496,6 +1499,13 @@ fn input_loop(
                     Err(text) => out!("{}", printable(&text)),
                 }
             }
+            Input::Requests(arg) => {
+                let s = state.lock();
+                match commands::requests(&arg, &s.contact_requests, &s.invitations) {
+                    Ok(command) => send(&engine, command),
+                    Err(text) => out!("{}", printable(&text)),
+                }
+            }
             Input::Say(text) => out!("{}", printable(&text)),
             Input::Missed => missed(&state.lock()),
             Input::Engine(command) | Input::Confirm(command, _)
@@ -2088,12 +2098,19 @@ pub(crate) fn on_event(
                 _ => {}
             }
         }
-        Event::Invitations { waiting, auto_join } => {
+        Event::Invitations {
+            waiting,
+            auto_join,
+            from,
+        } => {
             let mut s = state.lock();
             s.invitations = waiting;
             s.auto_join = auto_join;
+            s.invites_from = from;
         }
         Event::ContactRequests { waiting } => state.lock().contact_requests = waiting,
+        // `blocked` asks the engine, which says them.
+        Event::Blocked { .. } => {}
         Event::Deafened(on) => state.lock().deafened = on,
         Event::Vox(_) => {}
         Event::Sort { account, here } => {

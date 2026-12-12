@@ -1702,6 +1702,12 @@ impl Model {
                     Err(text) => self.say(text),
                 }
             }
+            Input::Requests(arg) => {
+                match commands::requests(&arg, &self.contact_requests, &self.invitations) {
+                    Ok(command) => return self.engine_command(command),
+                    Err(text) => self.say(text),
+                }
+            }
             Input::Say(text) => self.say(text),
             Input::Missed => {
                 for line in commands::missed_lines(&self.missed) {
@@ -1884,12 +1890,19 @@ impl Model {
                 }
             }
             Event::Lists { channels, contacts } => self.lists(channels, contacts),
-            Event::Invitations { waiting, auto_join } => {
+            Event::Invitations {
+                waiting,
+                auto_join,
+                from,
+            } => {
                 self.invitations = waiting;
                 self.auto_join = auto_join;
                 self.settings.auto_join = auto_join;
+                self.settings.invites_from = from;
             }
             Event::ContactRequests { waiting } => self.contact_requests = waiting,
+            // `blocked` asks the engine, which says them.
+            Event::Blocked { .. } => {}
             Event::Deafened(on) => self.deafened = on,
             Event::Vox(on) => self.vox = on,
             Event::Sort { account, here } => {
@@ -2417,12 +2430,14 @@ mod tests {
             waiting: vec![InvitationInfo {
                 id: "inv1".into(),
                 from: "sam@example.org".into(),
+                address: "sam@example.org".into(),
                 channel: "Garden".into(),
                 private: true,
                 contact: true,
                 verified: false,
             }],
             auto_join: false,
+            from: Default::default(),
         });
         assert!(m.status_line().contains("1 invite waiting"));
         m.focus = Focus::Command;

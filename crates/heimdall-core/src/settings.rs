@@ -9,7 +9,7 @@
 
 use heimdall_proto::{Availability, MAX_DISPLAY_NAME, MAX_STATUS_MESSAGE, SortOrder, Status};
 
-use crate::engine::Command;
+use crate::engine::{Command, InvitesFrom};
 use crate::history::Limits;
 use crate::logs::Level;
 
@@ -50,6 +50,12 @@ pub const SETTINGS: &[Setting] = &[
         name: "auto-join",
         about: "Join channels automatically when a verified contact invites you, instead of waiting for you.",
         values: "on or off",
+        account: true,
+    },
+    Setting {
+        name: "invites-from",
+        about: "Whose contact requests and channel invites reach you: anyone, only people on your server, or only your contacts. Others are dropped, and their senders are not told.",
+        values: "anyone, server or contacts",
         account: true,
     },
     Setting {
@@ -210,6 +216,7 @@ pub struct Values {
     pub display_name: String,
     pub status: Status,
     pub auto_join: bool,
+    pub invites_from: InvitesFrom,
     pub sort: SortOrder,
     pub sort_here: Option<SortOrder>,
     pub say_listeners: bool,
@@ -224,6 +231,7 @@ impl Default for Values {
             display_name: String::new(),
             status: Status::default(),
             auto_join: false,
+            invites_from: InvitesFrom::default(),
             sort: SortOrder::default(),
             sort_here: None,
             say_listeners: true,
@@ -345,6 +353,7 @@ impl Values {
             "status" => self.status.availability.label().to_string(),
             "status-message" => none(&self.status.message),
             "auto-join" => shown(self.auto_join).into(),
+            "invites-from" => self.invites_from.name().into(),
             "sort" => self.sort.name().into(),
             "sort-here" => self.sort_here.map_or("account", SortOrder::name).into(),
             "say-listeners" => shown(self.say_listeners).into(),
@@ -441,6 +450,10 @@ impl Values {
             "auto-join" => {
                 self.auto_join = on_off(value).ok_or_else(bad)?;
                 Change::Engine(Command::SetAutoJoin(self.auto_join))
+            }
+            "invites-from" => {
+                self.invites_from = InvitesFrom::named(value).ok_or_else(bad)?;
+                Change::Engine(Command::SetInvitesFrom(self.invites_from))
             }
             "sort" => {
                 self.sort = SortOrder::named(value).ok_or_else(bad)?;
@@ -734,6 +747,18 @@ mod tests {
                 .unwrap_err()
                 .contains("on or off")
         );
+        assert!(
+            v.set("invites-from", "friends")
+                .unwrap_err()
+                .contains("anyone, server or contacts")
+        );
+        assert_eq!(
+            v.set("invites-from", "Contacts"),
+            Ok(Change::Engine(Command::SetInvitesFrom(
+                InvitesFrom::Contacts
+            )))
+        );
+        assert_eq!(v.get("invites-from").unwrap(), "contacts");
         assert!(
             v.set("history-turns", "lots")
                 .unwrap_err()

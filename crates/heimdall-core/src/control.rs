@@ -84,6 +84,10 @@ pub fn allowed(command: &Command) -> bool {
             | Command::AcceptInvitation(_)
             | Command::DeclineInvitation(_)
             | Command::DeclineContact(_)
+            | Command::Block(_)
+            | Command::Unblock(_)
+            | Command::SetInvitesFrom(_)
+            | Command::ListBlocked
             | Command::SetVoiceMuted(..)
             | Command::SetLocalVolume(..)
             | Command::SetPinned(..)
@@ -383,6 +387,7 @@ impl State {
             Event::AdminChanged { .. } | Event::Admin { .. } => "2 admin",
             Event::Lists { .. } => "3 lists",
             Event::Invitations { .. } => "4 invitations",
+            Event::Blocked { .. } => "4 blocked",
             Event::Missed(_) => "5 missed",
             Event::Talking { .. } => "6 talking",
             Event::TalkTargets { .. } => "6 targets",

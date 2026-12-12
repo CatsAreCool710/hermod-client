@@ -3,12 +3,12 @@
 
 use crate::engine::{
     Command, ContactRequestInfo, Event, InvitationInfo, Moderate, ServerChannelAction, TalkMode,
-    describe_status, volume_words,
+    describe_status, invitation_text, volume_words,
 };
 use heimdall_proto::{
-    AdminRequest, ChannelInfo, ClientMessage, ContactInfo, DeviceInfo, InviteInfo, InviteRequest,
-    Retention, SecurityEvent, SecurityRequest, ServerRole, SignupMode, Status, Target, is_echo,
-    moderation::Level,
+    AdminRequest, BlockTarget, ChannelInfo, ClientMessage, ContactInfo, DeviceInfo, InviteInfo,
+    InviteRequest, Retention, SecurityEvent, SecurityRequest, ServerRole, SignupMode, Status,
+    Target, is_echo, moderation::Level,
 };
 
 /// A row of the conversation list.
@@ -488,6 +488,9 @@ pub enum Input {
     Invitations(String),
     /// The contact requests command, with what followed it.
     ContactRequests(String),
+    /// The requests command, with what followed it: contact requests
+    /// and channel invites in one list.
+    Requests(String),
     /// The audio group, with what followed it: see [`audio`].
     Audio(String),
     /// The settings command (`settings list`, `get NAME`, `set NAME VALUE`).
@@ -1138,7 +1141,7 @@ Channels: channel create NAME, or channel create private NAME for an invite-only
   channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel share (its invite link), channel invite NAME. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
-Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. contact report NAME REASON tells the server's moderators about someone; channel report NAME REASON does it for someone in the selected channel. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. settings set sort added, name, online or recent orders the lists on every device; settings set sort-here does it on this device only, or account to follow the account's.
+Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report NAME REASON tells the server's moderators about someone; channel report NAME REASON does it for someone in the selected channel. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. settings set sort added, name, online or recent orders the lists on every device; settings set sort-here does it on this device only, or account to follow the account's.
 History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N REASON reports whoever sent item N to the server's moderators, with its words copied in as plain text. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. history keep [NAME] DAYS HOURS sets how long the server keeps a conversation's messages and voice; history keep [NAME] off keeps none.
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Heimdall link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover WORDS restores keys on an unlinked device. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys lists passkeys; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
@@ -1243,6 +1246,8 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
             ("server", sub, args)
         }
         "audio" => return Input::Audio(rest.to_string()),
+        "requests" | "request" | "req" => return Input::Requests(rest.to_string()),
+        "block" | "unblock" | "blocked" => return blocking(&word, rest),
         "settings" | "setting" | "set" => {
             return match crate::settings::parse(rest) {
                 Ok(ask) => Input::Settings(ask),
@@ -1267,6 +1272,7 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
         ("contact", "requests" | "request" | "req") => {
             return Input::ContactRequests(args.to_string());
         }
+        ("contact", "block" | "unblock" | "blocked") => return blocking(&sub, args),
         ("history", "show") => "history",
         ("history", "clear" | "keep") => sub.as_str(),
         (
@@ -2261,24 +2267,12 @@ pub fn invitations(
                 .iter()
                 .enumerate()
                 .map(|(n, i)| {
-                    let kind = if i.private {
-                        "the invite-only channel "
+                    let verified = if i.contact && i.verified {
+                        " They are verified."
                     } else {
                         ""
                     };
-                    let stranger = if !i.contact {
-                        " (not in your contacts)"
-                    } else if i.verified {
-                        " (verified)"
-                    } else {
-                        ""
-                    };
-                    format!(
-                        "{}: {}{stranger} invites you to {kind}{}.",
-                        n + 1,
-                        i.from,
-                        i.channel
-                    )
+                    format!("{}: {}{verified}", n + 1, invitation_text(i))
                 })
                 .collect();
             if lines.is_empty() {
@@ -2300,6 +2294,99 @@ pub fn invitations(
         },
         _ => Err("Type channel invites, then join N, decline N, or auto on or off.".into()),
     }
+}
+
+/// The requests command: contact requests and channel invites in one
+/// list, numbered through; accepts, declines or blocks the one numbered.
+/// `block N` blocks the person; `block N server` everyone on their
+/// server.
+pub fn requests(
+    arg: &str,
+    contacts: &[ContactRequestInfo],
+    invites: &[InvitationInfo],
+) -> Result<Command, String> {
+    enum Waiting<'a> {
+        Contact(&'a ContactRequestInfo),
+        Invite(&'a InvitationInfo),
+    }
+    let words: Vec<&str> = arg.split_whitespace().collect();
+    let pick = |n: Option<&&str>| -> Result<Waiting, String> {
+        let n = n
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|n| n.checked_sub(1));
+        n.and_then(|n| {
+            contacts.get(n).map(Waiting::Contact).or_else(|| {
+                invites
+                    .get(n.checked_sub(contacts.len())?)
+                    .map(Waiting::Invite)
+            })
+        })
+        .ok_or_else(|| "Give the request's number from requests.".to_string())
+    };
+    match words.first().map(|w| w.to_lowercase()).as_deref() {
+        None | Some("list") => {
+            let mut lines: Vec<String> = contacts
+                .iter()
+                .map(|r| format!("{} wants to add you as a contact.", r.who()))
+                .chain(invites.iter().map(invitation_text))
+                .enumerate()
+                .map(|(n, line)| format!("{}: {line}", n + 1))
+                .collect();
+            if lines.is_empty() {
+                lines.push("No requests waiting.".into());
+            } else {
+                lines.push(
+                    "Answer with requests accept N, requests decline N, or requests block N. requests block N server blocks everyone on their server. Declining and blocking do not tell them.".into(),
+                );
+            }
+            Err(lines.join("\n"))
+        }
+        Some("accept" | "add" | "join" | "yes") => Ok(match pick(words.get(1))? {
+            Waiting::Contact(r) => Command::AddContact(r.address.clone()),
+            Waiting::Invite(i) => Command::AcceptInvitation(i.id.clone()),
+        }),
+        Some("decline" | "reject" | "no") => Ok(match pick(words.get(1))? {
+            Waiting::Contact(r) => Command::DeclineContact(r.address.clone()),
+            Waiting::Invite(i) => Command::DeclineInvitation(i.id.clone()),
+        }),
+        Some("block") => {
+            let address = match pick(words.get(1))? {
+                Waiting::Contact(r) => r.address.clone(),
+                Waiting::Invite(i) => i.address.clone(),
+            };
+            match words.get(2).map(|w| w.to_lowercase()).as_deref() {
+                None => Ok(Command::Block(BlockTarget::Person(address))),
+                Some("server" | "everyone" | "domain") => crate::engine::domain_of(&address)
+                    .map(|domain| Command::Block(BlockTarget::Domain(domain)))
+                    .ok_or_else(|| "That request does not say which server it is from.".into()),
+                Some(_) => Err("Type requests block N, or requests block N server.".into()),
+            }
+        }
+        _ => Err("Type requests, then accept N, decline N or block N.".into()),
+    }
+}
+
+/// block, unblock and blocked: an address names a person, @ and a domain
+/// everyone on that server.
+fn blocking(word: &str, rest: &str) -> Input {
+    let rest = rest.trim();
+    if word == "blocked" || rest.is_empty() && word == "block" {
+        return Input::Engine(Command::ListBlocked);
+    }
+    if rest.is_empty() {
+        return Input::Say(
+            "Type unblock followed by an address, or by @ and a server's domain.".into(),
+        );
+    }
+    let who = match rest.strip_prefix('@') {
+        Some(domain) => BlockTarget::Domain(domain.trim().to_string()),
+        None => BlockTarget::Person(rest.to_string()),
+    };
+    Input::Engine(if word == "block" {
+        Command::Block(who)
+    } else {
+        Command::Unblock(who)
+    })
 }
 
 /// voice on hears a conversation's voices; voice off mutes them.
@@ -2662,6 +2749,107 @@ mod tests {
             run("contact requests accept 1", None),
             Input::ContactRequests(a) if a == "accept 1"
         ));
+    }
+
+    #[test]
+    fn requests_list_contact_requests_and_invites_together() {
+        let contacts = vec![ContactRequestInfo {
+            name: "kim@example.net".into(),
+            address: "kim@example.net".into(),
+            display_name: None,
+            since: 1,
+        }];
+        let invite = |from: &str, address: &str, contact| InvitationInfo {
+            id: format!("id of {from}"),
+            from: from.into(),
+            address: address.into(),
+            channel: "Lobby".into(),
+            private: false,
+            contact,
+            verified: false,
+        };
+        let invites = vec![
+            invite("Lee (example.net)", "lee@example.net", false),
+            invite("Sam", "sam@example.org", true),
+        ];
+        let list = requests("", &contacts, &invites).unwrap_err();
+        let lines: Vec<&str> = list.lines().collect();
+        assert_eq!(
+            lines[..3],
+            [
+                "1: kim@example.net wants to add you as a contact.",
+                "2: Invitation from lee@example.net, who is not a contact, to Lobby.",
+                "3: Sam invites you to Lobby.",
+            ]
+        );
+        assert!(lines[3].contains("requests block N server"));
+        assert_eq!(requests("", &[], &[]).unwrap_err(), "No requests waiting.");
+        // One numbering runs through both.
+        assert_eq!(
+            requests("accept 1", &contacts, &invites),
+            Ok(Command::AddContact("kim@example.net".into()))
+        );
+        assert_eq!(
+            requests("accept 3", &contacts, &invites),
+            Ok(Command::AcceptInvitation("id of Sam".into()))
+        );
+        assert_eq!(
+            requests("decline 2", &contacts, &invites),
+            Ok(Command::DeclineInvitation("id of Lee (example.net)".into()))
+        );
+        assert_eq!(
+            requests("decline 1", &contacts, &invites),
+            Ok(Command::DeclineContact("kim@example.net".into()))
+        );
+        // Blocking: the person, or everyone on their server.
+        assert_eq!(
+            requests("block 2", &contacts, &invites),
+            Ok(Command::Block(BlockTarget::Person(
+                "lee@example.net".into()
+            )))
+        );
+        assert_eq!(
+            requests("block 1 server", &contacts, &invites),
+            Ok(Command::Block(BlockTarget::Domain("example.net".into())))
+        );
+        assert!(requests("block 4", &contacts, &invites).is_err());
+        assert!(requests("block 1 nearly", &contacts, &invites).is_err());
+        assert!(matches!(
+            run("requests accept 1", None),
+            Input::Requests(a) if a == "accept 1"
+        ));
+    }
+
+    #[test]
+    fn blocking_names_a_person_or_a_server() {
+        let command = |line| match run(line, None) {
+            Input::Engine(command) => Some(command),
+            _ => None,
+        };
+        assert_eq!(
+            command("block Kim@Example.net"),
+            Some(Command::Block(BlockTarget::Person(
+                "Kim@Example.net".into()
+            )))
+        );
+        assert_eq!(
+            command("contact block @example.net"),
+            Some(Command::Block(BlockTarget::Domain("example.net".into())))
+        );
+        assert_eq!(
+            command("unblock @example.net"),
+            Some(Command::Unblock(BlockTarget::Domain("example.net".into())))
+        );
+        assert_eq!(
+            command("unblock kim@example.net"),
+            Some(Command::Unblock(BlockTarget::Person(
+                "kim@example.net".into()
+            )))
+        );
+        // On their own, block and blocked list; unblock says what to type.
+        assert_eq!(command("blocked"), Some(Command::ListBlocked));
+        assert_eq!(command("block"), Some(Command::ListBlocked));
+        assert!(matches!(run("unblock", None), Input::Say(text) if text.contains("@")));
     }
 
     #[test]

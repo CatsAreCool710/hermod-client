@@ -15,7 +15,9 @@ use heimdall_proto::{
 use sha2::Digest;
 
 use super::moderation::{Moderate, RuleChange};
-use super::{InvitationInfo, Mic, NewChannel, Out, Session, Speaker, one_line, room};
+use super::{
+    InvitationInfo, Mic, NewChannel, Out, Session, Speaker, invitation_text, one_line, room,
+};
 use crate::audio::Tone;
 use heimdall_proto::moderation::{Policy, SignedPolicy};
 
@@ -343,6 +345,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             &address,
             &identity,
             &room_key,
+            &self.domain,
             Some(channel),
             self.vault.profile.share.as_ref(),
         ) {
@@ -405,35 +408,47 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let contact = self.contact(from).is_some_and(|c| c.added);
-        if self.vault.auto_join && contact && trust == Trust::Verified {
+        // From someone whose invites are not taken: dropped, and they are
+        // not told.
+        if !self.takes_from(&address, contact) {
+            tracing::debug!("a channel invitation this account does not take");
+            return Vec::new();
+        }
+        // The server the channel is on, if not this account's own.
+        let hub = self.elsewhere(&format!("@{}", invite.hub));
+        if self.vault.auto_join && contact && trust == Trust::Verified && hub.is_none() {
             self.speaker.tone(Tone::Invitation);
             return self.join_channel(&channel, bytes, Some(from));
         }
-        let public = RoomKey::for_channel(&channel, &self.domain).to_bytes() == bytes;
+        let public = RoomKey::for_channel(&channel, hub.as_deref().unwrap_or(&self.domain))
+            .to_bytes()
+            == bytes;
         self.speaker.tone(Tone::Invitation);
-        let kind = if public {
-            ""
+        let text = invitation_text(&InvitationInfo {
+            id: String::new(),
+            from: self.display(&address),
+            address: self.full_address(&address),
+            channel: match &hub {
+                Some(hub) => format!("{channel}@{hub}"),
+                None => channel.clone(),
+            },
+            private: !public,
+            contact,
+            verified: trust == Trust::Verified,
+        });
+        self.say(if contact {
+            format!("{text} Join or decline it in Invites and requests.")
         } else {
-            "the invite-only channel "
-        };
-        let stranger = if contact {
-            String::new()
-        } else {
-            format!(" {from} is not in your contacts.")
-        };
-        self.say(format!(
-            "{from} invites you to {kind}{channel}.{stranger} Join or decline it in Invites and requests."
-        ));
-        self.notify(
-            "Channel invite",
-            &format!("{from} invites you to {kind}{channel}."),
-        );
+            format!("{text} Join, decline or block it in Invites and requests.")
+        });
+        self.notify("Channel invite", &text);
         let invitation = Invitation {
             from: address,
             channel,
             key: to_b64(&bytes),
             identity: to_b64(&invite.identity.identity_key),
             at: invite.time,
+            hub,
         };
         self.edit(move |v| {
             v.invitations.retain(|i| i.key != invitation.key);
@@ -783,14 +798,18 @@ pub(super) struct Moved {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Invitation {
     /// Who sent it, as an address.
-    from: String,
+    pub(super) from: String,
     channel: String,
     /// The channel's room key, base64.
-    key: String,
+    pub(super) key: String,
     /// The identity key it was signed with, base64.
     #[serde(default)]
     identity: String,
     at: u64,
+    /// The domain of the server the channel is on, where that is not
+    /// this account's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hub: Option<String>,
 }
 
 impl Invitation {
@@ -1228,8 +1247,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .invitations
             .iter()
             .map(|i| {
+                let domain = i.hub.as_deref().unwrap_or(&self.domain);
                 let public = from_b64(&i.key).is_some_and(|k| {
-                    RoomKey::for_channel(&i.channel, &self.domain)
+                    RoomKey::for_channel(&i.channel, domain)
                         .to_bytes()
                         .as_slice()
                         == k
@@ -1239,7 +1259,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 InvitationInfo {
                     id: i.id(),
                     from: self.display(&i.from),
-                    channel: i.channel.clone(),
+                    address: self.full_address(&i.from),
+                    channel: match &i.hub {
+                        Some(hub) => format!("{}@{hub}", i.channel),
+                        None => i.channel.clone(),
+                    },
                     private: !public,
                     contact: self
                         .vault
@@ -1266,6 +1290,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(key) = from_b64(&invite.key).and_then(|k| <[u8; 32]>::try_from(k).ok()) else {
             return Vec::new();
         };
+        // Channels on other servers come with talking across servers.
+        if join && invite.hub.is_some() {
+            self.say("Channels on other servers are not supported yet.");
+            return Vec::new();
+        }
         if !join {
             self.say(format!("Declined the invite to {}.", invite.channel));
             let room = RoomKey::from_bytes(key).id();

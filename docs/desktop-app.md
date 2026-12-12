@@ -347,8 +347,9 @@ lists them.
 |------|----------|--------------|
 | New channel... | Ctrl+N | One dialog: its name; who can join, anyone on the server (they find it by name; the server can see who is in it) or only people its members invite (the server does not know its name); the talk time limit; how much history the server keeps for offline members; a welcome message for people who join; and contacts to invite. Everything but the name can be left as it is and changed later in Channel, Channel settings. Its rules are set, and then the invites sent, as soon as the channel is created. |
 | Join channel... | Ctrl+Shift+A | Joins an existing channel by its name, or by a link to it. |
-| Add contact... | Ctrl+K | Adds a person by name or address, as in `kim` or `kim@example.org`. You can talk once they accept. |
-| Invites and requests... | Ctrl+Shift+J | Lists contact requests and the channel invites waiting for you. Accept or decline a contact request, join or decline an invite. Declining a contact request does not tell them. |
+| Add contact... | Ctrl+K | Adds a person by name or address, as in `kim` or `kim@example.org`. You can talk once they accept. Someone on another server needs their whole address; see [people on other servers](other-servers.md). |
+| Invites and requests... | Ctrl+Shift+J | Lists contact requests and the channel invites waiting for you. Accept, decline or block a contact request; join or decline an invite, or block its sender when they are not a contact. Block asks whether to block the person or everyone on their server. Declining and blocking do not tell them. |
+| Blocked people and servers... | | Lists the people and servers whose contact requests and channel invites do not reach you. Block someone adds one; choosing an entry unblocks it, after asking. See [blocking](other-servers.md#blocking). |
 | Leave or remove... | Ctrl+D | Leaves the selected channel, or removes the selected contact, after asking. Removing a contact closes the conversation for both of you. Removing Echo, the test contact, takes it off every device until a contact named echo is added again. |
 | Verify contact... | Ctrl+Shift+V | Shows the safety words to compare with the selected contact. See [verifying](#verifying-a-contact). |
 | Server history... | | For the selected contact: how long the server keeps messages and voice for whoever was offline. The shorter of your two choices counts. |
@@ -476,7 +477,7 @@ larger by dragging its edge; the controls grow with it.
 | Category | What is in it |
 |----------|---------------|
 | Profile | Display name; status; status message. People see your display name with your address after it. Both are encrypted so the server cannot read them. |
-| Invites | "Auto-join channels when a verified contact invites you"; Invites waiting. Inviting someone to the server itself is in Admin, Invite someone to this server. |
+| Invites | "Auto-join channels when a verified contact invites you" (off by default); Invites waiting; "Take contact requests and channel invites from": Anyone (the default), People on my server, or My contacts; Blocked people and servers. Inviting someone to the server itself is in Admin, Invite someone to this server. |
 | Security | Change password; Authenticator app, backup codes and passkeys; Open my account page (if the server has web pages). |
 | Keys and devices | Devices; Link a device; Create a new recovery key; Change keys and unlink other devices; Start over with new keys. |
 | Lists | Sort conversations, on every device: in the order added, by name, online first, or most recent first. Pinned conversations come first. |
