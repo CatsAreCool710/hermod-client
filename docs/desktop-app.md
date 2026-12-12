@@ -384,7 +384,12 @@ These act on the selected channel.
 | Reports about this channel... | | Only for the channel's staff: the reports members sent to the channel's admins, which this computer keeps. Read shows one in full, and Delete deletes it from this computer. See [reports to a channel's admins](reporting.md#reports-to-a-channels-admins). |
 
 A channel's staff are its owners, admins and moderators. Each level may
-do what the levels below it may, and nobody acts on someone above them.
+do what the levels below it may. Nobody kicks or bans someone at their
+own level or above, only someone below them: an admin cannot kick or
+ban another admin or an owner, and an owner cannot kick or ban another
+owner. The app says, for example, "Kim is an owner of General, like
+you. You can act only on those below you." An owner who wants another
+owner out first changes that person's level in the staff list.
 Channel settings shows what your level allows and nothing else: a line
 saying what you may do, a read-only summary of the channel (staff,
 rules, bans, welcome message, how long its history is kept and the most

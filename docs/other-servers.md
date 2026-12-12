@@ -223,8 +223,8 @@ and cannot rejoin." `channel servers` and `channel info` show the list.
   example.org. A channel's own server stays on its list."
 - You cannot take your own server off the list. The app says "You
   cannot take your own server off the list."
-- You cannot take off the server of someone above you on the channel's
-  staff. The app says who that is.
+- You cannot take off the server of someone on the channel's staff who
+  is at your level or above. The app says who that is.
 - With no list, the app says "Lobby has no list of servers: it takes
   people from any server."
 - In an invite-only channel, when taking a server off removes someone,

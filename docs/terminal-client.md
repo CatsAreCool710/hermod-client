@@ -230,7 +230,12 @@ End a command with `in CHANNEL` for another than the selected one, as in
 straight after.
 
 A channel's staff are its owners, admins and moderators. Each level may
-do what the levels below it may, and nobody acts on someone above them.
+do what the levels below it may. Nobody kicks or bans someone at their
+own level or above, only someone below them: an admin cannot kick or
+ban another admin or an owner, and an owner cannot kick or ban another
+owner. The client says, for example, "Kim is an owner of General, like
+you. You can act only on those below you." An owner who wants another
+owner out first changes that person's level with `channel staff`.
 `help` lists what your highest level allows.
 
 | Command | Who | What it does |

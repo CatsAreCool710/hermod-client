@@ -68,6 +68,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Changed
 
+- A channel's staff kick and ban only those below them. An admin can no longer kick or ban another admin, and an owner can no longer kick or ban another owner: "Kim is an owner of General, like you. You can act only on those below you." The same holds for banning a whole server, or taking a server off a channel's list, when someone at your level is on it. The server refuses these too. An owner who wants another owner out first changes that person's level in the staff list.
 - Every built-in sound, in every style, plays equally loud.
 
 ### Fixed

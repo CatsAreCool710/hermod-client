@@ -1603,6 +1603,78 @@ async fn admins_changing_the_rules_at_once_both_count() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_channels_staff_kick_and_ban_only_those_below_them() {
+    use heimdall_proto::moderation::Level;
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    share_channel(&mut kim, &mut sam, "General").await;
+    let moderate = |what| Command::Moderate {
+        channel: "General".into(),
+        what,
+    };
+    // Kim, who made the channel and owns it, puts Sam on its staff.
+    async fn make(kim: &mut Client, sam: &mut Client, level: Level, said: &str) {
+        let staff = || Command::Moderate {
+            channel: "General".into(),
+            what: Moderate::Staff("Sam".into(), Some(level)),
+        };
+        kim.send(staff());
+        let first = kim
+            .wait(|e| matches!(e, Event::Say(t) if t.contains(said) || t.contains("Looking up")))
+            .await;
+        if matches!(&first, Event::Say(t) if t.contains("Looking up")) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            kim.send(staff());
+            kim.wait_say(said).await;
+        }
+        // Until the new staff list is the channel's, for both.
+        kim.wait(|e| {
+            matches!(e, Event::ChannelStaff { staff, .. }
+                if staff.iter().any(|m| m.name == "Sam" && m.level == level))
+        })
+        .await;
+        sam.wait_say(&format!(
+            "You are now {} of General",
+            said.rsplit_once("now ").unwrap().1
+        ))
+        .await;
+    }
+    make(&mut kim, &mut sam, Level::Admin, "Sam is now an admin").await;
+    // An admin does not kick or ban the owner above him.
+    for what in [Moderate::Kick("Kim".into()), Moderate::Ban("Kim".into())] {
+        sam.send(moderate(what));
+        sam.wait_say("Kim is an owner of General, above you.").await;
+    }
+    // Made an owner too, he is of her rank, and still does not.
+    make(&mut kim, &mut sam, Level::Owner, "Sam is now an owner").await;
+    for what in [Moderate::Kick("Kim".into()), Moderate::Ban("Kim".into())] {
+        sam.send(moderate(what));
+        sam.wait_say("Kim is an owner of General, like you. You can act only on those below you.")
+            .await;
+        // Nor does she, of him.
+        kim.send(moderate(Moderate::Ban("Sam".into())));
+        kim.wait_say("Sam is an owner of General, like you. You can act only on those below you.")
+            .await;
+    }
+    // Nothing came of it: both are still in the channel, and nobody is
+    // banned.
+    kim.send(moderate(Moderate::Show));
+    let Event::Say(rules) = kim
+        .wait(|e| matches!(e, Event::Say(t) if t.starts_with("General:")))
+        .await
+    else {
+        unreachable!()
+    };
+    assert!(!rules.contains("Banned:"), "{rules}");
+    // Made an admin again, he is below her, and she bans him.
+    make(&mut kim, &mut sam, Level::Admin, "Sam is now an admin").await;
+    kim.send(moderate(Moderate::Ban("Sam".into())));
+    kim.wait_say("Banned Sam from General.").await;
+    sam.wait_say("You are not allowed in General: banned").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn volumes_of_channels_and_people_multiply() {
     let server = start_server().await;
     let mut kim = Client::logged_in(&server, "Kim").await;

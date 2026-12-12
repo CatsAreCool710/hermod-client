@@ -860,14 +860,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
             return Vec::new();
         }
-        // Nobody acts on someone above them.
+        // Nobody acts on someone above them, or of their own rank.
         if let Moderate::Kick(name) | Moderate::Ban(name) = &what {
             let address = self.contact_address(name);
-            if self.level_of(channel, &address) > Some(mine) {
-                self.say(format!(
-                    "{name} is {} of {channel}, above you.",
-                    article(self.level_of(channel, &address))
-                ));
+            let theirs = self.level_of(channel, &address);
+            if theirs >= Some(mine) && address != self.address {
+                self.say(not_below(name, theirs, mine, channel));
                 return Vec::new();
             }
         }
@@ -1020,16 +1018,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let covers = |address: &str| heimdall_proto::moderation::ban_covers(&entry, address);
-        // Nobody acts on someone above them.
+        // Nobody acts on someone above them, or of their own rank.
         if let Some(above) = self
             .channel_admins(channel)
             .into_iter()
-            .find(|a| a.level > mine && covers(&a.address))
+            .find(|a| a.level >= mine && a.address != self.address && covers(&a.address))
         {
-            self.say(format!(
-                "{} is {} of {channel}, above you.",
-                self.display(&above.address),
-                article(Some(above.level))
+            self.say(not_below(
+                &self.display(&above.address),
+                Some(above.level),
+                mine,
+                channel,
             ));
             return Vec::new();
         }
@@ -1146,7 +1145,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.say("You cannot take your own server off the list.");
                     return Vec::new();
                 }
-                // Nobody acts on someone above them.
+                // Nobody acts on someone above them, or of their own
+                // rank.
                 let on_it = |address: &str| {
                     heimdall_proto::split_address(address)
                         .1
@@ -1155,12 +1155,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 if let Some(above) = self
                     .channel_admins(channel)
                     .into_iter()
-                    .find(|a| a.level > mine && on_it(&a.address))
+                    .find(|a| a.level >= mine && a.address != self.address && on_it(&a.address))
                 {
-                    self.say(format!(
-                        "{} is {} of {channel}, above you.",
-                        self.display(&above.address),
-                        article(Some(above.level))
+                    self.say(not_below(
+                        &self.display(&above.address),
+                        Some(above.level),
+                        mine,
+                        channel,
                     ));
                     return Vec::new();
                 }
@@ -1482,6 +1483,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 }
 
 /// "an owner", "an admin", "a moderator", or "a member".
+/// What one of a channel's staff at level `mine` is told who tries to
+/// kick, ban or keep out `name`, who is on the staff at `level` and
+/// not below them.
+pub(super) fn not_below(name: &str, level: Option<Level>, mine: Level, channel: &str) -> String {
+    if level > Some(mine) {
+        format!("{name} is {} of {channel}, above you.", article(level))
+    } else {
+        format!(
+            "{name} is {} of {channel}, like you. You can act only on those below you.",
+            article(level)
+        )
+    }
+}
+
 pub(super) fn article(level: Option<Level>) -> &'static str {
     match level {
         Some(Level::Owner) => "an owner",
