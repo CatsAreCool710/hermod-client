@@ -1162,6 +1162,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let Err(e) = self.history.move_room(id, new_room) {
             tracing::warn!("moving a channel's history: {e:#}");
         }
+        // What waited to be sent to the channel came along too.
+        self.moved_outbox(new_room, name, was_private && public);
         // The keys kept to read the old room's stored history: its items
         // came along, and the server keeps nothing more there.
         self.keys.drop_history_keys(id);
