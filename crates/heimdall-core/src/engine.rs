@@ -45,6 +45,7 @@ mod channels;
 mod messages;
 mod moderation;
 mod people;
+mod split;
 pub use moderation::Moderate;
 
 /// A new channel, and how it starts: see [`Command::NewChannel`].
@@ -1929,6 +1930,11 @@ struct Room {
     resealed: Option<u64>,
     /// Where the channel moved, as the server said.
     moved: Option<channels::Moved>,
+    /// The epoch this device last told the room it sees
+    /// ([`Session::mark_epoch`]).
+    marked: Option<u64>,
+    /// Members who see another group in this device's epoch.
+    split: Option<split::Split>,
 }
 
 impl Room {
@@ -2242,6 +2248,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     refreshing: HashSet<String>,
     /// Accounts to look up again, and when: see [`Session::recheck_due`].
     recheck: HashMap<String, tokio::time::Instant>,
+    /// When to say again which group this device sees, where a split
+    /// was seen: see [`Session::split_due`].
+    split_check: Option<tokio::time::Instant>,
     /// Logged out for good: delete the keys when the session ends.
     wipe: bool,
     /// The server's message of the day, as it last said.
@@ -3313,6 +3322,7 @@ async fn session<M: Mic, S: Speaker>(
         recovering: None,
         refreshing: HashSet::new(),
         recheck: HashMap::new(),
+        split_check: None,
         wipe: false,
         motd_now: None,
         early: Vec::new(),
@@ -3409,6 +3419,8 @@ async fn session<M: Mic, S: Speaker>(
             _ = sleep_until(Some(renew_at)) => s.renew_keys().await?,
 
             _ = sleep_until(recheck_at) => s.recheck_due(),
+
+            _ = sleep_until(s.split_check) => s.split_due(),
 
             _ = sleep_until(s.arrivals_due) => {
                 s.arrivals_counted();
@@ -4278,6 +4290,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     welcome: Vec::new(),
                     resealed: None,
                     moved: None,
+                    marked: None,
+                    split: None,
                 },
             );
             out.extend(self.open_room(&id));
@@ -4627,6 +4641,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             if greet {
                 out.extend(self.announce(id, None, true));
             }
+            // Which group this device sees, once for each epoch.
+            out.extend(self.mark_epoch(id, None, false));
             if became {
                 out.extend(self.check_welcome(id));
                 out.extend(self.try_move(id));
@@ -5236,12 +5252,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn announce_all(&mut self, hello: bool) -> Vec<Out> {
         let ids: Vec<String> = self.rooms.keys().cloned().collect();
         ids.iter()
-            .filter_map(|id| self.announce(id, None, hello))
+            .flat_map(|id| {
+                let mut out: Vec<Out> = self.announce(id, None, hello).into_iter().collect();
+                out.extend(self.mark_epoch(id, None, false));
+                out
+            })
             .collect()
     }
 
     fn posted(&mut self, id: String, from: u32, data: Vec<u8>) -> Vec<Out> {
         let _room = self.room_span(&id).entered();
+        if Self::is_epoch_mark(&data) {
+            return self.epoch_marked(&id, from, &data);
+        }
         let Some((note, member)) = self.open_note(&id, &data) else {
             return Vec::new();
         };
@@ -5267,6 +5290,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             if hello {
                 out.extend(self.announce(&id, Some(from), false));
+                out.extend(self.mark_epoch(&id, Some(from), true));
             }
             if !self.directory.contains_key(&member.address) && member.address != self.address {
                 out.extend(self.lookup(&member.address, false));
@@ -6385,6 +6409,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     }
                 }
                 if let Some(why) = self.unreachable_why(&id) {
+                    let name = self.said_name(&to);
+                    return refuse(self, format!("Can't talk in {name}: {why}."));
+                }
+                if let Some(why) = self.split_why(&id) {
                     let name = self.said_name(&to);
                     return refuse(self, format!("Can't talk in {name}: {why}."));
                 }

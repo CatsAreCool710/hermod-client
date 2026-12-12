@@ -3407,3 +3407,111 @@ async fn a_phone_asks_for_pushes_and_watches_its_rooms_without_a_word() {
         "nothing else said about pushes: {said}"
     );
 }
+
+/// Logs a client out of the engine, with its keys saved.
+async fn quit(mut client: Client) {
+    client.send(Command::Quit);
+    client.wait(|e| matches!(e, Event::Closed(_))).await;
+}
+
+/// The files in `dir` whose names start with `name`, with what is in
+/// them: a key store and what its database keeps beside it.
+fn files_like(dir: &std::path::Path, name: &str) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(name))
+        })
+        .map(|path| {
+            let bytes = std::fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect()
+}
+
+/// A server that is faulty or hostile gives some members of a channel
+/// one change to its group and the others another: here, one put back to
+/// an older database, which forgets what it gave the first ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn members_given_different_changes_are_warned_and_send_nothing() {
+    let mut server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (kim_store, sam_store) = (dir.path().join("kim.db"), dir.path().join("sam.db"));
+    let bo_store = dir.path().join("bo.db");
+    let lobby = Target::Channel("Lobby".into());
+    let secured = |e: &Event| *e == Event::Secured(Target::Channel("Lobby".into()));
+    let mut root = Client::logged_in(&server, "Root").await;
+    let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
+    let mut sam = Client::with_keys(&server, "Sam", &sam_store).await;
+    share_channel(&mut root, &mut kim, "Lobby").await;
+    sam.send(Command::AddChannel("lobby".into()));
+    sam.wait(secured).await;
+    sam.wait_online("Lobby", 2).await;
+    kim.wait_online("Lobby", 2).await;
+    // Bo's device is known to the server from before, and is not in the
+    // channel yet.
+    let bo = Client::with_keys(&server, "Bo", &bo_store).await;
+    quit(bo).await;
+    quit(root).await;
+    quit(kim).await;
+    quit(sam).await;
+    server.kill();
+    let before = server.database_copy();
+    let bo_before = files_like(dir.path(), "bo.db");
+    server.start_again().await;
+
+    // Kim is given one change: Bo joins.
+    let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
+    kim.wait(secured).await;
+    let mut bo = Client::with_keys(&server, "Bo", &bo_store).await;
+    bo.send(Command::AddChannel("lobby".into()));
+    bo.wait(secured).await;
+    kim.wait_online("Lobby", 1).await;
+    bo.wait_online("Lobby", 1).await;
+    quit(kim).await;
+    quit(bo).await;
+
+    // The server forgets it, and gives Sam another: the same device of
+    // Bo's joins again, so both groups hold the same devices and nobody
+    // in either looks out of place. Bo's device is as it was too: one
+    // that had seen the first change would refuse the older group.
+    server.kill();
+    server.restore_database(&before);
+    for (path, _) in files_like(dir.path(), "bo.db") {
+        std::fs::remove_file(path).unwrap();
+    }
+    for (path, bytes) in &bo_before {
+        std::fs::write(path, bytes).unwrap();
+    }
+    server.start_again().await;
+    let mut sam = Client::with_keys(&server, "Sam", &sam_store).await;
+    sam.wait(secured).await;
+    let mut bo = Client::with_keys(&server, "Bo", &bo_store).await;
+    bo.send(Command::AddChannel("lobby".into()));
+    bo.wait(secured).await;
+    sam.wait_online("Lobby", 1).await;
+    bo.wait_online("Lobby", 1).await;
+
+    // Kim and Sam are in the same epoch of different groups. Neither
+    // hears the other, and nothing else would say so.
+    let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
+    let warning = "Warning: people in Lobby do not see the same conversation. Its server may be faulty or hostile. Nothing more will be sent there until it is fixed.";
+    let long = Duration::from_secs(15);
+    let says = |text: &'static str| move |e: &Event| matches!(e, Event::Say(t) if t.contains(text));
+    kim.wait_up_to(long, says(warning)).await;
+    sam.wait_up_to(long, says(warning)).await;
+    let refused = "Can't send to Lobby: people there do not see the same conversation, and its server may be faulty or hostile.";
+    for client in [&mut kim, &mut sam] {
+        client.send(Command::SendMessage {
+            to: lobby.clone(),
+            text: "can anyone read this".into(),
+            reply_to: None,
+        });
+        client.wait_say(refused).await;
+    }
+    kim.send(Command::TalkStart(lobby.clone()));
+    kim.wait_say("Can't talk in Lobby: people there do not see the same conversation")
+        .await;
+}

@@ -241,6 +241,54 @@ clock on your device, or on one of the two servers, is more than 2
 minutes off, so the conversation did not open." Set the clock, then
 start the app again.
 
+## When people do not see the same conversation
+
+The server that hosts a conversation passes every change to its
+encryption on to everyone in it: someone joining, someone leaving, a
+device changing its keys. A server that is faulty, or one that means
+harm, could give some people one change and the others another. Each
+half would then go on alone, hearing and reading only itself.
+
+Your app checks for this. Each app in a conversation tells the others
+which state of the encryption it has, when it arrives and after every
+change. This says nothing about what is said or written. If someone
+else has another state for the same step, and still has it a few
+seconds later, the app says, once:
+
+- For a channel: "Warning: people in Lobby on example.org do not see
+  the same conversation. Its server may be faulty or hostile. Nothing
+  more will be sent there until it is fixed."
+- For a contact: "Warning: you and Kim do not see the same
+  conversation. The server may be faulty or hostile. Nothing more will
+  be sent to them until it is fixed."
+
+Until it is fixed:
+
+- Sending a message or a nudge there says "Can't send to Lobby on
+  example.org: people there do not see the same conversation, and its
+  server may be faulty or hostile." For a contact it says "Can't send
+  to Kim: the two of you do not see the same conversation, and the
+  server may be faulty or hostile." The message is not sent later.
+- The push-to-talk key plays the busy sound, and the app says "Can't
+  talk in Lobby on example.org: people there do not see the same
+  conversation, and its server may be faulty or hostile."
+- The history already on your device stays readable.
+
+It is fixed when the encryption changes again and everyone has the same
+state, for example when someone joins or leaves. The app then sends
+again. When the people who had another state report the same one as
+yours, the app says "People in Lobby on example.org see the same
+conversation again." or "You and Kim see the same conversation again."
+
+This check works in every conversation, on your own server too. It is
+not a setting. While you are invisible, your app does not tell the
+others which state it has, because that would show that you are
+connected. It still reads what the others tell.
+
+The check has a limit. Someone who is in the conversation can claim
+another state than they have, and so make this warning appear. They
+cannot read or change anything that way.
+
 ## Blocking
 
 A block stops contact requests and channel invites from a person, or from

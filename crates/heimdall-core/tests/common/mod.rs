@@ -144,6 +144,41 @@ impl Server {
         self.start_again().await;
     }
 
+    /// The files of the server's database, read while it is stopped.
+    pub fn database_copy(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        self.database_files()
+            .into_iter()
+            .map(|path| {
+                let bytes = std::fs::read(&path).unwrap();
+                (path, bytes)
+            })
+            .collect()
+    }
+
+    /// Puts an older copy of the database back while the server is
+    /// stopped, as a server restored from a backup would have it: it
+    /// forgets everything that happened since, and says other things
+    /// happened instead.
+    pub fn restore_database(&self, copy: &[(PathBuf, Vec<u8>)]) {
+        for path in self.database_files() {
+            std::fs::remove_file(path).unwrap();
+        }
+        for (path, bytes) in copy {
+            std::fs::write(path, bytes).unwrap();
+        }
+    }
+
+    fn database_files(&self) -> Vec<PathBuf> {
+        std::fs::read_dir(self.config.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("heimdall.db"))
+            })
+            .collect()
+    }
+
     /// Runs a command of the server program on this server's database,
     /// such as `user passwd`, giving it `stdin`.
     pub fn run(&self, args: &[&str], stdin: &str) {
