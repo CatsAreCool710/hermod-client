@@ -173,6 +173,16 @@ of it. When no answer comes within 5 seconds, the app says "The server
 did not answer. Try again." See [talking across
 servers](other-servers.md#talking-across-servers).
 
+### "Can't talk: the voice link to example.org is not open."
+
+Voice between two servers goes over a link of its own, which needs QUIC
+on both servers and UDP between them. Your server has no such link to
+the server that hosts this conversation. Messages still work, and voice
+messages still arrive. Your server tries again by itself: wait a few
+seconds and press the push-to-talk key again. If it keeps happening,
+tell your server's operators. They need QUIC on, and its UDP port open
+between the two servers.
+
 ### "Can't reach example.org. Lobby on example.org will come back when it does."
 
 The server that hosts the conversation does not answer your server. The

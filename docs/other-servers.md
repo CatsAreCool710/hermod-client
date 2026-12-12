@@ -183,6 +183,15 @@ at a time.
   "Kim (example.net) talking to you."
 - The talk time limit is the one of the server that hosts the
   conversation, or the channel's own.
+- Voice between two servers goes over a voice link of its own, which
+  needs QUIC on both servers and UDP between them. Messages do not need
+  it. When your server has no voice link to the server that hosts the
+  conversation, pressing the push-to-talk key plays the busy sound and
+  the app says "Can't talk: the voice link to example.org is not open."
+  You also hear nothing live from that server until the link is open.
+  Voice messages still arrive, and messages work. Your server keeps
+  trying to open the link. If it stays closed, tell your server's
+  operators.
 - Voice passes through the server that hosts the conversation. People
   on your own server hear you without that detour. People on the
   hosting server hear you one server later, and people on a third
