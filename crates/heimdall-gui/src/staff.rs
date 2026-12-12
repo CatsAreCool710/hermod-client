@@ -502,6 +502,11 @@ pub(crate) struct ReportDraft {
     pass: bool,
     named: bool,
     pass_note: bool,
+    /// The report also goes to the staff of the channel it happened
+    /// in, and whether with the reporter's name. Asked about only for a
+    /// report about a person with items from a channel.
+    to_staff: bool,
+    staff_named: bool,
 }
 
 impl ReportDraft {
@@ -534,6 +539,17 @@ impl ReportDraft {
             pass: true,
             named: false,
             pass_note: false,
+            to_staff: false,
+            staff_named: false,
+        }
+    }
+
+    /// The channel whose staff the report can also go to: the one its
+    /// items are from, for a report about a person.
+    pub(crate) fn staff_channel(&self) -> Option<&str> {
+        match (&self.about, &self.conversation) {
+            (ReportWho::Person(_), Some(Target::Channel(name))) => Some(name),
+            _ => None,
         }
     }
 
@@ -592,6 +608,10 @@ impl ReportDraft {
             welcome: matches!(self.about, ReportWho::Channel(_)),
             forward,
             forward_note: forward != ReportForward::No && self.pass_note,
+            channel_staff: self.to_staff && self.staff_channel().is_some(),
+            channel_staff_named: self.to_staff
+                && self.staff_named
+                && self.staff_channel().is_some(),
             ..ReportRequest::about(self.about.clone(), self.conversation.clone())
         }
     }
@@ -792,10 +812,27 @@ fn text_box(
 /// another server's moderators may get it. Review asks the engine for
 /// the report in words; nothing is sent from here.
 pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
-    let (frame, own) = {
+    let (frame, own, staff_channel) = {
         let a = app.borrow();
-        (a.w.frame, engine::domain_of(&a.address).unwrap_or_default())
+        // Not offered for a channel whose rules say it takes none.
+        let staff_channel = draft
+            .staff_channel()
+            .filter(|name| {
+                !a.items
+                    .iter()
+                    .flatten()
+                    .any(|i| matches!(i, Item::Channel(c) if c.name == *name && c.no_reports))
+            })
+            .map(str::to_string);
+        (
+            a.w.frame,
+            engine::domain_of(&a.address).unwrap_or_default(),
+            staff_channel,
+        )
     };
+    if staff_channel.is_none() {
+        draft.to_staff = false;
+    }
     let dialog = Dialog::builder(&frame, &draft.title(&own)).build();
     let gap = dialog.from_dip_int(crate::GAP);
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
@@ -879,6 +916,19 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
         sizer.add(&pass_note, 0, SizerFlag::All, gap);
         (pass, named, pass_note)
     });
+    let to_staff = staff_channel.as_ref().map(|channel| {
+        let also = CheckBox::builder(&dialog)
+            .with_label(&format!("&Also send to {channel}'s admins"))
+            .build();
+        also.set_value(draft.to_staff);
+        sizer.add(&also, 0, SizerFlag::All, gap);
+        let named = CheckBox::builder(&dialog)
+            .with_label(&format!("Include my name &for {channel}'s admins"))
+            .build();
+        named.set_value(draft.staff_named);
+        sizer.add(&named, 0, SizerFlag::All, gap);
+        (also, named)
+    });
     let row = button_row(&dialog, &sizer);
     let review = Button::builder(&dialog)
         .with_id(ID_OK)
@@ -912,6 +962,10 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
             draft.pass = pass.get_value();
             draft.named = named.get_value();
             draft.pass_note = pass_note.get_value();
+        }
+        if let Some((also, named)) = &to_staff {
+            draft.to_staff = also.get_value();
+            draft.staff_named = named.get_value();
         }
         if draft.note.trim().chars().count() > heimdall_proto::MAX_REPORT_NOTE {
             MessageDialog::builder(
@@ -1043,6 +1097,112 @@ pub(crate) fn sent_reports_dialog(app: &Shared) {
     dialog.destroy();
 }
 
+/// Reports about a channel, for its staff: the reports members sent to
+/// the channel's admins, which this device keeps.
+pub(crate) fn channel_reports_dialog(app: &Shared) {
+    let (frame, selected) = {
+        let a = app.borrow();
+        (a.w.frame, a.selected().cloned())
+    };
+    let Some(Item::Channel(c)) = selected else {
+        app.borrow_mut().say("Select a channel first.");
+        return;
+    };
+    if c.level.is_none() {
+        app.borrow_mut().say(&format!(
+            "Only {}'s admins read the reports sent to them.",
+            c.name
+        ));
+        return;
+    }
+    let channel = c.name.clone();
+    let dialog = Dialog::builder(&frame, &format!("Reports about {channel}")).build();
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    text(
+        &dialog,
+        &sizer,
+        &format!(
+            "What members sent to {channel}'s admins, oldest first. Each is what its reporter copied: it is not signed, so it is not proof of what was said or of who sent it. They are kept on this device only. Act with what the channel gives you: kick, ban, or delete an item."
+        ),
+    );
+    let list = labelled_list(&dialog, &sizer, "&Reports", 160);
+    let row = button_row(&dialog, &sizer);
+    let read = button(&dialog, &row, "R&ead...");
+    let delete = button(&dialog, &row, "&Delete...");
+    cancel_button(&dialog, &row, "Close");
+    finish(&dialog, sizer);
+    fill(&list, &[], "Loading...");
+    {
+        let mut a = app.borrow_mut();
+        a.channel_reports.clear();
+        a.channel_reports_view = Some((channel.clone(), ToolView { list }));
+        a.send(Command::ChannelReports {
+            channel: channel.clone(),
+            act: engine::ChannelReportAct::List,
+        });
+    }
+    let selected = {
+        let app = app.clone();
+        move || {
+            let a = app.borrow();
+            list.get_selection()
+                .and_then(|i| a.channel_reports.get(i as usize).cloned())
+        }
+    };
+    {
+        let (app, selected) = (app.clone(), selected.clone());
+        read.on_click(move |_| {
+            let Some(report) = selected() else {
+                tell(&app, "Select a report first.", false);
+                return;
+            };
+            let shown = Dialog::builder(&dialog, &format!("Report {}", report.number)).build();
+            let sizer = BoxSizer::builder(Orientation::Vertical).build();
+            let field = text_box(
+                &shown,
+                &sizer,
+                "The &report",
+                REVIEW_HEIGHT,
+                TextCtrlStyle::ReadOnly,
+            );
+            field.change_value(&report.text);
+            let row = button_row(&shown, &sizer);
+            cancel_button(&shown, &row, "Close");
+            finish(&shown, sizer);
+            field.set_focus();
+            shown.show_modal();
+            shown.destroy();
+        });
+    }
+    {
+        let (app, channel) = (app.clone(), channel.clone());
+        delete.on_click(move |_| {
+            let Some(report) = selected() else {
+                tell(&app, "Select a report first.", false);
+                return;
+            };
+            if confirm(
+                &dialog,
+                &format!(
+                    "Delete report {} from this device? Whoever sent it is not told, and the other admins keep their copies.",
+                    report.number
+                ),
+                "Delete",
+            ) {
+                // The engine answers with the list as it then stands.
+                app.borrow().send(Command::ChannelReports {
+                    channel: channel.clone(),
+                    act: engine::ChannelReportAct::Delete(report.number),
+                });
+            }
+        });
+    }
+    list.set_focus();
+    dialog.show_modal();
+    app.borrow_mut().channel_reports_view = None;
+    dialog.destroy();
+}
+
 // ---------------------------------------------------------------------
 // Channel settings.
 
@@ -1171,6 +1331,10 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         actions.push((
             button(&dialog, &row, "&Welcome message..."),
             crate::ID_CH_WELCOME,
+        ));
+        actions.push((
+            button(&dialog, &row, "R&eports to the admins..."),
+            crate::ID_CH_TAKE_REPORTS,
         ));
         // Which servers the channel takes people from.
         let row = button_row(&dialog, &sizer);
@@ -1409,6 +1573,28 @@ impl App {
             fill(&view.list, &lines, "Your server holds no report from you.");
         }
         self.sent_reports = reports;
+    }
+
+    /// The reports kept for a channel's staff came: for the Reports
+    /// about a channel dialog, if it is open for that channel.
+    pub(crate) fn channel_reports_came(
+        &mut self,
+        channel: &str,
+        reports: Vec<engine::ChannelReportShown>,
+    ) {
+        let Some((open, view)) = &self.channel_reports_view else {
+            return;
+        };
+        if !open.eq_ignore_ascii_case(channel) {
+            return;
+        }
+        let rows: Vec<String> = reports.iter().map(|r| r.line.clone()).collect();
+        fill(
+            &view.list,
+            &rows,
+            &format!("No reports about {channel} on this device."),
+        );
+        self.channel_reports = reports;
     }
 
     /// The server's channels came: for the Channels dialog, if it is open.
@@ -2119,6 +2305,27 @@ mod tests {
         assert_eq!(stranger.request().category, Some(ReportCategory::Spam));
         assert_eq!(stranger.request().forward, ReportForward::No);
         assert!(!stranger.intro().contains("may be able to tell"));
+        // A copy for a channel's staff is offered only for a person
+        // with items from a channel, and goes only if ticked.
+        assert_eq!(stranger.staff_channel(), None);
+        let mut ticked = stranger.clone();
+        ticked.to_staff = true;
+        ticked.staff_named = true;
+        assert!(!ticked.request().channel_staff && !ticked.request().channel_staff_named);
+        let mut in_channel = ReportDraft::new(
+            ReportWho::Person("bo".into()),
+            "bo".into(),
+            Some(Target::Channel("Lobby".into())),
+            Vec::new(),
+            false,
+            None,
+        );
+        assert_eq!(in_channel.staff_channel(), Some("Lobby"));
+        assert!(!in_channel.request().channel_staff);
+        in_channel.staff_named = true;
+        assert!(!in_channel.request().channel_staff_named);
+        in_channel.to_staff = true;
+        assert!(in_channel.request().channel_staff && in_channel.request().channel_staff_named);
         // A channel: its welcome message goes with it.
         let channel = ReportDraft::new(
             ReportWho::Channel("Lobby".into()),

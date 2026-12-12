@@ -591,6 +591,21 @@ fn aad(room: &str, uid: &str, column: &str) -> Vec<u8> {
     .concat()
 }
 
+/// Most reports kept for one channel's staff on this device: past it,
+/// the oldest are deleted.
+pub const MAX_CHANNEL_REPORTS: i64 = 100;
+
+/// A report sent to this account as one of a channel's staff, as this
+/// device keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptReport {
+    /// This device's number for it.
+    pub id: i64,
+    /// When this device took it from the inbox.
+    pub at: i64,
+    pub report: heimdall_proto::report::ChannelReport,
+}
+
 /// How a codec is kept in the `codec` column.
 fn codec_name(codec: crate::audio::Codec) -> &'static str {
     match codec {
@@ -1468,6 +1483,13 @@ impl History {
                 )?;
             }
         }
+        // Reports to the channel's staff are not bound to the room.
+        block(
+            sqlx::query("UPDATE OR IGNORE channel_reports SET room = ? WHERE room = ?")
+                .bind(to)
+                .bind(from)
+                .execute(&mut self.conn),
+        )?;
         self.drop_room(from)?;
         if let Some(welcome) = welcome {
             self.set_welcome(to, Some(&welcome))?;
@@ -1475,10 +1497,87 @@ impl History {
         Ok(())
     }
 
+    /// Keeps a report sent to this account as one of a channel's staff.
+    /// False if it is kept already. Past [`MAX_CHANNEL_REPORTS`] for the
+    /// room, the oldest are deleted.
+    pub fn add_channel_report(
+        &mut self,
+        room: &str,
+        report: &heimdall_proto::report::ChannelReport,
+        at: i64,
+    ) -> anyhow::Result<bool> {
+        let Some(bytes) = report.to_bytes() else {
+            anyhow::bail!("a report too large to keep");
+        };
+        let body = self.seal(&aad("", &report.id, "channel-report"), &bytes)?;
+        let added = block(
+            sqlx::query(
+                "INSERT OR IGNORE INTO channel_reports (room, uid, at, body) VALUES (?, ?, ?, ?)",
+            )
+            .bind(room)
+            .bind(&report.id)
+            .bind(at)
+            .bind(body)
+            .execute(&mut self.conn),
+        )?
+        .rows_affected()
+            > 0;
+        if added {
+            block(
+                sqlx::query(
+                    "DELETE FROM channel_reports WHERE room = ? AND id NOT IN
+                     (SELECT id FROM channel_reports WHERE room = ? ORDER BY id DESC LIMIT ?)",
+                )
+                .bind(room)
+                .bind(room)
+                .bind(MAX_CHANNEL_REPORTS)
+                .execute(&mut self.conn),
+            )?;
+        }
+        Ok(added)
+    }
+
+    /// The reports kept for a channel's room, oldest first.
+    pub fn channel_reports(&mut self, room: &str) -> anyhow::Result<Vec<KeptReport>> {
+        let rows: Vec<(i64, String, i64, Vec<u8>)> = block(
+            sqlx::query_as(
+                "SELECT id, uid, at, body FROM channel_reports WHERE room = ? ORDER BY id",
+            )
+            .bind(room)
+            .fetch_all(&mut self.conn),
+        )?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, uid, at, body)| {
+                let plain = self.open_sealed(&aad("", &uid, "channel-report"), &body)?;
+                let report = heimdall_proto::report::ChannelReport::from_bytes(&plain)?;
+                Some(KeptReport { id, at, report })
+            })
+            .collect())
+    }
+
+    /// Deletes a report kept for a channel's staff.
+    pub fn remove_channel_report(&mut self, id: i64) -> anyhow::Result<()> {
+        block(
+            sqlx::query("DELETE FROM channel_reports WHERE id = ?")
+                .bind(id)
+                .execute(&mut self.conn),
+        )?;
+        Ok(())
+    }
+
     /// A room is gone from this device: its items, cursors, what was
-    /// deleted in it and its welcome message.
+    /// deleted in it, its welcome message and the reports sent to its
+    /// staff.
     pub fn drop_room(&mut self, room: &str) -> anyhow::Result<()> {
-        for table in ["items", "cursors", "removed", "welcomes", "sent"] {
+        for table in [
+            "items",
+            "cursors",
+            "removed",
+            "welcomes",
+            "sent",
+            "channel_reports",
+        ] {
             block(
                 sqlx::query(&format!("DELETE FROM {table} WHERE room = ?"))
                     .bind(room)
@@ -1543,6 +1642,60 @@ mod tests {
 
     async fn open() -> History {
         History::open(None, [7; 32], None).await.unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reports_to_a_channels_staff_are_kept_once_and_only_so_many() {
+        use heimdall_proto::report::{CHANNEL_REPORT, ChannelReport};
+        let mut h = open().await;
+        let ids: Vec<String> = (0..200)
+            .map(|_| uuid::Uuid::now_v7().as_hyphenated().to_string())
+            .collect();
+        let report = |n: usize| ChannelReport {
+            kind: CHANNEL_REPORT.into(),
+            id: ids[n].clone(),
+            room: "room-a".into(),
+            about: "kim@example.org".into(),
+            category: heimdall_proto::ReportCategory::Spam,
+            note: format!("note {n}"),
+            items: Vec::new(),
+            from: None,
+            at: 5,
+        };
+        assert!(h.add_channel_report("room-a", &report(1), 10).unwrap());
+        // The same one again is not kept twice.
+        assert!(!h.add_channel_report("room-a", &report(1), 11).unwrap());
+        assert!(h.add_channel_report("room-b", &report(2), 12).unwrap());
+        let kept = h.channel_reports("room-a").unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!((kept[0].at, &kept[0].report), (10, &report(1)));
+        // What it says is not readable in the file.
+        let body: Vec<u8> = block(
+            sqlx::query_scalar("SELECT body FROM channel_reports WHERE room = 'room-a'")
+                .fetch_one(&mut h.conn),
+        )
+        .unwrap();
+        assert!(!String::from_utf8_lossy(&body).contains("note 1"));
+        // Only the newest are kept.
+        for n in 10..10 + MAX_CHANNEL_REPORTS as usize {
+            assert!(h.add_channel_report("room-a", &report(n), 20).unwrap());
+        }
+        let kept = h.channel_reports("room-a").unwrap();
+        assert_eq!(kept.len(), MAX_CHANNEL_REPORTS as usize);
+        assert!(kept.iter().all(|k| k.report.note != "note 1"));
+        // Clearing the history leaves them. A moved channel takes them
+        // along, and one that is gone takes them with it.
+        h.clear(None).unwrap();
+        assert_eq!(h.channel_reports("room-b").unwrap().len(), 1);
+        h.remove_channel_report(kept[0].id).unwrap();
+        assert_eq!(
+            h.channel_reports("room-a").unwrap().len(),
+            MAX_CHANNEL_REPORTS as usize - 1
+        );
+        h.move_room("room-b", "room-c").unwrap();
+        assert_eq!(h.channel_reports("room-c").unwrap().len(), 1);
+        h.drop_room("room-c").unwrap();
+        assert!(h.channel_reports("room-c").unwrap().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]

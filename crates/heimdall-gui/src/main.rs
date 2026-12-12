@@ -153,6 +153,8 @@ const ID_CH_REMOVE_SERVER: i32 = 1109;
 const ID_CH_ANY_SERVER: i32 = 1110;
 const ID_REPORT_CHANNEL: i32 = 1111;
 const ID_SENT_REPORTS: i32 = 1112;
+const ID_CH_REPORTS: i32 = 1113;
+const ID_CH_TAKE_REPORTS: i32 = 1114;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -451,6 +453,10 @@ struct App {
     /// reports it shows.
     sent_view: Option<staff::ToolView>,
     sent_reports: Vec<heimdall_proto::SentReport>,
+    /// The Reports about a channel dialog's list, while it is open,
+    /// the channel it is for and the reports it shows.
+    channel_reports_view: Option<(String, staff::ToolView)>,
+    channel_reports: Vec<heimdall_core::engine::ChannelReportShown>,
     /// Sign-up and bot requests already told of, by name.
     requests_seen: std::collections::HashSet<String>,
     /// The server's channels, as staff last listed them.
@@ -1528,6 +1534,9 @@ impl App {
                 }
             }
             Event::SentReports { reports, lines } => self.sent_reports_came(reports, lines),
+            Event::ChannelReports { channel, reports } => {
+                self.channel_reports_came(&channel, reports)
+            }
             Event::ServerChannels(channels) => self.server_channels_came(channels),
             Event::ChannelStaff {
                 channel,
@@ -1655,7 +1664,10 @@ impl App {
                 self.missed = counts.into_iter().collect();
                 self.relabel();
             }
-            Event::Nudged { .. } | Event::Announcement { .. } | Event::AdminWarning { .. } => {
+            Event::Nudged { .. }
+            | Event::Announcement { .. }
+            | Event::AdminWarning { .. }
+            | Event::ChannelReportArrived { .. } => {
                 // Flashes the taskbar button when the window is not in
                 // front; the engine has said who and what.
                 self.w.frame.request_user_attention(UserAttentionFlag::Info);
@@ -2909,6 +2921,7 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
         ID_REPORT_PERSON => staff::report_from_selection(app),
         ID_REPORT_CHANNEL => staff::report_channel(app),
         ID_SENT_REPORTS => staff::sent_reports_dialog(app),
+        ID_CH_REPORTS => staff::channel_reports_dialog(app),
         ID_ADMIN_ANNOUNCE => {
             if let Some(text) = ask(
                 &frame,
@@ -3041,6 +3054,19 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         .then_some(Moderate::AnyServer),
         ID_CH_KEEP => retention_dialog(frame, &channel).map(Moderate::History),
         ID_CH_QUALITY => quality_dialog(frame, &channel).map(Moderate::Quality),
+        ID_CH_TAKE_REPORTS => choose(
+            frame,
+            &format!(
+                "A member who reports someone in {channel} to their server can send the same words to {channel}'s admins too. Whether {channel} takes these reports:"
+            ),
+            "Reports to the admins",
+            &[
+                format!("Members can send reports to {channel}'s admins"),
+                format!("{channel} takes no reports to its admins"),
+            ],
+            0,
+        )
+        .map(|chosen| Moderate::Reports(chosen == 0)),
         ID_CH_WELCOME => ask_with(
             frame,
             &format!("What people joining {channel} are shown. Leave it empty for none:"),
@@ -3342,6 +3368,15 @@ fn conversation_menu(app: &Shared) {
             ID_REPORT_CHANNEL,
             "Report this &channel to the server's moderators...",
             "Show the server's moderators what this channel is",
+        );
+    }
+    if let Item::Channel(c) = &item
+        && c.level.is_some()
+    {
+        menu = menu.append_item(
+            ID_CH_REPORTS,
+            &format!("Reports a&bout {}...", c.name),
+            "The reports members sent to this channel's admins",
         );
     }
     menu = menu.append_separator().append_item(
@@ -4135,11 +4170,18 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "Show the server's moderators what the selected channel is",
         );
     if channel_level.is_some() {
-        channel = channel.append_separator().append_item(
-            ID_CH_SETTINGS,
-            "Channel &settings...",
-            "Its staff, and what your level lets you do: kick, ban, settings, deleting it",
-        );
+        channel = channel
+            .append_separator()
+            .append_item(
+                ID_CH_SETTINGS,
+                "Channel &settings...",
+                "Its staff, and what your level lets you do: kick, ban, settings, deleting it",
+            )
+            .append_item(
+                ID_CH_REPORTS,
+                "Re&ports about this channel...",
+                "The reports members sent to the selected channel's admins",
+            );
     }
     let channel = channel.build();
     let lists = Menu::builder()
@@ -5010,6 +5052,8 @@ fn main() {
             report_draft: None,
             sent_view: None,
             sent_reports: Vec::new(),
+            channel_reports_view: None,
+            channel_reports: Vec::new(),
             requests_seen: std::collections::HashSet::new(),
             server_channels: Vec::new(),
             invitations: Vec::new(),

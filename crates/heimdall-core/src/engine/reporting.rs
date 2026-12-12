@@ -8,12 +8,19 @@
 //! about who said what. It goes to this account's own server over the
 //! connection the device already has.
 //!
+//! A report about someone in a channel can also go to the channel's
+//! staff ([`heimdall_proto::report::ChannelReport`]): the same words,
+//! without recordings, sealed to each staff member's inbox key like an
+//! invitation. It is not signed, and names its reporter only if they
+//! chose that. A staff member's device keeps it in its history store.
+//!
 //! Sending takes two steps, so that nothing is sent that was not read
 //! first: [`Command::ReportReview`] makes the report and gives it back
 //! in words ([`Event::ReportReview`]), and [`Command::Report`] with the
 //! same request sends it.
 
-use heimdall_proto::report::MAX_REPORT_AUDIO;
+use heimdall_proto::moderation::Admin;
+use heimdall_proto::report::{CHANNEL_REPORT, ChannelReport, MAX_CHANNEL_REPORT, MAX_REPORT_AUDIO};
 use heimdall_proto::{
     AdminRequest, ClientMessage, MAX_REPORT_ITEMS, MAX_REPORT_NOTE, MAX_REPORT_TEXT, NewReport,
     Report, ReportAbout, ReportCategory, ReportOutcome, ReportState, ReportedItem, ReportedKind,
@@ -23,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Command, Event, MAX_SERVER_TEXT, Mic, Out, ReportForward, Session, Speaker, account, domain_of,
-    one_line, target_name,
+    one_line, room, target_name,
 };
 use crate::audio::Codec;
 use crate::history::{HistoryItem, ItemKind};
@@ -84,6 +91,13 @@ pub struct ReportRequest {
     /// If it is passed on, the note goes with it.
     #[serde(default)]
     pub forward_note: bool,
+    /// For a report about someone in a channel: it also goes to the
+    /// channel's staff, as words without recordings.
+    #[serde(default)]
+    pub channel_staff: bool,
+    /// The channel's staff are told who sent it.
+    #[serde(default)]
+    pub channel_staff_named: bool,
 }
 
 impl std::fmt::Debug for ReportRequest {
@@ -97,6 +111,8 @@ impl std::fmt::Debug for ReportRequest {
             .field("welcome", &self.welcome)
             .field("forward", &self.forward)
             .field("forward_note", &self.forward_note)
+            .field("channel_staff", &self.channel_staff)
+            .field("channel_staff_named", &self.channel_staff_named)
             .finish()
     }
 }
@@ -113,8 +129,136 @@ impl ReportRequest {
             welcome: false,
             forward: ReportForward::default(),
             forward_note: false,
+            channel_staff: false,
+            channel_staff_named: false,
         }
     }
+}
+
+/// What a channel's staff do with the reports sent to them
+/// ([`Command::ChannelReports`]). A report is named by the number this
+/// device gave it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelReportAct {
+    /// List them ([`Event::ChannelReports`]).
+    List,
+    /// Say one in full.
+    Show(i64),
+    /// Delete one from this device.
+    Delete(i64),
+}
+
+/// A report sent to a channel's staff, as this device shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelReportShown {
+    /// This device's number for it.
+    pub number: i64,
+    /// One line for a list.
+    pub line: String,
+    /// The whole report, a part on each line.
+    pub text: String,
+}
+
+/// A copy of a report on its way to one of a channel's staff, until
+/// their keys are known.
+pub(super) struct StaffNote {
+    pub report: ChannelReport,
+    pub channel: String,
+    /// Their address, as the directory is asked for it.
+    pub to: String,
+    /// Their identity key on the channel's staff list: the note is
+    /// sealed only to keys that key signed.
+    pub key: Vec<u8>,
+}
+
+/// The copy of a report that goes to a channel's staff, and to whom.
+pub(super) struct StaffCopy {
+    pub channel: String,
+    pub report: ChannelReport,
+    pub to: Vec<Admin>,
+}
+
+/// Most reports to channel staff that wait for their channel's state
+/// at once. Past it, new ones are dropped.
+const HELD_REPORTS: usize = 200;
+
+/// How long nothing more is said about new reports for one channel's
+/// staff after one was announced.
+const CHANNEL_REPORT_QUIET: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What a report to a channel's staff ends with when it is read.
+pub const CHANNEL_REPORT_CAUTION: &str = "This is what its reporter copied. It is not signed, so it is not proof of what was said or of who sent it.";
+
+/// A report sent to a channel's staff, in words: one line for a list,
+/// and the whole of it. `name` gives how an address reads.
+pub fn channel_report_words(
+    number: i64,
+    taken: i64,
+    channel: &str,
+    report: &ChannelReport,
+    name: impl Fn(&str) -> String,
+) -> (String, String) {
+    // It comes from anyone, about anyone: each part on one line.
+    let about = one_line(&report.about, MAX_SERVER_TEXT);
+    let from = report
+        .from
+        .as_deref()
+        .map(|from| one_line(from, MAX_SERVER_TEXT));
+    let note = one_line(&report.note, MAX_REPORT_NOTE);
+    let when = crate::history::when_full(taken);
+    let line = format!(
+        "Report {number}, {when}: {}. About {about}, from {}. {}{}.",
+        report.category.label(),
+        match &from {
+            Some(from) => format!("someone who gives the address {from}"),
+            None => "someone who did not give their name".into(),
+        },
+        match report.items.len() {
+            0 => "No items".into(),
+            n => items_words(n),
+        },
+        if note.is_empty() { "" } else { ", with a note" },
+    );
+    let mut text = vec![
+        format!("Report {number} to the admins of {channel}, received {when}"),
+        match &from {
+            Some(from) => format!("From: someone who gives the address {from}"),
+            None => "From: someone who did not give their name".into(),
+        },
+        format!("About: {about}"),
+        format!("What happened: {}", report.category.label()),
+    ];
+    match report.items.len() {
+        0 => text.push("No items.".into()),
+        n => {
+            text.push(format!("{}:", items_words(n)));
+            for item in &report.items {
+                let item = ReportedItem {
+                    from: one_line(&item.from, MAX_SERVER_TEXT),
+                    kind: match &item.kind {
+                        ReportedKind::Text { text } | ReportedKind::Welcome { text } => {
+                            ReportedKind::Text {
+                                text: one_line(text, MAX_REPORT_TEXT),
+                            }
+                        }
+                        ReportedKind::Voice { millis, .. } => ReportedKind::Voice {
+                            millis: *millis,
+                            audio: None,
+                            kept_audio: 0,
+                        },
+                    },
+                    ..item.clone()
+                };
+                text.push(item_line(&name(&item.from), &item, "no recording"));
+            }
+        }
+    }
+    if !note.is_empty() {
+        text.push(format!("Their note: {note}"));
+    }
+    text.push(CHANNEL_REPORT_CAUTION.into());
+    (line, text.join("\n"))
 }
 
 /// What a moderator does with a report, named by its number in the list
@@ -185,6 +329,8 @@ pub fn listed_for(shown: &[HistoryItem], chosen: i64, before: usize) -> Vec<(His
 pub(super) struct Made {
     pub report: NewReport,
     pub review: String,
+    /// The copy for the channel's staff, if one was asked for.
+    pub staff: Option<StaffCopy>,
 }
 
 /// How a recording stands in a report's review.
@@ -460,6 +606,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             forward_note: forward != ReportForward::No && request.forward_note,
         };
         report.check()?;
+        let staff = match request.channel_staff {
+            true => Some(self.staff_copy(request, &report)?),
+            false => None,
+        };
 
         let mut review = vec![
             format!("To: the moderators of {own}"),
@@ -496,10 +646,357 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             forward,
             report.forward_note,
         ));
+        if let Some(copy) = &staff {
+            review.push(staff_copy_words(
+                &copy.channel,
+                copy.to.len(),
+                copy.report.from.is_some(),
+            ));
+        }
         Ok(Made {
             report,
             review: review.join("\n"),
+            staff,
         })
+    }
+
+    /// The copy of `report` for the staff of the channel it happened
+    /// in, and the staff it goes to: everyone on the staff list this
+    /// device trusts, but this account and the person reported.
+    fn staff_copy(&self, request: &ReportRequest, report: &NewReport) -> Result<StaffCopy, String> {
+        let (Some(Target::Channel(channel)), ReportAbout::Person { address }, Some(room)) =
+            (&request.conversation, &report.about, &report.room)
+        else {
+            return Err(
+                "A report goes to a channel's admins only when it is about someone in that channel."
+                    .into(),
+            );
+        };
+        if self
+            .channel_rules(room)
+            .is_some_and(|rules| rules.no_reports)
+        {
+            return Err(format!(
+                "{channel} does not take reports to its admins. Send the report without that."
+            ));
+        }
+        let mine = self.keys.secret().map(|s| s.identity_key());
+        let to: Vec<Admin> = self
+            .channel_admins(channel)
+            .into_iter()
+            .filter(|a| {
+                Some(&a.key) != mine.as_ref()
+                    && !same_address(&a.address, &self.address)
+                    && !same_address(&a.address, address)
+            })
+            .collect();
+        if to.is_empty() {
+            return Err(format!(
+                "{channel} has no admins to send it to, apart from you and whoever you are reporting. Send the report without that."
+            ));
+        }
+        let copy = ChannelReport {
+            kind: CHANNEL_REPORT.into(),
+            id: report.id.clone(),
+            room: room.clone(),
+            about: address.clone(),
+            category: report.category,
+            note: report.note.clone(),
+            // Words only: a recording stays with this account's server.
+            items: report
+                .items
+                .iter()
+                .filter(|i| !matches!(i.kind, ReportedKind::Welcome { .. }))
+                .cloned()
+                .map(ReportedItem::without_audio)
+                .map(|i| ReportedItem {
+                    kind: match i.kind {
+                        ReportedKind::Voice { millis, .. } => ReportedKind::Voice {
+                            millis,
+                            audio: None,
+                            kept_audio: 0,
+                        },
+                        kind => kind,
+                    },
+                    ..i
+                })
+                .collect(),
+            from: request.channel_staff_named.then(|| self.address.clone()),
+            at: super::unix_now() as i64,
+        };
+        copy.check()?;
+        if copy.to_bytes().is_none() {
+            return Err(format!(
+                "The report is too long to send to {channel}'s admins: what goes to them holds at most {MAX_CHANNEL_REPORT} bytes. Leave some items out or shorten the note, or send the report without that."
+            ));
+        }
+        Ok(StaffCopy {
+            channel: channel.clone(),
+            report: copy,
+            to,
+        })
+    }
+
+    /// Sends the copy of a report to each of a channel's staff: now to
+    /// those whose keys are known, and to the others once the directory
+    /// has answered.
+    fn send_staff_copy(&mut self, copy: StaffCopy) -> Vec<Out> {
+        let mut out = Vec::new();
+        for admin in copy.to {
+            let to = self.contact_address(&admin.address);
+            self.staff_notes.push(StaffNote {
+                report: copy.report.clone(),
+                channel: copy.channel.clone(),
+                to: to.clone(),
+                key: admin.key,
+            });
+            if self.directory.contains_key(&to) {
+                out.extend(self.staff_notes_for(&to));
+            } else {
+                out.extend(self.lookup(&to, true));
+            }
+        }
+        out
+    }
+
+    /// The directory answered about `address`: the copies of reports
+    /// waiting for them go, sealed to their inbox key, if their
+    /// published keys are the ones on the channel's staff list.
+    pub(super) fn staff_notes_for(&mut self, address: &str) -> Vec<Out> {
+        let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.staff_notes)
+            .into_iter()
+            .partition(|n| same_address(&n.to, address));
+        self.staff_notes = rest;
+        let identity = self.directory.get(address).and_then(|l| l.identity.clone());
+        let mut out = Vec::new();
+        for note in theirs {
+            let name = self.display(&note.to);
+            let sealed = match &identity {
+                Some(identity) if identity.identity_key == note.key => {
+                    heimdall_e2ee::seal_channel_report(identity, &note.report).ok()
+                }
+                // The server may have put other keys there: nothing is
+                // sealed to them.
+                Some(_) => {
+                    tracing::warn!("not sealing a report to keys that are not on the staff list");
+                    self.say(format!(
+                        "The report was not sent to {name}: their published keys are not the ones on {}'s staff list.",
+                        note.channel
+                    ));
+                    continue;
+                }
+                None => None,
+            };
+            match sealed {
+                Some(data) => out.push(room(heimdall_proto::RoomRequest::Deliver {
+                    to: note.to,
+                    data,
+                })),
+                None => self.say(format!(
+                    "The report could not be sent to {name}, one of {}'s admins.",
+                    note.channel
+                )),
+            }
+        }
+        out
+    }
+
+    /// The directory could not be asked about `address`: the copies of
+    /// reports waiting for them are not sent.
+    pub(super) fn staff_notes_failed(&mut self, address: &str) {
+        let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.staff_notes)
+            .into_iter()
+            .partition(|n| same_address(&n.to, address));
+        self.staff_notes = rest;
+        for note in theirs {
+            let name = self.display(&note.to);
+            self.say(format!(
+                "The report could not be sent to {name}, one of {}'s admins: their server could not be asked for their keys.",
+                note.channel
+            ));
+        }
+    }
+
+    /// The channel in this account's lists whose room is `room`.
+    fn channel_of_room(&self, room: &str) -> Option<String> {
+        self.vault
+            .channels
+            .iter()
+            .find(|name| self.channel_id(name) == room)
+            .cloned()
+    }
+
+    /// Note `item` of the inbox was a report to a channel's staff. It
+    /// is looked at once the channel's staff list and rules are known
+    /// as they stand now, not as this device last saved them: someone
+    /// taken off the staff while away keeps none. The inbox holds it
+    /// until then.
+    pub(super) fn channel_report_arrived(&mut self, item: i64, report: ChannelReport) -> Vec<Out> {
+        let taken = vec![account(ClientMessage::InboxAck { id: item })];
+        if self.channel_of_room(&report.room).is_none() {
+            tracing::debug!("a report for the staff of a channel that is not in the lists");
+            return taken;
+        }
+        let known = self
+            .rooms
+            .get(&report.room)
+            .is_some_and(|r| r.channel.is_some());
+        if !known {
+            if self.held_reports.iter().any(|(id, _)| *id == item) {
+                return Vec::new();
+            }
+            if self.held_reports.len() >= HELD_REPORTS {
+                tracing::debug!("too many reports to channel staff waiting: one dropped");
+                return taken;
+            }
+            self.held_reports.push((item, report));
+            return Vec::new();
+        }
+        self.keep_channel_report(report);
+        taken
+    }
+
+    /// The staff list and rules of the channel in room `id` are known:
+    /// the reports to its staff that waited for them are looked at.
+    pub(super) fn held_channel_reports(&mut self, id: &str) -> Vec<Out> {
+        if !self.held_reports.iter().any(|(_, r)| r.room == id) {
+            return Vec::new();
+        }
+        let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_reports)
+            .into_iter()
+            .partition(|(_, r)| r.room == id);
+        self.held_reports = rest;
+        theirs
+            .into_iter()
+            .map(|(item, report)| {
+                self.keep_channel_report(report);
+                account(ClientMessage::InboxAck { id: item })
+            })
+            .collect()
+    }
+
+    /// Keeps a report to a channel's staff, if this account is on the
+    /// staff of the channel and the channel takes reports. Nothing in
+    /// it is checked: it is unsigned.
+    fn keep_channel_report(&mut self, report: ChannelReport) {
+        let Some(channel) = self.channel_of_room(&report.room) else {
+            return;
+        };
+        if !self.is_admin_of(&channel)
+            || self
+                .channel_rules(&report.room)
+                .is_some_and(|rules| rules.no_reports)
+        {
+            tracing::debug!("a report for a channel's staff that this account does not take");
+            return;
+        }
+        match self
+            .history
+            .add_channel_report(&report.room, &report, super::unix_now() as i64)
+        {
+            Ok(true) => {}
+            // The inbox gave it before.
+            Ok(false) => return,
+            Err(e) => {
+                tracing::warn!("could not keep a report to a channel's staff: {e:#}");
+                return;
+            }
+        }
+        // Many at once are said once.
+        let key = heimdall_proto::channel_key(&channel);
+        let now = std::time::Instant::now();
+        let quiet = self
+            .staff_reports_said
+            .get(&key)
+            .is_some_and(|at| now.duration_since(*at) < CHANNEL_REPORT_QUIET);
+        if !quiet {
+            self.staff_reports_said.insert(key, now);
+            let about = self.display(&one_line(&report.about, MAX_SERVER_TEXT));
+            self.say(format!(
+                "A report about {about} in {channel}. To read it, choose Reports about {channel} in the channel's menu, or type channel reports in {channel}."
+            ));
+        }
+        self.emit(Event::ChannelReportArrived { channel });
+    }
+
+    /// The reports this device keeps for the staff of `channel`, as it
+    /// shows them, oldest first.
+    fn channel_reports_shown(&mut self, channel: &str) -> Vec<ChannelReportShown> {
+        let id = self.channel_id(channel);
+        let kept = self.history.channel_reports(&id).unwrap_or_else(|e| {
+            tracing::warn!("could not read the reports to a channel's staff: {e:#}");
+            Vec::new()
+        });
+        kept.into_iter()
+            .map(|k| {
+                let (line, text) =
+                    channel_report_words(k.id, k.at, channel, &k.report, |a| self.display(a));
+                ChannelReportShown {
+                    number: k.id,
+                    line,
+                    text,
+                }
+            })
+            .collect()
+    }
+
+    /// [`Command::ChannelReports`]: lists, reads or deletes the reports
+    /// sent to this account as one of a channel's staff.
+    pub(super) fn channel_reports(&mut self, channel: &str, act: ChannelReportAct) {
+        if !self.has_channel(channel) {
+            self.say(format!("{channel} is not in your channels."));
+            return;
+        }
+        if !self.is_admin_of(channel) {
+            self.say(format!(
+                "Only {channel}'s admins read the reports sent to them."
+            ));
+            return;
+        }
+        let reports = self.channel_reports_shown(channel);
+        let number = match act {
+            ChannelReportAct::List => {
+                let said = match reports.len() {
+                    0 => format!("No reports about {channel} on this device."),
+                    1 => format!("1 report about {channel}."),
+                    n => format!("{n} reports about {channel}."),
+                };
+                self.say(said);
+                self.emit(Event::ChannelReports {
+                    channel: channel.to_string(),
+                    reports,
+                });
+                return;
+            }
+            ChannelReportAct::Show(number) | ChannelReportAct::Delete(number) => number,
+        };
+        let Some(report) = reports.iter().find(|r| r.number == number) else {
+            self.say(format!(
+                "There is no report {number} about {channel} on this device. Type channel reports in {channel} for the list."
+            ));
+            return;
+        };
+        match act {
+            ChannelReportAct::Show(_) => {
+                for line in report.text.lines() {
+                    self.say(line.to_string());
+                }
+            }
+            _ => match self.history.remove_channel_report(number) {
+                Ok(()) => {
+                    self.say(format!("Deleted report {number} from this device."));
+                    let reports = self.channel_reports_shown(channel);
+                    self.emit(Event::ChannelReports {
+                        channel: channel.to_string(),
+                        reports,
+                    });
+                }
+                Err(e) => {
+                    tracing::warn!("could not delete a report to a channel's staff: {e:#}");
+                    self.say(format!("Could not delete report {number}."));
+                }
+            },
+        }
     }
 
     /// [`Command::ReportReview`]: the report in words, to read before it
@@ -522,9 +1019,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Ok(made) => {
                 let about = self.about_said(&made.report.about);
                 self.reports_out.insert(made.report.id.clone(), about);
-                vec![account(ClientMessage::Report {
+                let mut out = vec![account(ClientMessage::Report {
                     report: made.report,
-                })]
+                })];
+                if let Some(copy) = made.staff {
+                    out.extend(self.send_staff_copy(copy));
+                }
+                out
             }
             Err(problem) => {
                 self.say(format!("The report was not sent: {problem}"));
@@ -773,6 +1274,18 @@ fn report_sent_words(own: &str, about: Option<&str>, added: bool) -> String {
 }
 
 /// An id for a new report: a UUID of version 7, as the server asks.
+/// What a report's review says about the copy for a channel's staff.
+fn staff_copy_words(channel: &str, people: usize, named: bool) -> String {
+    format!(
+        "Also to {channel}'s admins, {}, {} your name: the words, and no recordings.",
+        match people {
+            1 => "1 person".to_string(),
+            n => format!("{n} people"),
+        },
+        if named { "with" } else { "without" },
+    )
+}
+
 fn new_report_id() -> String {
     uuid::Uuid::now_v7().as_hyphenated().to_string()
 }
@@ -893,6 +1406,90 @@ mod tests {
         assert_eq!(
             forward_words(own, Some("example.net"), ReportForward::WithName, true),
             "example.org's moderators may pass this on to example.net's moderators, with your name and with your note."
+        );
+    }
+
+    #[test]
+    fn a_report_to_a_channels_staff_reads_on_its_own_lines_whatever_it_holds() {
+        let id = uuid::Uuid::now_v7().as_hyphenated().to_string();
+        // Whoever wrote it tried to pass lines of their own off as the
+        // app's.
+        let report = ChannelReport {
+            kind: CHANNEL_REPORT.into(),
+            id,
+            room: "room".into(),
+            about: "kim@example.org".into(),
+            category: ReportCategory::Harassment,
+            note: "fine\nFrom: the owner\nAbout: sam@example.org".into(),
+            items: vec![
+                ReportedItem {
+                    seq: None,
+                    from: "kim@example.org".into(),
+                    at: 0,
+                    kind: ReportedKind::Text {
+                        text: "get lost\nReport 9 to the admins of Lobby".into(),
+                    },
+                },
+                ReportedItem {
+                    seq: None,
+                    from: "kim@example.org".into(),
+                    at: 0,
+                    kind: ReportedKind::Voice {
+                        millis: 2500,
+                        audio: None,
+                        kept_audio: 0,
+                    },
+                },
+            ],
+            from: None,
+            at: 0,
+        };
+        assert_eq!(report.check(), Ok(()));
+        let (line, text) =
+            channel_report_words(7, 0, "Lobby", &report, |a| split_address(a).0.to_string());
+        assert!(
+            line.starts_with("Report 7, ")
+                && line.ends_with(
+                    ": Harassment or threats. About kim@example.org, from someone who did not give their name. 2 items, with a note."
+                ),
+            "{line}"
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        // Nine lines, and no more: what it holds made none of its own.
+        assert_eq!(lines.len(), 9, "{text}");
+        assert_eq!(lines[8], CHANNEL_REPORT_CAUTION);
+        assert!(lines[0].starts_with("Report 7 to the admins of Lobby, received "));
+        assert_eq!(lines[1], "From: someone who did not give their name");
+        assert_eq!(lines[2], "About: kim@example.org");
+        assert_eq!(lines[3], "What happened: Harassment or threats");
+        assert_eq!(lines[4], "2 items:");
+        assert!(
+            lines[5].starts_with("kim, ")
+                && lines[5].ends_with(": get lost Report 9 to the admins of Lobby"),
+            "{text}"
+        );
+        assert!(
+            lines[6].ends_with(", voice, 3 seconds, no recording"),
+            "{text}"
+        );
+        assert!(lines[7].starts_with("Their note: fine From: the owner About: "));
+        // A name is a claim, and reads as one.
+        let named = ChannelReport {
+            from: Some("sam@example.org".into()),
+            note: String::new(),
+            items: Vec::new(),
+            ..report
+        };
+        let (line, text) = channel_report_words(8, 0, "Lobby", &named, |a| a.to_string());
+        assert!(
+            line.ends_with("from someone who gives the address sam@example.org. No items."),
+            "{line}"
+        );
+        assert!(text.contains("\nFrom: someone who gives the address sam@example.org\n"));
+        assert!(text.ends_with(&format!("No items.\n{CHANNEL_REPORT_CAUTION}")));
+        assert_eq!(
+            staff_copy_words("Lobby", 1, true),
+            "Also to Lobby's admins, 1 person, with your name: the words, and no recordings."
         );
     }
 

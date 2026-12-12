@@ -838,6 +838,221 @@ async fn channel_admins_take_over_set_limits_and_ban() {
         .await;
 }
 
+/// A report about someone in a channel goes to the channel's staff
+/// too, if its reporter chooses that: the words, sealed to each of
+/// them, unsigned, and without the reporter's name unless given.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
+    use heimdall_core::engine::{
+        CHANNEL_REPORT_CAUTION, ChannelReportAct, ChannelReportShown, ReportPick, ReportRequest,
+        ReportWho,
+    };
+    use heimdall_core::history::ItemKind;
+    use heimdall_proto::moderation::Level;
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let root_store = dir.path().join("root.db");
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut root = Client::with_keys(&server, "Root", &root_store).await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    for other in [&mut root, &mut bo] {
+        other.send(Command::AddChannel("lobby".into()));
+        other.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    }
+    for client in [&mut kim, &mut sam, &mut root, &mut bo] {
+        client.wait_online("Lobby", 3).await;
+    }
+    let moderate = |what| Command::Moderate {
+        channel: "Lobby".into(),
+        what,
+    };
+    let reports = |act| Command::ChannelReports {
+        channel: "Lobby".into(),
+        act,
+    };
+    async fn listed(client: &mut Client, count: usize) -> Vec<ChannelReportShown> {
+        client.send(Command::ChannelReports {
+            channel: "Lobby".into(),
+            act: ChannelReportAct::List,
+        });
+        let Event::ChannelReports { reports, .. } = client
+            .wait(|e| matches!(e, Event::ChannelReports { reports, .. } if reports.len() == count))
+            .await
+        else {
+            unreachable!()
+        };
+        reports
+    }
+    // Kim made the channel and owns it. Bo and Root are moderators.
+    for name in ["Bo", "Root"] {
+        kim.send(moderate(Moderate::Staff(
+            name.into(),
+            Some(Level::Moderator),
+        )));
+    }
+    bo.wait_say("You are now a moderator of Lobby").await;
+    root.wait_say("You are now a moderator of Lobby").await;
+    sam.send(moderate(Moderate::Show));
+    sam.wait_say("Moderators: Bo, Root").await;
+
+    // Bo writes something, and Sam reports it from the history.
+    bo.send(Command::SendMessage {
+        to: lobby.clone(),
+        text: "get lost".into(),
+        reply_to: None,
+    });
+    sam.wait(|e| matches!(e, Event::Item { live: true, item, .. } if !item.own))
+        .await;
+    sam.send(Command::History(lobby.clone()));
+    let Event::History { items, .. } = sam.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let item = items
+        .iter()
+        .find(|i| matches!(&i.kind, ItemKind::Text { text } if text == "get lost"))
+        .expect("what Bo wrote is in the history")
+        .id;
+    let request = |named: bool| ReportRequest {
+        items: vec![ReportPick { item, audio: true }],
+        note: "Every day.".into(),
+        channel_staff: true,
+        channel_staff_named: named,
+        ..ReportRequest::about(ReportWho::Person("Bo".into()), Some(lobby.clone()))
+    };
+    // He reads where it goes before he sends it: to the staff but
+    // himself and Bo, whom it is about.
+    sam.send(Command::ReportReview(request(false)));
+    let Event::ReportReview { text, .. } =
+        sam.wait(|e| matches!(e, Event::ReportReview { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(
+        text.ends_with(
+            "Also to Lobby's admins, 2 people, without your name: the words, and no recordings."
+        ),
+        "{text}"
+    );
+
+    // Root is away when it is sent, and is taken off the staff before
+    // coming back.
+    quit(root).await;
+    sam.send(Command::Report(request(false)));
+    sam.wait_say("Report sent to").await;
+    kim.wait_say("A report about Bo in Lobby.").await;
+    let kept = listed(&mut kim, 1).await;
+    let text = &kept[0].text;
+    assert!(text.contains(": get lost"), "{text}");
+    assert!(
+        text.contains("From: someone who did not give their name"),
+        "{text}"
+    );
+    assert!(
+        text.to_lowercase().contains("about: bo@example.org"),
+        "{text}"
+    );
+    assert!(text.contains("Their note: Every day."), "{text}");
+    assert!(text.ends_with(CHANNEL_REPORT_CAUTION), "{text}");
+    // Nothing in it names Sam.
+    assert!(!text.to_lowercase().contains("sam"), "{text}");
+    assert!(
+        !kept[0].line.to_lowercase().contains("sam"),
+        "{}",
+        kept[0].line
+    );
+    // Reading it says the same, line by line.
+    kim.send(reports(ChannelReportAct::Show(kept[0].number)));
+    kim.wait_say("Their note: Every day.").await;
+
+    // Bo is on the staff and is the one reported: no copy went to Bo.
+    assert!(listed(&mut bo, 0).await.is_empty());
+    // Sam is not on the staff, and reads none.
+    sam.send(reports(ChannelReportAct::List));
+    sam.wait_say("Only Lobby's admins read the reports sent to them.")
+        .await;
+
+    // A copy waits for Root, who is a moderator no longer by the time
+    // it is read: it is not kept, and Root is told nothing.
+    kim.send(moderate(Moderate::Staff("Root".into(), None)));
+    kim.wait_say("Root is no longer on the staff of Lobby.")
+        .await;
+    loop {
+        sam.send(moderate(Moderate::Show));
+        let Event::Say(staff) = sam
+            .wait(|e| matches!(e, Event::Say(said) if said.contains("Owners: ")))
+            .await
+        else {
+            unreachable!()
+        };
+        if !staff.contains("Root") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let mut root = Client::with_keys(&server, "Root", &root_store).await;
+    root.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    root.send(reports(ChannelReportAct::List));
+    root.wait_say("Only Lobby's admins read the reports sent to them.")
+        .await;
+    assert!(
+        !root
+            .earlier()
+            .iter()
+            .any(|said| said.contains("A report about")),
+        "{:?}",
+        root.earlier()
+    );
+
+    // With his name, if he chooses that. It is a second report to the
+    // staff, and it says who claims to have sent it. His server takes
+    // one report a day from an account this new; the copy for the
+    // channel's staff does not go through his server's report queue,
+    // and is held to the limits for notes instead.
+    sam.send(Command::Report(request(true)));
+    sam.wait_say("You have sent many reports recently.").await;
+    kim.wait(|e| matches!(e, Event::ChannelReportArrived { channel } if channel == "Lobby"))
+        .await;
+    let kept = listed(&mut kim, 2).await;
+    assert!(
+        kept[1]
+            .text
+            .to_lowercase()
+            .contains("from: someone who gives the address sam@example.org"),
+        "{}",
+        kept[1].text
+    );
+    // Kim deletes the first from this device.
+    kim.send(reports(ChannelReportAct::Delete(kept[0].number)));
+    kim.wait_say(&format!(
+        "Deleted report {} from this device.",
+        kept[0].number
+    ))
+    .await;
+    let left = listed(&mut kim, 1).await;
+    assert_eq!(left[0].number, kept[1].number);
+
+    // The channel stops taking reports: its members' lists say so, and
+    // a report to its staff is not made.
+    kim.send(moderate(Moderate::Reports(false)));
+    sam.wait_lists(|channels, _| channels.iter().any(|c| c.name == "Lobby" && c.no_reports))
+        .await;
+    sam.send(Command::ReportReview(request(false)));
+    sam.wait_say("Lobby does not take reports to its admins.")
+        .await;
+    sam.send(moderate(Moderate::Show));
+    sam.wait_say("Takes no reports to its admins.").await;
+    // Sending it anyway sends nothing to them.
+    sam.send(Command::Report(request(false)));
+    sam.wait_say("The report was not sent: Lobby does not take reports to its admins.")
+        .await;
+    kim.send(moderate(Moderate::Reports(true)));
+    sam.wait_lists(|channels, _| channels.iter().any(|c| c.name == "Lobby" && !c.no_reports))
+        .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn invite_only_channels_and_their_sealed_welcome() {
     let server = start_server().await;

@@ -150,6 +150,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
                         | Event::Admin { .. }
                         | Event::ReportReview { .. }
                         | Event::SentReports { .. }
+                        | Event::ChannelReports { .. }
                         | Event::ServerChannels(_)
                         | Event::Devices(_)
                         | Event::Invites(_)

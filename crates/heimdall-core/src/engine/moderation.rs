@@ -84,6 +84,8 @@ pub(super) enum RuleChange {
     RemoveServer(String),
     /// No list: the channel takes people from any server.
     AnyServer,
+    /// Whether members may send reports to the channel's staff.
+    Reports(bool),
 }
 
 /// Puts `domain` on a list of servers, in lower case, once.
@@ -154,6 +156,7 @@ impl RuleChange {
                 }
             }
             RuleChange::AnyServer => p.servers.clear(),
+            RuleChange::Reports(taken) => p.no_reports = !taken,
         }
     }
 }
@@ -215,6 +218,8 @@ pub enum Moderate {
     /// Delete the channel's list of servers: it takes people from any
     /// server.
     AnyServer,
+    /// Whether members may send reports to the channel's staff.
+    Reports(bool),
     /// Say who the admins are and what the rules are.
     Show,
 }
@@ -234,6 +239,7 @@ impl Moderate {
             | Moderate::AllowServer(_)
             | Moderate::RemoveServer(_)
             | Moderate::AnyServer
+            | Moderate::Reports(_)
             | Moderate::Staff(..) => Level::Admin,
             Moderate::MakePrivate | Moderate::MakePublic | Moderate::Close => Level::Owner,
         }
@@ -516,6 +522,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 missing,
             });
         }
+        // The lists say whether a channel takes reports to its staff.
+        let takes_none = |rules: Option<&Policy>| rules.is_some_and(|r| r.no_reports);
+        if takes_none(before.rules.as_ref()) != takes_none(self.channel_rules(id).as_ref()) {
+            self.lists_changed();
+        }
         let quality_now = self.channel_rules(id).and_then(|r| r.quality);
         if let Some(earlier) = &before.rules
             && earlier.quality != quality_now
@@ -558,6 +569,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         out.extend(self.check_welcome(id));
         // A move said before the admins were known can be checked now.
         out.extend(self.check_moved(id));
+        // So can reports to the channel's staff that waited for its
+        // staff list as it stands now.
+        out.extend(self.held_channel_reports(id));
         out
     }
 
@@ -920,6 +934,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.publish(&id, RuleChange::Quality(range))
             }
             Moderate::Welcome(text) => self.set_welcome(channel, &id, text, &admin, &challenge),
+            Moderate::Reports(taken) => {
+                self.say(if taken {
+                    format!("Members of {channel} can send reports to its admins.")
+                } else {
+                    format!(
+                        "{channel} no longer takes reports to its admins. Members can still report to their own server."
+                    )
+                });
+                self.publish(&id, RuleChange::Reports(taken))
+            }
             Moderate::MakePrivate if self.is_private(channel) => {
                 self.say(format!("{channel} is invite-only already."));
                 Vec::new()
@@ -1396,6 +1420,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if let Some(text) = self.welcome_text(id) {
             parts.push(format!("Welcome message: {text}"));
+        }
+        if info.rules.as_ref().is_some_and(|r| r.no_reports) {
+            parts.push("Takes no reports to its admins.".into());
         }
         if self.is_private(channel) {
             parts.push(

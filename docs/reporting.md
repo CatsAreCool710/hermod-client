@@ -80,6 +80,11 @@ example.org is your server. It has, in order:
 - When the report concerns another server, three checkboxes about
   passing it on. See
   [reports that concern another server](#reports-that-concern-another-server).
+- When the report is about a person and its items are from a channel,
+  **Also send to General's admins** and **Include my name for General's
+  admins**, where General is the channel. Neither is checked. They are
+  left out for a channel that takes no such reports. See
+  [reports to a channel's admins](#reports-to-a-channels-admins).
 - **Review...**, the default button, and **Cancel**.
 
 **Review...** sends nothing. It opens "Review the report", a read-only
@@ -118,6 +123,8 @@ After what each command names, you can add these words:
 | `here` | Keeps the report on your server. | The moderators may pass it on. |
 | `named` | Lets your name go with it if it is passed on. | Your name does not go. |
 | `with-note` | Lets your note go with it if it is passed on. | Your note does not go. |
+| `admins` | For `history report` in a channel: also sends the words to the channel's admins, without recordings and without your name. See [reports to a channel's admins](#reports-to-a-channels-admins). | Nothing goes to them. |
+| `admins-named` | The same, with your name. | Nothing goes to them. |
 | `note TEXT` | Your note. It must come last. | No note. |
 
 The app then shows "This will be sent:" and the report, line for line
@@ -152,6 +159,105 @@ many you may send, and **Reports you sent** shows one report.
 When a moderator resolves your report, you are told "example.org's
 moderators have looked at your report about kim@example.net." You are
 not told what they did.
+
+## Reports to a channel's admins
+
+A channel's admins are its staff: its owners, admins and moderators.
+They are members of the channel who run it. They are not your server's
+staff, and they can act in the channel: kick, ban, or delete an item
+for everyone. So a report about what someone did in a channel can go
+to them too.
+
+This is off unless you choose it for a report. When you choose it:
+
+- Your app sends a copy of the report to each person on the channel's
+  staff list, except you and the person you report. The review ends
+  with a line that says so, as in "Also to General's admins, 2 people,
+  without your name: the words, and no recordings."
+- The copy holds what happened, the items you ticked as plain words,
+  and your note. It holds no recording: a voice message goes as its
+  sender, its time and its length. It holds your address only if you
+  choose **Include my name for General's admins**, or `admins-named`.
+- Each copy is encrypted for one person on the staff, so only their
+  devices can read it. It is not signed, so it is not proof of what
+  was said or of who sent it.
+- Your server and theirs see that a note went from your account to
+  each of them. They do not see what it says. Someone who knows this
+  can guess that you sent a report, even without your name in it.
+- The copy must fit in one note of 4,048 bytes. If it does not, the
+  review says "The report is too long to send to General's admins" and
+  nothing is sent. Leave some items out, shorten the note, or uncheck
+  the box.
+- The copies do not go through your server's report queue. They are
+  held to the limits for contact requests and channel invites instead.
+  So they go even when your server refuses the report itself, for
+  example with "You have sent many reports recently. Try again later."
+- You are not told what the channel's admins did.
+
+A channel can refuse these reports. Then the desktop app leaves the
+two checkboxes out, and the terminal clients say "General does not
+take reports to its admins. Send the report without that."
+
+### For a channel's staff
+
+When a member sends such a report, your app says "A report about Kim
+in General. To read it, choose Reports about General in the channel's
+menu, or type channel reports in General." Reports that arrive within
+30 seconds of that one are kept without being announced.
+
+The device that takes a report from your account's inbox keeps it,
+encrypted like the history. Your other devices do not get it. A device
+keeps at most 100 reports for one channel, and deletes the oldest past
+that. Clearing the channel's history leaves them. Leaving the channel
+deletes them. A report that arrives after you were taken off the
+staff is not kept.
+
+In the desktop app, select the channel and choose **Channel > Reports
+about this channel...**, or **Reports about General...** in the
+conversation's menu. The dialog lists the reports, oldest first, as in
+"Report 3, 12 December 14:02: Spam. About kim@example.net, from
+someone who did not give their name. 2 items, with a note." The
+buttons are:
+
+- **Read...**: the whole report in a read-only text field.
+- **Delete...**: deletes it from this device, after asking. Whoever
+  sent it is not told, and the other admins keep their copies.
+- **Close**.
+
+A report reads like this:
+
+```text
+Report 3 to the admins of General, received 12 December 14:02
+From: someone who did not give their name
+About: kim@example.net
+What happened: Spam
+2 items:
+Kim, 12 December 13:58: buy now
+Kim, 12 December 13:59, voice, 8 seconds, no recording
+Their note: Every day.
+This is what its reporter copied. It is not signed, so it is not proof of what was said or of who sent it.
+```
+
+With a name, the second line is "From: someone who gives the address
+sam@example.org". The name is a claim like the rest.
+
+In the terminal clients:
+
+| Command | Who | What it does |
+|---------|-----|--------------|
+| `channel reports [in CHANNEL]` | Moderators | Lists the reports this device keeps for the channel's staff. |
+| `channel reports N [in CHANNEL]` | Moderators | Reads report N. |
+| `channel reports delete N [in CHANNEL]` | Moderators | Deletes report N from this device, after asking. |
+| `channel reports off [in CHANNEL]` | Admins | The channel takes no reports to its admins. Members' apps stop offering it. |
+| `channel reports on [in CHANNEL]` | Admins | The channel takes them again. This is the default. |
+
+In the desktop app, **Channel settings... > Reports to the admins...**
+sets the same, for admins and owners. **Channel > Channel info** says
+"Takes no reports to its admins." for a channel that takes none.
+
+Act on a report with what the channel gives you. You have no powers
+on any server because of it, and nothing tells the reporter's server
+what you did.
 
 ## The reports you sent
 

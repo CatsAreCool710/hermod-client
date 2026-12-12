@@ -1919,6 +1919,11 @@ impl Model {
                     self.say(line);
                 }
             }
+            Event::ChannelReports { channel, reports } => {
+                for line in commands::channel_report_lines(&channel, &reports) {
+                    self.say(line);
+                }
+            }
             Event::ServerChannels(channels) => {
                 for line in commands::server_channel_lines(&channels) {
                     self.say(line);
@@ -1999,6 +2004,7 @@ impl Model {
             Event::Nudged { .. }
             | Event::Announcement { .. }
             | Event::AdminWarning { .. }
+            | Event::ChannelReportArrived { .. }
             | Event::Motd(_)
             | Event::Keep(_) => {}
             Event::Talking { on, to, scripted } => {

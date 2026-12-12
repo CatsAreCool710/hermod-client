@@ -895,6 +895,10 @@ pub struct ReportOptions {
     /// Recordings of voice messages go with it: not after
     /// `no-recordings`.
     pub audio: bool,
+    /// `admins`: it also goes to the staff of the channel it happened
+    /// in. `admins-named`: with the reporter's address.
+    pub channel_staff: bool,
+    pub channel_staff_named: bool,
     pub note: String,
 }
 
@@ -905,13 +909,15 @@ impl Default for ReportOptions {
             forward: ReportForward::default(),
             forward_note: false,
             audio: true,
+            channel_staff: false,
+            channel_staff_named: false,
             note: String::new(),
         }
     }
 }
 
 /// How the report commands read, after what each names.
-pub const REPORT_OPTIONS: &str = "Add as and what happened: spam, harassment, hate, sexual, impersonation, illegal or other. Add note and your own words, last. When the person, the channel or the conversation is on another server, your server's moderators may pass the report on to that server's, without your name and without your note: add here to keep it on your server, named to let your name go with it, and with-note to let your note go with it. Add no-recordings to leave the recordings of voice messages out. You read the report before anything is sent.";
+pub const REPORT_OPTIONS: &str = "Add as and what happened: spam, harassment, hate, sexual, impersonation, illegal or other. Add note and your own words, last. When the person, the channel or the conversation is on another server, your server's moderators may pass the report on to that server's, without your name and without your note: add here to keep it on your server, named to let your name go with it, and with-note to let your note go with it. Add no-recordings to leave the recordings of voice messages out. For someone in a channel, add admins to send the words, without recordings and without your name, to the channel's admins too, or admins-named to send them with your name. You read the report before anything is sent.";
 
 /// What a terminal says before a report is sent, after showing it.
 pub const REPORT_ASK: &str = "Type yes to send it. Anything else cancels, and nothing is sent.";
@@ -946,7 +952,16 @@ pub fn sent_report_lines(lines: Vec<String>) -> Vec<String> {
 /// Splits what follows a report command into what it names (the words
 /// before the first option) and its options.
 fn report_options(args: &str) -> Result<(String, ReportOptions), String> {
-    const WORDS: [&str; 6] = ["as", "here", "named", "with-note", "no-recordings", "note"];
+    const WORDS: [&str; 8] = [
+        "as",
+        "here",
+        "named",
+        "with-note",
+        "no-recordings",
+        "admins",
+        "admins-named",
+        "note",
+    ];
     let mut options = ReportOptions::default();
     let mut named = Vec::new();
     let mut rest = args.trim();
@@ -974,6 +989,11 @@ fn report_options(args: &str) -> Result<(String, ReportOptions), String> {
             "named" => options.forward = ReportForward::WithName,
             "with-note" => options.forward_note = true,
             "no-recordings" => options.audio = false,
+            "admins" => options.channel_staff = true,
+            "admins-named" => {
+                options.channel_staff = true;
+                options.channel_staff_named = true;
+            }
             "note" => {
                 options.note = rest.to_string();
                 break;
@@ -993,6 +1013,8 @@ fn review(about: ReportWho, conversation: Option<Target>, options: ReportOptions
         note: options.note,
         forward: options.forward,
         forward_note: options.forward_note,
+        channel_staff: options.channel_staff,
+        channel_staff_named: options.channel_staff_named,
         ..ReportRequest::about(about, conversation)
     }
 }
@@ -1482,8 +1504,8 @@ Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows
 History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N reports whoever sent item N to your server's moderators, with that item and up to 4 earlier ones of theirs; history report N N N sends exactly those items. Words go as plain text and voice messages as plain recordings, never as signed messages. After any report command, add as and what happened (spam, harassment, hate, sexual, impersonation, illegal or other), then note and your own words. For someone, or a conversation, on another server, here keeps the report on your server, named lets your name be passed on with it, and with-note your note; no-recordings leaves recordings out. The report is shown first: yes sends it. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. history keep [NAME] DAYS HOURS sets how long the server keeps a conversation's messages and voice; history keep [NAME] off keeps none.
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Heimdall link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover WORDS restores keys on an unlinked device. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the moderators have not resolved it.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys lists passkeys; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
-Channel staff: channel info lists the staff (owners, admins and moderators) and the rules. Moderators: channel kick NAME removes someone; they can rejoin. Each can end with in CHANNEL.
-Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, channel any-server deletes the list, and channel servers shows it with the rest of the rules. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
+Channel staff: channel info lists the staff (owners, admins and moderators) and the rules. Moderators: channel kick NAME removes someone; they can rejoin. channel reports lists the reports members sent to the channel's admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
+Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, channel any-server deletes the list, and channel servers shows it with the rest of the rules. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role. channel reports off stops members sending reports to the channel's admins, and channel reports on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
 Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel delete (or close) deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
@@ -2427,6 +2449,7 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
                     None => need("on, off or default"),
                 },
                 "share" | "link" => Input::Engine(Command::ChannelLink(channel)),
+                "reports" => channel_reports(channel, args),
                 "invite" if args.is_empty() => need("a contact's name"),
                 "invite" => Input::Engine(Command::InviteToChannel {
                     channel,
@@ -2492,6 +2515,57 @@ fn report_channel(args: &str, ctx: &Context) -> Input {
     );
     request.welcome = true;
     Input::Engine(Command::ReportReview(request))
+}
+
+/// `channel reports`, for a channel's staff: the reports members sent
+/// them, which this device keeps. `channel reports N` reads one,
+/// `channel reports delete N` deletes one, and `channel reports on` or
+/// `off` says whether the channel takes them.
+fn channel_reports(channel: String, args: &str) -> Input {
+    use crate::engine::ChannelReportAct;
+    let (word, rest) = split_word(args);
+    let reports = |act| Command::ChannelReports {
+        channel: channel.clone(),
+        act,
+    };
+    match (word.as_str(), rest.parse::<i64>()) {
+        ("" | "list", _) if rest.is_empty() => Input::Engine(reports(ChannelReportAct::List)),
+        ("on" | "off", _) if rest.is_empty() => Input::Engine(Command::Moderate {
+            channel,
+            what: Moderate::Reports(word == "on"),
+        }),
+        ("delete", Ok(n)) if n > 0 => Input::Confirm(
+            reports(ChannelReportAct::Delete(n)),
+            format!(
+                "Delete report {n} about {channel} from this device? Whoever sent it is not told, and the other admins keep their copies."
+            ),
+        ),
+        (number, _) if rest.is_empty() && number.parse::<i64>().is_ok_and(|n| n > 0) => {
+            Input::Engine(reports(ChannelReportAct::Show(
+                number.parse().unwrap_or_default(),
+            )))
+        }
+        _ => Input::Say(
+            "Type channel reports for the reports sent to the channel's admins, channel reports and a number to read one, channel reports delete and a number to delete one from this device, or channel reports on or off to say whether the channel takes them. Each can end with in and the channel's name."
+                .into(),
+        ),
+    }
+}
+
+/// One line for each report an [`crate::engine::Event::ChannelReports`]
+/// holds, and how to read one.
+pub fn channel_report_lines(
+    channel: &str,
+    reports: &[crate::engine::ChannelReportShown],
+) -> Vec<String> {
+    if reports.is_empty() {
+        return Vec::new();
+    }
+    let mut lines: Vec<String> = reports.iter().map(|r| r.line.clone()).collect();
+    lines.push(format!(
+        "Type channel reports and a report's number, then in {channel}, to read it."
+    ));
+    lines
 }
 
 /// `account reports` and `account reports withdraw N`.
@@ -4641,6 +4715,55 @@ mod tests {
             Input::Confirm(Command::Moderate { channel, what: Moderate::MakePrivate }, _)
                 if channel == "Lab"
         ));
+        // The reports sent to a channel's staff.
+        use crate::engine::ChannelReportAct;
+        assert!(matches!(
+            run("channel reports", Some(&lobby)),
+            Input::Engine(Command::ChannelReports { channel, act: ChannelReportAct::List })
+                if channel == "Lobby"
+        ));
+        assert!(matches!(
+            run("channel reports 3 in lab", Some(&lobby)),
+            Input::Engine(Command::ChannelReports { channel, act: ChannelReportAct::Show(3) })
+                if channel == "Lab"
+        ));
+        assert!(matches!(
+            run("channel reports delete 3", Some(&lobby)),
+            Input::Confirm(
+                Command::ChannelReports { channel, act: ChannelReportAct::Delete(3) },
+                q,
+            ) if channel == "Lobby" && q.contains("from this device")
+        ));
+        assert!(matches!(
+            run("channel reports off in Lab", Some(&lobby)),
+            Input::Engine(Command::Moderate { channel, what: Moderate::Reports(false) })
+                if channel == "Lab"
+        ));
+        assert!(matches!(
+            run("channel reports on", Some(&lobby)),
+            Input::Engine(Command::Moderate { channel, what: Moderate::Reports(true) })
+                if channel == "Lobby"
+        ));
+        for wrong in [
+            "channel reports 0",
+            "channel reports delete",
+            "channel reports delete x",
+            "channel reports 3 4",
+            "channel reports maybe",
+        ] {
+            assert!(
+                matches!(run(wrong, Some(&lobby)), Input::Say(e) if e.starts_with("Type channel reports")),
+                "{wrong}"
+            );
+        }
+        // A report about someone in a channel can go to its staff too.
+        let (named, options) = report_options("2 admins as spam").unwrap();
+        assert_eq!(named, "2");
+        assert!(options.channel_staff && !options.channel_staff_named);
+        let (_, options) = report_options("2 admins-named note admins").unwrap();
+        assert!(options.channel_staff && options.channel_staff_named);
+        assert_eq!(options.note, "admins");
+        assert!(!report_options("2").unwrap().1.channel_staff);
         // A bare name says which channel; anything else is not taken.
         assert!(matches!(
             run("channel public Lab", Some(&lobby)),

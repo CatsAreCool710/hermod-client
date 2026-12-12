@@ -244,6 +244,8 @@ do what the levels below it may, and nobody acts on someone above them.
 | `channel keep DAYS HOURS`, `channel keep off` | Admins | How long the server keeps the channel's history. |
 | `channel quality LOWEST HIGHEST`, `channel quality ONE`, `channel quality any` | Admins | The voice quality members may send: `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`. |
 | `channel welcome TEXT`, `channel welcome off` | Admins | Sets or clears the selected channel's welcome message. |
+| `channel reports`, `channel reports N`, `channel reports delete N` | Moderators | Lists the reports members sent to the channel's admins, reads report N, or deletes it from this device after asking. This device keeps them. See [reports to a channel's admins](reporting.md#reports-to-a-channels-admins). |
+| `channel reports off`, `channel reports on` | Admins | Says whether the channel takes reports to its admins. It takes them to start with. |
 | `channel mod NAME`, `channel unstaff NAME` | Admins | Makes someone a moderator, or removes them from the staff. Admins choose only moderators. |
 | `channel admin NAME`, `channel owner NAME` | Owners | Makes someone an admin or an owner. |
 | `channel staff NAME LEVEL` | Admins, owners | Sets someone's level: `owner`, `admin`, `moderator` or `none`. |

@@ -380,6 +380,7 @@ These act on the selected channel.
 | Report someone... | | For a contact, opens the Report dialog about them. For a channel, asks who, then opens it. You choose what happened and what is sent, and read the report before it goes. See [reporting](reporting.md). |
 | Report this channel... | | Opens the Report dialog about the selected channel. Its welcome message goes with the report if this computer has it. |
 | Channel settings... | | Only for the channel's staff: see below. |
+| Reports about this channel... | | Only for the channel's staff: the reports members sent to the channel's admins, which this computer keeps. Read shows one in full, and Delete deletes it from this computer. See [reports to a channel's admins](reporting.md#reports-to-a-channels-admins). |
 
 A channel's staff are its owners, admins and moderators. Each level may
 do what the levels below it may, and nobody acts on someone above them.
@@ -400,6 +401,7 @@ the server allows), the staff list with each one's level, and buttons:
 | Server history... | Admins | How long the server keeps the channel's messages and voice. |
 | Voice quality... | Admins | The lowest and highest voice quality members may send in this channel, or no limit. Their apps follow it. |
 | Welcome message... | Admins | What people joining are told. It is encrypted, for members only. |
+| Reports to the admins... | Admins | Whether a member who reports someone in the channel can send the same words to the channel's admins too. Members can, to start with. |
 | Add to staff... | Admins | Asks who, then their level. Admins add moderators; owners add anyone. |
 | Change level... | Admins | For the person selected in the staff list: admins change moderators only. |
 | Remove from staff... | Admins | Takes the selected person off the staff, after asking; they stay a member. |

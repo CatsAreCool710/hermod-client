@@ -50,7 +50,8 @@ mod reporting;
 mod split;
 pub use moderation::Moderate;
 pub use reporting::{
-    AccountAct, ReportAct, ReportPick, ReportRequest, ReportWho, forward_words, item_line,
+    AccountAct, CHANNEL_REPORT_CAUTION, ChannelReportAct, ChannelReportShown, ReportAct,
+    ReportPick, ReportRequest, ReportWho, channel_report_words, forward_words, item_line,
     items_words, listed_for, state_words,
 };
 
@@ -519,6 +520,13 @@ pub enum Command {
     StaffAccount {
         who: String,
         act: AccountAct,
+    },
+    /// As one of a channel's staff: list, read or delete the reports
+    /// members sent to the channel's staff, which this device keeps
+    /// ([`Event::ChannelReports`]).
+    ChannelReports {
+        channel: String,
+        act: ChannelReportAct,
     },
     /// Say "To Testers, 4 can hear" when a turn starts (this device's
     /// setting; on unless told otherwise).
@@ -1114,6 +1122,15 @@ pub enum Event {
         request: ReportRequest,
         text: String,
     },
+    /// The reports this device keeps for the staff of `channel`, oldest
+    /// first: answer to [`Command::ChannelReports`].
+    ChannelReports {
+        channel: String,
+        reports: Vec<ChannelReportShown>,
+    },
+    /// A report for the staff of `channel` arrived and is kept. The
+    /// engine says so, once for those that arrive together.
+    ChannelReportArrived { channel: String },
     /// The reports this account sent, newest first, and a line for each:
     /// answer to [`Command::SentReports`].
     SentReports {
@@ -2232,6 +2249,16 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// channels, and when that was last said: it is said once for the
     /// channels closed together, not once for each.
     restricted_said: HashMap<String, Instant>,
+    /// Copies of reports on their way to a channel's staff, until the
+    /// directory has answered about each of them.
+    staff_notes: Vec<reporting::StaffNote>,
+    /// The channels whose staff were told of a new report, and when:
+    /// many that arrive together are said once.
+    staff_reports_said: HashMap<String, Instant>,
+    /// Reports to a channel's staff taken from the inbox, by their
+    /// number there, until the channel's staff list and rules as they
+    /// stand now are known. The inbox keeps each until then.
+    held_reports: Vec<(i64, heimdall_proto::report::ChannelReport)>,
     /// Waiting to be linked: our side, with the code shown.
     link: Option<Link>,
     /// Linking another device: the code typed.
@@ -3377,6 +3404,9 @@ async fn session<M: Mic, S: Speaker>(
         staff_reports: Vec::new(),
         reports_out: HashMap::new(),
         restricted_said: HashMap::new(),
+        staff_notes: Vec::new(),
+        staff_reports_said: HashMap::new(),
+        held_reports: Vec::new(),
         link: None,
         linking: None,
         vault: Vault::default(),
@@ -4104,6 +4134,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 pinned: prefs.pinned,
                 local_pinned: self.local_pin(&Target::Channel(name.clone())),
                 unreachable: self.rooms.get(&id).is_some_and(|r| r.unreachable.is_some()),
+                no_reports: self.channel_rules(&id).is_some_and(|r| r.no_reports),
                 name,
             });
         }
@@ -5541,6 +5572,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.adding.remove(&address) {
             self.say(cannot_add_text(&address, problem));
         }
+        self.staff_notes_failed(&address);
         let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.invites)
             .into_iter()
             .partition(|(_, i)| same_address(&i.from, &address));
@@ -5594,6 +5626,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.adding.remove(&address) {
             out.extend(self.finish_add(&address));
         }
+        out.extend(self.staff_notes_for(&address));
         // Keys first: a contact's changed key is noticed, and held if they
         // were verified, before any invitation from them is looked at.
         if let Some(key) = key {
@@ -6013,9 +6046,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     out.extend(self.lookup(&invite.from, true));
                     self.invites.push((item.id, invite));
                 }
-                // Not for us, not readable, or from someone whose notes
-                // are not taken: nothing to keep.
-                _ => out.push(account(ClientMessage::InboxAck { id: item.id })),
+                // Not an invitation: a report to a channel's staff,
+                // or nothing this device keeps.
+                _ => match secret.open_channel_report(&item.data) {
+                    Some(report) => out.extend(self.channel_report_arrived(item.id, report)),
+                    None => out.push(account(ClientMessage::InboxAck { id: item.id })),
+                },
             }
         }
         out
@@ -7734,6 +7770,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::WithdrawReport(number) => self.withdraw_report(number),
             Command::StaffReport { number, act } => self.staff_report(number, act),
             Command::StaffAccount { who, act } => self.staff_account(&who, act),
+            Command::ChannelReports { channel, act } => {
+                self.channel_reports(&channel, act);
+                Vec::new()
+            }
             Command::SayListeners(on) => {
                 self.say_listeners = on;
                 Vec::new()
