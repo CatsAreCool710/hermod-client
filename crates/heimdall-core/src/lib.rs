@@ -15,6 +15,7 @@ pub mod history;
 pub mod links;
 pub mod logs;
 pub mod oauth;
+pub mod ogg_opus;
 pub mod report;
 pub mod secret;
 pub mod settings;

@@ -38,7 +38,7 @@ pub const KEYS: &str = "\
 Keys: Tab and Shift+Tab move between the conversation list, the history, the activity log and the command line.
 In a list, the Up and Down arrows, Home, End, Page Up and Page Down move. In the conversation list, a letter moves to the next conversation starting with it.
 Enter on a conversation selects it: talking goes there, and its history is shown.
-Enter on a voice message in the history plays it; on a message, it starts a reply to that message on the command line (history reply and its number; type your answer after it). Control+O on a reply goes to the message it answers.
+Enter on a voice message in the history plays it; on a message, it starts a reply to that message on the command line (history reply and its number; type your answer after it). Control+O on a reply goes to the message it answers. Control+R on an item starts a report of whoever sent it to your server's moderators: the report is shown in the activity log, and yes on the command line sends it.
 F1 talks to the selected conversation. In a terminal that reports when a key is let go (one that supports the kitty keyboard protocol), hold it to talk and let go to stop; double-tap to lock talking on, and press again to stop. In other terminals, and with Control+T, press to start and again to stop.
 F2 goes to the command line. Up and Down there bring back commands typed before. Enter on an empty command line starts or stops talking, as F1 does.
 Escape stops playback, or closes this help or the settings. F12 shows or hides this help. F9 shows or hides the settings: Up and Down move, and Enter on one puts settings set and its name on the command line, to type its new value.
@@ -343,6 +343,9 @@ impl std::fmt::Debug for Hidden {
 #[derive(Debug)]
 pub enum Pending {
     Command(Box<Command>),
+    /// A report that was shown: yes sends it, and nothing of it is sent
+    /// before.
+    Report(Box<heimdall_core::engine::ReportRequest>),
     Logout,
     Hidden(Hidden),
 }
@@ -1266,6 +1269,15 @@ impl Model {
             self.go_to_original(self.history_pane.selected);
             return Vec::new();
         }
+        // Control+R reports the selected item's sender: the report is
+        // shown in the activity log before anything is sent.
+        if key.code == KeyCode::Char('r') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            if self.history.is_empty() {
+                return Vec::new();
+            }
+            let n = self.history_pane.selected + 1;
+            return self.submit(&format!("history report {n}"));
+        }
         if key.code != KeyCode::Enter {
             self.type_into_command(&key);
             return Vec::new();
@@ -1491,7 +1503,10 @@ impl Model {
                 return self.hidden_answer(hidden, line);
             }
             if !line.trim().eq_ignore_ascii_case("yes") {
-                self.say("Nothing changed.");
+                self.say(match pending {
+                    Pending::Report(_) => commands::REPORT_NOT_SENT,
+                    _ => "Nothing changed.",
+                });
                 return Vec::new();
             }
             return match pending {
@@ -1499,6 +1514,7 @@ impl Model {
                     self.note_asked(&command);
                     vec![Action::Engine(*command)]
                 }
+                Pending::Report(request) => vec![Action::Engine(Command::Report(*request))],
                 Pending::Logout => vec![Action::Logout],
                 Pending::Hidden(_) => Vec::new(),
             };
@@ -1665,16 +1681,13 @@ impl Model {
                 );
                 return self.input_action(input);
             }
-            Input::ReportItem {
-                item,
-                reason,
-                forward,
-            } => {
-                match commands::report_item(
+            Input::ReportItems { items, options } => {
+                let found = items.iter().map(|item| item.of(&self.history)).collect();
+                match commands::report_items(
                     self.history_of.clone(),
-                    item.of(&self.history),
-                    &reason,
-                    forward,
+                    &self.history,
+                    found,
+                    options,
                 ) {
                     Ok(command) => return self.engine_command(command),
                     Err(e) => self.say(e),
@@ -1889,6 +1902,20 @@ impl Model {
                 let lines =
                     commands::admin_lines(show, &mut self.pending_seen, self.role, &event);
                 for line in lines {
+                    self.say(line);
+                }
+            }
+            // Shown exactly as it would go: yes on the command line
+            // sends it.
+            Event::ReportReview { request, text } => {
+                for line in commands::review_lines(&text) {
+                    self.say(line);
+                }
+                self.pending = Some(Pending::Report(Box::new(request)));
+                self.focus = Focus::Command;
+            }
+            Event::SentReports { lines, .. } => {
+                for line in commands::sent_report_lines(lines) {
                     self.say(line);
                 }
             }
@@ -3050,16 +3077,22 @@ mod tests {
 
         // Reports asked for are shown, numbered; new ones are news once.
         let report = heimdall_proto::Report {
-            id: 9,
+            id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
             from: "ana@example.org".into(),
-            about: "sam@example.org".into(),
+            about: heimdall_proto::ReportAbout::Person {
+                address: "sam@example.org".into(),
+            },
+            category: heimdall_proto::ReportCategory::Spam,
+            note: String::new(),
+            items: Vec::new(),
             room: None,
             channel: None,
-            reason: "spam".into(),
-            quoted: None,
             at: 0,
+            state: heimdall_proto::ReportState::Open,
+            outcome: None,
             forward: false,
             forward_with_name: false,
+            forward_note: false,
             hub: None,
             forwarded_by: None,
             passed_to: None,
@@ -3082,13 +3115,15 @@ mod tests {
                 channels: Default::default(),
             },
             reports: vec![report],
+            report_numbers: vec![9],
+            more_reports: 0,
             blocked_names: vec!["Help".into()],
             domain: "example.org".into(),
         };
         m.event(state.clone());
         assert_eq!(
             m.log.last().unwrap(),
-            "New report 9: ana@example.org reported sam@example.org. Type server reports to read it."
+            "New report 9: ana@example.org reported sam@example.org. Type server report 9 to read it."
         );
         let a = m.submit("server reports");
         assert!(matches!(
@@ -3118,21 +3153,88 @@ mod tests {
     }
 
     #[test]
-    fn history_items_are_reported_with_their_words() {
+    fn a_report_is_shown_before_it_is_sent() {
+        use heimdall_core::engine::{ReportPick, ReportRequest, ReportWho};
         let mut m = connected();
+        let echo = Target::Contact("Echo".into());
         m.event(Event::History {
-            conversation: Target::Contact("Echo".into()),
+            conversation: echo.clone(),
             items: vec![text_item(1, "buy now")],
         });
-        let a = m.submit("history report 1 spam");
-        let quoted = text_item(1, "buy now").line();
+        // The item named, about whoever sent it: the engine is asked for
+        // the report in words, and nothing is sent.
+        let a = m.submit("history report 1 as spam note Every day.");
+        let [Action::Engine(Command::ReportReview(request))] = &a[..] else {
+            panic!("{a:?}");
+        };
+        assert_eq!(request.about, ReportWho::Person("sam@example.org".into()));
+        assert_eq!(request.conversation, Some(echo));
+        assert_eq!(request.category, Some(heimdall_proto::ReportCategory::Spam));
+        assert_eq!(request.note, "Every day.");
+        assert_eq!(
+            request.items,
+            [ReportPick {
+                item: 1,
+                audio: true
+            }]
+        );
+        m.submit("history report 2");
+        assert_eq!(m.log.last().unwrap(), "The history shown has items 1 to 1.");
+
+        // The report comes back in words. Anything but yes cancels.
+        let shown = |m: &mut Model, request: &ReportRequest| {
+            m.event(Event::ReportReview {
+                request: request.clone(),
+                text: "To: the moderators of example.org\nNo items.".into(),
+            });
+        };
+        shown(&mut m, request);
+        let n = m.log.len();
+        assert_eq!(
+            m.log[n - 4..],
+            [
+                "This will be sent:",
+                "To: the moderators of example.org",
+                "No items.",
+                commands::REPORT_ASK
+            ]
+        );
+        assert_eq!(m.focus, Focus::Command);
+        assert!(m.submit("history").is_empty());
+        assert_eq!(m.log.last().unwrap(), commands::REPORT_NOT_SENT);
+        // Yes sends exactly what was shown.
+        shown(&mut m, request);
+        let sent = m.submit("Yes");
+        assert!(matches!(&sent[..], [Action::Engine(Command::Report(r))] if r == request));
+        assert!(m.pending.is_none());
+
+        // Control+R on an item of the history does the same as the
+        // command with its number.
+        m.focus = Focus::History;
+        let a = m.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
         assert!(matches!(
             &a[..],
-            [Action::Engine(Command::Report { who, conversation: Some(_), reason, quoted: Some(q), .. })]
-                if who == "sam@example.org" && reason == "spam" && *q == quoted
+            [Action::Engine(Command::ReportReview(r))] if r.items.len() == 1 && r.category.is_none()
         ));
-        m.submit("history report 2 spam");
-        assert_eq!(m.log.last().unwrap(), "The history shown has items 1 to 1.");
+
+        // The reports this account sent.
+        m.event(Event::SentReports {
+            reports: Vec::new(),
+            lines: Vec::new(),
+        });
+        assert_eq!(
+            m.log.last().unwrap(),
+            "Your server holds no report from you."
+        );
+        m.event(Event::SentReports {
+            reports: Vec::new(),
+            lines: vec!["1. To example.org, about Sam, 10 December 14:06, received".into()],
+        });
+        assert!(m.log.last().unwrap().contains("account reports withdraw"));
+        assert!(matches!(
+            &m.submit("account reports")[..],
+            [Action::Engine(Command::SentReports)]
+        ));
     }
 
     #[test]

@@ -2641,6 +2641,7 @@ dependencies = [
  "ndk",
  "nnnoiseless",
  "oauth2",
+ "ogg",
  "openssl",
  "opusic-c",
  "parking_lot 0.12.5",
@@ -2780,6 +2781,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tls_codec",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -4736,6 +4738,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "ogg"
+version = "0.9.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fdab8dcd8d4052eaacaf8fb07a3ccd9a6e26efadb42878a413c68fc4af1dee2b"
+dependencies = [
+ "byteorder",
 ]
 
 [[package]]

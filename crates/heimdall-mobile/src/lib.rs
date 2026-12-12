@@ -1382,28 +1382,82 @@ mod tests {
     #[test]
     fn staff_commands_are_the_control_sockets_json() {
         let read = |json: &str| serde_json::from_str::<Command>(json).unwrap();
+        // A report: read back in words first, then sent with the same
+        // request. Only what is named goes; the rest has a default.
+        use heimdall_core::engine::{
+            ReportAct, ReportForward, ReportPick, ReportRequest, ReportWho,
+        };
+        let request = ReportRequest {
+            category: Some(heimdall_proto::ReportCategory::Spam),
+            note: "Every day.".into(),
+            items: vec![
+                ReportPick {
+                    item: 12,
+                    audio: true,
+                },
+                ReportPick {
+                    item: 14,
+                    audio: false,
+                },
+            ],
+            ..ReportRequest::about(
+                ReportWho::Person("sam@example.org".into()),
+                Some(heimdall_proto::Target::Channel("Lobby".into())),
+            )
+        };
         assert_eq!(
             read(
-                r#"{"Report":{"who":"sam@example.org","conversation":{"kind":"channel","name":"Lobby"},"reason":"spam","quoted":"Sam, 14:02: buy now"}}"#
+                r#"{"ReportReview":{"about":{"person":"sam@example.org"},"conversation":{"kind":"channel","name":"Lobby"},"category":"spam","note":"Every day.","items":[{"item":12},{"item":14,"audio":false}]}}"#
             ),
-            Command::Report {
-                who: "sam@example.org".into(),
-                conversation: Some(heimdall_proto::Target::Channel("Lobby".into())),
-                reason: "spam".into(),
-                quoted: Some("Sam, 14:02: buy now".into()),
-                forward: heimdall_core::engine::ReportForward::Allowed,
-            }
+            Command::ReportReview(request.clone())
         );
+        assert_eq!(
+            read(&format!(
+                r#"{{"Report":{}}}"#,
+                serde_json::to_string(&request).unwrap()
+            )),
+            Command::Report(request)
+        );
+        let about_channel = read(
+            r#"{"Report":{"about":{"channel":"Lobby"},"welcome":true,"forward":"with_name","forward_note":true}}"#,
+        );
+        assert!(matches!(
+            about_channel,
+            Command::Report(r) if r.about == ReportWho::Channel("Lobby".into())
+                && r.welcome && r.forward_note && r.category.is_none()
+                && r.forward == ReportForward::WithName
+        ));
         // Whether the report may be passed on to another server.
         for (word, forward) in [
-            ("no", heimdall_core::engine::ReportForward::No),
-            ("allowed", heimdall_core::engine::ReportForward::Allowed),
-            ("with_name", heimdall_core::engine::ReportForward::WithName),
+            ("no", ReportForward::No),
+            ("allowed", ReportForward::Allowed),
+            ("with_name", ReportForward::WithName),
         ] {
             let read = read(&format!(
-                r#"{{"Report":{{"who":"sam@example.net","conversation":null,"reason":"spam","quoted":null,"forward":"{word}"}}}}"#
+                r#"{{"Report":{{"about":{{"person":"sam@example.net"}},"forward":"{word}"}}}}"#
             ));
-            assert!(matches!(read, Command::Report { forward: f, .. } if f == forward));
+            assert!(matches!(read, Command::Report(r) if r.forward == forward));
+        }
+        // The reports this account sent, and taking one back.
+        assert_eq!(read(r#""SentReports""#), Command::SentReports);
+        assert_eq!(read(r#"{"WithdrawReport":2}"#), Command::WithdrawReport(2));
+        // What staff do with a report, by the number Admin gave it.
+        for (act, read_as) in [
+            (r#""show""#, ReportAct::Show),
+            (r#""delete""#, ReportAct::Delete),
+            (r#""forward""#, ReportAct::Forward),
+            (
+                r#"{"resolve":"no_action"}"#,
+                ReportAct::Resolve(heimdall_proto::ReportOutcome::NoAction),
+            ),
+        ] {
+            assert_eq!(
+                read(&format!(r#"{{"StaffReport":{{"number":4,"act":{act}}}}}"#)),
+                Command::StaffReport {
+                    number: 4,
+                    act: read_as
+                }
+            );
         }
         assert_eq!(
             read(r#"{"ServerChannel":[{"Remove":"sam"},"Lobby"]}"#),
@@ -1518,27 +1572,95 @@ mod tests {
             )
             .unwrap(),
             reports: vec![heimdall_proto::Report {
-                id: 4,
+                id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
                 from: "kim@example.org".into(),
-                about: "sam@example.org".into(),
+                about: heimdall_proto::ReportAbout::Person {
+                    address: "sam@example.org".into(),
+                },
+                category: heimdall_proto::ReportCategory::Spam,
+                note: String::new(),
+                items: vec![heimdall_proto::ReportedItem {
+                    seq: None,
+                    from: "sam@example.org".into(),
+                    at: 5,
+                    kind: heimdall_proto::ReportedKind::Text {
+                        text: "buy now".into(),
+                    },
+                }],
                 room: None,
                 channel: Some("Lobby".into()),
-                reason: "spam".into(),
-                quoted: None,
                 at: 7,
+                state: heimdall_proto::ReportState::Open,
+                outcome: None,
                 forward: false,
                 forward_with_name: false,
+                forward_note: false,
                 hub: None,
                 forwarded_by: None,
                 passed_to: None,
             }],
+            report_numbers: vec![4],
+            more_reports: 1,
             blocked_names: vec!["Help".into()],
             domain: "example.org".into(),
         });
         let body = &admin["Admin"];
         assert_eq!(body["accounts"][0]["role"], "admin");
-        assert_eq!(body["reports"][0]["id"], 4);
+        assert_eq!(
+            body["reports"][0]["id"],
+            "019b0f5e-7c3a-7abc-8def-0123456789ab"
+        );
         assert_eq!(body["reports"][0]["channel"], "Lobby");
+        assert_eq!(
+            body["reports"][0]["about"],
+            serde_json::json!({"kind": "person", "address": "sam@example.org"})
+        );
+        assert_eq!(body["reports"][0]["category"], "spam");
+        assert_eq!(
+            body["reports"][0]["items"][0],
+            serde_json::json!({"from": "sam@example.org", "at": 5, "kind": "text", "text": "buy now"})
+        );
+        assert_eq!(body["report_numbers"][0], 4);
+        assert_eq!(body["more_reports"], 1);
+        // A report in words, and the reports this account sent.
+        let review = json(&Event::ReportReview {
+            request: heimdall_core::engine::ReportRequest::about(
+                heimdall_core::engine::ReportWho::Channel("Lobby".into()),
+                None,
+            ),
+            text: "To: the moderators of example.org".into(),
+        });
+        assert_eq!(
+            review["ReportReview"]["request"]["about"],
+            serde_json::json!({"channel": "Lobby"})
+        );
+        assert_eq!(
+            review["ReportReview"]["text"],
+            "To: the moderators of example.org"
+        );
+        let sent = json(&Event::SentReports {
+            reports: vec![heimdall_proto::SentReport {
+                id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
+                about: heimdall_proto::ReportAbout::PrivateChannel { room: "r".into() },
+                category: heimdall_proto::ReportCategory::Other,
+                at: 7,
+                state: heimdall_proto::ReportState::Withdrawn,
+            }],
+            lines: vec![
+                "1. To example.org, about the channel Den, 10 December 14:06, taken back".into(),
+            ],
+        });
+        assert_eq!(sent["SentReports"]["reports"][0]["state"], "withdrawn");
+        assert_eq!(
+            sent["SentReports"]["reports"][0]["about"],
+            serde_json::json!({"kind": "private_channel", "room": "r"})
+        );
+        assert!(
+            sent["SentReports"]["lines"][0]
+                .as_str()
+                .unwrap()
+                .ends_with("taken back")
+        );
         assert_eq!(body["blocked_names"][0], "Help");
         assert_eq!(body["settings"]["channels"]["public"], "everyone");
     }

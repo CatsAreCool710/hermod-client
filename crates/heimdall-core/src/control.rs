@@ -135,7 +135,11 @@ pub fn allowed(command: &Command) -> bool {
             // Server staff's channel tools, reports, and a channel's staff
             // for an app's channel settings.
             | Command::ServerChannel(..)
-            | Command::Report { .. }
+            | Command::Report(_)
+            | Command::ReportReview(_)
+            | Command::SentReports
+            | Command::WithdrawReport(_)
+            | Command::StaffReport { .. }
             | Command::ChannelStaff(_)
             // Server invitations (the server decides who may make them) and
             // the list of devices. Changing the password, forgetting a

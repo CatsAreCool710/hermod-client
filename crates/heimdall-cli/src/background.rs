@@ -148,6 +148,8 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
                         | Event::Audience { .. }
                         | Event::Warning(_)
                         | Event::Admin { .. }
+                        | Event::ReportReview { .. }
+                        | Event::SentReports { .. }
                         | Event::ServerChannels(_)
                         | Event::Devices(_)
                         | Event::Invites(_)
@@ -351,7 +353,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
         Input::Reply { .. }
         | Input::Original(_)
         | Input::React { .. }
-        | Input::ReportItem { .. }
+        | Input::ReportItems { .. }
         | Input::DeleteItem { .. } => fail(
             &mut code,
             "history reply, history original, history react, history report and history delete work on the history shown: start heimdall-cli or heimdall-tui, type history, then the command.",
@@ -363,6 +365,41 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
                 control::ONLY_WHERE_RUNNING
             ),
         ),
+        // A report is shown first and goes only when a person answers
+        // yes: --yes does not stand in for that.
+        Input::Engine(command @ Command::ReportReview(_)) => {
+            *last.lock() = Instant::now();
+            quiet.store(false, Ordering::Relaxed);
+            remote.send(command);
+            let start = Instant::now();
+            // The report in words, or why there is none.
+            let request = loop {
+                if let Some(request) = state.lock().report.take() {
+                    break Some(request);
+                }
+                if start.elapsed() >= MOST || last.lock().elapsed() >= QUIET {
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            };
+            match request {
+                Some(request) if std::io::stdin().is_terminal() => {
+                    let mut answer = String::new();
+                    let _ = std::io::stdin().read_line(&mut answer);
+                    if answer.trim().eq_ignore_ascii_case("yes") {
+                        remote.send(Command::Report(request));
+                        wait = true;
+                    } else {
+                        out!("{}", commands::REPORT_NOT_SENT);
+                    }
+                }
+                Some(_) => fail(
+                    &mut code,
+                    "A report goes only after a person reads it and types yes. Run this in a terminal.",
+                ),
+                None => code = ExitCode::FAILURE,
+            }
+        }
         Input::Engine(command) => {
             note_asked(&mut state.lock(), &command);
             remote.send(command);

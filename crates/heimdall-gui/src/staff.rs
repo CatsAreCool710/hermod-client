@@ -7,12 +7,14 @@ use std::collections::HashSet;
 
 use heimdall_core::commands::{self, Item};
 use heimdall_core::engine::{
-    self, Command, Moderate, ReportForward, ServerChannelAction, StaffMember,
+    self, Command, Moderate, ReportAct, ReportForward, ReportPick, ReportRequest, ReportWho,
+    ServerChannelAction, StaffMember,
 };
-use heimdall_core::history::HistoryItem;
+use heimdall_core::history::{HistoryItem, ItemKind};
 use heimdall_proto::moderation::Level;
 use heimdall_proto::{
-    AccountInfo, AdminRequest, ClientMessage, Report, ServerChannel, ServerRole, Target,
+    AccountInfo, AdminRequest, ClientMessage, Report, ReportCategory, ReportOutcome, ReportState,
+    ServerChannel, ServerRole, Target,
 };
 use wxdragon::prelude::*;
 
@@ -216,105 +218,240 @@ fn picked<'a, T>(list: &ListBox, rows: &'a [T]) -> Option<&'a T> {
 // ---------------------------------------------------------------------
 // Reporting.
 
-/// Asks why, and reports `who` to the server's moderators, about what
-/// happened in `conversation` if it is known.
+/// Most items listed in a report that starts from an item: it and the
+/// ones before it.
+const LISTED_BEFORE: usize = 10;
+
+/// Most items listed in a report about a person or a channel.
+const LISTED_LATEST: usize = 10;
+
+/// How wide a report's text boxes are, and how tall, in DIPs.
+const REPORT_WIDTH: i32 = 480;
+const NOTE_HEIGHT: i32 = 80;
+const REVIEW_HEIGHT: i32 = 240;
+
+/// A report as the person is filling it in: what the Report dialog
+/// shows, kept so that Back from the review brings it back as it was.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ReportDraft {
+    about: ReportWho,
+    /// How whom or what it is about is called: "Kim", or "the channel
+    /// Lobby".
+    name: String,
+    conversation: Option<Target>,
+    /// The items offered, oldest first, each with whether it is ticked.
+    /// Nothing that is not listed can be sent.
+    listed: Vec<(HistoryItem, bool)>,
+    category: ReportCategory,
+    note: String,
+    /// Recordings of the ticked voice messages go too.
+    recordings: bool,
+    /// The other server it concerns, if any: only then is passing it on
+    /// asked about.
+    other: Option<String>,
+    pass: bool,
+    named: bool,
+    pass_note: bool,
+}
+
+impl ReportDraft {
+    /// A report about `about`, called `name`, with `listed` offered.
+    /// `contact` says whether a person is one of this account's
+    /// contacts: someone who is not is most often reported for spam.
+    pub(crate) fn new(
+        about: ReportWho,
+        name: String,
+        conversation: Option<Target>,
+        listed: Vec<(HistoryItem, bool)>,
+        contact: bool,
+        other: Option<String>,
+    ) -> Self {
+        let category = match &about {
+            ReportWho::Person(_) if !contact => ReportCategory::Spam,
+            _ => ReportCategory::Harassment,
+        };
+        ReportDraft {
+            about,
+            name,
+            conversation,
+            listed,
+            category,
+            note: String::new(),
+            recordings: true,
+            other,
+            // What the apps start with: it may be passed on, without the
+            // reporter's name or note.
+            pass: true,
+            named: false,
+            pass_note: false,
+        }
+    }
+
+    /// The dialog's title: "Report Kim to example.org's moderators".
+    pub(crate) fn title(&self, own: &str) -> String {
+        format!("Report {} to {own}'s moderators", self.name)
+    }
+
+    /// What the dialog says before anything else.
+    pub(crate) fn intro(&self) -> String {
+        let mut said = match &self.about {
+            ReportWho::Person(_) => format!(
+                "Only what you tick below is sent, with your note. {} is not told who reported.",
+                self.name
+            ),
+            ReportWho::Channel(_) => "Only what you tick below is sent, with your note. The channel's staff are not told who reported.".to_string(),
+        };
+        if let (ReportWho::Person(_), Some(Target::Contact(_))) = (&self.about, &self.conversation)
+        {
+            said.push_str(&format!(
+                " {} may be able to tell it was you, since only you two are in this conversation.",
+                self.name
+            ));
+        }
+        said.push_str(" What is sent is a copy in plain words and plain recordings: it is not proof of what was said.");
+        said
+    }
+
+    /// Whether a voice message is listed, so that recordings are asked
+    /// about.
+    fn has_voice(&self) -> bool {
+        self.listed
+            .iter()
+            .any(|(item, _)| matches!(item.kind, ItemKind::Voice { .. }))
+    }
+
+    /// The report as the engine is asked for it.
+    pub(crate) fn request(&self) -> ReportRequest {
+        let forward = match (self.other.is_some() && self.pass, self.named) {
+            (false, _) => ReportForward::No,
+            (true, false) => ReportForward::Allowed,
+            (true, true) => ReportForward::WithName,
+        };
+        ReportRequest {
+            category: Some(self.category),
+            note: self.note.trim().to_string(),
+            items: self
+                .listed
+                .iter()
+                .filter(|(_, ticked)| *ticked)
+                .map(|(item, _)| ReportPick {
+                    item: item.id,
+                    audio: self.recordings,
+                })
+                .collect(),
+            welcome: matches!(self.about, ReportWho::Channel(_)),
+            forward,
+            forward_note: forward != ReportForward::No && self.pass_note,
+            ..ReportRequest::about(self.about.clone(), self.conversation.clone())
+        }
+    }
+}
+
+/// The latest items of `history` to list in a report about a person
+/// (`from`, an address, or anyone for a channel), none ticked. The app's
+/// own notes and the reporter's own items are left out.
+pub(crate) fn latest_of(history: &[HistoryItem], from: Option<&str>) -> Vec<(HistoryItem, bool)> {
+    let mut listed: Vec<(HistoryItem, bool)> = history
+        .iter()
+        .rev()
+        .filter(|i| !i.own && !i.from.is_empty())
+        .filter(|i| from.is_none_or(|from| heimdall_proto::same_address(&i.from, from)))
+        .take(LISTED_LATEST)
+        .map(|i| (i.clone(), false))
+        .collect();
+    listed.reverse();
+    listed
+}
+
+/// `who` as a full address: as typed if it names a server, else on
+/// `own`, this account's server.
+pub(crate) fn full_address(who: &str, own: &str) -> String {
+    match heimdall_proto::split_address(who) {
+        (_, Some(_)) => who.to_string(),
+        (name, None) => format!("{name}@{own}"),
+    }
+}
+
+/// Whether `address` is one of this account's contacts in `items`, the
+/// conversation lists. `own` is this account's server.
+fn is_contact(items: &[Vec<Item>; 2], address: &str, own: &str) -> bool {
+    items.iter().flatten().any(|i| {
+        matches!(i, Item::Contact(c)
+            if heimdall_proto::same_address(&full_address(&c.name, own), address))
+    })
+}
+
+/// Opens the Report dialog about `who` (a contact's name or an address),
+/// with their latest items in `conversation` listed if its history is
+/// the one shown.
 pub(crate) fn report_person(app: &Shared, who: &str, conversation: Option<Target>) {
-    let frame = app.borrow().w.frame;
-    let question =
-        format!("Why are you reporting {who}? The server's moderators read it, with who you are.");
-    let Some(reason) = ask(&frame, &question, "Report") else {
-        return;
-    };
-    let Some(forward) = ask_forward(app, who, conversation.as_ref()) else {
-        return;
-    };
-    app.borrow().send(Command::Report {
-        who: who.to_string(),
-        conversation,
-        reason,
-        quoted: None,
-        forward,
-    });
-}
-
-/// For a report about someone, or a channel, on another server: asks
-/// whether this server's moderators may pass it on to that server's, and
-/// whether with the reporter's name. `None` if the user cancels. A
-/// report that concerns no other server is not asked about.
-fn ask_forward(app: &Shared, who: &str, conversation: Option<&Target>) -> Option<ReportForward> {
-    let (frame, address) = {
+    let draft = {
         let a = app.borrow();
-        (a.w.frame, a.address.clone())
+        let own = engine::domain_of(&a.address).unwrap_or_default();
+        let address = full_address(who, &own);
+        if heimdall_proto::same_address(&address, &a.address) {
+            None
+        } else {
+            let listed = if conversation.is_some() && a.history_of == conversation {
+                latest_of(&a.history, Some(&address))
+            } else {
+                Vec::new()
+            };
+            let other = engine::report_server(&a.address, who, conversation.as_ref());
+            Some(ReportDraft::new(
+                ReportWho::Person(who.to_string()),
+                heimdall_proto::split_address(who).0.to_string(),
+                // Items come from a conversation; without any, the
+                // report names none.
+                conversation.filter(|_| !listed.is_empty()),
+                listed,
+                is_contact(&a.items, &address, &own),
+                other,
+            ))
+        }
     };
-    let Some(other) = engine::report_server(&address, who, conversation) else {
-        return Some(ReportForward::No);
-    };
-    let own = engine::domain_of(&address).unwrap_or_default();
-    let dialog = Dialog::builder(&frame, "Report").build();
-    let gap = dialog.from_dip_int(crate::GAP);
-    let sizer = BoxSizer::builder(Orientation::Vertical).build();
-    text(
-        &dialog,
-        &sizer,
-        &format!(
-            "This report goes to the moderators of {own}. It is about someone, or a channel, on {other}. What you wrote goes with it if it is passed on."
-        ),
-    );
-    let pass = CheckBox::builder(&dialog)
-        .with_label(&format!("&Let {own} pass this on to {other}'s admins"))
-        .build();
-    pass.set_value(true);
-    sizer.add(&pass, 0, SizerFlag::All, gap);
-    let named = CheckBox::builder(&dialog)
-        .with_label("&Include my name if it is passed on")
-        .build();
-    named.set_value(false);
-    sizer.add(&named, 0, SizerFlag::All, gap);
-    let row = button_row(&dialog, &sizer);
-    let send = Button::builder(&dialog)
-        .with_id(ID_OK)
-        .with_label("&Report")
-        .build();
-    row.add(&send, 0, SizerFlag::All, gap / 2);
-    send.set_default();
-    cancel_button(&dialog, &row, "Cancel");
-    finish(&dialog, sizer);
-    pass.set_focus();
-    let answer = dialog.show_modal();
-    let forward = match (pass.get_value(), named.get_value()) {
-        (false, _) => ReportForward::No,
-        (true, false) => ReportForward::Allowed,
-        (true, true) => ReportForward::WithName,
-    };
-    dialog.destroy();
-    (answer == ID_OK).then_some(forward)
+    match draft {
+        Some(draft) => report_dialog(app, draft),
+        None => app.borrow_mut().say("You cannot report yourself."),
+    }
 }
 
-/// Asks why, and reports whoever sent `item` of `conversation`, with the
-/// item's words copied out as plain text: never the signed message.
+/// Opens the Report dialog about whoever sent `item` of `conversation`:
+/// the item and the ones before it are listed, with it and a few earlier
+/// ones of its sender ticked. What is ticked goes as plain words and
+/// plain recordings, never as signed messages.
 pub(crate) fn report_item(app: &Shared, item: &HistoryItem, conversation: Target) {
-    let frame = app.borrow().w.frame;
     if item.own {
         app.borrow_mut().say("That one is yours.");
         return;
     }
-    let question = format!(
-        "Why are you reporting this from {}? Its words are copied into the report as plain text: the moderators see what you copied, which is not proof of what was said.",
-        item.name
-    );
-    let Some(reason) = ask(&frame, &question, "Report") else {
+    if item.from.is_empty() {
+        app.borrow_mut()
+            .say("That one is a note from the app, not from a person.");
         return;
+    }
+    let draft = {
+        let a = app.borrow();
+        let own = engine::domain_of(&a.address).unwrap_or_default();
+        let mut listed = if a.history_of.as_ref() == Some(&conversation) {
+            engine::listed_for(&a.history, item.id, LISTED_BEFORE)
+        } else {
+            Vec::new()
+        };
+        if listed.is_empty() {
+            listed.push((item.clone(), true));
+        }
+        let other = engine::report_server(&a.address, &item.from, Some(&conversation));
+        ReportDraft::new(
+            ReportWho::Person(item.from.clone()),
+            item.name.clone(),
+            Some(conversation),
+            listed,
+            is_contact(&a.items, &item.from, &own),
+            other,
+        )
     };
-    let Some(forward) = ask_forward(app, &item.from, Some(&conversation)) else {
-        return;
-    };
-    app.borrow().send(Command::Report {
-        who: item.from.clone(),
-        conversation: Some(conversation),
-        reason,
-        quoted: Some(item.line()),
-        forward,
-    });
+    report_dialog(app, draft);
 }
 
 /// Reports someone from the selected conversation: the contact itself, or
@@ -340,6 +477,320 @@ pub(crate) fn report_from_selection(app: &Shared) {
         }
         _ => app.borrow_mut().say("Select a contact or a channel first."),
     }
+}
+
+/// Opens the Report dialog about the selected channel, with its latest
+/// items listed, none ticked. Its welcome message goes with the report
+/// if this computer has it.
+pub(crate) fn report_channel(app: &Shared) {
+    let draft = {
+        let a = app.borrow();
+        match a.selected().cloned() {
+            Some(Item::Channel(c)) => {
+                let conversation = Target::Channel(c.name.clone());
+                let listed = if a.history_of.as_ref() == Some(&conversation) {
+                    latest_of(&a.history, None)
+                } else {
+                    Vec::new()
+                };
+                // The server the channel is on, if another.
+                let other = engine::report_server(&a.address, &c.name, None);
+                Some(ReportDraft::new(
+                    ReportWho::Channel(c.name.clone()),
+                    format!("the channel {}", c.name),
+                    Some(conversation),
+                    listed,
+                    true,
+                    other,
+                ))
+            }
+            _ => None,
+        }
+    };
+    match draft {
+        Some(draft) => report_dialog(app, draft),
+        None => app.borrow_mut().say("Select a channel first."),
+    }
+}
+
+/// A label, then a text box of several lines, made in that order so
+/// screen readers name the box by the label.
+fn text_box(
+    dialog: &Dialog,
+    sizer: &BoxSizer,
+    label: &str,
+    height: i32,
+    style: TextCtrlStyle,
+) -> TextCtrl {
+    let border = dialog.from_dip_int(crate::GAP);
+    let label = StaticText::builder(dialog).with_label(label).build();
+    sizer.add(
+        &label,
+        0,
+        SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+        border,
+    );
+    let control = TextCtrl::builder(dialog)
+        .with_style(TextCtrlStyle::MultiLine | style)
+        .with_size(dialog.from_dip(Size::new(REPORT_WIDTH, height)))
+        .build();
+    sizer.add(&control, 1, SizerFlag::Expand | SizerFlag::All, border);
+    control
+}
+
+/// The Report dialog: what happened, what is sent, a note, and whether
+/// another server's moderators may get it. Review asks the engine for
+/// the report in words; nothing is sent from here.
+pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
+    let (frame, own) = {
+        let a = app.borrow();
+        (a.w.frame, engine::domain_of(&a.address).unwrap_or_default())
+    };
+    let dialog = Dialog::builder(&frame, &draft.title(&own)).build();
+    let gap = dialog.from_dip_int(crate::GAP);
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    text(&dialog, &sizer, &draft.intro());
+
+    let label = StaticText::builder(&dialog)
+        .with_label("&What happened")
+        .build();
+    sizer.add(
+        &label,
+        0,
+        SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+        gap,
+    );
+    let chosen = ReportCategory::ALL
+        .iter()
+        .position(|c| *c == draft.category)
+        .unwrap_or(0);
+    let what = Choice::builder(&dialog)
+        .with_choices(
+            ReportCategory::ALL
+                .iter()
+                .map(|c| c.label().to_string())
+                .collect(),
+        )
+        .with_selection(Some(chosen as u32))
+        .build();
+    sizer.add(&what, 0, SizerFlag::Expand | SizerFlag::All, gap);
+
+    let items = (!draft.listed.is_empty()).then(|| {
+        let label = StaticText::builder(&dialog)
+            .with_label("What will be &sent")
+            .build();
+        sizer.add(
+            &label,
+            0,
+            SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+            gap,
+        );
+        let list = CheckListBox::builder(&dialog)
+            .with_size(dialog.from_dip(Size::new(REPORT_WIDTH, 140)))
+            .build();
+        for (n, (item, ticked)) in draft.listed.iter().enumerate() {
+            list.append(&item.line());
+            list.check(n as u32, *ticked);
+        }
+        sizer.add(&list, 1, SizerFlag::Expand | SizerFlag::All, gap);
+        list
+    });
+    let recordings = draft.has_voice().then(|| {
+        let b = CheckBox::builder(&dialog)
+            .with_label("Include the &recordings of voice messages you tick")
+            .build();
+        b.set_value(draft.recordings);
+        sizer.add(&b, 0, SizerFlag::All, gap);
+        b
+    });
+    let note = text_box(
+        &dialog,
+        &sizer,
+        "&Note for the moderators (optional)",
+        NOTE_HEIGHT,
+        TextCtrlStyle::empty(),
+    );
+    note.change_value(&draft.note);
+    let passing = draft.other.clone().map(|other| {
+        let pass = CheckBox::builder(&dialog)
+            .with_label(&format!("&Let {own} pass this on to {other}'s moderators"))
+            .build();
+        pass.set_value(draft.pass);
+        sizer.add(&pass, 0, SizerFlag::All, gap);
+        let named = CheckBox::builder(&dialog)
+            .with_label("&Include my name if it is passed on")
+            .build();
+        named.set_value(draft.named);
+        sizer.add(&named, 0, SizerFlag::All, gap);
+        let pass_note = CheckBox::builder(&dialog)
+            .with_label("Pass my n&ote on too")
+            .build();
+        pass_note.set_value(draft.pass_note);
+        sizer.add(&pass_note, 0, SizerFlag::All, gap);
+        (pass, named, pass_note)
+    });
+    let row = button_row(&dialog, &sizer);
+    let review = Button::builder(&dialog)
+        .with_id(ID_OK)
+        .with_label("Re&view...")
+        .build();
+    row.add(&review, 0, SizerFlag::All, gap / 2);
+    review.set_default();
+    cancel_button(&dialog, &row, "Cancel");
+    finish(&dialog, sizer);
+    what.set_focus();
+    let filled = loop {
+        if dialog.show_modal() != ID_OK {
+            break false;
+        }
+        if let Some(category) = what
+            .get_selection()
+            .and_then(|i| ReportCategory::ALL.get(i as usize))
+        {
+            draft.category = *category;
+        }
+        if let Some(list) = &items {
+            for (n, (_, ticked)) in draft.listed.iter_mut().enumerate() {
+                *ticked = list.is_checked(n as u32);
+            }
+        }
+        if let Some(b) = &recordings {
+            draft.recordings = b.get_value();
+        }
+        draft.note = note.get_value();
+        if let Some((pass, named, pass_note)) = &passing {
+            draft.pass = pass.get_value();
+            draft.named = named.get_value();
+            draft.pass_note = pass_note.get_value();
+        }
+        if draft.note.trim().chars().count() > heimdall_proto::MAX_REPORT_NOTE {
+            MessageDialog::builder(
+                &dialog,
+                "The note is too long: at most 1,000 characters.",
+                "Report",
+            )
+            .with_style(MessageDialogStyle::OK)
+            .build()
+            .show_modal();
+            note.set_focus();
+            continue;
+        }
+        break true;
+    };
+    dialog.destroy();
+    if !filled {
+        return;
+    }
+    // The engine makes the report and gives it back in words: the
+    // review opens when it comes.
+    let request = draft.request();
+    let mut a = app.borrow_mut();
+    a.report_draft = Some(draft);
+    a.send(Command::ReportReview(request));
+}
+
+/// The report came back in words: shows it for reading, exactly as it
+/// goes. Send sends it; Back returns to the Report dialog as it was.
+pub(crate) fn review_dialog(app: &Shared, request: ReportRequest, report: String) {
+    let (frame, draft) = {
+        let mut a = app.borrow_mut();
+        (a.w.frame, a.report_draft.take())
+    };
+    // Only a report filled in here is shown, not one another program
+    // working Heimdall asked for.
+    let Some(draft) = draft.filter(|d| d.request() == request) else {
+        return;
+    };
+    let dialog = Dialog::builder(&frame, "Review the report").build();
+    let gap = dialog.from_dip_int(crate::GAP);
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    let shown = text_box(
+        &dialog,
+        &sizer,
+        "This is &exactly what is sent",
+        REVIEW_HEIGHT,
+        TextCtrlStyle::ReadOnly,
+    );
+    shown.change_value(&report);
+    let row = button_row(&dialog, &sizer);
+    let send = Button::builder(&dialog)
+        .with_id(ID_OK)
+        .with_label("&Send")
+        .build();
+    row.add(&send, 0, SizerFlag::All, gap / 2);
+    send.set_default();
+    cancel_button(&dialog, &row, "&Back");
+    finish(&dialog, sizer);
+    shown.set_focus();
+    let answer = dialog.show_modal();
+    dialog.destroy();
+    if answer == ID_OK {
+        app.borrow().send(Command::Report(request));
+    } else {
+        report_dialog(app, draft);
+    }
+}
+
+/// File, Reports you sent: the reports this account's server still
+/// holds, to take one back while the moderators have not resolved it.
+pub(crate) fn sent_reports_dialog(app: &Shared) {
+    let frame = app.borrow().w.frame;
+    let dialog = Dialog::builder(&frame, "Reports you sent").build();
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    text(
+        &dialog,
+        &sizer,
+        "The reports your server holds from you, newest first. One that reads received can be taken back: what it held is deleted from the server. One that reads looked at was resolved by the moderators; you are not told what they did.",
+    );
+    let list = labelled_list(&dialog, &sizer, "&Reports", 160);
+    let row = button_row(&dialog, &sizer);
+    let withdraw = button(&dialog, &row, "&Withdraw...");
+    cancel_button(&dialog, &row, "Close");
+    finish(&dialog, sizer);
+    fill(&list, &[], "Loading...");
+    {
+        let mut a = app.borrow_mut();
+        a.sent_reports.clear();
+        a.sent_view = Some(ToolView { list });
+        a.send(Command::SentReports);
+    }
+    {
+        let app = app.clone();
+        withdraw.on_click(move |_| {
+            let picked = {
+                let a = app.borrow();
+                list.get_selection()
+                    .map(|i| i as usize)
+                    .and_then(|i| a.sent_reports.get(i).map(|r| (i, r.state)))
+            };
+            let Some((at, state)) = picked else {
+                tell(&app, "Select a report first.", false);
+                return;
+            };
+            if state != ReportState::Open {
+                tell(
+                    &app,
+                    "Only a report the moderators have not resolved can be taken back.",
+                    false,
+                );
+                return;
+            }
+            if confirm(
+                &dialog,
+                "Take this report back? What it held is deleted from your server, and its moderators no longer see it.",
+                "Withdraw",
+            ) {
+                let a = app.borrow();
+                a.send(Command::WithdrawReport(at + 1));
+                // The list again, as it stands after that.
+                a.send(Command::SentReports);
+            }
+        });
+    }
+    list.set_focus();
+    dialog.show_modal();
+    app.borrow_mut().sent_view = None;
+    dialog.destroy();
 }
 
 // ---------------------------------------------------------------------
@@ -653,11 +1104,14 @@ impl App {
         let Some(admin) = &self.admin else {
             return;
         };
-        let ids: Vec<i64> = admin.reports.iter().map(|r| r.id).collect();
+        let ids: Vec<String> = admin.reports.iter().map(|r| r.id.clone()).collect();
         let new = told(&mut self.reports_seen, &ids);
         if let Some(view) = &self.reports_view {
             let own = engine::domain_of(&self.address).unwrap_or_default();
-            let rows = commands::all_report_lines(&admin.reports, &own);
+            let mut rows = commands::all_report_lines(&admin.reports, &admin.report_numbers, &own);
+            if admin.more_reports > 0 {
+                rows.push(more_reports_words(admin.more_reports));
+            }
             fill(&view.list, &rows, "No reports are waiting.");
         }
         if let Some(view) = &self.blocked_view {
@@ -694,6 +1148,19 @@ impl App {
         }
     }
 
+    /// The reports this account sent came: for the Reports you sent
+    /// dialog, if it is open.
+    pub(crate) fn sent_reports_came(
+        &mut self,
+        reports: Vec<heimdall_proto::SentReport>,
+        lines: Vec<String>,
+    ) {
+        if let Some(view) = &self.sent_view {
+            fill(&view.list, &lines, "Your server holds no report from you.");
+        }
+        self.sent_reports = reports;
+    }
+
     /// The server's channels came: for the Channels dialog, if it is open.
     pub(crate) fn server_channels_came(&mut self, channels: Vec<ServerChannel>) {
         let rows: Vec<String> = channels.iter().map(commands::server_channel_line).collect();
@@ -704,8 +1171,54 @@ impl App {
     }
 }
 
-/// Admin, Reports: what people told the server's moderators, to dismiss
-/// once dealt with.
+/// The row of the Reports dialog for reports the server did not send.
+pub(crate) fn more_reports_words(more: u32) -> String {
+    format!(
+        "{more} more did not fit here. Read them on the server with heimdall-server report list."
+    )
+}
+
+/// What a moderator may make of a report, as the Resolve dialog lists
+/// it.
+const OUTCOMES: [(ReportOutcome, &str); 3] = [
+    (ReportOutcome::Acted, "Acted on it"),
+    (ReportOutcome::NoAction, "Looked at it, and did nothing"),
+    (
+        ReportOutcome::False,
+        "It was false: this counts against its reporter",
+    ),
+];
+
+/// What the Reports dialog asks before a report is passed on, or why it
+/// cannot be: said without asking the server. `number` is this
+/// computer's number for the report and `own` the server's domain.
+pub(crate) fn pass_on_question(report: &Report, number: u32, own: &str) -> Result<String, String> {
+    if let Some(by) = &report.forwarded_by {
+        return Err(format!(
+            "This report was passed on by {by}. It is not passed on again."
+        ));
+    }
+    if let Some(to) = &report.passed_to {
+        return Err(format!("This report was already passed on to {to}."));
+    }
+    let Some(other) = report.other_server(own) else {
+        return Err("This report is about nobody and no conversation on another server.".into());
+    };
+    if !report.forward {
+        return Err(format!(
+            "The reporter does not allow passing this report on to {other}."
+        ));
+    }
+    let with = |on: bool| if on { "with" } else { "without" };
+    Ok(format!(
+        "Pass report {number} on to the moderators of {other}, {} the reporter's name and {} their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back.",
+        with(report.forward_with_name),
+        with(report.forward_note)
+    ))
+}
+
+/// Admin, Reports: what people showed the server's moderators, to read,
+/// resolve, pass on or delete.
 pub(crate) fn reports_dialog(app: &Shared) {
     let frame = app.borrow().w.frame;
     let dialog = Dialog::builder(&frame, "Reports").build();
@@ -713,108 +1226,128 @@ pub(crate) fn reports_dialog(app: &Shared) {
     text(
         &dialog,
         &sizer,
-        "What people told the server's moderators, oldest first. Quoted words are what the reporter copied out, not proof of what was said: messages are end-to-end encrypted, so the server never saw them.",
+        "What people showed the server's moderators, oldest first. What a report holds is what its reporter copied out, not proof of what was said: messages are end-to-end encrypted, so the server never saw them. Recordings stay on the server, where heimdall-server report show saves them as files.",
     );
     let list = labelled_list(&dialog, &sizer, "&Reports", 180);
     let row = button_row(&dialog, &sizer);
-    let dismiss = button(&dialog, &row, "&Dismiss...");
+    let read = button(&dialog, &row, "R&ead...");
+    let resolve = button(&dialog, &row, "Re&solve...");
     let pass_on = button(&dialog, &row, "&Pass on...");
+    let delete = button(&dialog, &row, "&Delete...");
     cancel_button(&dialog, &row, "Done");
     finish(&dialog, sizer);
     app.borrow_mut().reports_view = Some(ToolView { list });
     app.borrow_mut().admin_changed();
-    {
+    // The report selected, with this computer's number for it and the
+    // server's domain.
+    let selected = {
         let app = app.clone();
-        pass_on.on_click(move |_| {
-            let (report, own) = {
-                let a = app.borrow();
-                (
-                    a.admin
-                        .as_ref()
-                        .and_then(|s| picked(&list, &s.reports).cloned()),
-                    engine::domain_of(&a.address).unwrap_or_default(),
-                )
-            };
-            let Some(report) = report else {
+        move || -> Option<(Report, u32, String)> {
+            let a = app.borrow();
+            let admin = a.admin.as_ref()?;
+            let at = list.get_selection()? as usize;
+            let report = admin.reports.get(at)?.clone();
+            let number = admin
+                .report_numbers
+                .get(at)
+                .copied()
+                .unwrap_or(at as u32 + 1);
+            Some((
+                report,
+                number,
+                engine::domain_of(&a.address).unwrap_or_default(),
+            ))
+        }
+    };
+    {
+        let (app, selected) = (app.clone(), selected.clone());
+        read.on_click(move |_| {
+            let Some((report, number, own)) = selected() else {
                 tell(&app, "Select a report first.", false);
                 return;
             };
-            // What cannot be passed on, said without asking the server.
-            if let Some(by) = &report.forwarded_by {
-                tell(
-                    &app,
-                    format!("This report was passed on by {by}. It is not passed on again."),
-                    false,
-                );
-                return;
-            }
-            if let Some(to) = &report.passed_to {
-                tell(
-                    &app,
-                    format!("This report was already passed on to {to}."),
-                    false,
-                );
-                return;
-            }
-            let Some(other) = report.other_server(&own) else {
-                tell(
-                    &app,
-                    "This report is about nobody and no conversation on another server.",
-                    false,
-                );
+            let full = commands::report_in_full(&report, number, &own).join("\n");
+            let shown = Dialog::builder(&dialog, &format!("Report {number}")).build();
+            let sizer = BoxSizer::builder(Orientation::Vertical).build();
+            let field = text_box(
+                &shown,
+                &sizer,
+                "The &report",
+                REVIEW_HEIGHT,
+                TextCtrlStyle::ReadOnly,
+            );
+            field.change_value(&full);
+            let row = button_row(&shown, &sizer);
+            cancel_button(&shown, &row, "Close");
+            finish(&shown, sizer);
+            field.set_focus();
+            shown.show_modal();
+            shown.destroy();
+        });
+    }
+    {
+        let (app, selected) = (app.clone(), selected.clone());
+        resolve.on_click(move |_| {
+            let Some((report, number, _)) = selected() else {
+                tell(&app, "Select a report first.", false);
                 return;
             };
-            if !report.forward {
-                tell(
-                    &app,
-                    format!("The reporter does not allow passing this report on to {other}."),
-                    false,
-                );
-                return;
-            }
-            if confirm(
+            let choices: Vec<String> = OUTCOMES.iter().map(|(_, l)| l.to_string()).collect();
+            let Some(chosen) = choose(
                 &dialog,
                 &format!(
-                    "Pass report {} on to the moderators of {other}, {} the reporter's name? They get what the reporter wrote and quoted. This cannot be taken back.",
-                    report.id,
-                    if report.forward_with_name {
-                        "with"
-                    } else {
-                        "without"
-                    }
+                    "What was made of report {number}? Its reporter is told that it was looked at, never which of these."
                 ),
-                "Pass on",
-            ) {
-                app.borrow()
-                    .send_msg(ClientMessage::Admin(AdminRequest::ForwardReport {
-                        id: report.id,
-                    }));
+                "Resolve",
+                &choices,
+                0,
+            ) else {
+                return;
+            };
+            app.borrow()
+                .send_msg(ClientMessage::Admin(AdminRequest::ResolveReport {
+                    id: report.id,
+                    outcome: OUTCOMES[chosen].0,
+                }));
+        });
+    }
+    {
+        let (app, selected) = (app.clone(), selected.clone());
+        pass_on.on_click(move |_| {
+            let Some((report, number, own)) = selected() else {
+                tell(&app, "Select a report first.", false);
+                return;
+            };
+            match pass_on_question(&report, number, &own) {
+                Err(why) => tell(&app, why, false),
+                Ok(question) => {
+                    if confirm(&dialog, &question, "Pass on") {
+                        app.borrow().send(Command::StaffReport {
+                            number,
+                            act: ReportAct::Forward,
+                        });
+                    }
+                }
             }
         });
     }
     {
         let app = app.clone();
-        dismiss.on_click(move |_| {
-            let report: Option<Report> = {
-                let a = app.borrow();
-                a.admin
-                    .as_ref()
-                    .and_then(|s| picked(&list, &s.reports).cloned())
-            };
-            let Some(report) = report else {
+        delete.on_click(move |_| {
+            let Some((report, number, _)) = selected() else {
                 tell(&app, "Select a report first.", false);
                 return;
             };
             if confirm(
                 &dialog,
                 &format!(
-                    "Dismiss report {}, about {}? It is deleted.",
-                    report.id, report.about
+                    "Delete report {number}, about {}? It and what it holds are deleted. Its reporter is not told.",
+                    commands::about_words(&report.about)
                 ),
-                "Dismiss",
+                "Delete",
             ) {
                 app.borrow()
-                    .send_msg(ClientMessage::Admin(AdminRequest::DismissReport {
+                    .send_msg(ClientMessage::Admin(AdminRequest::DeleteReport {
                         id: report.id,
                     }));
             }
@@ -1058,8 +1591,8 @@ pub(crate) fn channel_names_text(names: &[String]) -> String {
 }
 
 /// How many of the reports `ids` were not told of before; they are now.
-fn told(seen: &mut HashSet<i64>, ids: &[i64]) -> usize {
-    ids.iter().filter(|id| seen.insert(**id)).count()
+fn told(seen: &mut HashSet<String>, ids: &[String]) -> usize {
+    ids.iter().filter(|id| seen.insert((*id).clone())).count()
 }
 
 #[cfg(test)]
@@ -1109,8 +1642,9 @@ mod tests {
     #[test]
     fn new_reports_are_told_once() {
         let mut seen = HashSet::new();
-        assert_eq!(told(&mut seen, &[1, 2]), 2);
-        assert_eq!(told(&mut seen, &[1, 2, 3]), 1);
+        let ids = |ids: &[&str]| -> Vec<String> { ids.iter().map(|id| id.to_string()).collect() };
+        assert_eq!(told(&mut seen, &ids(&["a", "b"])), 2);
+        assert_eq!(told(&mut seen, &ids(&["a", "b", "c"])), 1);
         assert_eq!(new_reports_words(0), None);
         assert!(new_requests_words(&[], &[]).is_empty());
         let sam = ["Sam".to_string()];
@@ -1136,6 +1670,215 @@ mod tests {
         assert_eq!(
             channel_names(&channel_names_text(&["A".into(), "B".into()])),
             ["A", "B"]
+        );
+    }
+
+    fn said(id: i64, from: &str, own: bool, voice: bool) -> HistoryItem {
+        HistoryItem {
+            id,
+            room: "r".into(),
+            seq: 1,
+            uid: format!("u{id}"),
+            at: 1000 + id,
+            from: from.into(),
+            name: "Kim".into(),
+            own,
+            kind: if voice {
+                ItemKind::Voice {
+                    millis: 8000,
+                    heard: true,
+                    downloaded: true,
+                }
+            } else {
+                ItemKind::Text {
+                    text: "get lost".into(),
+                }
+            },
+            reply: None,
+            reactions: Vec::new(),
+            unsent: None,
+            spoken: None,
+        }
+    }
+
+    #[test]
+    fn a_report_sends_only_what_is_ticked() {
+        let kim = "kim@example.net";
+        let with_kim = Target::Contact("Kim@example.net".into());
+        let history = vec![
+            said(1, kim, false, false),
+            said(2, "sam@example.org", true, false),
+            said(3, "", false, false),
+            said(4, "Kim@Example.net", false, true),
+            said(5, "ana@example.org", false, false),
+        ];
+        // About a person: their own items, none ticked; not the
+        // reporter's, the app's notes, or anyone else's.
+        let listed = latest_of(&history, Some(kim));
+        assert_eq!(
+            listed.iter().map(|(i, t)| (i.id, *t)).collect::<Vec<_>>(),
+            [(1, false), (4, false)]
+        );
+        // About a channel: everyone's but the reporter's.
+        let all: Vec<i64> = latest_of(&history, None)
+            .iter()
+            .map(|(i, _)| i.id)
+            .collect();
+        assert_eq!(all, [1, 4, 5]);
+
+        let mut draft = ReportDraft::new(
+            ReportWho::Person(kim.into()),
+            "Kim".into(),
+            Some(with_kim.clone()),
+            listed,
+            true,
+            Some("example.net".into()),
+        );
+        assert_eq!(
+            draft.title("example.org"),
+            "Report Kim to example.org's moderators"
+        );
+        // In a conversation of two, the person may tell who reported.
+        assert!(draft.intro().starts_with(
+            "Only what you tick below is sent, with your note. Kim is not told who reported. Kim may be able to tell it was you, since only you two are in this conversation."
+        ));
+        assert!(draft.intro().ends_with("it is not proof of what was said."));
+        assert!(draft.has_voice());
+        // As it opens: a contact, so harassment; nothing ticked, so no
+        // item goes; it may be passed on without a name or the note.
+        let request = draft.request();
+        assert_eq!(request.category, Some(ReportCategory::Harassment));
+        assert!(request.items.is_empty() && !request.welcome && !request.forward_note);
+        assert_eq!(request.forward, ReportForward::Allowed);
+        assert_eq!(request.conversation, Some(with_kim));
+        // Ticked, without recordings, named, and with the note.
+        draft.listed[1].1 = true;
+        draft.recordings = false;
+        draft.named = true;
+        draft.pass_note = true;
+        draft.note = "  Every day.\n".into();
+        let request = draft.request();
+        assert_eq!(
+            request.items,
+            [ReportPick {
+                item: 4,
+                audio: false
+            }]
+        );
+        assert_eq!(request.forward, ReportForward::WithName);
+        assert!(request.forward_note);
+        assert_eq!(request.note, "Every day.");
+        // Kept on this server: neither the name nor the note goes.
+        draft.pass = false;
+        let request = draft.request();
+        assert_eq!(request.forward, ReportForward::No);
+        assert!(!request.forward_note);
+
+        // Someone who is no contact is most often reported for spam,
+        // and nothing on another server means nothing to pass on.
+        let stranger = ReportDraft::new(
+            ReportWho::Person("bo".into()),
+            "bo".into(),
+            None,
+            Vec::new(),
+            false,
+            None,
+        );
+        assert_eq!(stranger.request().category, Some(ReportCategory::Spam));
+        assert_eq!(stranger.request().forward, ReportForward::No);
+        assert!(!stranger.intro().contains("may be able to tell"));
+        // A channel: its welcome message goes with it.
+        let channel = ReportDraft::new(
+            ReportWho::Channel("Lobby".into()),
+            "the channel Lobby".into(),
+            Some(Target::Channel("Lobby".into())),
+            Vec::new(),
+            true,
+            None,
+        );
+        assert_eq!(
+            channel.title("example.org"),
+            "Report the channel Lobby to example.org's moderators"
+        );
+        assert!(channel.request().welcome);
+        assert!(
+            channel
+                .intro()
+                .contains("The channel's staff are not told who reported.")
+        );
+
+        assert_eq!(full_address("Kim", "example.org"), "Kim@example.org");
+        assert_eq!(full_address(kim, "example.org"), kim);
+    }
+
+    #[test]
+    fn a_report_is_passed_on_only_as_its_reporter_allowed() {
+        let report = Report {
+            id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
+            from: "sam@example.org".into(),
+            about: heimdall_proto::ReportAbout::Person {
+                address: "kim@example.net".into(),
+            },
+            category: ReportCategory::Spam,
+            note: String::new(),
+            items: Vec::new(),
+            room: None,
+            channel: None,
+            at: 0,
+            state: ReportState::Open,
+            outcome: None,
+            forward: true,
+            forward_with_name: false,
+            forward_note: true,
+            hub: None,
+            forwarded_by: None,
+            passed_to: None,
+        };
+        let own = "example.org";
+        assert_eq!(
+            pass_on_question(&report, 3, own).unwrap(),
+            "Pass report 3 on to the moderators of example.net, without the reporter's name and with their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back."
+        );
+        let kept = Report {
+            forward: false,
+            ..report.clone()
+        };
+        assert_eq!(
+            pass_on_question(&kept, 3, own).unwrap_err(),
+            "The reporter does not allow passing this report on to example.net."
+        );
+        let passed = Report {
+            passed_to: Some("example.net".into()),
+            ..report.clone()
+        };
+        assert!(
+            pass_on_question(&passed, 3, own)
+                .unwrap_err()
+                .contains("already passed on")
+        );
+        let from_there = Report {
+            forwarded_by: Some("example.net".into()),
+            ..report.clone()
+        };
+        assert!(
+            pass_on_question(&from_there, 3, own)
+                .unwrap_err()
+                .contains("not passed on again")
+        );
+        let here = Report {
+            about: heimdall_proto::ReportAbout::Person {
+                address: "bo@example.org".into(),
+            },
+            ..report
+        };
+        assert!(
+            pass_on_question(&here, 3, own)
+                .unwrap_err()
+                .contains("nobody and no conversation on another server")
+        );
+        assert_eq!(
+            more_reports_words(2),
+            "2 more did not fit here. Read them on the server with heimdall-server report list."
         );
     }
 }

@@ -151,6 +151,8 @@ const ID_BLOCKED: i32 = 1107;
 const ID_CH_ALLOW_SERVER: i32 = 1108;
 const ID_CH_REMOVE_SERVER: i32 = 1109;
 const ID_CH_ANY_SERVER: i32 = 1110;
+const ID_REPORT_CHANNEL: i32 = 1111;
+const ID_SENT_REPORTS: i32 = 1112;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -350,6 +352,11 @@ struct AdminView {
     settings: Option<heimdall_proto::ServerSettings>,
     /// Reports waiting for a moderator, oldest first.
     reports: Vec<heimdall_proto::Report>,
+    /// This computer's number for each of them, which stays its own
+    /// while the app runs.
+    report_numbers: Vec<u32>,
+    /// Reports waiting that the server did not send: they did not fit.
+    more_reports: u32,
     /// Public channel names nobody may make.
     blocked_names: Vec<String>,
 }
@@ -435,8 +442,15 @@ struct App {
     reports_view: Option<staff::ToolView>,
     channels_view: Option<staff::ToolView>,
     blocked_view: Option<staff::ToolView>,
-    /// Reports already told of.
-    reports_seen: std::collections::HashSet<i64>,
+    /// Reports already told of, by id.
+    reports_seen: std::collections::HashSet<String>,
+    /// A report filled in here, while the engine makes it for reading:
+    /// the review opens when it comes, and Back brings this back.
+    report_draft: Option<staff::ReportDraft>,
+    /// The Reports you sent dialog's list, while it is open, and the
+    /// reports it shows.
+    sent_view: Option<staff::ToolView>,
+    sent_reports: Vec<heimdall_proto::SentReport>,
     /// Sign-up and bot requests already told of, by name.
     requests_seen: std::collections::HashSet<String>,
     /// The server's channels, as staff last listed them.
@@ -1489,6 +1503,8 @@ impl App {
                 bots,
                 settings,
                 reports,
+                report_numbers,
+                more_reports,
                 blocked_names,
                 ..
             } => {
@@ -1498,10 +1514,20 @@ impl App {
                     bots,
                     settings: Some(settings),
                     reports,
+                    report_numbers,
+                    more_reports,
                     blocked_names,
                 });
                 self.admin_changed();
             }
+            // Shown only for a report filled in here, not one a script
+            // asked for.
+            Event::ReportReview { request, text } => {
+                if self.report_draft.is_some() {
+                    account::soon(move |app| staff::review_dialog(app, request, text));
+                }
+            }
+            Event::SentReports { reports, lines } => self.sent_reports_came(reports, lines),
             Event::ServerChannels(channels) => self.server_channels_came(channels),
             Event::ChannelStaff {
                 channel,
@@ -2906,6 +2932,8 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
         ID_ADMIN_BLOCKED => staff::blocked_dialog(app),
         ID_CH_SETTINGS => staff::channel_settings_dialog(app),
         ID_REPORT_PERSON => staff::report_from_selection(app),
+        ID_REPORT_CHANNEL => staff::report_channel(app),
+        ID_SENT_REPORTS => staff::sent_reports_dialog(app),
         ID_ADMIN_ANNOUNCE => {
             if let Some(text) = ask(
                 &frame,
@@ -3331,7 +3359,14 @@ fn conversation_menu(app: &Shared) {
             } else {
                 "Report someone to the server'&s moderators..."
             },
-            "Tell the server's moderators about someone",
+            "Show the server's moderators what someone did",
+        );
+    }
+    if matches!(item, Item::Channel(_)) {
+        menu = menu.append_item(
+            ID_REPORT_CHANNEL,
+            "Report this &channel to the server's moderators...",
+            "Show the server's moderators what this channel is",
         );
     }
     menu = menu.append_separator().append_item(
@@ -3414,13 +3449,13 @@ fn history_menu(app: &Shared) {
     if !item.own {
         // P plays a voice message; R replies to a message.
         let label = match item.kind {
-            ItemKind::Voice { .. } => "&Report...",
-            ItemKind::Text { .. } => "Re&port...",
+            ItemKind::Voice { .. } => format!("&Report {}...", item.name),
+            ItemKind::Text { .. } => format!("Re&port {}...", item.name),
         };
         menu = menu.append_item(
             ID_H_REPORT,
-            label,
-            "Tell the server's moderators about this, with its words copied in",
+            &label,
+            "Show this to your server's moderators: you choose what is sent, and read it first",
         );
     }
     if item.seq > 0 && (item.own || staff) {
@@ -4017,6 +4052,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "Link a &device...\tCtrl+Shift+L",
             "Give a new device your account's keys, with the code it shows",
         )
+        .append_item(
+            ID_SENT_REPORTS,
+            "Repor&ts you sent...",
+            "The reports your server holds from you, to take one back",
+        )
         .append_separator()
         .append_item(
             ID_LOG_OUT,
@@ -4112,7 +4152,12 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_item(
             ID_REPORT_PERSON,
             "&Report someone...",
-            "Tell the server's moderators about someone in the selected channel",
+            "Show the server's moderators what someone in the selected channel did",
+        )
+        .append_item(
+            ID_REPORT_CHANNEL,
+            "Report this c&hannel...",
+            "Show the server's moderators what the selected channel is",
         );
     if channel_level.is_some() {
         channel = channel.append_separator().append_item(
@@ -4265,7 +4310,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             .append_item(
                 ID_ADMIN_REPORTS,
                 "&Reports...",
-                "What people told the server's moderators, to dismiss once dealt with",
+                "What people showed the server's moderators, to read and resolve",
             )
             .append_item(
                 ID_ADMIN_CHANNELS,
@@ -4987,6 +5032,9 @@ fn main() {
             channels_view: None,
             blocked_view: None,
             reports_seen: std::collections::HashSet::new(),
+            report_draft: None,
+            sent_view: None,
+            sent_reports: Vec::new(),
             requests_seen: std::collections::HashSet::new(),
             server_channels: Vec::new(),
             invitations: Vec::new(),

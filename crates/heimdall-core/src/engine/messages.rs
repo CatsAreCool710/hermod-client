@@ -300,7 +300,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// An item with its sender's name as the user knows them, and, for a
     /// reply, the name of who it answers.
-    fn named(&self, mut item: HistoryItem) -> HistoryItem {
+    pub(super) fn named(&self, mut item: HistoryItem) -> HistoryItem {
         item.name = if item.own {
             "You".into()
         } else if item.from.is_empty() {

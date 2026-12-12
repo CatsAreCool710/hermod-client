@@ -202,6 +202,9 @@ pub(crate) struct State {
     pub(crate) refused: bool,
     /// Show the admin state when it comes, as it was asked for.
     pub(crate) show_admin: bool,
+    /// A report that was shown and waits for yes: nothing of it is sent
+    /// before.
+    pub(crate) report: Option<heimdall_core::engine::ReportRequest>,
     /// This account's place on the server's staff, as of the last word
     /// from the server.
     pub(crate) role: Option<ServerRole>,
@@ -1355,6 +1358,17 @@ fn input_loop(
             Err(ReadlineError::Interrupted | ReadlineError::Eof) => break false,
             Err(e) => return Err(e.into()),
         };
+        // A report was shown: yes sends it, and anything else does not.
+        // What was typed is an answer, not a command.
+        let report = state.lock().report.take();
+        if let Some(request) = report {
+            if text.trim().eq_ignore_ascii_case("yes") {
+                send(&engine, Command::Report(request));
+            } else {
+                out!("{}", commands::REPORT_NOT_SENT);
+            }
+            continue;
+        }
         // Recovery words are a secret: never kept in the history, and
         // asked for unseen when not given. So are login links and
         // invitations.
@@ -1458,14 +1472,11 @@ fn input_loop(
             Input::Original(item) => out!("{}", printable(&original(&state.lock(), item))),
             // Made into what deleting it takes, above.
             Input::DeleteItem { .. } => {}
-            Input::ReportItem {
-                item,
-                reason,
-                forward,
-            } => {
+            Input::ReportItems { items, options } => {
                 let command = {
                     let s = state.lock();
-                    commands::report_item(s.shown_of.clone(), item.of(&s.shown), &reason, forward)
+                    let found = items.iter().map(|item| item.of(&s.shown)).collect();
+                    commands::report_items(s.shown_of.clone(), &s.shown, found, options)
                 };
                 match command {
                     Ok(command) => send(&engine, command),
@@ -2070,6 +2081,19 @@ pub(crate) fn on_event(
                 commands::admin_lines(show, &mut s.pending_seen, role, &event)
             };
             for line in lines {
+                say(line);
+            }
+        }
+        // Shown exactly as it would go. It goes when the next line
+        // typed is yes.
+        Event::ReportReview { request, text } => {
+            state.lock().report = Some(request);
+            for line in commands::review_lines(&text) {
+                say(line);
+            }
+        }
+        Event::SentReports { lines, .. } => {
+            for line in commands::sent_report_lines(lines) {
                 say(line);
             }
         }

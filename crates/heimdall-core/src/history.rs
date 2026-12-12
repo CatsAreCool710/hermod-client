@@ -379,6 +379,23 @@ pub fn when(at: i64) -> String {
     then.strftime(format).to_string()
 }
 
+/// A time with its day spelled out, in the user's time zone, for a
+/// report: "10 December 14:02", with the year if it is another.
+pub fn when_full(at: i64) -> String {
+    let Ok(stamp) = jiff::Timestamp::from_second(at) else {
+        return String::new();
+    };
+    let zone = jiff::tz::TimeZone::system();
+    let then = stamp.to_zoned_datetime(zone.clone());
+    let now = jiff::Timestamp::now().to_zoned_datetime(zone);
+    let format = if now.date().year() == then.date().year() {
+        "%-d %B %H:%M"
+    } else {
+        "%-d %B %Y %H:%M"
+    };
+    then.strftime(format).to_string()
+}
+
 /// How much a device keeps of each conversation, and in all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Limits {

@@ -7,7 +7,9 @@ mod common;
 use common::*;
 use std::time::Duration;
 
-use heimdall_core::engine::{Command, Event, InvitesFrom, Moderate};
+use heimdall_core::engine::{
+    Command, Event, InvitesFrom, Moderate, ReportAct, ReportRequest, ReportWho,
+};
 use heimdall_core::history::ItemKind;
 use heimdall_proto::{BlockTarget, Target};
 
@@ -1029,113 +1031,348 @@ async fn reports_of(staff: &mut Client, count: usize) -> Vec<heimdall_proto::Rep
     reports
 }
 
+/// The report a request makes, in words, as its reporter reads it
+/// before it is sent.
+async fn review(client: &mut Client, request: &ReportRequest) -> String {
+    client.send(Command::ReportReview(request.clone()));
+    let Event::ReportReview { text, .. } = client
+        .wait(|e| matches!(e, Event::ReportReview { .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    text
+}
+
+/// What this device's moderator is told when they ask to read report
+/// `number` in full: the lines up to the one that starts with `last`.
+async fn read_in_full(staff: &mut Client, number: u32, last: &str) -> Vec<String> {
+    staff.send(Command::StaffReport {
+        number,
+        act: ReportAct::Show,
+    });
+    let mut lines = Vec::new();
+    loop {
+        let Event::Say(line) = staff.wait(|e| matches!(e, Event::Say(_))).await else {
+            unreachable!()
+        };
+        let done = line.starts_with(last);
+        lines.push(line);
+        if done {
+            return lines;
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
-    use heimdall_core::engine::ReportForward;
+    use heimdall_core::commands::{self, Pick, ReportOptions};
+    use heimdall_proto::{ReportAbout, ReportOutcome, ReportState, ReportedKind};
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut bo = Client::logged_in(&servers[0], "Bo").await;
     let mut root = Client::logged_in(&servers[0], "Root").await;
     let mut their_root = Client::logged_in(&servers[1], "Root").await;
-    befriend_across(&mut sam, &mut kim).await;
-    let report = |who: &str, forward| Command::Report {
-        who: who.to_string(),
-        conversation: None,
-        reason: "spam links".into(),
-        quoted: Some("Kim, 14:02: buy now".into()),
-        forward,
-    };
-    let reported = "Reported. The server's moderators will look at it.";
-
-    // Someone on the reporter's own server: nothing to pass on, whatever
-    // was asked.
-    sam.send(report("Bo", ReportForward::WithName));
-    sam.wait_say(reported).await;
-    // Someone on another server: the reporter hears what may happen.
-    sam.send(report(&at("Kim", NET), ReportForward::No));
-    sam.wait_say(&format!("{reported} Not passed on to other servers."))
+    let (to_kim, to_sam) = befriend_across(&mut sam, &mut kim).await;
+    write(&kim, &to_sam, "buy now");
+    next_message(&mut sam).await;
+    write(&sam, &to_kim, "stop it");
+    next_message(&mut kim).await;
+    write(&kim, &to_sam, "last chance");
+    next_message(&mut sam).await;
+    kim.send(Command::TalkStart(to_sam.clone()));
+    kim.wait(|e| matches!(e, Event::Talking { on: true, .. }))
         .await;
-    sam.send(report(&at("Kim", NET), ReportForward::Allowed));
-    sam.wait_say(&format!(
-        "{reported} They may pass it on to the moderators of {NET}, with what you wrote and without your name."
-    ))
-    .await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("done").await;
+    write(&kim, &to_sam, "not in the report");
+    next_message(&mut sam).await;
 
-    // The staff of the reporter's server see which may go where.
-    let reports = reports_of(&mut root, 3).await;
-    let lines = heimdall_core::commands::report_lines(&reports, ORG);
-    assert!(!lines[1].contains("another server"), "{lines:?}");
-    assert!(
-        lines[2].ends_with(&format!(
-            "{NET} is another server; the reporter does not allow passing it on."
-        )),
-        "{lines:?}"
-    );
-    assert!(
-        lines[3].ends_with("the reporter allows passing it on, without their name."),
-        "{lines:?}"
-    );
-    assert!(lines[5].starts_with("Type server forward"), "{lines:?}");
-    let forward = |id| {
-        Command::Send(heimdall_proto::ClientMessage::Admin(
-            heimdall_proto::AdminRequest::ForwardReport { id },
-        ))
+    // Sam reports what Kim wrote and said, from the history shown: the
+    // four items he names, and nothing else of the conversation.
+    sam.send(Command::History(to_kim.clone()));
+    let Event::History { items, .. } = sam.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
     };
-    root.send(forward(reports[0].id));
-    root.wait_say(&format!(
-        "Report {} is about nobody and no conversation on another server.",
-        reports[0].id
-    ))
-    .await;
-    root.send(forward(reports[1].id));
-    root.wait_say(&format!(
-        "The reporter did not allow report {} to be passed on to {NET}.",
-        reports[1].id
-    ))
-    .await;
-    root.send(forward(reports[2].id));
-    root.wait_say(&format!(
-        "Passed report {} on to {NET}, without the reporter's name.",
-        reports[2].id
-    ))
-    .await;
-    // Once, and it says so from then on.
-    root.send(forward(reports[2].id));
-    root.wait_say(&format!(
-        "Report {} was already passed on to {NET}.",
-        reports[2].id
-    ))
-    .await;
-    let reports = reports_of(&mut root, 3).await;
-    let lines = heimdall_core::commands::report_lines(&reports, ORG);
+    let numbered = |n: usize| Pick::Number(n).of(&items);
+    let options = ReportOptions {
+        note: "Every day.".into(),
+        ..ReportOptions::default()
+    };
+    let Ok(Command::ReportReview(request)) = commands::report_items(
+        Some(to_kim.clone()),
+        &items,
+        vec![numbered(1), numbered(2), numbered(3), numbered(4)],
+        options,
+    ) else {
+        panic!("the items make a report");
+    };
+    // He reads it first, exactly as it goes. Nothing is sent by that.
+    let text = review(&mut sam, &request).await;
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], format!("To: the moderators of {ORG}"));
     assert!(
-        lines[3].ends_with(&format!("Passed on to {NET}.")),
-        "{lines:?}"
+        lines[1].eq_ignore_ascii_case(&format!("From: you, sam@{ORG}")),
+        "{text}"
     );
+    assert!(
+        lines[2].eq_ignore_ascii_case(&format!("About: kim@{NET}")),
+        "{text}"
+    );
+    // Kim is a contact of his.
+    assert_eq!(lines[3], "What happened: Harassment or threats");
+    assert!(
+        lines[4].starts_with("In: your conversation with "),
+        "{text}"
+    );
+    assert_eq!(lines[5], "4 items:");
+    assert!(lines[6].ends_with(": buy now"), "{text}");
+    assert!(
+        lines[7].starts_with("You, ") && lines[7].ends_with(": stop it"),
+        "{text}"
+    );
+    assert!(lines[8].ends_with(": last chance"), "{text}");
+    // What she said goes as a plain recording, made from what his
+    // device played.
+    assert!(
+        lines[9].contains(", voice, ") && lines[9].ends_with(", recording included"),
+        "{text}"
+    );
+    assert_eq!(lines[10], "Your note: Every day.");
+    assert_eq!(
+        lines[11],
+        format!(
+            "{ORG}'s moderators may pass this on to {NET}'s moderators, without your name and without your note."
+        )
+    );
+    assert_eq!(lines.len(), 12, "{text}");
+    assert!(!text.contains("not in the report"), "{text}");
+    assert!(reports_of(&mut root, 0).await.is_empty());
+    // Without the recording, the report says only that she talked.
+    let mut quiet = request.clone();
+    for pick in &mut quiet.items {
+        pick.audio = false;
+    }
+    assert!(
+        review(&mut sam, &quiet)
+            .await
+            .lines()
+            .any(|l| l.ends_with(", recording left out"))
+    );
+    // Kept on his server, the review says so.
+    let here = ReportRequest {
+        forward: heimdall_core::engine::ReportForward::No,
+        ..request.clone()
+    };
+    assert!(
+        review(&mut sam, &here)
+            .await
+            .ends_with("Not passed on to other servers.")
+    );
+    // Nobody reports themselves, or Echo.
+    for (who, said) in [
+        ("Sam", "You cannot report yourself."),
+        ("Echo", "Echo cannot be reported."),
+    ] {
+        sam.send(Command::ReportReview(ReportRequest::about(
+            ReportWho::Person(who.into()),
+            None,
+        )));
+        sam.wait_say(said).await;
+    }
 
-    // The other server's staff get it without the reporter's name, and
-    // do not pass it on again.
+    sam.send(Command::Report(request));
+    sam.wait_say(&format!("Report sent to {ORG}'s moderators."))
+        .await;
+    // An account made in the last day sends one report a day.
+    sam.send(Command::Report(ReportRequest::about(
+        ReportWho::Person("Bo".into()),
+        None,
+    )));
+    sam.wait_say("You have sent many reports recently. Try again later.")
+        .await;
+
+    // His server's moderators are sent it without being asked, with a
+    // number that is its own on this device.
+    root.wait_say("A new report is waiting.").await;
+    let reports = reports_of(&mut root, 1).await;
+    let report = &reports[0];
+    assert!(report.from.eq_ignore_ascii_case(&at("sam", ORG)));
+    assert!(
+        matches!(&report.about, ReportAbout::Person { address } if address.eq_ignore_ascii_case(&at("kim", NET)))
+    );
+    assert_eq!(report.note, "Every day.");
+    assert_eq!(report.hub, None, "Sam's own server hosts the conversation");
+    let words: Vec<&str> = report
+        .items
+        .iter()
+        .map(|i| match &i.kind {
+            ReportedKind::Text { text } => text.as_str(),
+            _ => "",
+        })
+        .collect();
+    assert_eq!(words, ["buy now", "stop it", "last chance", ""]);
+    assert!(report.items.iter().all(|i| i.seq.is_some()));
+    // The recording stays on the server: a moderator's app is told how
+    // large it is, and is not sent it.
+    assert!(
+        matches!(
+            report.items[3].kind,
+            ReportedKind::Voice { audio: None, kept_audio, .. } if kept_audio > 0
+        ),
+        "{:?}",
+        report.items[3]
+    );
+    let full = read_in_full(&mut root, 1, "The apps do not play a report's recordings.").await;
+    assert!(full[0].starts_with("Report 1, "), "{full:?}");
+    assert!(full.iter().any(|l| l.ends_with(": buy now")), "{full:?}");
+    assert!(
+        full.contains(&"The reporter's note: Every day.".to_string()),
+        "{full:?}"
+    );
+    assert!(
+        full.iter()
+            .any(|l| l.contains(", voice, ") && l.contains(", recording kept on the server, ")),
+        "{full:?}"
+    );
+    assert!(
+        full.contains(&format!(
+            "{NET} is another server; the reporter allows passing it on, without their name or their note."
+        )),
+        "{full:?}"
+    );
+    root.send(Command::StaffReport {
+        number: 2,
+        act: ReportAct::Show,
+    });
+    root.wait_say("There is no report 2 waiting.").await;
+
+    // Passed on: the other server's moderators get what Kim wrote under
+    // her address, what Sam wrote without his, and no note.
+    let forward = Command::StaffReport {
+        number: 1,
+        act: ReportAct::Forward,
+    };
+    root.send(forward.clone());
+    // The server names the report by its id; the app says its number.
+    root.wait_say(&format!(
+        "Passed report 1 on to {NET}, without the reporter's name and without their note."
+    ))
+    .await;
+    root.send(forward.clone());
+    root.wait_say(&format!("Report 1 was already passed on to {NET}."))
+        .await;
     their_root
         .wait_say(&format!("A new report is waiting, passed on by {ORG}."))
         .await;
     let theirs = reports_of(&mut their_root, 1).await;
     assert_eq!(theirs[0].from, "");
+    assert_eq!(theirs[0].note, "");
     assert_eq!(theirs[0].forwarded_by.as_deref(), Some(ORG));
-    assert_eq!(theirs[0].quoted.as_deref(), Some("Kim, 14:02: buy now"));
-    let lines = heimdall_core::commands::report_lines(&theirs, NET);
+    assert_ne!(theirs[0].id, report.id, "an id of that server's own");
+    let from: Vec<&str> = theirs[0].items.iter().map(|i| i.from.as_str()).collect();
+    assert!(from[0].eq_ignore_ascii_case(&at("kim", NET)), "{from:?}");
+    assert_eq!(from[1], "The reporter");
+    assert!(from[2].eq_ignore_ascii_case(&at("kim", NET)), "{from:?}");
+    assert!(from[3].eq_ignore_ascii_case(&at("kim", NET)), "{from:?}");
+    assert!(matches!(
+        theirs[0].items[3].kind,
+        ReportedKind::Voice { audio: None, kept_audio, .. } if kept_audio > 0
+    ));
+    // That server does not host the conversation: the items' numbers
+    // would mean nothing there.
+    assert!(theirs[0].items.iter().all(|i| i.seq.is_none()));
+    assert_eq!(theirs[0].room, None);
+    let lines = commands::report_lines(&theirs, &[1], 0, NET);
     assert!(
-        lines[1].contains(&format!(
-            ": someone on {ORG}, who is not named, reported kim@{NET}: spam links."
+        lines[1].to_lowercase().contains(&format!(
+            ". someone on {ORG}, who is not named, reported kim@{NET}. 4 items, no note."
         )) && lines[1].ends_with(&format!("Passed on by {ORG}.")),
         "{lines:?}"
     );
-    their_root.send(forward(theirs[0].id));
+    their_root.send(forward);
     their_root
         .wait_say(&format!(
-            "Report {} was passed on to this server by {ORG}. It is not passed on again.",
-            theirs[0].id
+            "Report 1 was passed on to this server by {ORG}. It is not passed on again."
         ))
         .await;
+
+    // Resolved: the reporter is told that it was looked at, not what
+    // was made of it, and his list says the same.
+    root.send(Command::StaffReport {
+        number: 1,
+        act: ReportAct::Resolve(ReportOutcome::Acted),
+    });
+    root.wait_say("Report 1 is resolved: acted on.").await;
+    sam.wait_say(&format!(
+        "{ORG}'s moderators have looked at your report about Kim"
+    ))
+    .await;
+    sam.send(Command::SentReports);
+    let Event::SentReports { reports, lines } =
+        sam.wait(|e| matches!(e, Event::SentReports { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].state, ReportState::Resolved);
+    assert!(
+        lines[0].starts_with(&format!("1. To {ORG}, about Kim"))
+            && lines[0].ends_with(", looked at"),
+        "{lines:?}"
+    );
+    assert!(reports_of(&mut root, 0).await.is_empty());
+    // It is no longer his to take back.
+    sam.send(Command::WithdrawReport(1));
+    sam.wait_say("That report is no longer open, so it cannot be taken back.")
+        .await;
+
+    // Bo reports a channel, then takes the report back: the moderators
+    // no longer have it.
+    bo.send(Command::CreateChannel("Lobby".into()));
+    let lobby = Target::Channel("Lobby".into());
+    bo.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    let mut about_lobby =
+        ReportRequest::about(ReportWho::Channel("Lobby".into()), Some(lobby.clone()));
+    about_lobby.category = Some(heimdall_proto::ReportCategory::Spam);
+    about_lobby.welcome = true;
+    let text = review(&mut bo, &about_lobby).await;
+    assert!(text.contains(&format!("About: Lobby@{ORG}")), "{text}");
+    assert!(text.contains("What happened: Spam"), "{text}");
+    assert!(text.contains("In: the channel Lobby"), "{text}");
+    assert!(text.contains("No items."), "{text}");
+    assert!(text.ends_with("Not passed on to other servers."), "{text}");
+    bo.send(Command::Report(about_lobby));
+    bo.wait_say(&format!("Report sent to {ORG}'s moderators."))
+        .await;
+    let waiting = reports_of(&mut root, 1).await;
+    assert!(
+        matches!(&waiting[0].about, ReportAbout::Channel { address } if *address == format!("Lobby@{ORG}"))
+    );
+    assert_eq!(waiting[0].channel.as_deref(), Some("Lobby"));
+    bo.send(Command::WithdrawReport(1));
+    bo.wait_say("There is no report 1 in the list of reports you sent.")
+        .await;
+    bo.send(Command::SentReports);
+    let Event::SentReports { lines, .. } =
+        bo.wait(|e| matches!(e, Event::SentReports { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(
+        lines[0].starts_with(&format!("1. To {ORG}, about the channel Lobby, "))
+            && lines[0].ends_with(", received"),
+        "{lines:?}"
+    );
+    bo.send(Command::WithdrawReport(1));
+    bo.wait_say(&format!(
+        "Report taken back. What it held is deleted from {ORG}."
+    ))
+    .await;
+    assert!(reports_of(&mut root, 0).await.is_empty());
 }
 
 /// How the sender of the next message that comes live is said aloud, and

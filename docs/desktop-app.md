@@ -126,8 +126,10 @@ The Applications key, Shift+F10 or a right-click opens the selected
 conversation's menu: Talk, Write a message, Play missed voice messages,
 Who can hear, Mute notifications or Unmute notifications, Mute voice or
 Unmute voice, Pin to the top or Unpin, Conversation settings, Verify (a
-contact), Report (to the server's moderators: a contact, or someone in a
-channel), and Leave channel or Remove contact.
+contact), Report to the server's moderators (a contact) or Report
+someone to the server's moderators (a channel), Report this channel to
+the server's moderators (a channel), and Leave channel or Remove
+contact.
 A right-click acts on the row that is selected, so select the row first.
 
 ### Talking
@@ -230,14 +232,11 @@ message), Go to the original (a reply), React, Reply by talking, Report
 (your own items, or any item for a channel's staff) and Clear this
 conversation's history.
 
-Report asks why, and tells the server's moderators about whoever sent the
-item, with its line (as the list shows it) copied in as plain text. The
-copy is not the signed message, so it proves nothing outside the server;
-the moderators see it as what you copied. "Reported. The server's
-moderators will look at it." says the server has it. When the person,
-or the channel, is on another server, the app first asks whether your
-server's moderators may pass the report on, as in
-[reporting someone on another server](other-servers.md#reporting-someone-on-another-server).
+Report, which reads "Report Kim..." with the sender's name, opens the
+Report dialog about whoever sent the item. The item and up to 10 before
+it are listed, and you check what is sent. Nothing is sent until you
+have read the report and chosen **Send**. See
+[reporting to your server's moderators](reporting.md).
 
 React offers common emoji, each with what it means, and Find another
 emoji, which finds one by name, as in [messages and nudges](#messages-and-nudges); one you already gave says so, and choosing
@@ -323,6 +322,7 @@ lists them.
 | Paste a link | Ctrl+Shift+K | Opens the Heimdall link on the clipboard: a channel link joins the channel, a login link logs in after asking, an invite link opens Create a new account. |
 | Log in on a phone... | | Shows a QR code that Heimdall on your phone scans to log in as you, and the link itself to copy. It works once, for ten minutes; anyone who has it can log in as you. Then link the phone with Link a device. |
 | Link a device... | Ctrl+Shift+L | Gives a new device your account's keys, with the code it shows. See [keys and devices](keys-and-devices.md). |
+| Reports you sent... | | Lists the reports your server holds from you, newest first, each with whom it is about, when, and whether it was received, looked at or taken back. Withdraw takes back one that no moderator has resolved, after asking: what it held is deleted from the server. |
 | Log out | Ctrl+L | Logs out. If this computer stays logged in, it asks first: logging out then also deletes this computer's encryption keys and history for the account, so using the account here again needs another of your devices or your recovery key. |
 | Quit | Ctrl+Q | Closes Heimdall. Closing the window does the same; both keep a saved login. |
 
@@ -377,7 +377,8 @@ These act on the selected channel.
 | Channel info | Ctrl+I | Says its staff (owners, admins and moderators), rules, welcome message and bans, and the most history the server lets channels keep. |
 | Invite someone... | Ctrl+Shift+I | Invites a contact, or `name@server`. They choose whether to join. |
 | Copy invite link | | Copies the channel's invite link, to share. Pasting it in Join channel joins it. |
-| Report someone... | | Asks who and why, and tells the server's moderators. For someone on another server, it then asks whether the report may be passed on to that server's moderators, and whether with your name. |
+| Report someone... | | For a contact, opens the Report dialog about them. For a channel, asks who, then opens it. You choose what happened and what is sent, and read the report before it goes. See [reporting](reporting.md). |
+| Report this channel... | | Opens the Report dialog about the selected channel. Its welcome message goes with the report if this computer has it. |
 | Channel settings... | | Only for the channel's staff: see below. |
 
 A channel's staff are its owners, admins and moderators. Each level may
@@ -440,7 +441,7 @@ owners. Each role sees what it may do, and what the roles below it may.
 
 | Item | Who | What it does |
 |------|-----|--------------|
-| Reports... | Moderators | What people told the moderators, oldest first, each with who reported whom, where, when, why, and what they quoted. Quoted words are what the reporter copied, not proof of what was said. A report that concerns another server says whether it may be passed on, where it went or where it came from. Dismiss deletes a report once it is dealt with. Pass on sends a report to the moderators of the other server it is about, if the reporter allowed that, after asking. New reports are announced as they arrive. |
+| Reports... | Moderators | What people showed the moderators, oldest first, each with who reported whom, where, when, what happened, and how many items it holds. What a report holds is what its reporter copied, not proof of what was said. A report that concerns another server says whether it may be passed on, where it went or where it came from. Read shows the whole report. Resolve asks what was made of it: acted on, looked at with nothing done, or false; the reporter is told that it was looked at, never which. Pass on sends it to the moderators of the other server it concerns, if the reporter allowed that, after asking. Delete deletes it, after asking. New reports are announced as they arrive. See [reporting](reporting.md#for-server-staff). |
 | Channels... | Moderators | The server's channels: each one's name (invite-only ones have none the server knows), owners, members, who is in it now and who is blocked from it. Delete channel deletes one for everyone, after asking, with its history and settings; Block someone removes an account from it and stops it rejoining; Unblock someone undoes that. |
 | Sign-up requests... | Admins | Approve or reject sign-up requests. |
 | Bot requests... | Admins | Lists accounts asking for the bot label, with what each says it does and who runs it; approve or reject one. |
