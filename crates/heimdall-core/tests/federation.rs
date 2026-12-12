@@ -17,6 +17,11 @@ const ORG: &str = "example.org.heimdall.test";
 const NET: &str = "example.net.heimdall.test";
 const EDU: &str = "example.edu.heimdall.test";
 
+/// A channel's address: `#Name@domain`.
+fn chan(name: &str, domain: &str) -> String {
+    heimdall_proto::channel_address(name, domain)
+}
+
 fn at(name: &str, domain: &str) -> String {
     format!("{name}@{domain}")
 }
@@ -56,7 +61,8 @@ async fn people_on_two_servers_add_each_other() {
     kim.wait_say(&format!("Sam@{ORG} wants to add you as a contact"))
         .await;
     wait_requests(&mut kim, &[at("Sam", ORG)]).await;
-    kim.send(Command::AddContact(at("Sam", ORG)));
+    // A whole address may have @ in front.
+    kim.send(Command::AddContact(format!("@Sam@{ORG}")));
     kim.wait_say(&format!("Added Sam@{ORG}. You can talk to each other now."))
         .await;
     wait_requests(&mut kim, &[]).await;
@@ -276,7 +282,7 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
     let invite = waiting.iter().find(|i| !i.contact).unwrap();
     kim.send(Command::AcceptInvitation(invite.id.clone()));
     kim.wait_say(&format!("Joined Lobby on {ORG}.")).await;
-    kim.wait(|e| *e == Event::Secured(Target::Channel(at("Lobby", ORG))))
+    kim.wait(|e| *e == Event::Secured(Target::Channel(chan("Lobby", ORG))))
         .await;
 }
 
@@ -512,20 +518,37 @@ async fn a_channel_on_another_server() {
         .await;
 
     // A channel is made on its maker's own server, and joined anywhere.
-    kim.send(Command::CreateChannel(at("Den", ORG)));
+    kim.send(Command::CreateChannel(chan("Den", ORG)));
     kim.wait_say("You can make channels on your own server only.")
         .await;
-    kim.send(Command::AddChannel(at("nothing", ORG)));
-    kim.wait_say(&format!("There is no channel called nothing@{ORG}."))
+    kim.send(Command::AddChannel(chan("nothing", ORG)));
+    kim.wait_say(&format!("There is no channel called #nothing@{ORG}."))
         .await;
+    // Without its # that is how a person is written, and a person is
+    // no channel. Neither is asked of any server.
     kim.send(Command::AddChannel(at("lobby", ORG)));
+    kim.wait_say(&format!(
+        "A channel's address starts with #. If you mean the channel, type #lobby@{ORG}."
+    ))
+    .await;
+    kim.send(Command::AddChannel(format!("@sam@{ORG}")));
+    kim.wait_say(&format!(
+        "@sam@{ORG} is not a channel. A channel's address looks like #General@example.org."
+    ))
+    .await;
+    kim.send(Command::AddContact(chan("Lobby", ORG)));
+    kim.wait_say(&format!(
+        "#Lobby@{ORG} is a channel, not a person. A person's address looks like kim@example.org."
+    ))
+    .await;
+    kim.send(Command::AddChannel(chan("lobby", ORG)));
     kim.wait_say(&format!(
         "Added Lobby on {ORG}. Channels are public: your server and {ORG} can see who is in them."
     ))
     .await;
-    let there = Target::Channel(at("Lobby", ORG));
+    let there = Target::Channel(chan("Lobby", ORG));
     kim.wait(|e| *e == Event::Secured(there.clone())).await;
-    kim.wait_online(&at("Lobby", ORG), 1).await;
+    kim.wait_online(&chan("Lobby", ORG), 1).await;
     sam.wait_online("Lobby", 1).await;
     // It reads with its server in the list.
     let (channels, _) = kim.wait_lists(|channels, _| !channels.is_empty()).await;
@@ -549,7 +572,7 @@ async fn a_channel_on_another_server() {
 
     // A link to it names its server, whoever makes the link, and brings
     // someone else on the second server in.
-    kim.send(Command::ChannelLink(at("Lobby", ORG)));
+    kim.send(Command::ChannelLink(chan("Lobby", ORG)));
     let Event::ChannelLink { link, private, .. } =
         kim.wait(|e| matches!(e, Event::ChannelLink { .. })).await
     else {
@@ -560,7 +583,7 @@ async fn a_channel_on_another_server() {
     bo.send(Command::JoinLink(link));
     bo.wait_say(&format!("Joined Lobby on {ORG}.")).await;
     bo.wait(|e| *e == Event::Secured(there.clone())).await;
-    bo.wait_online(&at("Lobby", ORG), 2).await;
+    bo.wait_online(&chan("Lobby", ORG), 2).await;
     // One copy reaches the second server for both of its people.
     write(&sam, &here, "two of you now");
     for client in [&mut kim, &mut bo] {
@@ -576,7 +599,7 @@ async fn a_channel_on_another_server() {
         channel: "Lobby".into(),
         what: Moderate::Ban(at("Kim", NET)),
     });
-    kim.wait_say(&format!("You are not allowed in Lobby@{ORG}: banned"))
+    kim.wait_say(&format!("You are not allowed in #Lobby@{ORG}: banned"))
         .await;
     kim.wait_lists(|channels, _| channels.is_empty()).await;
     // Bo stays.
@@ -597,10 +620,10 @@ async fn an_account_is_kept_out_of_public_channels_across_servers() {
     sam.send(Command::CreateChannel("Lobby".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
-    let there = Target::Channel(at("Lobby", ORG));
-    kim.send(Command::AddChannel(at("lobby", ORG)));
+    let there = Target::Channel(chan("Lobby", ORG));
+    kim.send(Command::AddChannel(chan("lobby", ORG)));
     kim.wait(|e| *e == Event::Secured(there.clone())).await;
-    kim.wait_online(&at("Lobby", ORG), 1).await;
+    kim.wait_online(&chan("Lobby", ORG), 1).await;
     sam.wait_online("Lobby", 1).await;
     let staff = |who: &str, act: AccountAct| Command::StaffAccount {
         who: who.into(),
@@ -635,7 +658,7 @@ async fn an_account_is_kept_out_of_public_channels_across_servers() {
     kim.send(Command::Quit);
     kim.wait(|e| matches!(e, Event::Closed(_))).await;
     let mut kim = Client::with_keys(&servers[1], "Kim", &store).await;
-    kim.wait_online(&at("Lobby", ORG), 1).await;
+    kim.wait_online(&chan("Lobby", ORG), 1).await;
     sam.wait_online("Lobby", 1).await;
 
     // The staff of the server that hosts the channel keep her out of
@@ -818,14 +841,14 @@ async fn people_on_three_servers_talk_in_a_channel() {
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     let here = Target::Channel("Lobby".into());
-    let there = Target::Channel(at("Lobby", ORG));
+    let there = Target::Channel(chan("Lobby", ORG));
     for client in [&mut kim, &mut bo] {
-        client.send(Command::AddChannel(at("Lobby", ORG)));
+        client.send(Command::AddChannel(chan("Lobby", ORG)));
         client.wait(|e| *e == Event::Secured(there.clone())).await;
     }
     sam.wait_online("Lobby", 2).await;
-    kim.wait_online(&at("Lobby", ORG), 2).await;
-    bo.wait_online(&at("Lobby", ORG), 2).await;
+    kim.wait_online(&chan("Lobby", ORG), 2).await;
+    bo.wait_online(&chan("Lobby", ORG), 2).await;
 
     // Kim, on the second server, talks: the channel's own server and
     // the third hear her.
@@ -892,14 +915,14 @@ async fn a_blocked_server_is_not_heard_in_a_channel_hosted_elsewhere() {
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     let here = Target::Channel("Lobby".into());
-    let there = Target::Channel(at("Lobby", ORG));
+    let there = Target::Channel(chan("Lobby", ORG));
     for client in [&mut kim, &mut bo] {
-        client.send(Command::AddChannel(at("Lobby", ORG)));
+        client.send(Command::AddChannel(chan("Lobby", ORG)));
         client.wait(|e| *e == Event::Secured(there.clone())).await;
     }
     sam.wait_online("Lobby", 2).await;
-    kim.wait_online(&at("Lobby", ORG), 2).await;
-    bo.wait_online(&at("Lobby", ORG), 2).await;
+    kim.wait_online(&chan("Lobby", ORG), 2).await;
+    bo.wait_online(&chan("Lobby", ORG), 2).await;
 
     // Bo, on the third server, blocks the second. The channel is on the
     // first.
@@ -1088,19 +1111,19 @@ async fn a_channels_staff_on_another_server() {
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     let here = Target::Channel("Lobby".into());
-    let there = Target::Channel(at("Lobby", ORG));
+    let there = Target::Channel(chan("Lobby", ORG));
     for client in [&mut kim, &mut bo, &mut other] {
-        client.send(Command::AddChannel(at("Lobby", ORG)));
+        client.send(Command::AddChannel(chan("Lobby", ORG)));
         client.wait(|e| *e == Event::Secured(there.clone())).await;
     }
     sam.wait_online("Lobby", 3).await;
-    kim.wait_online(&at("Lobby", ORG), 3).await;
+    kim.wait_online(&chan("Lobby", ORG), 3).await;
     let at_home = |what| Command::Moderate {
         channel: "Lobby".into(),
         what,
     };
     let from_afar = |what| Command::Moderate {
-        channel: at("Lobby", ORG),
+        channel: chan("Lobby", ORG),
         what,
     };
 
@@ -1115,7 +1138,7 @@ async fn a_channels_staff_on_another_server() {
         sam.send(at_home(staff(Level::Admin)));
         sam.wait_say("is now an admin").await;
     }
-    kim.wait_say(&format!("You are now an admin of Lobby@{ORG}"))
+    kim.wait_say(&format!("You are now an admin of #Lobby@{ORG}"))
         .await;
 
     // What she changes from there holds on every server.
@@ -1164,14 +1187,14 @@ async fn a_channels_staff_on_another_server() {
     // She kicks someone, and bans a whole server.
     kim.send(from_afar(Moderate::Kick(at("Sam", EDU))));
     other
-        .wait_say(&format!("You were kicked from Lobby@{ORG}."))
+        .wait_say(&format!("You were kicked from #Lobby@{ORG}."))
         .await;
     kim.send(from_afar(Moderate::Ban(format!("@{NET}"))));
     kim.wait_say("You cannot ban your own server.").await;
     kim.send(from_afar(Moderate::Ban(format!("@{EDU}"))));
-    kim.wait_say(&format!("Banned everyone on {EDU} from Lobby@{ORG}."))
+    kim.wait_say(&format!("Banned everyone on {EDU} from #Lobby@{ORG}."))
         .await;
-    bo.wait_say(&format!("You are not allowed in Lobby@{ORG}: banned"))
+    bo.wait_say(&format!("You are not allowed in #Lobby@{ORG}: banned"))
         .await;
     bo.wait_lists(|channels, _| channels.is_empty()).await;
     kim.send(from_afar(Moderate::Show));
@@ -1180,10 +1203,10 @@ async fn a_channels_staff_on_another_server() {
     // Made an owner, she makes the channel invite-only and public
     // again. It stays on the server that hosts it, and both follow.
     sam.send(at_home(staff(Level::Owner)));
-    kim.wait_say(&format!("You are now an owner of Lobby@{ORG}"))
+    kim.wait_say(&format!("You are now an owner of #Lobby@{ORG}"))
         .await;
     kim.send(from_afar(Moderate::MakePrivate));
-    kim.wait_say(&format!("Lobby@{ORG} is invite-only now"))
+    kim.wait_say(&format!("#Lobby@{ORG} is invite-only now"))
         .await;
     // The group starts afresh in the new room, and each device joins
     // it by itself. What she writes at once waits on her device until
@@ -1200,9 +1223,9 @@ async fn a_channels_staff_on_another_server() {
     write(&sam, &here, "heard");
     assert_eq!(next_message(&mut kim).await.2, "heard");
     kim.send(from_afar(Moderate::MakePublic));
-    kim.wait_say(&format!("Lobby@{ORG} is public now")).await;
+    kim.wait_say(&format!("#Lobby@{ORG} is public now")).await;
     sam.wait_say("Lobby is public now").await;
-    kim.wait_online(&at("Lobby", ORG), 1).await;
+    kim.wait_online(&chan("Lobby", ORG), 1).await;
     sam.wait_online("Lobby", 1).await;
     write(&sam, &here, "open again");
     assert_eq!(next_message(&mut kim).await.2, "open again");
@@ -1243,10 +1266,10 @@ async fn staff_delete_an_item_saved_before_the_update_and_are_told_what_stays() 
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     let here = Target::Channel("Lobby".into());
-    let there = Target::Channel(at("Lobby", ORG));
+    let there = Target::Channel(chan("Lobby", ORG));
     bo.send(Command::AddChannel("Lobby".into()));
     bo.wait(|e| *e == Event::Secured(here.clone())).await;
-    kim.send(Command::AddChannel(at("Lobby", ORG)));
+    kim.send(Command::AddChannel(chan("Lobby", ORG)));
     kim.wait(|e| *e == Event::Secured(there.clone())).await;
     sam.wait_online("Lobby", 2).await;
     // Kim, on the other server, is one of the channel's admins.
@@ -1263,7 +1286,7 @@ async fn staff_delete_an_item_saved_before_the_update_and_are_told_what_stays() 
         sam.send(staff);
         sam.wait_say("is now an admin").await;
     }
-    kim.wait_say(&format!("You are now an admin of Lobby@{ORG}"))
+    kim.wait_say(&format!("You are now an admin of #Lobby@{ORG}"))
         .await;
 
     // Bo writes twice. Kim's device keeps both, with what the servers
@@ -1366,9 +1389,9 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
     let here = Target::Channel("Lobby".into());
-    let there = Target::Channel(at("Lobby", ORG));
+    let there = Target::Channel(chan("Lobby", ORG));
     for client in [&mut kim, &mut bo] {
-        client.send(Command::AddChannel(at("Lobby", ORG)));
+        client.send(Command::AddChannel(chan("Lobby", ORG)));
         client.wait(|e| *e == Event::Secured(there.clone())).await;
     }
     sam.wait_online("Lobby", 2).await;
@@ -1377,7 +1400,7 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
         what,
     };
     let from_afar = |what| Command::Moderate {
-        channel: at("Lobby", ORG),
+        channel: chan("Lobby", ORG),
         what,
     };
 
@@ -1405,7 +1428,7 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
         sam.send(at_home(staff));
         sam.wait_say("is now an admin").await;
     }
-    kim.wait_say(&format!("You are now an admin of Lobby@{ORG}"))
+    kim.wait_say(&format!("You are now an admin of #Lobby@{ORG}"))
         .await;
     sam.send(at_home(Moderate::AllowServer(format!(
         "@{}",
@@ -1416,7 +1439,7 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     ))
     .await;
     bo.wait_say(&format!(
-        "You are not allowed in Lobby@{ORG}: banned, or your server is not allowed there."
+        "You are not allowed in #Lobby@{ORG}: banned, or your server is not allowed there."
     ))
     .await;
     bo.wait_lists(|channels, _| channels.is_empty()).await;
@@ -1443,7 +1466,7 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     // their own server off it.
     kim.send(from_afar(Moderate::RemoveServer(ORG.into())));
     kim.wait_say(&format!(
-        "Lobby@{ORG} is on {ORG}. A channel's own server stays on its list."
+        "#Lobby@{ORG} is on {ORG}. A channel's own server stays on its list."
     ))
     .await;
     kim.send(from_afar(Moderate::RemoveServer(NET.into())));
@@ -1453,13 +1476,13 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     // An admin on another server lets the third server in, and its
     // people join again.
     kim.send(from_afar(Moderate::AllowServer(EDU.into())));
-    kim.wait_say(&format!("Lobby@{ORG} takes people from {EDU} too."))
+    kim.wait_say(&format!("#Lobby@{ORG} takes people from {EDU} too."))
         .await;
     sam.wait(|e| matches!(e, Event::Lists { channels, .. } if channels.iter().any(|c| c.name == "Lobby")))
         .await;
     let mut tries = 0;
     loop {
-        bo.send(Command::AddChannel(at("Lobby", ORG)));
+        bo.send(Command::AddChannel(chan("Lobby", ORG)));
         let got = bo
             .wait(|e| {
                 *e == Event::Secured(there.clone())
@@ -1479,10 +1502,10 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     sam.send(at_home(Moderate::RemoveServer(EDU.into())));
     sam.wait_say(&format!("Took {EDU} off Lobby's list of servers."))
         .await;
-    bo.wait_say(&format!("You are not allowed in Lobby@{ORG}"))
+    bo.wait_say(&format!("You are not allowed in #Lobby@{ORG}"))
         .await;
     sam.send(at_home(Moderate::RemoveServer(NET.into())));
-    kim.wait_say(&format!("You are not allowed in Lobby@{ORG}"))
+    kim.wait_say(&format!("You are not allowed in #Lobby@{ORG}"))
         .await;
     kim.wait_lists(|channels, _| channels.is_empty()).await;
     sam.send(at_home(Moderate::Show));
@@ -1504,7 +1527,7 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
         .await;
     let mut tries = 0;
     loop {
-        kim.send(Command::AddChannel(at("Lobby", ORG)));
+        kim.send(Command::AddChannel(chan("Lobby", ORG)));
         let got = kim
             .wait(|e| {
                 *e == Event::Secured(there.clone())
@@ -1850,7 +1873,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     about_lobby.category = Some(heimdall_proto::ReportCategory::Spam);
     about_lobby.welcome = true;
     let text = review(&mut bo, &about_lobby).await;
-    assert!(text.contains(&format!("About: Lobby@{ORG}")), "{text}");
+    assert!(text.contains(&format!("About: #Lobby@{ORG}")), "{text}");
     assert!(text.contains("What happened: Spam"), "{text}");
     assert!(text.contains("In: the channel Lobby"), "{text}");
     assert!(text.contains("No items."), "{text}");
@@ -1860,9 +1883,12 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
         .await;
     let waiting = reports_of(&mut root, 1).await;
     assert!(
-        matches!(&waiting[0].about, ReportAbout::Channel { address } if *address == format!("Lobby@{ORG}"))
+        matches!(&waiting[0].about, ReportAbout::Channel { address } if *address == format!("#Lobby@{ORG}"))
     );
-    assert_eq!(waiting[0].channel.as_deref(), Some("Lobby"));
+    assert_eq!(
+        waiting[0].channel.as_deref(),
+        Some(format!("#Lobby@{ORG}").as_str())
+    );
     bo.send(Command::WithdrawReport(1));
     bo.wait_say("There is no report 1 in the list of reports you sent.")
         .await;
@@ -1908,10 +1934,10 @@ async fn a_server_is_said_the_first_time_and_when_names_clash() {
     sam.send(Command::CreateChannel("Lobby".into()));
     sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
-    kim.send(Command::AddChannel(at("lobby", ORG)));
-    let there = Target::Channel(at("Lobby", ORG));
+    kim.send(Command::AddChannel(chan("lobby", ORG)));
+    let there = Target::Channel(chan("Lobby", ORG));
     kim.wait(|e| *e == Event::Secured(there.clone())).await;
-    kim.wait_online(&at("Lobby", ORG), 1).await;
+    kim.wait_online(&chan("Lobby", ORG), 1).await;
     sam.wait_online("Lobby", 1).await;
 
     // The first time Kim writes, Sam hears where she is. Lists always

@@ -470,8 +470,8 @@ mod tests {
             "Not sent: example.net did not answer. 2 messages to Kim stayed here."
         );
         assert_eq!(
-            not_sent_public_text("Lobby@example.org", 1),
-            "Not sent: Lobby@example.org was invite-only when you wrote, and is public now. Your message to Lobby@example.org stayed here."
+            not_sent_public_text("#Lobby@example.org", 1),
+            "Not sent: #Lobby@example.org was invite-only when you wrote, and is public now. Your message to #Lobby@example.org stayed here."
         );
         assert_eq!(
             not_sent_public_text("Lab", 2),

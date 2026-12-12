@@ -6,6 +6,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Breaking changes
 
+- A channel on another server is now written `#Name@domain`, as in `#General@example.org`. Type it that way in **Conversations > Join channel...** and in `channel join`. `General@example.org` without the number sign is refused: "A channel's address starts with #. If you mean the channel, type #General@example.org." The app still says such a channel as "General on example.org". Channel names can no longer start with `#`.
 - The apps need a Heimdall server of the same release. Before version 1.0, the protocol changes between releases while its version on the wire stays 1, so an older server or app may refuse to connect, or work only in part.
 - Contact requests and channel invites now name the server that hosts the conversation. Apps from before this change cannot read those from apps after it, or the other way around, and a request still waiting when you update is lost: send it again.
 - Reports have a new form, so an app from before this change cannot send a report to a server after it, and a moderator's app from before it cannot read reports. In the terminal clients, `report` no longer takes a reason after the name: `contact report-here`, `contact report-named`, the same two under `channel` and `history`, and `server dismiss` are gone. Use `here`, `named` and `note TEXT` after `report`, and `server resolve` or `server delete-report`. `channel report` now reports the channel, not someone in it.
@@ -13,10 +14,12 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Upgrading
 
+- Channels on other servers that are in your lists already were kept the old way, as `General@example.org`, and do not open after this change. Leave each one and join it again by its new address, such as `#General@example.org`. Channels on your own server are not affected.
 - Update the server first, then the apps. Settings and sound packs are kept. Before 1.0, an update may still mean logging in again, linking a device again, or losing the history kept on it.
 
 ### Added
 
+- Where you type a person's whole address, an at sign in front is taken too, as in `@kim@example.net`. The app never shows it. A channel typed where a person is expected, and a person typed where a channel is expected, each get a message that says what to type.
 - Server staff can block an account on another server from one channel their server hosts, as they could already block one of their own: in **Channels...**, **Block someone...** takes a full address such as kim@example.net, and so does `server channel-remove NAME from CHANNEL` in the terminal clients. The account is removed from the channel and cannot open it until it is unblocked.
 - The desktop app, built with native controls so screen readers work with it, speaking announcements through them; heimdall-cli, a terminal client made for console screen readers, with plain lines, F1 to talk and F10 to quit; and heimdall-tui, a terminal app with heading and status bars.
 - Push-to-talk in channels and with contacts, end-to-end encrypted, with talk tones, Reply to talk back to whoever talked last, and Talk or stop talking.

@@ -4327,3 +4327,68 @@ async fn staff_suspend_a_channel_for_everyone_until_they_lift_it() {
         sam.earlier()
     );
 }
+
+/// A channel is typed with `#` in front or as a bare name, a person's
+/// whole address with or without `@` in front, and one typed where the
+/// other is asked for is told what to type.
+#[tokio::test(flavor = "multi_thread")]
+async fn channels_and_people_are_told_apart_as_they_are_typed() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let domain = "example.org";
+    // The sign, and this server's own domain, are not kept.
+    kim.send(Command::CreateChannel(format!("#General@{domain}")));
+    kim.wait(|e| *e == Event::Secured(Target::Channel("General".into())))
+        .await;
+    for typed in ["#general".to_string(), format!("#GENERAL@{domain}")] {
+        kim.send(Command::AddChannel(typed));
+        kim.wait_say("is already in your channels.").await;
+    }
+    sam.send(Command::AddChannel("#general".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("General".into())))
+        .await;
+    // Without the sign it reads as a person, and nothing is asked of
+    // the server.
+    kim.send(Command::AddChannel(format!("General@{domain}")));
+    kim.wait_say(&format!(
+        "A channel's address starts with #. If you mean the channel, type #General@{domain}."
+    ))
+    .await;
+    kim.send(Command::CreateChannel("##Den".into()));
+    kim.wait_say("A channel's name cannot start with #.").await;
+    kim.send(Command::CreatePrivateChannel("##Den".into()));
+    kim.wait_say("A channel's name cannot start with #.").await;
+    // A channel where a person is asked for.
+    let not_a_person = format!(
+        "#General@{domain} is a channel, not a person. A person's address looks like kim@example.org."
+    );
+    kim.send(Command::AddContact(format!("#General@{domain}")));
+    kim.wait_say(&not_a_person).await;
+    kim.send(Command::Moderate {
+        channel: "#General".into(),
+        what: Moderate::Kick(format!("#General@{domain}")),
+    });
+    kim.wait_say(&not_a_person).await;
+    // A person where a channel is asked for.
+    kim.send(Command::InviteToChannel {
+        channel: format!("@sam@{domain}"),
+        who: "Sam".into(),
+    });
+    kim.wait_say(&format!(
+        "@sam@{domain} is not a channel. A channel's address looks like #General@example.org."
+    ))
+    .await;
+    // A person's whole address may have @ in front.
+    kim.send(Command::Moderate {
+        channel: "#General".into(),
+        what: Moderate::Kick(format!("@sam@{domain}")),
+    });
+    let said = kim
+        .wait(|e| matches!(e, Event::Say(t) if t.contains("Sam") || t.contains("sam")))
+        .await;
+    assert!(
+        matches!(&said, Event::Say(t) if t == "Kicked sam@example.org from General."),
+        "{said:?}"
+    );
+}

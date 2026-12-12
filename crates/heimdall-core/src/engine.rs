@@ -811,10 +811,20 @@ pub fn cannot_add_text(address: &str, problem: heimdall_proto::LookupProblem) ->
     }
 }
 
+/// A channel's name and, for one on another server, that server. A
+/// channel on the account's own server is kept by its name alone, one
+/// on another server by its whole address, `#General@example.org`.
+pub fn channel_parts(name: &str) -> (&str, Option<&str>) {
+    match heimdall_proto::split_channel(name) {
+        Some((local, domain)) => (local, Some(domain)),
+        None => (name, None),
+    }
+}
+
 /// A channel as it is listed and said: "General on example.org" for one
 /// on another server, its name alone for one on this account's own.
 pub fn channel_words(name: &str) -> String {
-    match heimdall_proto::split_address(name) {
+    match channel_parts(name) {
         (local, Some(domain)) => format!("{local} on {domain}"),
         _ => name.to_string(),
     }
@@ -7593,7 +7603,101 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         })
     }
 
+    /// A channel as it was typed, as it is kept: its name for one on
+    /// this account's own server (`General`, `#General` or its whole
+    /// address), its whole address for one on another server. Or what is
+    /// wrong with what was typed.
+    fn typed_channel(&self, typed: &str) -> Result<String, String> {
+        let (name, domain) = heimdall_proto::typed_channel(typed)?;
+        if name.starts_with(heimdall_proto::CHANNEL_SIGN) {
+            return Err("A channel's name cannot start with #.".into());
+        }
+        Ok(
+            match domain.filter(|d| !d.eq_ignore_ascii_case(&self.domain)) {
+                Some(domain) => heimdall_proto::channel_address(name, &domain.to_ascii_lowercase()),
+                None => name.to_string(),
+            },
+        )
+    }
+
+    /// Reads the people and the channels a command names as they were
+    /// typed: a person's whole address may have `@` in front, a channel
+    /// has `#` in front or is a bare name, and one typed where the other
+    /// is asked for is refused with what to type.
+    fn as_typed(&self, command: Command) -> Result<Command, String> {
+        let person = |typed: String| heimdall_proto::typed_address(&typed).map(str::to_string);
+        Ok(match command {
+            Command::AddChannel(name) => Command::AddChannel(self.typed_channel(&name)?),
+            Command::CreateChannel(name) => Command::CreateChannel(self.typed_channel(&name)?),
+            Command::CreatePrivateChannel(name) => {
+                Command::CreatePrivateChannel(self.typed_channel(&name)?)
+            }
+            Command::NewChannel(mut new) => {
+                new.name = self.typed_channel(&new.name)?;
+                new.invite = new
+                    .invite
+                    .into_iter()
+                    .map(person)
+                    .collect::<Result<_, _>>()?;
+                Command::NewChannel(new)
+            }
+            Command::InviteToChannel { channel, who } => Command::InviteToChannel {
+                channel: self.typed_channel(&channel)?,
+                who: person(who)?,
+            },
+            Command::ChannelLink(channel) => Command::ChannelLink(self.typed_channel(&channel)?),
+            Command::ChannelStaff(channel) => Command::ChannelStaff(self.typed_channel(&channel)?),
+            Command::Who(channel) => Command::Who(self.typed_channel(&channel)?),
+            Command::ChannelReports { channel, act } => Command::ChannelReports {
+                channel: self.typed_channel(&channel)?,
+                act,
+            },
+            Command::Moderate { channel, what } => Command::Moderate {
+                channel: self.typed_channel(&channel)?,
+                what: match what {
+                    Moderate::Kick(who) => Moderate::Kick(person(who)?),
+                    Moderate::Ban(who) => Moderate::Ban(person(who)?),
+                    Moderate::Unban(who) => Moderate::Unban(person(who)?),
+                    Moderate::Staff(who, level) => Moderate::Staff(person(who)?, level),
+                    other => other,
+                },
+            },
+            Command::AddContact(who) => Command::AddContact(person(who)?),
+            Command::DeclineContact(who) => Command::DeclineContact(person(who)?),
+            Command::Block(BlockTarget::Person(who)) => {
+                Command::Block(BlockTarget::Person(person(who)?))
+            }
+            Command::Unblock(BlockTarget::Person(who)) => {
+                Command::Unblock(BlockTarget::Person(person(who)?))
+            }
+            Command::SafetyWords(who) => Command::SafetyWords(person(who)?),
+            Command::SetVerified(who, verified) => Command::SetVerified(person(who)?, verified),
+            Command::AcceptKeys(who) => Command::AcceptKeys(person(who)?),
+            // `#3` here is whoever report 3 is about, not a channel.
+            Command::StaffAccount { who, act }
+                if !who
+                    .trim()
+                    .strip_prefix('#')
+                    .is_some_and(|n| n.parse::<usize>().is_ok()) =>
+            {
+                Command::StaffAccount {
+                    who: person(who)?,
+                    act,
+                }
+            }
+            Command::Scripted(inner) => Command::Scripted(Box::new(self.as_typed(*inner)?)),
+            other => other,
+        })
+    }
+
     async fn command(&mut self, command: Command) -> anyhow::Result<Vec<Out>> {
+        let command = match self.as_typed(command) {
+            Ok(command) => command,
+            Err(problem) => {
+                self.say(problem);
+                return Ok(Vec::new());
+            }
+        };
         Ok(match command {
             Command::TalkStart(to) => self.talk_start(to, false),
             Command::Scripted(inner) => match *inner {

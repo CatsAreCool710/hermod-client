@@ -320,7 +320,7 @@ fn report_number(numbers: &[u32], n: usize) -> u32 {
 }
 
 /// Whom or what a report is about, in words: an address, "the channel
-/// Lobby@example.org" or "an invite-only channel".
+/// #Lobby@example.org" or "an invite-only channel".
 pub fn about_words(about: &heimdall_proto::ReportAbout) -> String {
     match about {
         heimdall_proto::ReportAbout::Person { address } => address.clone(),
@@ -1555,7 +1555,7 @@ Talking: F1, or Enter on an empty line, starts talking to the selected conversat
 Everyday: list (or l) numbers the conversations; go NAME or go NUMBER selects one, and a name can be shortened. msg TEXT writes to the selected conversation, msg NAME: TEXT to another. nudge [NAME] gets a contact's attention, or a whole channel's if you are on its staff.
   play [NAME] plays missed voice messages; play again repeats the last; play stop stops; missed says where they wait. solo [NAME] hears only that conversation; solo off hears them all. status available, away, busy or invisible, optionally followed by a status message. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
-Channels: channel create NAME, or channel create private NAME for an invite-only one. channel join NAME or LINK. channel leave [CHANNEL].
+Channels: channel create NAME, or channel create private NAME for an invite-only one. channel join NAME or LINK. channel leave [CHANNEL]. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org.
   channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel share (its invite link), channel invite NAME. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
@@ -2367,7 +2367,10 @@ fn message(rest: &str, ctx: &Context) -> Input {
     let named = rest.split_once(':').and_then(|(name, text)| {
         let item = ctx.items.iter().find(|i| {
             let whole = i.name();
-            let local = heimdall_proto::split_address(whole).0;
+            let local = match heimdall_proto::split_channel(whole) {
+                Some((local, _)) => local,
+                None => heimdall_proto::split_address(whole).0,
+            };
             [whole, local]
                 .iter()
                 .any(|n| n.eq_ignore_ascii_case(name.trim()))
@@ -2938,10 +2941,34 @@ pub fn find<'a>(name: &str, items: &'a [Item]) -> Result<&'a Item, String> {
     if let Some(item) = items.iter().find(|i| i.name().eq_ignore_ascii_case(name)) {
         return Ok(item);
     }
+    // A channel may be typed with its # in front, and one on another
+    // server may be found by the start of its name without it.
+    let sign = heimdall_proto::CHANNEL_SIGN;
+    let unsigned = |text: &str| text.strip_prefix(sign).unwrap_or(text).to_lowercase();
+    let channels = || {
+        items
+            .iter()
+            .filter(|i| matches!(i.target(), Target::Channel(_)))
+    };
+    let typed = unsigned(name);
+    if let Some(item) = channels().find(|i| unsigned(i.name()) == typed) {
+        // Without the sign, `General@example.org` reads as a person.
+        if name.starts_with(sign) || !name.contains('@') {
+            return Ok(item);
+        }
+        return Err(format!(
+            "A channel's address starts with #. If you mean the channel, type #{name}."
+        ));
+    }
     let lower = name.to_lowercase();
     let starts: Vec<&Item> = items
         .iter()
-        .filter(|i| i.name().to_lowercase().starts_with(&lower))
+        .filter(|i| {
+            i.name().to_lowercase().starts_with(&lower)
+                || (matches!(i.target(), Target::Channel(_))
+                    && !name.contains('@')
+                    && unsigned(i.name()).starts_with(&typed))
+        })
         .collect();
     match starts.as_slice() {
         [one] => Ok(one),
@@ -4362,11 +4389,11 @@ mod tests {
         // About a channel.
         let channel = heimdall_proto::Report {
             about: ReportAbout::Channel {
-                address: "Lobby@example.org".into(),
+                address: "#Lobby@example.org".into(),
             },
             ..base.clone()
         };
-        assert!(line(&channel).contains("reported the channel Lobby@example.org. "));
+        assert!(line(&channel).contains("reported the channel #Lobby@example.org. "));
         let private = heimdall_proto::Report {
             about: ReportAbout::PrivateChannel { room: "r".into() },
             ..base.clone()
@@ -4431,7 +4458,7 @@ mod tests {
             report_server(own, "sam@Example.NET", None).as_deref(),
             Some("example.net")
         );
-        let there = Target::Channel("General@example.net".into());
+        let there = Target::Channel("#General@example.net".into());
         assert_eq!(
             report_server(own, "Sam", Some(&there)).as_deref(),
             Some("example.net")
@@ -4857,6 +4884,41 @@ mod tests {
         assert!(find("0", &items).is_err());
         assert!(find("zed", &items).is_err());
         assert!(matches!(run("go ech", None), Input::Go(Target::Contact(n)) if n == "Echo"));
+    }
+
+    #[test]
+    fn a_channel_is_found_with_its_sign_and_a_person_without() {
+        let mut items = items();
+        items.push(Item::Channel(ChannelInfo {
+            name: "#General@example.net".into(),
+            ..Default::default()
+        }));
+        let found = |typed: &str| find(typed, &items).map(|i| i.name().to_string());
+        // One on this server, with the sign or without.
+        assert_eq!(found("#lobby").as_deref(), Ok("Lobby"));
+        assert_eq!(found("Lobby").as_deref(), Ok("Lobby"));
+        // One on another server: its whole address, or the start of its
+        // name.
+        for typed in ["#general@example.net", "#gen", "gen", "General"] {
+            assert_eq!(
+                found(typed).as_deref(),
+                Ok("#General@example.net"),
+                "{typed}"
+            );
+        }
+        // Without the sign that is how a person is written.
+        assert_eq!(
+            found("General@example.net").unwrap_err(),
+            "A channel's address starts with #. If you mean the channel, type #General@example.net."
+        );
+        // A person is found as before, and is no channel.
+        assert_eq!(found("sam@example.org").as_deref(), Ok("Sam@example.org"));
+        assert!(found("#sam@example.org").is_err());
+        // The engine reads what is typed for a channel to join or make.
+        assert!(matches!(
+            run("channel join #General@example.net", None),
+            Input::Engine(Command::AddChannel(n)) if n == "#General@example.net"
+        ));
     }
 
     #[test]

@@ -2434,7 +2434,7 @@ fn action(app: &Shared, id: i32) {
             }
         }
         ID_ADD_CHANNEL => {
-            let question = "Name or link of the channel to join:";
+            let question = "Name or link of the channel to join. For one on another server, type its address, such as #General@example.org:";
             if let Some(text) = ask(&frame, question, "Join channel") {
                 if account::pasted_link(&text) {
                     account::open_link(app, &text, false);

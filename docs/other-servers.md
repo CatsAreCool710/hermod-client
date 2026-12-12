@@ -27,6 +27,30 @@ An address is a name, an at sign and the server's domain, as in
 `kim@example.net`. A name without a domain means someone on your own
 server. `kim@example.org` and `kim@example.net` are two people.
 
+A channel has an address too. It starts with a number sign:
+`#General@example.org` is the channel General on example.org. The sign
+tells a channel from a person.
+
+| You type | It means |
+|----------|----------|
+| `kim@example.net` | A person. |
+| `@kim@example.net` | The same person. The app takes the at sign in front, and never shows it. |
+| `#General@example.org` | A channel on example.org. |
+| `General` or `#General` | A channel on your own server. |
+| `@example.net` | Everyone on example.net, in a channel ban. |
+
+The app tells you when you type one where it expects the other:
+
+- A channel's address without the number sign: "A channel's address
+  starts with #. If you mean the channel, type #General@example.org."
+- A person where a channel is expected: "@kim@example.net is not a
+  channel. A channel's address looks like #General@example.org."
+- A channel where a person is expected: "#General@example.org is a
+  channel, not a person. A person's address looks like kim@example.org."
+
+A channel's name cannot start with a number sign. Channel links start
+with `heimdall://channel/` and have no number sign in them.
+
 Someone on another server is always shown with their server. The contact
 list shows the whole address. Where the app uses a short name, it adds
 the server in parentheses, as in "Kim (example.net)". A display name
@@ -100,12 +124,12 @@ Declining and blocking do not tell the sender.
 ## Channels on other servers
 
 A channel on another server has that server in its name: `Lobby` on
-`example.org` is `Lobby@example.org` where you type it, and reads "Lobby
+`example.org` is `#Lobby@example.org` where you type it, and reads "Lobby
 on example.org" in the conversations list and in what the app says.
 
 - To join a public channel there, choose **Conversations > Join
-  channel...** (Ctrl+Shift+A) and type `Lobby@example.org`. In the
-  terminal clients, type `channel join Lobby@example.org`. The app says
+  channel...** (Ctrl+Shift+A) and type `#Lobby@example.org`. In the
+  terminal clients, type `channel join #Lobby@example.org`. The app says
   "Added Lobby on example.org. Channels are public: your server and
   example.org can see who is in them."
 - A channel link works from any server that talks to the channel's
@@ -173,7 +197,7 @@ at sign and its domain where the app asks whom to ban:
 
 Someone banned, or on a banned server, is kept out by the server that
 hosts the channel and by their own server. Their app says "You are not
-allowed in Lobby@example.org: banned, or your server is not allowed
+allowed in #Lobby@example.org: banned, or your server is not allowed
 there. It was taken off your channels."
 
 ## Which servers a channel takes people from
@@ -236,7 +260,7 @@ and cannot rejoin." `channel servers` and `channel info` show the list.
   from."
 
 Someone whose server is not on the list is told what a banned person is
-told: "You are not allowed in Lobby@example.org: banned, or your server
+told: "You are not allowed in #Lobby@example.org: banned, or your server
 is not allowed there. It was taken off your channels."
 
 The operators of the server that hosts a public channel can keep a list
@@ -348,8 +372,8 @@ server. It is encrypted when it goes, not before.
   it. If the channel was invite-only when you wrote and is made public
   meanwhile, the message is not sent: you wrote it for the people of an
   invite-only channel. The app plays the busy sound and says "Not sent:
-  Lobby@example.org was invite-only when you wrote, and is public now.
-  Your message to Lobby@example.org stayed here." To send it to the
+  #Lobby@example.org was invite-only when you wrote, and is public now.
+  Your message to #Lobby@example.org stayed here." To send it to the
   public channel, write it again.
 - To stop a waiting message from going, delete it from the history:
   **Delete from this computer** in the desktop app, `history delete N`

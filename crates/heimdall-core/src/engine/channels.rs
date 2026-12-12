@@ -38,9 +38,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// The room key a channel's name gives, on the server that hosts it:
     /// the one it has while it is public. One on another server is kept
-    /// as "name@domain".
+    /// as "#Name@domain".
     pub(super) fn public_room(&self, name: &str) -> RoomKey {
-        let (local, domain) = heimdall_proto::split_address(name);
+        let (local, domain) = super::channel_parts(name);
         RoomKey::for_channel(local, domain.unwrap_or(&self.domain))
     }
 
@@ -217,6 +217,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say("A channel's name cannot have @ in it. A channel is made on your own server.");
             return Vec::new();
         }
+        if name.starts_with(heimdall_proto::CHANNEL_SIGN) {
+            self.say("A channel's name cannot start with #.");
+            return Vec::new();
+        }
         if self.has_channel(&name) {
             self.say(format!("{name} is already in your channels."));
             return Vec::new();
@@ -364,7 +368,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let room_key = self.channel_room(channel).to_bytes();
         // The invite names the channel as its own server does, and that
         // server.
-        let (local, hub) = heimdall_proto::split_address(channel);
+        let (local, hub) = super::channel_parts(channel);
         let hub = hub.map_or_else(|| self.domain.clone(), str::to_ascii_lowercase);
         match secret.invite(
             &self.address,
@@ -455,7 +459,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             from: self.display(&address),
             address: self.full_address(&address),
             channel: match &hub {
-                Some(hub) => format!("{channel}@{hub}"),
+                Some(hub) => heimdall_proto::channel_address(&channel, hub),
                 None => channel.clone(),
             },
             private: !public,
@@ -976,7 +980,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             new_room: new_room.clone(),
             auth_key: key.auth_key(),
             // The server that hosts it knows it by its name there.
-            name: public.then(|| heimdall_proto::split_address(&name).0.to_string()),
+            name: public.then(|| super::channel_parts(&name).0.to_string()),
             policy,
             version,
             move_signature: admin.sign_move(id, &new_room, version),
@@ -1216,7 +1220,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         // One on another server is kept, and named, with that server.
         let full = |name: &str| match hub {
-            Some(hub) => format!("{name}@{hub}"),
+            Some(hub) => heimdall_proto::channel_address(name, hub),
             None => name.to_string(),
         };
         let id = RoomKey::from_bytes(key).id();
@@ -1316,7 +1320,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     from: self.display(&i.from),
                     address: self.full_address(&i.from),
                     channel: match &i.hub {
-                        Some(hub) => format!("{}@{hub}", i.channel),
+                        Some(hub) => heimdall_proto::channel_address(&i.channel, hub),
                         None => i.channel.clone(),
                     },
                     private: !public,
@@ -1379,7 +1383,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         // Shown, spoken and kept: one line, as any channel name.
         let name = one_line(&link.name, 64);
-        if name.is_empty() || name.contains('@') {
+        if name.is_empty() || name.contains('@') || name.starts_with(heimdall_proto::CHANNEL_SIGN) {
             self.say("That link has no channel name.");
             return Vec::new();
         }
@@ -1395,7 +1399,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(format!("{channel} is not in your channels."));
             return;
         }
-        let (local, hub) = heimdall_proto::split_address(channel);
+        let (local, hub) = super::channel_parts(channel);
         let link = ChannelLink {
             domain: hub.map_or_else(|| self.domain.clone(), str::to_ascii_lowercase),
             name: local.to_string(),

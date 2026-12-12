@@ -522,8 +522,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         .ok_or("You are not in that channel.")?;
                     return Ok((ReportAbout::PrivateChannel { room }, said));
                 }
-                let (local, domain) = split_address(name);
-                let address = format!("{local}@{}", domain.unwrap_or(&self.domain));
+                let (local, domain) = super::channel_parts(name);
+                let address =
+                    heimdall_proto::channel_address(local, domain.unwrap_or(&self.domain));
                 Ok((ReportAbout::Channel { address }, said))
             }
         }
@@ -534,13 +535,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn about_said(&self, about: &ReportAbout) -> String {
         match about {
             ReportAbout::Person { address } => self.display(address),
-            ReportAbout::Channel { address } => {
-                let (local, domain) = split_address(address);
-                match domain.filter(|d| !d.eq_ignore_ascii_case(&self.domain)) {
-                    Some(_) => format!("the channel {address}"),
-                    None => format!("the channel {local}"),
+            ReportAbout::Channel { address } => match heimdall_proto::split_channel(address) {
+                Some((local, domain)) if domain.eq_ignore_ascii_case(&self.domain) => {
+                    format!("the channel {local}")
                 }
-            }
+                _ => format!("the channel {address}"),
+            },
             ReportAbout::PrivateChannel { room } => match self.rooms.get(room) {
                 Some(r) => format!("the channel {}", target_name(&r.conversation)),
                 None => "an invite-only channel".into(),

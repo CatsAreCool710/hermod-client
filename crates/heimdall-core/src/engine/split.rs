@@ -739,7 +739,7 @@ mod tests {
 
     #[test]
     fn the_warning_names_the_conversation() {
-        let channel = Target::Channel("General@example.org".into());
+        let channel = Target::Channel("#General@example.org".into());
         let contact = Target::Contact("kim@example.net".into());
         let names =
             |all: &[&str]| names_words(&all.iter().map(|n| n.to_string()).collect::<Vec<_>>());
