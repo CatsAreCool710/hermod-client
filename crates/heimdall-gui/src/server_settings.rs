@@ -20,11 +20,15 @@ const SIGNUPS: [(SignupMode, &str); 3] = [
 ];
 
 /// Who may make a kind of channel, as the choices read.
-const MAKERS: [(ChannelMakers, &str); 3] = [
+const MAKERS: [(ChannelMakers, &str); 4] = [
     (ChannelMakers::Everyone, "Everyone"),
     (
         ChannelMakers::Staff,
         "The server's staff: moderators, admins and owners",
+    ),
+    (
+        ChannelMakers::Admins,
+        "The server's admins and owners, not its moderators",
     ),
     (ChannelMakers::Nobody, "Nobody"),
 ];
