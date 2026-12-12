@@ -1600,8 +1600,15 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
         unreachable!()
     };
     let numbered = |n: usize| Pick::Number(n).of(&items);
+    // He lets his server's admins pass it on: left alone, a report
+    // stays on his server.
+    assert_eq!(
+        ReportOptions::default().forward,
+        heimdall_core::engine::ReportForward::No
+    );
     let options = ReportOptions {
         note: "Every day.".into(),
+        forward: heimdall_core::engine::ReportForward::Allowed,
         ..ReportOptions::default()
     };
     let Ok(Command::ReportReview(request)) = commands::report_items(
@@ -1664,9 +1671,10 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
             .lines()
             .any(|l| l.ends_with(", recording left out"))
     );
-    // Kept on his server, the review says so.
+    // Kept on his server, as a report is unless he says otherwise,
+    // the review says so.
     let here = ReportRequest {
-        forward: heimdall_core::engine::ReportForward::No,
+        forward: heimdall_core::engine::ReportForward::default(),
         ..request.clone()
     };
     assert!(

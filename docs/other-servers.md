@@ -550,12 +550,15 @@ You choose three things when you make the report:
 
 | In the desktop app | In the terminal clients | Default |
 |--------------------|-------------------------|---------|
-| **Let example.org pass this on to example.net's admins** | Leave `here` out. `here` keeps the report on your server. | It may be passed on. |
+| **Let example.org pass this on to example.net's admins** | `pass-on` | The report stays on your server. |
 | **Include my name if it is passed on** | `named` | Your name does not go. |
 | **Pass my note on too** | `with-note` | Your note does not go. |
 
-Here example.org is your server and example.net is the other one. The
-last two count only when the report may be passed on.
+Here example.org is your server and example.net is the other one. A
+report stays on your server unless you choose the first. In the desktop
+app the last two count only when the first is checked. In the terminal
+clients, `named` and `with-note` each let the report be passed on, so
+you do not need `pass-on` as well.
 
 The report you read before sending ends with what you chose: "Not
 passed on to other servers." or "example.org's admins may pass this

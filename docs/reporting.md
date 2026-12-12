@@ -142,9 +142,9 @@ After what each command names, you can add these words:
 |------|--------------|---------|
 | `as WHAT` | What happened: `spam`, `harassment`, `hate`, `sexual`, `impersonation`, `illegal` or `other`. | `spam` for someone who is not your contact, `harassment` otherwise. |
 | `no-recordings` | Leaves the recordings of voice messages out. | Recordings are included. |
-| `here` | Keeps the report on your server. | The admins may pass it on. |
-| `named` | Lets your name go with it if it is passed on. | Your name does not go. |
-| `with-note` | Lets your note go with it if it is passed on. | Your note does not go. |
+| `pass-on` | Lets your server's admins pass the report on to the admins of the other server it concerns, without your name and without your note. | The report stays on your server. |
+| `named` | Lets them pass it on with your name. You do not need `pass-on` as well. | Your name does not go. |
+| `with-note` | Lets them pass it on with your note. You do not need `pass-on` as well. | Your note does not go. |
 | `admins` | For `history report` in a channel: also sends the words to the channel's admins, without recordings and without your name. See [reports to a channel's admins](#reports-to-a-channels-admins). | Nothing goes to them. |
 | `admins-named` | The same, with your name. | Nothing goes to them. |
 | `block` | For a report about a person: also blocks them when the report is sent. | Nobody is blocked. |
@@ -389,13 +389,14 @@ it.
 
 In the desktop app, the Report dialog then has three more checkboxes:
 
-- **Let example.org pass this on to example.net's admins**, checked
-  by default.
+- **Let example.org pass this on to example.net's admins**, not
+  checked by default. A report stays on your server unless you check
+  it.
 - **Include my name if it is passed on**, not checked by default.
 - **Pass my note on too**, not checked by default.
 
 The last two count only when the first is checked. In the terminal
-clients, `here`, `named` and `with-note` choose the same.
+clients, `pass-on`, `named` and `with-note` choose the same.
 
 The last line of the review says what you chose: "Not passed on to
 other servers." or "example.org's admins may pass this on to

@@ -564,9 +564,8 @@ impl ReportDraft {
             note: String::new(),
             recordings: true,
             other,
-            // What the apps start with: it may be passed on, without the
-            // reporter's name or note.
-            pass: true,
+            // What the apps start with: it stays on this server.
+            pass: false,
             named: false,
             pass_note: false,
             to_staff: false,
@@ -2570,7 +2569,7 @@ mod tests {
             ReportRequest::about(ReportWho::Person("kim".into()), None),
             "x",
         ));
-        assert!(bare.recordings && bare.pass && !bare.named && !bare.block);
+        assert!(bare.recordings && !bare.pass && !bare.named && !bare.block);
 
         // The same person, however they are named; never a channel of
         // that name, and never someone on another server.
@@ -2696,12 +2695,23 @@ mod tests {
         assert!(draft.intro().ends_with("it is not proof of what was said."));
         assert!(draft.has_voice());
         // As it opens: a contact, so harassment; nothing ticked, so no
-        // item goes; it may be passed on without a name or the note.
+        // item goes; and it stays on this server.
         let request = draft.request();
         assert_eq!(request.category, Some(ReportCategory::Harassment));
         assert!(request.items.is_empty() && !request.welcome && !request.forward_note);
-        assert_eq!(request.forward, ReportForward::Allowed);
+        assert_eq!(request.forward, ReportForward::No);
         assert_eq!(request.conversation, Some(with_kim));
+        // A name or a note counts only once it may be passed on.
+        draft.named = true;
+        draft.pass_note = true;
+        let request = draft.request();
+        assert_eq!(request.forward, ReportForward::No);
+        assert!(!request.forward_note);
+        draft.named = false;
+        draft.pass_note = false;
+        // It may be passed on, without the name or the note.
+        draft.pass = true;
+        assert_eq!(draft.request().forward, ReportForward::Allowed);
         // Ticked, without recordings, named, and with the note.
         draft.listed[1].1 = true;
         draft.recordings = false;

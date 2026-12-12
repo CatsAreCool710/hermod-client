@@ -1427,7 +1427,12 @@ mod tests {
                 && r.welcome && r.forward_note && r.category.is_none()
                 && r.forward == ReportForward::WithName
         ));
-        // Whether the report may be passed on to another server.
+        // Whether the report may be passed on to another server: it
+        // stays on this one when the request does not say.
+        assert!(matches!(
+            read(r#"{"Report":{"about":{"person":"sam@example.net"}}}"#),
+            Command::Report(r) if r.forward == ReportForward::No && !r.forward_note
+        ));
         for (word, forward) in [
             ("no", ReportForward::No),
             ("allowed", ReportForward::Allowed),

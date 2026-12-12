@@ -373,11 +373,11 @@ impl std::fmt::Debug for PushTarget {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReportForward {
-    /// It stays with this account's server.
-    No,
-    /// They may, without the reporter's address. What the apps start
-    /// with.
+    /// It stays with this account's server. What the apps start with,
+    /// and what a report that does not say is taken as.
     #[default]
+    No,
+    /// They may, without the reporter's address.
     Allowed,
     /// They may, and the reporter's address goes with it.
     WithName,

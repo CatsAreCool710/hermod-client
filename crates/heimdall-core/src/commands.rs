@@ -891,15 +891,15 @@ pub fn emoji_lines(words: &str) -> String {
 }
 
 /// What can follow a report command, in any order, the note last: `as`
-/// and what happened, `here`, `named`, `with-note`, `no-recordings`, and
+/// and what happened, `pass-on`, `named`, `with-note`, `no-recordings`, and
 /// `note` with the reporter's own words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportOptions {
     /// What happened, if it was said.
     pub category: Option<heimdall_proto::ReportCategory>,
     /// Whether the admins may pass the report on to another
-    /// server's: they may, without the reporter's name, unless `here` or
-    /// `named` says otherwise.
+    /// server's: they may not, unless `pass-on`, `named` or `with-note`
+    /// says otherwise.
     pub forward: ReportForward,
     /// `with-note`: if it is passed on, the note goes too.
     pub forward_note: bool,
@@ -931,7 +931,7 @@ impl Default for ReportOptions {
 }
 
 /// How the report commands read, after what each names.
-pub const REPORT_OPTIONS: &str = "Add as and what happened: spam, harassment, hate, sexual, impersonation, illegal or other. Add note and your own words, last. When the person, the channel or the conversation is on another server, your server's admins may pass the report on to that server's, without your name and without your note: add here to keep it on your server, named to let your name go with it, and with-note to let your note go with it. Add no-recordings to leave the recordings of voice messages out. For someone in a channel, add admins to send the words, without recordings and without your name, to the channel's admins too, or admins-named to send them with your name. Add block to block the person too, once the report is sent. You read the report before anything is sent.";
+pub const REPORT_OPTIONS: &str = "Add as and what happened: spam, harassment, hate, sexual, impersonation, illegal or other. Add note and your own words, last. When the person, the channel or the conversation is on another server, the report stays on your server unless you say otherwise: add pass-on to let your server's admins pass it on to that server's, without your name and without your note, named to let them pass it on with your name, and with-note to let them pass it on with your note. Add no-recordings to leave the recordings of voice messages out. For someone in a channel, add admins to send the words, without recordings and without your name, to the channel's admins too, or admins-named to send them with your name. Add block to block the person too, once the report is sent. You read the report before anything is sent.";
 
 /// What a terminal says before a report is sent, after showing it.
 pub const REPORT_ASK: &str = "Type yes to send it. Anything else cancels, and nothing is sent.";
@@ -983,7 +983,7 @@ pub fn report_draft_lines(drafts: &[crate::engine::ReportDraftShown]) -> Vec<Str
 fn report_options(args: &str) -> Result<(String, ReportOptions), String> {
     const WORDS: [&str; 9] = [
         "as",
-        "here",
+        "pass-on",
         "named",
         "with-note",
         "no-recordings",
@@ -1015,7 +1015,11 @@ fn report_options(args: &str) -> Result<(String, ReportOptions), String> {
                 );
                 rest = after;
             }
-            "here" => options.forward = ReportForward::No,
+            "pass-on" => {
+                if options.forward == ReportForward::No {
+                    options.forward = ReportForward::Allowed;
+                }
+            }
             "named" => options.forward = ReportForward::WithName,
             "with-note" => options.forward_note = true,
             "no-recordings" => options.audio = false,
@@ -1033,6 +1037,10 @@ fn report_options(args: &str) -> Result<(String, ReportOptions), String> {
                 return Err(format!("{other} is not part of a report. {REPORT_OPTIONS}"));
             }
         }
+    }
+    // A note that may go with it means the report may be passed on.
+    if options.forward_note && options.forward == ReportForward::No {
+        options.forward = ReportForward::Allowed;
     }
     Ok((named.join(" "), options))
 }
@@ -3624,7 +3632,8 @@ mod tests {
         assert_eq!(r.about, ReportWho::Person("sam@example.org".into()));
         assert_eq!(r.conversation, None);
         assert_eq!(r.category, None);
-        assert_eq!(r.forward, ReportForward::Allowed);
+        // It stays on this server unless the reporter says otherwise.
+        assert_eq!(r.forward, ReportForward::No);
         assert!(r.note.is_empty() && r.items.is_empty() && !r.forward_note && !r.welcome);
         let kim = Target::Contact("Kim".into());
         assert_eq!(
@@ -3634,17 +3643,33 @@ mod tests {
         // What happened, where it may go, and the note, which comes last
         // and is kept as typed.
         let r = request(
-            "contact report sam@example.net as Spam here with-note note Buy now,  as  named",
+            "contact report sam@example.net as Spam pass-on with-note note Buy now,  as  named",
             None,
         );
         assert_eq!(r.category, Some(ReportCategory::Spam));
-        assert_eq!(r.forward, ReportForward::No);
+        assert_eq!(r.forward, ReportForward::Allowed);
         assert!(r.forward_note);
         assert_eq!(r.note, "Buy now,  as  named");
         assert_eq!(
-            request("contact report Sam named", None).forward,
-            ReportForward::WithName
+            request("contact report Sam pass-on", None).forward,
+            ReportForward::Allowed
         );
+        // A name or a note that may go with it says it may be passed
+        // on, in whatever order the words come.
+        for line in [
+            "contact report Sam named",
+            "contact report Sam named pass-on",
+            "contact report Sam pass-on named",
+        ] {
+            assert_eq!(
+                request(line, None).forward,
+                ReportForward::WithName,
+                "{line}"
+            );
+        }
+        let r = request("contact report Sam with-note", None);
+        assert_eq!(r.forward, ReportForward::Allowed);
+        assert!(r.forward_note);
         // A channel: the selected one, or one named.
         let r = request("channel report as hate", Some(&lobby));
         assert_eq!(r.about, ReportWho::Channel("Lobby".into()));
@@ -3677,7 +3702,7 @@ mod tests {
         for line in [
             "contact report",
             "contact report Sam as loud",
-            "contact report Sam here spam",
+            "contact report Sam pass-on spam",
             "channel report as",
             "history report",
             "history report two",
