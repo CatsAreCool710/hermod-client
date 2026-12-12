@@ -418,6 +418,89 @@ async fn people_on_two_servers_write_to_each_other_and_catch_up() {
     );
 }
 
+/// A reply says what it answers and a reaction lands on its message
+/// on both servers, each of which numbers the items itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn replies_and_reactions_cross_servers() {
+    use heimdall_core::history::Original;
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let (to_kim, to_sam) = befriend_across(&mut sam, &mut kim).await;
+    let live = |text: &'static str| {
+        move |e: &Event| {
+            matches!(e, Event::Item { live: true, item, .. } if !item.own)
+                && text_of(e).as_deref() == Some(text)
+        }
+    };
+
+    // Kim answers what Sam wrote, by the item on her own device.
+    write(&sam, &to_kim, "where are you");
+    let Event::Item { item: asked, .. } = kim.wait(live("where are you")).await else {
+        unreachable!()
+    };
+    kim.send(Command::SendMessage {
+        to: to_sam.clone(),
+        text: "on my way".into(),
+        reply_to: Some(asked.id),
+    });
+    // Sam hears which of his messages it answers.
+    let Event::Item { item: answer, .. } = sam.wait(live("on my way")).await else {
+        unreachable!()
+    };
+    let Some(Original::Known {
+        own: true,
+        from,
+        excerpt,
+        ..
+    }) = answer.reply.as_ref().map(|r| r.original.clone())
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(from, at("sam", ORG));
+    assert_eq!(excerpt, "where are you");
+
+    // Sam reacts to her answer. Kim hears it, and it is on her message
+    // and no other.
+    sam.send(Command::React {
+        conversation: to_kim.clone(),
+        id: answer.id,
+        emoji: ":thumbsup:".into(),
+        on: true,
+    });
+    kim.wait_say("reacted 👍 to your message: on my way").await;
+    let Event::Item { item: mine, .. } = kim
+        .wait(|e| matches!(e, Event::Item { item, .. } if !item.reactions.is_empty()))
+        .await
+    else {
+        unreachable!()
+    };
+    assert!(
+        mine.own && mine.line().contains("on my way"),
+        "{}",
+        mine.line()
+    );
+    assert_eq!(mine.reactions[0].from, at("sam", ORG));
+    kim.send(Command::History(to_sam.clone()));
+    let Event::History { items, .. } = kim.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(items.iter().filter(|i| !i.reactions.is_empty()).count(), 1);
+
+    // Taken back: gone on Kim's side too.
+    sam.send(Command::React {
+        conversation: to_kim,
+        id: answer.id,
+        emoji: "👍".into(),
+        on: false,
+    });
+    kim.wait(
+        |e| matches!(e, Event::Item { item, .. } if item.id == mine.id && item.reactions.is_empty()),
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_channel_on_another_server() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
