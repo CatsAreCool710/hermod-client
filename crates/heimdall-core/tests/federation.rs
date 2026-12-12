@@ -1224,6 +1224,137 @@ async fn a_channels_staff_on_another_server() {
 }
 
 /// The reports a server's staff see, once one of them asks.
+/// An item this device saved before the app noted what the servers
+/// keep of each item: a channel's staff on another server can still
+/// delete it on everyone's devices, and are told plainly that the
+/// servers keep their copy.
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_delete_an_item_saved_before_the_update_and_are_told_what_stays() {
+    use heimdall_proto::moderation::Level;
+    use sqlx::ConnectOptions;
+    const TOLD: &str = "Deleted on the devices of everyone in the channel. The servers keep their copy until its time runs out: this app saved the item before an update, and cannot name it to them.";
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut bo = Client::logged_in(&servers[0], "Bo").await;
+    let mut kim = Client::with_keys(&servers[1], "Kim", &store).await;
+    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    let here = Target::Channel("Lobby".into());
+    let there = Target::Channel(at("Lobby", ORG));
+    bo.send(Command::AddChannel("Lobby".into()));
+    bo.wait(|e| *e == Event::Secured(here.clone())).await;
+    kim.send(Command::AddChannel(at("Lobby", ORG)));
+    kim.wait(|e| *e == Event::Secured(there.clone())).await;
+    sam.wait_online("Lobby", 2).await;
+    // Kim, on the other server, is one of the channel's admins.
+    let staff = Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::Staff(at("Kim", NET), Some(Level::Admin)),
+    };
+    sam.send(staff.clone());
+    let said = sam
+        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an admin") || t.contains("Looking up")))
+        .await;
+    if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sam.send(staff);
+        sam.wait_say("is now an admin").await;
+    }
+    kim.wait_say(&format!("You are now an admin of Lobby@{ORG}"))
+        .await;
+
+    // Bo writes twice. Kim's device keeps both, with what the servers
+    // keep of each.
+    write(&bo, &here, "from before the update");
+    assert_eq!(next_message(&mut kim).await.2, "from before the update");
+    write(&bo, &here, "from after the update");
+    assert_eq!(next_message(&mut kim).await.2, "from after the update");
+    wait_text(&mut sam, &here, "from after the update", true).await;
+    kim.send(Command::Quit);
+    kim.wait(|e| matches!(e, Event::Closed(_))).await;
+    drop(kim);
+
+    // Make the first as an app from before the update kept it: with no
+    // note of what the servers keep. The history is this device's own
+    // file, opened with this device's own key.
+    let key = heimdall_core::links::store_key(&store).unwrap();
+    let mut history = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.path().join("kim.db.history"))
+        .pragma("key", heimdall_e2ee::cipher_pragma(&key).to_string())
+        .connect()
+        .await
+        .unwrap();
+    let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM items WHERE sealed IS NOT NULL")
+        .fetch_one(&mut history)
+        .await
+        .unwrap();
+    assert!(noted >= 2, "{noted}");
+    // The oldest numbered item from someone else is Bo's first message.
+    let changed = sqlx::query(
+        "UPDATE items SET sealed = NULL WHERE id =
+             (SELECT min(id) FROM items WHERE own = 0 AND seq > 0 AND sealed IS NOT NULL)",
+    )
+    .execute(&mut history)
+    .await
+    .unwrap();
+    assert_eq!(changed.rows_affected(), 1);
+    sqlx::Connection::close(history).await.unwrap();
+
+    let mut kim = Client::with_keys(&servers[1], "Kim", &store).await;
+    kim.wait(|e| *e == Event::Secured(there.clone())).await;
+    kim.send(Command::History(there.clone()));
+    let Event::History { items, .. } = kim.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let id_of = |text: &str| {
+        items
+            .iter()
+            .find(|i| {
+                !i.own && i.seq > 0 && matches!(&i.kind, ItemKind::Text { text: t } if t == text)
+            })
+            .unwrap_or_else(|| panic!("{text}: {items:?}"))
+            .id
+    };
+    let (old, new) = (
+        id_of("from before the update"),
+        id_of("from after the update"),
+    );
+
+    // The one from before: gone from everyone's devices, and Kim is
+    // told what stays.
+    kim.send(Command::DeleteItem {
+        conversation: there.clone(),
+        id: old,
+        everywhere: true,
+    });
+    kim.wait(|e| *e == Event::Say(TOLD.into())).await;
+    wait_text(&mut sam, &here, "from before the update", false).await;
+    wait_text(&mut bo, &here, "from before the update", false).await;
+    wait_text(&mut kim, &there, "from before the update", false).await;
+
+    // The one from after is named to the servers, so nothing of the
+    // kind is said.
+    kim.send(Command::DeleteItem {
+        conversation: there.clone(),
+        id: new,
+        everywhere: true,
+    });
+    wait_text(&mut sam, &here, "from after the update", false).await;
+    wait_text(&mut bo, &here, "from after the update", false).await;
+    wait_text(&mut kim, &there, "from after the update", false).await;
+    // Said once, for the first of the two.
+    let said = kim
+        .earlier()
+        .iter()
+        .filter(|e| e.starts_with("Say(\"Deleted on the devices of everyone in the channel."))
+        .count();
+    assert_eq!(said, 1, "{:?}", kim.earlier());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     use heimdall_proto::moderation::Level;
