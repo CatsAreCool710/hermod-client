@@ -14,11 +14,14 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Upgrading
 
+- A server now keeps a limit on invite-only channels for each account, 25 unless its owners change it, and a new server lets only its staff create public channels. If creating a channel is refused, the message says why: "Only server staff can create public channels here." or "You have 25 invite-only channels, the most this server allows one account. Deleting one frees a slot."
 - Channels on other servers that are in your lists already were kept the old way, as `General@example.org`, and do not open after this change. Leave each one and join it again by its new address, such as `#General@example.org`. Channels on your own server are not affected.
 - Update the server first, then the apps. Settings and sound packs are kept. Before 1.0, an update may still mean logging in again, linking a device again, or losing the history kept on it.
 
 ### Added
 
+- How many channels you have and can have: the **New channel** dialog of the desktop app ends each choice under **Who can join** with it, as in "Private channels: 2 of 25 used.", and `channel limits` says it in the terminal apps. Private channels are the invite-only ones, counted apart from public ones. Only channels you created on your own server count, and deleting one frees its slot.
+- Owners set the most invite-only channels one account can have: **Most invite-only channels one account can have** in **Server settings**, and `server set private-channels-per-account N` in the terminal apps.
 - Where you type a person's whole address, an at sign in front is taken too, as in `@kim@example.net`. The app never shows it. A channel typed where a person is expected, and a person typed where a channel is expected, each get a message that says what to type.
 - Server staff can block an account on another server from one channel their server hosts, as they could already block one of their own: in **Channels...**, **Block someone...** takes a full address such as kim@example.net, and so does `server channel-remove NAME from CHANNEL` in the terminal clients. The account is removed from the channel and cannot open it until it is unblocked.
 - The desktop app, built with native controls so screen readers work with it, speaking announcements through them; heimdall-cli, a terminal client made for console screen readers, with plain lines, F1 to talk and F10 to quit; and heimdall-tui, a terminal app with heading and status bars.
@@ -72,6 +75,8 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Changed
 
+- **Most channels one account can create** in **Server settings** is now **Most public channels one account can have**, and `server set channels-per-account` counts public channels only. Invite-only channels have their own limit.
+- Where only the server's staff create public channels, the **New channel** dialog opens with the invite-only choice selected.
 - Taking back a report now reaches a copy that was passed on. When you take back a report that your server's admins had passed on to another server, your server tells that server, which deletes what its copy held. Before, the copy stayed there. A copy that server's admins have already resolved stays as it is.
 - A channel's staff kick and ban only those below them. An admin can no longer kick or ban another admin, and an owner can no longer kick or ban another owner: "Kim is an owner of General, like you. You can act only on those below you." The same holds for banning a whole server, or taking a server off a channel's list, when someone at your level is on it. The server refuses these too. An owner who wants another owner out first changes that person's level in the staff list.
 - Every built-in sound, in every style, plays equally loud.

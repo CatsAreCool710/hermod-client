@@ -138,6 +138,7 @@ pub fn allowed(command: &Command) -> bool {
             | Command::Report(_)
             | Command::ReportReview(_)
             | Command::SentReports
+            | Command::ChannelLimits
             | Command::ReportDrafts(_)
             | Command::WithdrawReport(_)
             | Command::StaffReport { .. }

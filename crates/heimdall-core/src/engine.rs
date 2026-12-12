@@ -508,6 +508,10 @@ pub enum Command {
     ReportDrafts(ReportDraftAct),
     /// List the reports this account sent ([`Event::SentReports`]).
     SentReports,
+    /// Ask the server how many channels of each kind this account made
+    /// there and still has, and how many it may have
+    /// ([`Event::ChannelLimits`], with `asked` set).
+    ChannelLimits,
     /// Take back a report this account sent, by its number in the list
     /// last shown, while the admins have not resolved it.
     WithdrawReport(usize),
@@ -1158,6 +1162,17 @@ pub enum Event {
     /// A report for the staff of `channel` arrived and is kept. The
     /// engine says so, once for those that arrive together.
     ChannelReportArrived { channel: String },
+    /// How many channels of each kind this account made on its server
+    /// and still has, and how many it may have, with a line for each
+    /// kind. The engine asks when it logs in and when one of the
+    /// account's channels is made or deleted; `asked` says the person
+    /// asked ([`Command::ChannelLimits`]), so a terminal shows the lines.
+    ChannelLimits {
+        public: heimdall_proto::ChannelPool,
+        private: heimdall_proto::ChannelPool,
+        lines: Vec<String>,
+        asked: bool,
+    },
     /// The reports this account sent, newest first, and a line for each:
     /// answer to [`Command::SentReports`].
     SentReports {
@@ -2355,6 +2370,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The first rosters of channels asked to be made, until the server
     /// answers.
     creating: HashMap<String, moderation::TrustedRoster>,
+    /// The person asked for the channel limits, and the answer is on its
+    /// way.
+    limits_asked: bool,
     /// Invite-only channels asked for, by room: name, key and first roster.
     creating_private: HashMap<String, (String, RoomKey, moderation::TrustedRoster)>,
     /// How channels being made start, by [`heimdall_proto::channel_key`]:
@@ -3478,6 +3496,7 @@ async fn session<M: Mic, S: Speaker>(
         down_hubs: HashSet::new(),
         channel_asks: HashMap::new(),
         creating: HashMap::new(),
+        limits_asked: false,
         creating_private: HashMap::new(),
         channel_setup: HashMap::new(),
         first_rules_told: HashMap::new(),
@@ -7980,6 +7999,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Vec::new()
             }
             Command::SentReports => vec![account(ClientMessage::SentReports)],
+            Command::ChannelLimits => {
+                self.limits_asked = true;
+                vec![account(ClientMessage::ChannelLimits)]
+            }
             Command::WithdrawReport(number) => self.withdraw_report(number),
             Command::StaffReport { number, act } => self.staff_report(number, act),
             Command::StaffAccount { who, act } => self.staff_account(&who, act),
@@ -8385,6 +8408,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.missed_changed();
                 self.unanswered_drafts();
                 out.extend(self.join_server_channels(auto_join));
+                // For the New channel dialog, which shows them.
+                out.push(account(ClientMessage::ChannelLimits));
             }
             ServerMessage::Announcement { at, text, .. } => self.announcement(at, text),
             ServerMessage::Warning { at, text, .. } => self.warning(at, text),
@@ -8605,6 +8630,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ServerMessage::ReportWithdrawn { .. } => self.report_withdrawn(),
             ServerMessage::ReportReviewed { about, .. } => self.report_reviewed(&about),
             ServerMessage::SentReports { reports } => self.sent_reports(reports),
+            ServerMessage::ChannelLimits { public, private } => {
+                let lines = crate::commands::channel_limit_lines(&public, &private);
+                let asked = std::mem::take(&mut self.limits_asked);
+                self.emit(Event::ChannelLimits {
+                    public,
+                    private,
+                    lines,
+                    asked,
+                });
+            }
             ServerMessage::ServerChannels { channels } => {
                 let channels: Vec<heimdall_proto::ServerChannel> = channels
                     .into_iter()
@@ -8775,6 +8810,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     Some(name) => {
                         if created {
                             out.extend(self.channel_created(&query, &name));
+                            out.push(account(ClientMessage::ChannelLimits));
                         } else {
                             self.creating.remove(&query);
                         }
@@ -8882,6 +8918,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             RoomEvent::Removed { room: id, seq } => self.removed(id, seq),
             RoomEvent::PrivateChannel { room: id } => {
                 out.extend(self.private_channel_created(&id));
+                out.push(account(ClientMessage::ChannelLimits));
             }
             RoomEvent::Welcome {
                 room: id,
@@ -8929,6 +8966,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.keys.forget(&id);
                 self.room_gone(&id);
                 if let Target::Channel(name) = &r.conversation {
+                    // One of this account's own, perhaps: its slot is free.
+                    out.push(account(ClientMessage::ChannelLimits));
                     self.say(format!("{name} was deleted."));
                     let (name, room) = (name.clone(), id.clone());
                     out.extend(self.edit(move |v| channels::forget_channel(v, &name, &room)));

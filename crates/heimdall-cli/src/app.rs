@@ -2107,6 +2107,12 @@ pub(crate) fn on_event(
                 say(line);
             }
         }
+        // Only when asked for: the engine also asks by itself.
+        Event::ChannelLimits { lines, asked, .. } => {
+            for line in lines.into_iter().filter(|_| asked) {
+                say(line);
+            }
+        }
         Event::ChannelReports { channel, reports } => {
             for line in commands::channel_report_lines(&channel, &reports) {
                 say(line);

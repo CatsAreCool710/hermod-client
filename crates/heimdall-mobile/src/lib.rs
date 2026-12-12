@@ -1445,6 +1445,8 @@ mod tests {
         }
         // The reports this account sent, and taking one back.
         assert_eq!(read(r#""SentReports""#), Command::SentReports);
+        // How many channels the account has and can have.
+        assert_eq!(read(r#""ChannelLimits""#), Command::ChannelLimits);
         assert_eq!(read(r#"{"WithdrawReport":2}"#), Command::WithdrawReport(2));
         // What staff do with a report, by the number Admin gave it.
         for (act, read_as) in [
@@ -1712,7 +1714,8 @@ mod tests {
                 .ends_with("taken back")
         );
         assert_eq!(body["blocked_names"][0], "Help");
-        assert_eq!(body["settings"]["channels"]["public"], "everyone");
+        assert_eq!(body["settings"]["channels"]["public"], "staff");
+        assert_eq!(body["settings"]["channels"]["private_per_account"], 25);
     }
 
     #[test]

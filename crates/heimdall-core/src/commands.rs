@@ -948,6 +948,35 @@ pub fn review_lines(text: &str) -> Vec<String> {
     lines
 }
 
+/// How many channels of one kind the account has made and still has on
+/// its server, beside how many it may have: `kind` is "Private" or
+/// "Public".
+pub fn channel_pool_line(kind: &str, pool: &heimdall_proto::ChannelPool) -> String {
+    let (used, most) = (pool.used, pool.most);
+    if !pool.allowed {
+        return format!("{kind} channels: you cannot create them on this server.");
+    }
+    match most {
+        0 => format!("{kind} channels: {used} used, with no limit."),
+        _ if used >= most => format!(
+            "{kind} channels: {used} of {most} used. That is the most this server allows one account. Deleting one frees a slot."
+        ),
+        _ => format!("{kind} channels: {used} of {most} used."),
+    }
+}
+
+/// The lines of [`crate::engine::Event::ChannelLimits`]: the invite-only
+/// channels first, then the public ones.
+pub fn channel_limit_lines(
+    public: &heimdall_proto::ChannelPool,
+    private: &heimdall_proto::ChannelPool,
+) -> Vec<String> {
+    vec![
+        channel_pool_line("Private", private),
+        channel_pool_line("Public", public),
+    ]
+}
+
 /// What a terminal shows of the reports this account sent: the engine's
 /// lines ([`crate::engine::Event::SentReports`]) and how to take one
 /// back.
@@ -1258,10 +1287,11 @@ pub fn channel_rules_line(c: &heimdall_proto::ChannelRules) -> String {
         }
     };
     format!(
-        "Channels: public ones created by {}, invite-only ones by {}; channels per account: {}; members per channel: {}; {}.",
+        "Channels: public ones created by {}, invite-only ones by {}; public channels per account: {}; invite-only channels per account: {}; members per channel: {}; {}.",
         c.public.name(),
         c.private.name(),
         limit(c.per_account),
+        limit(c.private_per_account),
         limit(c.members),
         if c.auto_join.is_empty() {
             "none that everyone joins".to_string()
@@ -1333,6 +1363,7 @@ fn settings_change(rest: &str) -> Result<heimdall_proto::SettingsChange, String>
             }
         }
         "channels-per-account" => c.channels_per_account = Some(number()?),
+        "private-channels-per-account" => c.private_channels_per_account = Some(number()?),
         "members-per-channel" => c.members_per_channel = Some(number()?),
         "auto-join" => {
             c.auto_join = Some(if value.eq_ignore_ascii_case("none") {
@@ -1354,7 +1385,7 @@ fn settings_change(rest: &str) -> Result<heimdall_proto::SettingsChange, String>
     Ok(c)
 }
 
-const SETTING_NAMES: &str = "name, signups, talk-limit, text-days, text-count, voice-hours, voice-count, member-invites, invite-days, invites-per-member, announcement-days, public-channels, private-channels, channels-per-account, members-per-channel or auto-join";
+const SETTING_NAMES: &str = "name, signups, talk-limit, text-days, text-count, voice-hours, voice-count, member-invites, invite-days, invites-per-member, announcement-days, public-channels, private-channels, channels-per-account, private-channels-per-account, members-per-channel or auto-join";
 
 pub fn accounts_line(accounts: &[heimdall_proto::AccountInfo]) -> String {
     let names: Vec<String> = accounts
@@ -1555,7 +1586,7 @@ Talking: F1, or Enter on an empty line, starts talking to the selected conversat
 Everyday: list (or l) numbers the conversations; go NAME or go NUMBER selects one, and a name can be shortened. msg TEXT writes to the selected conversation, msg NAME: TEXT to another. nudge [NAME] gets a contact's attention, or a whole channel's if you are on its staff.
   play [NAME] plays missed voice messages; play again repeats the last; play stop stops; missed says where they wait. solo [NAME] hears only that conversation; solo off hears them all. status available, away, busy or invisible, optionally followed by a status message. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
-Channels: channel create NAME, or channel create private NAME for an invite-only one. channel join NAME or LINK. channel leave [CHANNEL]. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org.
+Channels: channel create NAME, or channel create private NAME for an invite-only one. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK. channel leave [CHANNEL]. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org.
   channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel share (its invite link), channel invite NAME. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
@@ -1570,7 +1601,7 @@ Invites: server invite create creates a code that lets one person sign up, even 
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
 Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the admins of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL (or close) deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. server channel-suspend CHANNEL closes a channel for everyone and puts out those in it, without deleting anything, until server channel-unsuspend CHANNEL; add because and a reason for the record if you like, as in server channel-suspend Lobby because spam. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
 Server admins: server shows the settings, sign-up requests and the accounts too. server signups closed, approval or open. server approve NAME, reject NAME, disable NAME, enable NAME. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
-Server owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server talk-limit 90s (or turn 90s) sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, public-channels and private-channels (everyone, staff or nobody), channels-per-account and members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; owners are made on the server itself.
+Server owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server talk-limit 90s (or turn 90s) sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, public-channels and private-channels (everyone, staff or nobody), channels-per-account (public channels one account can have), private-channels-per-account (invite-only ones) and members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; owners are made on the server itself.
 Audio: audio says the microphone and speakers in use, and whether you are deafened. audio devices lists them, numbered; audio microphone N and audio speakers N choose one, or default. audio deafen stops every voice playing, and again starts them; audio deafen on or off for one way. audio vox (or audio voice-activity) turns voice activity on or off: talking starts when you speak and stops when you go quiet. They hold for every Heimdall app on this computer.
 Settings: settings list shows every setting, its value and what it does. settings get NAME; settings set NAME VALUE, as in settings set display-name Sam Jones or settings set say-listeners off.
 Sounds: sounds show lists each sound, numbered, on or off; sounds play N plays one, sounds off N and sounds on N turn it off and on, sounds set N FILE gives it your own file, sounds reset N the built-in one. sounds volume PERCENT sets how loud sounds play, 0 to 100, 50 by default. sounds lists the sound packs. sounds NAME uses one; sounds built-in goes back to the built-in sounds. sounds new NAME creates a pack from the built-in sounds, to change. sounds play plays them all.
@@ -2436,7 +2467,7 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
     let need = |what: &str| Input::Say(format!("Type channel {sub} followed by {what}."));
     match sub.as_str() {
         "" => Input::Say(
-            "Type channel followed by create, join, who, hear, info, share, invite, invites, mute, voice or read; staff have more. help lists them."
+            "Type channel followed by create, join, limits, who, hear, info, share, invite, invites, mute, voice or read; staff have more. help lists them."
                 .into(),
         ),
         "create" | "new" => match args.split_once(char::is_whitespace) {
@@ -2448,6 +2479,7 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
             }
             _ => Input::Engine(Command::CreateChannel(args.to_string())),
         },
+        "limits" => Input::Engine(Command::ChannelLimits),
         "join" | "add" if args.to_lowercase().starts_with("heimdall:") => {
             Input::Engine(Command::JoinLink(args.to_string()))
         }
@@ -4479,7 +4511,7 @@ mod tests {
         let shown = admin_lines(true, &mut seen, Some(ServerRole::Admin), &event);
         assert!(shown.contains(&"Blocked channel names: Help.".to_string()));
         assert!(shown.contains(&"Waiting: ana.".to_string()));
-        assert!(shown.contains(&"Channels: public ones created by everyone, invite-only ones by staff; channels per account: 5; members per channel: no limit; everyone joins Lobby.".to_string()), "{shown:?}");
+        assert!(shown.contains(&"Channels: public ones created by everyone, invite-only ones by staff; public channels per account: 5; invite-only channels per account: 25; members per channel: no limit; everyone joins Lobby.".to_string()), "{shown:?}");
         assert!(admin_lines(true, &mut seen, None, &Event::Say("x".into())).is_empty());
         assert_eq!(
             report_lines(&[], &[], 0, "example.org"),
@@ -5098,6 +5130,31 @@ mod tests {
             run("ch create Book club", None),
             Input::Engine(Command::CreateChannel(n)) if n == "Book club"
         ));
+        for typed in ["channel limits", "ch limits"] {
+            assert!(matches!(
+                run(typed, None),
+                Input::Engine(Command::ChannelLimits)
+            ));
+        }
+        let pool = |allowed, used, most| heimdall_proto::ChannelPool {
+            allowed,
+            used,
+            most,
+        };
+        assert_eq!(
+            channel_limit_lines(&pool(false, 0, 0), &pool(true, 2, 25)),
+            [
+                "Private channels: 2 of 25 used.",
+                "Public channels: you cannot create them on this server."
+            ]
+        );
+        assert_eq!(
+            channel_limit_lines(&pool(true, 3, 0), &pool(true, 25, 25)),
+            [
+                "Private channels: 25 of 25 used. That is the most this server allows one account. Deleting one frees a slot.",
+                "Public channels: 3 used, with no limit."
+            ]
+        );
         assert!(matches!(
             run("channel join heimdall://channel/example.org/Lab", None),
             Input::Engine(Command::JoinLink(_))

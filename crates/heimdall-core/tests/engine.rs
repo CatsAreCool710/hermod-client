@@ -4392,3 +4392,103 @@ async fn channels_and_people_are_told_apart_as_they_are_typed() {
         "{said:?}"
     );
 }
+
+/// The account's channels on its server, of each kind: how many it has
+/// and can have. The engine asks again when one is made or deleted, and
+/// the server's own message says when the pool is full.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_sees_how_many_channels_it_has_and_can_have() {
+    use heimdall_proto::ChannelPool;
+    // A server as it starts, with a pool of two: only its staff make
+    // public channels.
+    let server = start_server_configured(
+        "example.org",
+        false,
+        true,
+        "\n[channels]\nprivate_per_account = 2\n",
+    )
+    .await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let pool = |allowed, used, most| ChannelPool {
+        allowed,
+        used,
+        most,
+    };
+    kim.send(Command::ChannelLimits);
+    let asked = kim
+        .wait(|e| matches!(e, Event::ChannelLimits { asked: true, .. }))
+        .await;
+    assert_eq!(
+        asked,
+        Event::ChannelLimits {
+            public: pool(false, 0, 0),
+            private: pool(true, 0, 2),
+            lines: vec![
+                "Private channels: 0 of 2 used.".into(),
+                "Public channels: you cannot create them on this server.".into(),
+            ],
+            asked: true,
+        }
+    );
+    kim.send(Command::CreateChannel("Lobby".into()));
+    kim.wait_say("Only server staff can create public channels here.")
+        .await;
+    // Each one she makes is counted, without her asking.
+    let used = |n: u32| move |e: &Event| matches!(e, Event::ChannelLimits { private, asked: false, .. } if private.used == n);
+    for (name, n) in [("Den", 1), ("Book club", 2)] {
+        kim.send(Command::CreatePrivateChannel(name.into()));
+        kim.wait_say(&format!("Created the invite-only channel {name}"))
+            .await;
+        kim.wait(used(n)).await;
+    }
+    kim.send(Command::CreatePrivateChannel("Third".into()));
+    kim.wait_say(
+        "You have 2 invite-only channels, the most this server allows one account. Deleting one frees a slot.",
+    )
+    .await;
+    kim.send(Command::ChannelLimits);
+    let Event::ChannelLimits { lines, .. } = kim
+        .wait(|e| matches!(e, Event::ChannelLimits { asked: true, .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        lines[0],
+        "Private channels: 2 of 2 used. That is the most this server allows one account. Deleting one frees a slot."
+    );
+    // Deleting one frees its slot.
+    kim.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::Close,
+    });
+    kim.wait_say("Den was deleted.").await;
+    kim.wait(used(1)).await;
+    kim.send(Command::CreatePrivateChannel("Third".into()));
+    kim.wait_say("Created the invite-only channel Third").await;
+    kim.wait(used(2)).await;
+    // The server's staff have no limit, and make public channels.
+    let mut root = Client::logged_in(&server, "Root").await;
+    root.send(Command::ChannelLimits);
+    let Event::ChannelLimits {
+        public,
+        private,
+        lines,
+        ..
+    } = root
+        .wait(|e| matches!(e, Event::ChannelLimits { asked: true, .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!((public, private), (pool(true, 0, 0), pool(true, 0, 0)));
+    assert_eq!(
+        lines,
+        [
+            "Private channels: 0 used, with no limit.",
+            "Public channels: 0 used, with no limit."
+        ]
+    );
+    root.send(Command::CreateChannel("Lobby".into()));
+    root.wait_say("Created Lobby.").await;
+}

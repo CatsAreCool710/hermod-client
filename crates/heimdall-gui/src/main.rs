@@ -387,6 +387,14 @@ struct Widgets {
     activity: TextCtrl,
 }
 
+/// How many channels of each kind the account created on its server
+/// and still has, and how many it can have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChannelLimits {
+    pub(crate) public: heimdall_proto::ChannelPool,
+    pub(crate) private: heimdall_proto::ChannelPool,
+}
+
 struct App {
     w: Widgets,
     config: Config,
@@ -522,6 +530,9 @@ struct App {
     say_servers: bool,
     /// Talking goes to the conversation last heard from.
     reply_mode: bool,
+    /// How many channels of each kind the account has and can have, as
+    /// its server last said. None until it says, and after logging out.
+    channel_limits: Option<ChannelLimits>,
     /// The conversation last heard from, as the engine says.
     last_heard: Option<Target>,
     /// How much this computer keeps of its history.
@@ -1544,6 +1555,10 @@ impl App {
             }
             Event::ReportDrafts { drafts, .. } => self.report_drafts_came(drafts),
             Event::SentReports { reports, lines } => self.sent_reports_came(reports, lines),
+            // Kept for the New channel dialog.
+            Event::ChannelLimits {
+                public, private, ..
+            } => self.channel_limits = Some(ChannelLimits { public, private }),
             Event::ChannelReports { channel, reports } => {
                 self.channel_reports_came(&channel, reports)
             }
@@ -1740,6 +1755,7 @@ impl App {
     fn reset_session(&mut self) {
         self.give_back_browser_login();
         self.engine = None;
+        self.channel_limits = None;
         self.reconnecting = false;
         self.w.frame.set_title("Heimdall");
         self.update_control();
@@ -2412,7 +2428,8 @@ fn action(app: &Shared, id: i32) {
                     _ => None,
                 })
                 .collect();
-            if let Some(new) = new_channel::ask(&frame, &contacts) {
+            let limits = app.borrow().channel_limits.clone();
+            if let Some(new) = new_channel::ask(&frame, &contacts, limits.as_ref()) {
                 app.borrow().send(Command::NewChannel(new));
             }
         }
@@ -5100,6 +5117,7 @@ fn main() {
             say_listeners,
             say_servers,
             reply_mode,
+            channel_limits: None,
             last_heard: None,
             history_limits,
             display_name: String::new(),
