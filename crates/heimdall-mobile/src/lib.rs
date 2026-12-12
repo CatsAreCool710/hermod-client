@@ -1025,12 +1025,12 @@ fn worded(event: &Event) -> Option<serde_json::Value> {
         Some(serde_json::Value::Array(list)) => list.iter_mut().collect(),
         _ => vec![body.get_mut("item")?],
     };
-    let name = engine::target_name(conversation);
+    let name = engine::target_words(conversation);
     for (slot, item) in slots.into_iter().zip(items) {
         let serde_json::Value::Object(fields) = slot else {
             continue;
         };
-        for (field, words) in item_words(item, name) {
+        for (field, words) in item_words(item, &name) {
             fields.insert(field.into(), words.into());
         }
     }

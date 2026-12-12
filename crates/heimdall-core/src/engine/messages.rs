@@ -628,7 +628,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             {
                 let from = self.display(&item.from);
                 let title = match &conversation {
-                    Target::Channel(c) => format!("{from} in {c}"),
+                    Target::Channel(c) => format!("{from} in {}", super::channel_words(c)),
                     Target::Contact(_) => from,
                 };
                 let body = text.clone();
@@ -670,7 +670,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         {
             let who = self.display(&by.address);
             let place = match &conversation {
-                Target::Channel(name) => format!(" in {name}"),
+                Target::Channel(name) => format!(" in {}", super::channel_words(name)),
                 Target::Contact(_) => String::new(),
             };
             self.say(format!(
@@ -1184,7 +1184,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.speaker.tone(Tone::Nudge);
         }
         let body = match &conversation {
-            Target::Channel(c) => format!("{said} nudged {c}."),
+            Target::Channel(c) => format!("{said} nudged {}.", super::channel_words(c)),
             Target::Contact(_) => format!("{said} nudged you."),
         };
         self.say(body.clone());
@@ -1310,7 +1310,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match self.history.clear(room.as_deref()) {
             Ok(()) => {
                 self.say(match &of {
-                    Some(t) => format!("Cleared the history of {}.", super::target_name(t)),
+                    Some(t) => format!("Cleared the history of {}.", super::target_words(t)),
                     None => "Cleared the history of every conversation.".into(),
                 });
                 // Lists showing it are emptied.

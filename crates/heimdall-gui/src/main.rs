@@ -1806,7 +1806,7 @@ impl App {
     /// conversation or reading is off; counted unread unless it is the
     /// conversation in view.
     fn message_came(&mut self, conversation: &Target, item: &HistoryItem) {
-        let Some(line) = item.announcement(engine::target_name(conversation)) else {
+        let Some(line) = item.announcement(&engine::target_words(conversation)) else {
             return;
         };
         let in_view = self.history_of.as_ref() == Some(conversation);

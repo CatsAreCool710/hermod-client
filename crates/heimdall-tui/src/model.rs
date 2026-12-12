@@ -1925,7 +1925,7 @@ impl Model {
                 if live
                     && !item.own
                     && commands::shows_live(&self.items, &conversation)
-                    && let Some(text) = item.announcement(engine::target_name(&conversation))
+                    && let Some(text) = item.announcement(&engine::target_words(&conversation))
                 {
                     self.say(text);
                 }

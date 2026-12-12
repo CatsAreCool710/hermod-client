@@ -7549,7 +7549,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Command::Solo(target) => {
                 match &target {
-                    Some(t) => self.say(format!("Solo: only {} is heard.", target_name(t))),
+                    Some(t) => self.say(format!("Solo: only {} is heard.", target_words(t))),
                     None => self.say("Solo off: every conversation is heard."),
                 }
                 self.solo = target;

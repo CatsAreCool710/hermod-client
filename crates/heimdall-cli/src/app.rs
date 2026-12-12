@@ -2137,7 +2137,7 @@ pub(crate) fn on_event(
                 }
                 live && !item.own && commands::shows_live(&s.items, &conversation)
             };
-            if shows && let Some(text) = item.announcement(engine::target_name(&conversation)) {
+            if shows && let Some(text) = item.announcement(&engine::target_words(&conversation)) {
                 say(text);
             }
         }
