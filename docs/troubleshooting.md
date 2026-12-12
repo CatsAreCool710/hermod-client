@@ -183,6 +183,13 @@ seconds and press the push-to-talk key again. If it keeps happening,
 tell your server's operators. They need QUIC on, and its UDP port open
 between the two servers.
 
+### "This channel does not take people from your server."
+
+The operators of the server that hosts the channel let in people from
+some servers only, and yours is not one of them. The channel stays in
+your channels. Ask the channel's staff, or the operators of that
+server.
+
 ### "Can't reach example.org. Lobby on example.org will come back when it does."
 
 The server that hosts the conversation does not answer your server. The

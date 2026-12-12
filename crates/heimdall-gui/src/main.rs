@@ -148,6 +148,9 @@ const ID_ADMIN_REPORTS: i32 = 1104;
 const ID_ADMIN_CHANNELS: i32 = 1105;
 const ID_ADMIN_BLOCKED: i32 = 1106;
 const ID_BLOCKED: i32 = 1107;
+const ID_CH_ALLOW_SERVER: i32 = 1108;
+const ID_CH_REMOVE_SERVER: i32 = 1109;
+const ID_CH_ANY_SERVER: i32 = 1110;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -3009,6 +3012,30 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             )
             .map(Moderate::Unban)
         }
+        ID_CH_ALLOW_SERVER => ask(
+            frame,
+            &format!(
+                "Which server may people in {channel} be on? Its domain, like example.org. If {channel} has no list of servers yet, this starts one, with the channel's own server, yours and its staff's: people on any other server are removed and cannot rejoin."
+            ),
+            "Allow a server",
+        )
+        .map(Moderate::AllowServer),
+        ID_CH_REMOVE_SERVER => ask(
+            frame,
+            &format!(
+                "Which server to take off {channel}'s list of servers? Its domain, like example.org. People on it are removed and cannot rejoin."
+            ),
+            "Take a server off the list",
+        )
+        .map(Moderate::RemoveServer),
+        ID_CH_ANY_SERVER => confirm(
+            frame,
+            &format!(
+                "Delete {channel}'s list of servers? People on any server can then join it."
+            ),
+            "Allow any server",
+        )
+        .then_some(Moderate::AnyServer),
         ID_CH_KEEP => retention_dialog(frame, &channel).map(Moderate::History),
         ID_CH_QUALITY => quality_dialog(frame, &channel).map(Moderate::Quality),
         ID_CH_WELCOME => ask_with(

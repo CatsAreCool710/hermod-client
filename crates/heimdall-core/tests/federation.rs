@@ -851,6 +851,171 @@ async fn a_channels_staff_on_another_server() {
 }
 
 /// The reports a server's staff see, once one of them asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
+    use heimdall_proto::moderation::Level;
+    let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut bo = Client::logged_in(&servers[2], "Bo").await;
+    sam.send(Command::CreateChannel("Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    let here = Target::Channel("Lobby".into());
+    let there = Target::Channel(at("Lobby", ORG));
+    for client in [&mut kim, &mut bo] {
+        client.send(Command::AddChannel(at("Lobby", ORG)));
+        client.wait(|e| *e == Event::Secured(there.clone())).await;
+    }
+    sam.wait_online("Lobby", 2).await;
+    let at_home = |what| Command::Moderate {
+        channel: "Lobby".into(),
+        what,
+    };
+    let from_afar = |what| Command::Moderate {
+        channel: at("Lobby", ORG),
+        what,
+    };
+
+    // With no list there is nothing to take off or delete, and a list
+    // names domains.
+    sam.send(at_home(Moderate::RemoveServer(NET.into())));
+    sam.wait_say("Lobby has no list of servers: it takes people from any server. To keep one server out, ban it")
+        .await;
+    sam.send(at_home(Moderate::AnyServer));
+    sam.wait_say("Lobby has no list of servers: it takes people from any server.")
+        .await;
+    sam.send(at_home(Moderate::AllowServer("not a domain".into())));
+    sam.wait_say("not a domain is not a server's domain").await;
+
+    // Kim, on another server, is an admin. The list the owner starts
+    // names the channel's server and hers, so the third server's people
+    // go, by the rules the staff signed.
+    let staff = Moderate::Staff(at("Kim", NET), Some(Level::Admin));
+    sam.send(at_home(staff.clone()));
+    let said = sam
+        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an admin") || t.contains("Looking up")))
+        .await;
+    if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sam.send(at_home(staff));
+        sam.wait_say("is now an admin").await;
+    }
+    kim.wait_say(&format!("You are now an admin of Lobby@{ORG}"))
+        .await;
+    sam.send(at_home(Moderate::AllowServer(format!(
+        "@{}",
+        ORG.to_uppercase()
+    ))));
+    sam.wait_say(&format!(
+        "Lobby now takes people only from these servers: {ORG}, {NET}."
+    ))
+    .await;
+    bo.wait_say(&format!(
+        "You are not allowed in Lobby@{ORG}: banned, or your server is not allowed there."
+    ))
+    .await;
+    bo.wait_lists(|channels, _| channels.is_empty()).await;
+    sam.send(at_home(Moderate::AllowServer(NET.into())));
+    sam.wait_say(&format!("{NET} is on Lobby's list of servers already."))
+        .await;
+    kim.send(from_afar(Moderate::Show));
+    kim.wait_say(&format!(
+        "Takes people only from these servers: {ORG}, {NET}."
+    ))
+    .await;
+    // Nobody is invited who could not come in.
+    sam.send(Command::InviteToChannel {
+        channel: "Lobby".into(),
+        who: at("Bo", EDU),
+    });
+    sam.wait_say("cannot join Lobby: they are banned there, or their server is not one the channel takes people from")
+        .await;
+    // Those on the list still read each other.
+    write(&sam, &here, "two servers now");
+    assert_eq!(next_message(&mut kim).await.2, "two servers now");
+
+    // The channel's own server stays on the list, and nobody takes
+    // their own server off it.
+    kim.send(from_afar(Moderate::RemoveServer(ORG.into())));
+    kim.wait_say(&format!(
+        "Lobby@{ORG} is on {ORG}. A channel's own server stays on its list."
+    ))
+    .await;
+    kim.send(from_afar(Moderate::RemoveServer(NET.into())));
+    kim.wait_say("You cannot take your own server off the list.")
+        .await;
+
+    // An admin on another server lets the third server in, and its
+    // people join again.
+    kim.send(from_afar(Moderate::AllowServer(EDU.into())));
+    kim.wait_say(&format!("Lobby@{ORG} takes people from {EDU} too."))
+        .await;
+    sam.wait(|e| matches!(e, Event::Lists { channels, .. } if channels.iter().any(|c| c.name == "Lobby")))
+        .await;
+    let mut tries = 0;
+    loop {
+        bo.send(Command::AddChannel(at("Lobby", ORG)));
+        let got = bo
+            .wait(|e| {
+                *e == Event::Secured(there.clone())
+                    || matches!(e, Event::Say(t) if t.contains("not allowed in") || t.contains("There is no channel"))
+            })
+            .await;
+        if got == Event::Secured(there.clone()) {
+            break;
+        }
+        tries += 1;
+        assert!(tries < 20, "the third server is still left out");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+
+    // Taken off again, they go. So does an admin whose server the owner
+    // takes off, and she is on the staff no more.
+    sam.send(at_home(Moderate::RemoveServer(EDU.into())));
+    sam.wait_say(&format!("Took {EDU} off Lobby's list of servers."))
+        .await;
+    bo.wait_say(&format!("You are not allowed in Lobby@{ORG}"))
+        .await;
+    sam.send(at_home(Moderate::RemoveServer(NET.into())));
+    kim.wait_say(&format!("You are not allowed in Lobby@{ORG}"))
+        .await;
+    kim.wait_lists(|channels, _| channels.is_empty()).await;
+    sam.send(at_home(Moderate::Show));
+    let Event::Say(rules) = sam
+        .wait(|e| matches!(e, Event::Say(t) if t.contains("Takes people only from")))
+        .await
+    else {
+        unreachable!()
+    };
+    assert!(
+        rules.contains(&format!("Takes people only from these servers: {ORG}.")),
+        "{rules}"
+    );
+    assert!(!rules.contains("Admins:"), "{rules}");
+
+    // With the list deleted, anyone joins again.
+    sam.send(at_home(Moderate::AnyServer));
+    sam.wait_say("Lobby takes people from any server again.")
+        .await;
+    let mut tries = 0;
+    loop {
+        kim.send(Command::AddChannel(at("Lobby", ORG)));
+        let got = kim
+            .wait(|e| {
+                *e == Event::Secured(there.clone())
+                    || matches!(e, Event::Say(t) if t.contains("not allowed in") || t.contains("There is no channel"))
+            })
+            .await;
+        if got == Event::Secured(there.clone()) {
+            break;
+        }
+        tries += 1;
+        assert!(tries < 20, "the list still holds");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 async fn reports_of(staff: &mut Client, count: usize) -> Vec<heimdall_proto::Report> {
     staff.send(Command::Send(heimdall_proto::ClientMessage::Admin(
         heimdall_proto::AdminRequest::State,

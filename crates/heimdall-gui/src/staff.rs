@@ -471,6 +471,20 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
             button(&dialog, &row, "&Welcome message..."),
             crate::ID_CH_WELCOME,
         ));
+        // Which servers the channel takes people from.
+        let row = button_row(&dialog, &sizer);
+        actions.push((
+            button(&dialog, &row, "A&llow a server..."),
+            crate::ID_CH_ALLOW_SERVER,
+        ));
+        actions.push((
+            button(&dialog, &row, "Take a server o&ff the list..."),
+            crate::ID_CH_REMOVE_SERVER,
+        ));
+        actions.push((
+            button(&dialog, &row, "Allow a&ny server..."),
+            crate::ID_CH_ANY_SERVER,
+        ));
     }
     if mine == Level::Owner {
         let row = button_row(&dialog, &sizer);

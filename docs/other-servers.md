@@ -163,6 +163,74 @@ hosts the channel and by their own server. Their app says "You are not
 allowed in Lobby@example.org: banned, or your server is not allowed
 there. It was taken off your channels."
 
+## Which servers a channel takes people from
+
+A channel takes people from every server that its own server talks to.
+An owner or admin of the channel can make a list of servers instead.
+The channel then takes people only from the servers on its list. A
+channel has no list to start with.
+
+The list is part of the channel's signed rules. The server that hosts
+the channel, every other server and every member's app hold people to
+it. Someone on a server that is not on the list cannot open the
+channel, cannot find it by its name from their server, and is removed
+from it when the list changes. A list has at most 64 servers.
+
+In the desktop app, select the channel, choose **Channel > Channel
+settings...** and use these buttons. They are there for admins
+and owners.
+
+- **Allow a server...** asks "Which server may people in Lobby be on?"
+  Type the server's domain, such as `example.net`. The first server
+  you allow starts the list. The list then also names the channel's
+  own server, your server and the server of each person on the
+  channel's staff, so that nobody on the staff is shut out. The app
+  says "Lobby now takes people only from these servers: example.org,
+  example.net. The list starts with the channel's own server, yours and
+  its staff's. People on other servers are removed and cannot rejoin."
+  For each server after the first it says "Lobby takes people from
+  example.net too."
+- **Take a server off the list...** asks for the server's domain. The
+  app says "Took example.net off Lobby's list of servers. People there
+  are removed and cannot rejoin." Anyone on that server who is on the
+  channel's staff leaves the staff too.
+- **Allow any server...** asks "Delete Lobby's list of servers? People
+  on any server can then join it." and then says "Lobby takes people
+  from any server again."
+
+In the terminal clients, type `channel allow-server example.net`,
+`channel remove-server example.net` and `channel any-server`. Each can
+end with `in` and the channel's name. `channel remove-server` asks
+"Take example.net off Lobby's list of servers? People on it are removed
+and cannot rejoin." `channel servers` and `channel info` show the list.
+
+- **Channel info** (Ctrl+I) lists it as "Takes people only from these
+  servers: example.org, example.net."
+- The channel's own server stays on the list. The app says "Lobby is on
+  example.org. A channel's own server stays on its list."
+- You cannot take your own server off the list. The app says "You
+  cannot take your own server off the list."
+- You cannot take off the server of someone above you on the channel's
+  staff. The app says who that is.
+- With no list, the app says "Lobby has no list of servers: it takes
+  people from any server."
+- In an invite-only channel, when taking a server off removes someone,
+  the channel also gets a new key, as with a ban. The app says "Lobby's
+  key changes, so they cannot rejoin with the old key or a link."
+- When you invite someone who is banned, or whose server is not on the
+  list, the app sends nothing and says "Kim cannot join Lobby: they are
+  banned there, or their server is not one the channel takes people
+  from."
+
+Someone whose server is not on the list is told what a banned person is
+told: "You are not allowed in Lobby@example.org: banned, or your server
+is not allowed there. It was taken off your channels."
+
+The operators of the server that hosts a public channel can keep a list
+of their own for it. When their list leaves your server out, the app
+says "This channel does not take people from your server." The channel
+stays in your channels.
+
 ## Talking across servers
 
 Talking works as on one server. You hold the push-to-talk key, the app

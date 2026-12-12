@@ -392,6 +392,9 @@ the server allows), the staff list with each one's level, and buttons:
 | Kick someone... | Moderators | Removes someone from the channel; they can rejoin. |
 | Ban someone... | Admins | Removes someone and stops them rejoining. In an invite-only channel this also changes the channel's key, so old invite links stop working. Type an at sign and a domain, as in `@example.net`, to ban everyone on that server. |
 | Unban someone... | Admins | Lets someone rejoin. Type `@example.net` to lift the ban of a server. |
+| Allow a server... | Admins | Takes people from a server, by its domain, such as `example.net`. The first server starts the channel's list of servers: from then on, only people on the servers on the list can be in the channel, and people on other servers are removed. A channel has no list to start with. See [which servers a channel takes people from](other-servers.md#which-servers-a-channel-takes-people-from). |
+| Take a server off the list... | Admins | Takes a server off the channel's list of servers. People on it are removed and cannot rejoin. |
+| Allow any server... | Admins | Deletes the channel's list of servers, after asking. People on any server can then join. |
 | Talk time limit... | Admins | How long one person may talk at a time, in seconds; 0 uses the server's limit. |
 | Server history... | Admins | How long the server keeps the channel's messages and voice. |
 | Voice quality... | Admins | The lowest and highest voice quality members may send in this channel, or no limit. Their apps follow it. |

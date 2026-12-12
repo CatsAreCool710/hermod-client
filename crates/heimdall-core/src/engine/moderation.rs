@@ -67,6 +67,26 @@ pub(super) enum RuleChange {
     Quality(Option<heimdall_proto::moderation::QualityRange>),
     /// The hash of the sealed welcome message, or none.
     Welcome(Option<Vec<u8>>),
+    /// One more server the channel takes people from. If the channel had
+    /// no list, the list starts with `home`, the channel's own server
+    /// and this account's, and the servers of its staff.
+    AllowServer {
+        server: String,
+        home: Vec<String>,
+    },
+    /// A server taken off the channel's list, with its people on the
+    /// staff.
+    RemoveServer(String),
+    /// No list: the channel takes people from any server.
+    AnyServer,
+}
+
+/// Puts `domain` on a list of servers, in lower case, once.
+fn list_server(servers: &mut Vec<String>, domain: &str) {
+    let domain = domain.trim().to_ascii_lowercase();
+    if !domain.is_empty() && !servers.contains(&domain) {
+        servers.push(domain);
+    }
 }
 
 impl RuleChange {
@@ -102,6 +122,33 @@ impl RuleChange {
             RuleChange::History(r) => p.history = Some(*r),
             RuleChange::Quality(range) => p.quality = *range,
             RuleChange::Welcome(hash) => p.welcome = hash.clone(),
+            RuleChange::AllowServer { server, home } => {
+                if p.servers.is_empty() {
+                    // The list starts: nobody on the staff is shut out
+                    // by it.
+                    for domain in home {
+                        list_server(&mut p.servers, domain);
+                    }
+                    for admin in admins.iter() {
+                        if let Some(domain) = heimdall_proto::split_address(&admin.address).1 {
+                            list_server(&mut p.servers, domain);
+                        }
+                    }
+                }
+                list_server(&mut p.servers, server);
+            }
+            RuleChange::RemoveServer(server) => {
+                // Another admin may have deleted the list meanwhile.
+                if !p.servers.is_empty() {
+                    p.servers.retain(|s| !s.eq_ignore_ascii_case(server));
+                    admins.retain(|a| {
+                        heimdall_proto::split_address(&a.address)
+                            .1
+                            .is_none_or(|d| !d.eq_ignore_ascii_case(server))
+                    });
+                }
+            }
+            RuleChange::AnyServer => p.servers.clear(),
         }
     }
 }
@@ -154,6 +201,15 @@ pub enum Moderate {
     MakePrivate,
     /// Make an invite-only channel public: anyone can add it by its name.
     MakePublic,
+    /// Take people from a server, by its domain. The first one starts
+    /// the channel's list of servers: from then on only people on the
+    /// servers on it can be in the channel.
+    AllowServer(String),
+    /// Take a server off the channel's list of servers.
+    RemoveServer(String),
+    /// Delete the channel's list of servers: it takes people from any
+    /// server.
+    AnyServer,
     /// Say who the admins are and what the rules are.
     Show,
 }
@@ -170,6 +226,9 @@ impl Moderate {
             | Moderate::History(_)
             | Moderate::Quality(_)
             | Moderate::Welcome(_)
+            | Moderate::AllowServer(_)
+            | Moderate::RemoveServer(_)
+            | Moderate::AnyServer
             | Moderate::Staff(..) => Level::Admin,
             Moderate::MakePrivate | Moderate::MakePublic | Moderate::Close => Level::Owner,
         }
@@ -799,6 +858,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.publish(&id, RuleChange::Unban(address))
             }
             Moderate::Staff(name, level) => self.set_staff(channel, &id, &name, level, mine),
+            what @ (Moderate::AllowServer(_) | Moderate::RemoveServer(_) | Moderate::AnyServer) => {
+                self.set_servers(channel, &id, what, mine, (&admin, &challenge))
+            }
             Moderate::Close => {
                 self.say(format!("Deleting {channel} for everyone."));
                 vec![room(RoomRequest::CloseChannel {
@@ -915,6 +977,163 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             out.extend(self.start_move(id, channel, false));
         } else {
             self.say(format!("Banned everyone on {domain} from {channel}."));
+        }
+        out
+    }
+
+    /// Changes which servers `channel` takes people from: one more, one
+    /// fewer, or any. People on a server the list then leaves out go.
+    fn set_servers(
+        &mut self,
+        channel: &str,
+        id: &str,
+        what: Moderate,
+        mine: Level,
+        (admin, challenge): (&AccountSecret, &[u8]),
+    ) -> Vec<Out> {
+        let listed = self
+            .channel_rules(id)
+            .map(|r| r.servers)
+            .unwrap_or_default();
+        // The server the channel is on.
+        let hub = self
+            .rooms
+            .get(id)
+            .and_then(|r| r.hub.clone())
+            .unwrap_or_else(|| self.domain.clone());
+        let domain_of = |server: &str| {
+            heimdall_proto::validate_domain(server.trim().trim_start_matches('@'))
+                .map(|d| d.to_ascii_lowercase())
+        };
+        let change = match &what {
+            Moderate::AnyServer => {
+                if listed.is_empty() {
+                    self.say(format!(
+                        "{channel} has no list of servers: it takes people from any server."
+                    ));
+                    return Vec::new();
+                }
+                self.say(format!("{channel} takes people from any server again."));
+                return self.publish(id, RuleChange::AnyServer);
+            }
+            Moderate::AllowServer(server) => {
+                let Ok(domain) = domain_of(server) else {
+                    self.say(format!(
+                        "{server} is not a server's domain. Type a domain, like example.org."
+                    ));
+                    return Vec::new();
+                };
+                if listed.iter().any(|s| s.eq_ignore_ascii_case(&domain)) {
+                    self.say(format!(
+                        "{domain} is on {channel}'s list of servers already."
+                    ));
+                    return Vec::new();
+                }
+                RuleChange::AllowServer {
+                    server: domain,
+                    home: vec![hub.clone(), self.domain.clone()],
+                }
+            }
+            Moderate::RemoveServer(server) => {
+                let Ok(domain) = domain_of(server) else {
+                    self.say(format!(
+                        "{server} is not a server's domain. Type a domain, like example.org."
+                    ));
+                    return Vec::new();
+                };
+                if listed.is_empty() {
+                    self.say(format!(
+                        "{channel} has no list of servers: it takes people from any server. To keep one server out, ban it: an at sign and its domain, like @example.org."
+                    ));
+                    return Vec::new();
+                }
+                if !listed.iter().any(|s| s.eq_ignore_ascii_case(&domain)) {
+                    self.say(format!("{domain} is not on {channel}'s list of servers."));
+                    return Vec::new();
+                }
+                if domain.eq_ignore_ascii_case(&hub) {
+                    self.say(format!(
+                        "{channel} is on {hub}. A channel's own server stays on its list."
+                    ));
+                    return Vec::new();
+                }
+                if domain.eq_ignore_ascii_case(&self.domain) {
+                    self.say("You cannot take your own server off the list.");
+                    return Vec::new();
+                }
+                // Nobody acts on someone above them.
+                let on_it = |address: &str| {
+                    heimdall_proto::split_address(address)
+                        .1
+                        .is_some_and(|d| d.eq_ignore_ascii_case(&domain))
+                };
+                if let Some(above) = self
+                    .channel_admins(channel)
+                    .into_iter()
+                    .find(|a| a.level > mine && on_it(&a.address))
+                {
+                    self.say(format!(
+                        "{} is {} of {channel}, above you.",
+                        self.display(&above.address),
+                        article(Some(above.level))
+                    ));
+                    return Vec::new();
+                }
+                RuleChange::RemoveServer(domain)
+            }
+            _ => return Vec::new(),
+        };
+        // The list as it will be, to say it and to see who goes.
+        let mut rules = self.channel_rules(id).unwrap_or_default();
+        let mut staff = self.channel_admins(channel);
+        change.apply(&mut rules, &mut staff);
+        if rules.servers.len() > heimdall_proto::moderation::MAX_SERVERS {
+            self.say(format!(
+                "A channel lists at most {} servers.",
+                heimdall_proto::moderation::MAX_SERVERS
+            ));
+            return Vec::new();
+        }
+        let mut people: Vec<String> = self
+            .keys
+            .members(id)
+            .iter()
+            .map(|m| m.address.clone())
+            .chain(
+                self.rooms
+                    .get(id)
+                    .into_iter()
+                    .flat_map(|r| r.subs.values().flatten().cloned()),
+            )
+            .filter(|address| !rules.allows(address))
+            .collect();
+        people.sort();
+        people.dedup();
+        let gone = !people.is_empty();
+        self.say(match &change {
+            RuleChange::AllowServer { .. } if listed.is_empty() => format!(
+                "{channel} now takes people only from these servers: {}. The list starts with the channel's own server, yours and its staff's. People on other servers are removed and cannot rejoin.",
+                rules.servers.join(", ")
+            ),
+            RuleChange::AllowServer { server, .. } => {
+                format!("{channel} takes people from {server} too.")
+            }
+            RuleChange::RemoveServer(server) => format!(
+                "Took {server} off {channel}'s list of servers. People there are removed and cannot rejoin."
+            ),
+            _ => String::new(),
+        });
+        let mut out = self.publish(id, change);
+        for address in people {
+            out.extend(self.put_out(id, &address, admin, challenge));
+        }
+        out.extend(self.tidy(id));
+        if gone && self.is_private(channel) {
+            // They may still hold the key: the channel moves on.
+            self.say(format!(
+                "{channel}'s key changes, so they cannot rejoin with the old key or a link."
+            ));
+            out.extend(self.start_move(id, channel, false));
         }
         out
     }
@@ -1124,6 +1343,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 })
                 .collect();
             parts.push(format!("Banned: {}.", names.join(", ")));
+        }
+        match info.rules.as_ref().map(|r| r.servers.as_slice()) {
+            Some([]) | None => {}
+            Some(servers) => parts.push(format!(
+                "Takes people only from these servers: {}.",
+                servers.join(", ")
+            )),
         }
         if let Some(range) = info.rules.as_ref().and_then(|r| r.quality) {
             parts.push(format!(

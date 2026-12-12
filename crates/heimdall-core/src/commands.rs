@@ -1245,7 +1245,7 @@ History: history [NAME] shows what this device saved, each item with a number. h
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Heimdall link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover WORDS restores keys on an unlinked device. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys lists passkeys; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
 Channel staff: channel info lists the staff (owners, admins and moderators) and the rules. Moderators: channel kick NAME removes someone; they can rejoin. Each can end with in CHANNEL.
-Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
+Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, channel any-server deletes the list, and channel servers shows it with the rest of the rules. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
 Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel delete (or close) deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
@@ -2166,6 +2166,9 @@ fn confirm_moderation(channel: &str, what: &Moderate, ctx: &Context) -> Option<S
         Moderate::Close => format!(
             "Delete {channel} for everyone? Its history and settings are deleted on the server, and this cannot be undone."
         ),
+        Moderate::RemoveServer(server) => format!(
+            "Take {server} off {channel}'s list of servers? People on it are removed and cannot rejoin."
+        ),
         _ => return None,
     })
 }
@@ -2239,6 +2242,16 @@ fn moderate(what: &str, arg: &str) -> Result<Moderate, String> {
         "kick" => who(Moderate::Kick),
         "ban" => who(Moderate::Ban),
         "unban" => who(Moderate::Unban),
+        "servers" if arg.is_empty() => Ok(Moderate::Show),
+        "allow-server" | "remove-server" if args.len() != 1 => Err(format!(
+            "Type channel {what} followed by the server's domain, like example.org."
+        )),
+        "allow-server" => Ok(Moderate::AllowServer(arg.to_string())),
+        "remove-server" => Ok(Moderate::RemoveServer(arg.to_string())),
+        "any-server" if arg.is_empty() => Ok(Moderate::AnyServer),
+        "servers" | "any-server" => Err(format!(
+            "Type channel {what}, or channel {what} followed by in and the channel's name."
+        )),
         "close" | "delete" if !arg.is_empty() => Err(format!(
             "Type channel {what}, or channel {what} followed by the channel's name."
         )),
@@ -3897,6 +3910,36 @@ mod tests {
             Input::Engine(Command::Moderate { channel, what: Moderate::TalkLimit(30) })
                 if channel == "Lab"
         ));
+        // Which servers a channel takes people from.
+        assert!(matches!(
+            run("channel allow-server example.net", Some(&lobby)),
+            Input::Engine(Command::Moderate { channel, what: Moderate::AllowServer(s) })
+                if channel == "Lobby" && s == "example.net"
+        ));
+        assert!(matches!(
+            run("channel remove-server example.net in lab", Some(&lobby)),
+            Input::Confirm(Command::Moderate { channel, what: Moderate::RemoveServer(s) }, q)
+                if channel == "Lab" && s == "example.net" && q.contains("cannot rejoin")
+        ));
+        assert!(matches!(
+            run("channel any-server", Some(&lobby)),
+            Input::Engine(Command::Moderate { channel, what: Moderate::AnyServer })
+                if channel == "Lobby"
+        ));
+        assert!(matches!(
+            run("channel servers in lab", Some(&lobby)),
+            Input::Engine(Command::Moderate { channel, what: Moderate::Show })
+                if channel == "Lab"
+        ));
+        for wrong in [
+            "channel allow-server",
+            "channel remove-server a.example b.example",
+        ] {
+            assert!(
+                matches!(run(wrong, Some(&lobby)), Input::Say(e) if e.contains("server's domain")),
+                "{wrong}"
+            );
+        }
         assert!(matches!(run("channel info", None), Input::Say(_)));
         let sam = Target::Contact("Sam@example.org".into());
         assert!(

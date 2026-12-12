@@ -239,6 +239,10 @@ do what the levels below it may, and nobody acts on someone above them.
 | `channel kick NAME` | Moderators | Removes someone; they can rejoin. |
 | `channel limit SECONDS` | Admins | The talk time limit; 0 for the server's. |
 | `channel ban NAME`, `channel unban NAME` | Admins | Bans someone or lets them rejoin. Banning asks first, and in an invite-only channel changes the channel's key. `channel ban @example.net` bans everyone on that server, and `channel unban @example.net` lifts it. |
+| `channel allow-server DOMAIN` | Admins | Takes people from that server. The first server starts the channel's list of servers: from then on, only people on the servers on the list can be in the channel. A channel has no list to start with. See [which servers a channel takes people from](other-servers.md#which-servers-a-channel-takes-people-from). |
+| `channel remove-server DOMAIN` | Admins | Takes a server off the list, after asking. People on it are removed and cannot rejoin. |
+| `channel any-server` | Admins | Deletes the list: people on any server can join. |
+| `channel servers` | Everyone | Shows the list with the staff and the rules, as `channel info` does. |
 | `channel keep DAYS HOURS`, `channel keep off` | Admins | How long the server keeps the channel's history. |
 | `channel quality LOWEST HIGHEST`, `channel quality ONE`, `channel quality any` | Admins | The voice quality members may send: `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`. |
 | `channel welcome TEXT`, `channel welcome off` | Admins | Sets or clears the selected channel's welcome message. |

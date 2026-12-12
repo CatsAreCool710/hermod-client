@@ -344,6 +344,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let address = self.contact_address(who);
+        // An invite they could not use is not sent.
+        if self
+            .channel_rules(&self.channel_id(channel))
+            .is_some_and(|rules| !rules.allows(&address))
+        {
+            self.say(format!(
+                "{who} cannot join {channel}: they are banned there, or their server is not one the channel takes people from."
+            ));
+            return Vec::new();
+        }
         let (identity, trust) = match self.sealing_identity(&address, who) {
             Ok(found) => found,
             Err(out) => return out,
