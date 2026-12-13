@@ -6398,20 +6398,34 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Opens a note from a room: who sent it, signed by their device and
     /// fresh, or `None`.
     fn open_note(&mut self, id: &str, sealed: &[u8]) -> Option<(Note, Member)> {
-        let opened = match self.keys.decrypt(id, sealed) {
+        // The note counts as heard only if the member whose place
+        // sealed it signed it: any member can seal one under another's
+        // key, and one that counted would shut the real member out.
+        let mut signed = None;
+        let theirs = |opened: &heimdall_e2ee::Opened| {
+            let Some(member) = &opened.sender else {
+                return false;
+            };
+            let Ok(note) = serde_json::from_slice::<SignedNote>(&opened.payload) else {
+                return false;
+            };
+            let checks = heimdall_proto::from_b64(&note.signature)
+                .is_some_and(|signature| member.verify(id, note.body.as_bytes(), &signature));
+            signed = Some(note);
+            checks
+        };
+        let opened = match self.keys.decrypt(id, sealed, theirs) {
             Ok(opened) => opened,
+            Err(heimdall_e2ee::OpenError::NotTheirs) => {
+                tracing::warn!("a note whose signature does not match its sender");
+                return None;
+            }
             Err(e) => {
                 tracing::debug!(room = id, error = %e, "a note that does not open");
                 return None;
             }
         };
-        let (plain, member) = (opened.payload, opened.sender?);
-        let signed: SignedNote = serde_json::from_slice(&plain).ok()?;
-        let signature = heimdall_proto::from_b64(&signed.signature)?;
-        if !member.verify(id, signed.body.as_bytes(), &signature) {
-            tracing::warn!("a note whose signature does not match its sender");
-            return None;
-        }
+        let (signed, member) = (signed?, opened.sender?);
         let stamped: Stamped = serde_json::from_str(&signed.body).ok()?;
         if stamped.at.abs_diff(unix_now()) > NOTE_FRESH_SECONDS {
             tracing::warn!(at = stamped.at, "a stale note, perhaps replayed");
@@ -7472,37 +7486,45 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 .echo
                 .decrypt(&incoming.turn, &frame.payload)
                 .map(|voice| (voice, frame.seq)),
-            Source::Room(id) => match self.keys.decrypt_audio(id, &incoming.turn, &frame.payload) {
-                // Only the talker the turn's note named is played: another
-                // member cannot slip their audio into someone else's turn.
-                Ok(o)
-                    if o.sender.as_ref().is_some_and(|m| {
-                        incoming
-                            .talker
-                            .as_ref()
-                            .is_some_and(|(a, d)| *a == m.address && *d == m.device)
-                    }) =>
-                {
-                    // In order by the sealed counter, which the server
-                    // cannot change.
-                    let base = *incoming.base.get_or_insert(o.counter);
-                    let Some(seq) = o
-                        .counter
-                        .checked_sub(base)
-                        .and_then(|d| u32::try_from(d).ok())
-                    else {
+            // Only the talker the turn's note named is played: another
+            // member cannot slip their audio into someone else's turn.
+            // Nor does such a frame count as heard, under whose key it
+            // was sealed.
+            Source::Room(id) => {
+                match self
+                    .keys
+                    .decrypt_audio(id, &incoming.turn, &frame.payload, |o| {
+                        o.sender.as_ref().is_some_and(|m| {
+                            incoming
+                                .talker
+                                .as_ref()
+                                .is_some_and(|(a, d)| *a == m.address && *d == m.device)
+                        })
+                    }) {
+                    Ok(o) => {
+                        // In order by the sealed counter, which the server
+                        // cannot change.
+                        let base = *incoming.base.get_or_insert(o.counter);
+                        let Some(seq) = o
+                            .counter
+                            .checked_sub(base)
+                            .and_then(|d| u32::try_from(d).ok())
+                        else {
+                            return;
+                        };
+                        Ok((o.payload, seq))
+                    }
+                    Err(heimdall_e2ee::OpenError::NotTheirs) => {
+                        tracing::debug!(stream = frame.stream, "a frame from someone not talking");
                         return;
-                    };
-                    Ok((o.payload, seq))
+                    }
+                    // Late or repeated: datagrams can come out of order.
+                    Err(heimdall_e2ee::OpenError::Replayed | heimdall_e2ee::OpenError::Own) => {
+                        return;
+                    }
+                    Err(heimdall_e2ee::OpenError::Failed(e)) => Err(e),
                 }
-                Ok(_) => {
-                    tracing::debug!(stream = frame.stream, "a frame from someone not talking");
-                    return;
-                }
-                // Late or repeated: datagrams can come out of order.
-                Err(heimdall_e2ee::OpenError::Replayed | heimdall_e2ee::OpenError::Own) => return,
-                Err(heimdall_e2ee::OpenError::Failed(e)) => Err(e),
-            },
+            }
         };
         let stream = frame.stream;
         match opened {
