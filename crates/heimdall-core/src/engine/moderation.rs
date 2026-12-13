@@ -1149,6 +1149,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.say(format!("{channel} is public already."));
                 Vec::new()
             }
+            // A public name is one of the hosting server's names, and
+            // that server takes one only from an account of its own:
+            // it tells no other server which names it has.
+            Moderate::MakePublic if self.rooms.get(&id).is_some_and(|r| r.hub.is_some()) => {
+                let hub = self
+                    .rooms
+                    .get(&id)
+                    .and_then(|r| r.hub.clone())
+                    .unwrap_or_default();
+                self.say(format!(
+                    "Only an owner whose account is on {hub} can make {channel} public: the channel is on that server."
+                ));
+                Vec::new()
+            }
             Moderate::MakePublic => {
                 self.say(format!(
                     "Making {channel} public: the server learns its name, and anyone on the server can find and join it by name."

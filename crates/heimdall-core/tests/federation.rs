@@ -1222,9 +1222,20 @@ async fn a_channels_staff_on_another_server() {
         .await;
     write(&sam, &here, "heard");
     assert_eq!(next_message(&mut kim).await.2, "heard");
+    // Making it public again is for an Owner on the server that hosts
+    // it: a public name is one of that server's names. Kim's app says
+    // so and asks the server nothing.
     kim.send(from_afar(Moderate::MakePublic));
-    kim.wait_say(&format!("#Lobby@{ORG} is public now")).await;
+    kim.wait_say(&format!(
+        "Only an owner whose account is on {ORG} can make #Lobby@{ORG} public: the channel is on that server."
+    ))
+    .await;
+    sam.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::MakePublic,
+    });
     sam.wait_say("Lobby is public now").await;
+    kim.wait_say(&format!("#Lobby@{ORG} is public now")).await;
     kim.wait_online(&chan("Lobby", ORG), 1).await;
     sam.wait_online("Lobby", 1).await;
     write(&sam, &here, "open again");
