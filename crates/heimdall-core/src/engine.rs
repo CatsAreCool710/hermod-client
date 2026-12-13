@@ -4609,6 +4609,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         for stream in streams {
             self.incoming_end(stream, Some("the connection was lost".into()));
         }
+        // No channel is held for the push-to-talk key across a lost
+        // connection, and the apps are told so: the next connection
+        // starts with none, and would not say what has not changed.
+        self.scanner.clear();
+        self.listen_at = None;
+        self.key_changed(false);
         // A run of contacts' missed voice messages ends with the
         // session, and what it did not play to the end stays missed.
         // The next connection takes it up again.

@@ -6317,6 +6317,33 @@ async fn the_key_lets_go_of_a_voice_that_is_no_longer_heard() {
     kim.send(Command::TalkStop);
 }
 
+/// A channel held for the push-to-talk key is let go when the
+/// connection is lost, and the apps are told: the next connection
+/// holds none, and would not say so by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_connection_lets_go_of_the_held_channel() {
+    use heimdall_core::engine::ListenAct;
+    let mut server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let held = |want: Option<Target>| move |e: &Event| matches!(e, Event::TalkTargets { held, .. } if *held == want);
+    sam.send(Command::Select(Some(lobby.clone())));
+    sam.send(Command::Listen(ListenAct::Hold(30)));
+    sam.wait_say("The hold time is 30 seconds.").await;
+    sam.send(Command::Listen(ListenAct::TalkBack(true)));
+    sam.wait_say("Talk back to the last channel heard is on.")
+        .await;
+    kim.send(Command::TalkStart(den.clone()));
+    sam.wait(held(Some(den.clone()))).await;
+
+    // The server goes while Kim talks. Den is held no longer, well
+    // before the 30 seconds are over.
+    server.kill();
+    sam.wait_up_to(Duration::from_secs(20), held(None)).await;
+}
+
 /// Scanning and talking back: after a voice on a channel, the
 /// push-to-talk key talks there for the hold time, then to the selected
 /// conversation again, and each move is announced.
