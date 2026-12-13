@@ -98,12 +98,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         return Vec::new();
                     }
                 };
+                // The link names the account as addresses are compared.
                 let (name, domain) = heimdall_proto::split_address(&self.address);
+                let own = heimdall_proto::address_key(name, domain.unwrap_or(&self.domain));
+                let (name, domain) = heimdall_proto::split_address(&own);
                 let ticket = JoinTicket::random();
                 let hash = ticket.hash().to_vec();
                 let link = ContactLink {
-                    domain: domain.unwrap_or(&self.domain).to_ascii_lowercase(),
-                    name: name.to_lowercase(),
+                    domain: domain.unwrap_or_default().to_string(),
+                    name: name.to_string(),
                     ticket,
                 };
                 let terms = LinkTerms { label, ..terms };
@@ -259,7 +262,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             let name = c.name.clone();
             out.extend(self.edit(move |v| {
-                v.contacts.retain(|c| !c.name.eq_ignore_ascii_case(&name));
+                v.contacts
+                    .retain(|c| !heimdall_proto::same_address(&c.name, &name));
             }));
         }
         self.contact_link_tickets
