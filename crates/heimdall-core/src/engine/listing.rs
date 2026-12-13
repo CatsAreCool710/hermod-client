@@ -33,21 +33,16 @@ pub(super) struct Asked {
     /// The channel's server keeps it with the request and shows it to
     /// the channel's staff, and their answer carries it back: an
     /// invitation or a refusal that names the channel and has another
-    /// token, or none, is no answer to this request. None for a
-    /// request made by an app from before there were tokens.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) token: Option<String>,
+    /// token, or none, is no answer to this request.
+    pub(super) token: String,
 }
 
 impl Asked {
     /// Whether `token` is the one this request was made with.
     fn has(&self, token: Option<&heimdall_proto::RequestToken>) -> bool {
-        match (&self.token, token) {
-            (Some(mine), Some(theirs)) => {
-                heimdall_proto::RequestToken::from_text(mine).is_some_and(|mine| mine == *theirs)
-            }
-            _ => false,
-        }
+        token.is_some_and(|theirs| {
+            heimdall_proto::RequestToken::from_text(&self.token).is_some_and(|mine| mine == *theirs)
+        })
     }
 
     fn is(&self, channel: &str, hub: &str) -> bool {
@@ -254,8 +249,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .asked
             .iter()
             .find(|a| a.waits(now) && a.is(&name, &hub))
-            .and_then(|a| a.token.as_deref())
-            .and_then(heimdall_proto::RequestToken::from_text)
+            .and_then(|a| heimdall_proto::RequestToken::from_text(&a.token))
             .unwrap_or_else(heimdall_proto::RequestToken::random);
         self.asking.insert(one_line(channel, 320), token.to_text());
         vec![room(RoomRequest::AskToJoin {
@@ -313,13 +307,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
         });
         // Kept with the token the server has now: the one just sent.
-        if !matches!(result, AskResult::Sent | AskResult::Waiting)
-            || token.is_none()
-            || self
-                .vault
-                .asked
-                .iter()
-                .any(|a| a.is(&name, &hub) && a.token == token)
+        let Some(token) = token.filter(|_| matches!(result, AskResult::Sent | AskResult::Waiting))
+        else {
+            return Vec::new();
+        };
+        if self
+            .vault
+            .asked
+            .iter()
+            .any(|a| a.is(&name, &hub) && a.token == token)
         {
             return Vec::new();
         }
@@ -837,7 +833,7 @@ mod tests {
             channel: "General".into(),
             hub: "example.org".into(),
             at: 1_000,
-            token: Some(token.to_text()),
+            token: token.to_text(),
         };
         assert!(asked.is("GENERAL", "Example.Org"));
         assert!(!asked.is("General", "example.net"));
@@ -849,12 +845,5 @@ mod tests {
         assert!(asked.has(Some(&token)));
         assert!(!asked.has(Some(&heimdall_proto::RequestToken::random())));
         assert!(!asked.has(None));
-        // A request an app from before made has no token, and nothing
-        // is its answer.
-        let old = Asked {
-            token: None,
-            ..asked
-        };
-        assert!(!old.has(Some(&token)) && !old.has(None));
     }
 }
