@@ -6843,6 +6843,36 @@ async fn the_key_alone_gets_nobody_into_an_invite_only_channel() {
     );
 }
 
+/// A talk ends on a device when no voice comes any more, whatever its
+/// server sends. Here the server ([`RogueHub`]) never tells Sam's
+/// device that Kim's talk ended, and sends it one packet of that talk
+/// again, once a second. Before, any packet that named the talk kept
+/// it going, opened or not, so the talk never ended there: no other
+/// channel was scanned, the push-to-talk key stayed on that channel,
+/// and voice activity never started.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_talk_ends_when_only_repeated_voice_comes() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    hub.never_ends_talks_for("Sam");
+    kim.send(Command::TalkStart(lobby.clone()));
+    kim.wait(|e| *e == talking(true, &lobby)).await;
+    sam.wait_say("Kim talking in Lobby").await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    kim.send(Command::TalkStop);
+    kim.wait(|e| *e == talking(false, &lobby)).await;
+    // Fifteen seconds without voice end it.
+    sam.wait_up_to(
+        Duration::from_secs(40),
+        |e| matches!(e, Event::Say(said) if said == "Kim done."),
+    )
+    .await;
+    assert!(frames_played(&sam) > 0, "{:?}", sam.played());
+}
+
 /// A request for the floor that gets no answer costs one press, in
 /// that conversation. Here the server ([`RogueHub`]) says nothing to
 /// Kim's request in one channel. Before, the device counted one answer

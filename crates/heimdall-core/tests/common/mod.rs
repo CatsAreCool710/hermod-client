@@ -907,6 +907,10 @@ struct Rogue {
     /// The account whose next request for the floor it drops, in
     /// lower case.
     drops_floor_request_of: Option<String>,
+    /// The account it never tells that a talk ended, in lower case.
+    /// It sends that account's devices the first voice packet of each
+    /// connection again, once a second.
+    never_ends_talks_for: Option<String>,
     /// The account it hands the ticket of the first room it joined
     /// for every room after, in lower case, with that room, ticket and
     /// what the account signed for it, once seen.
@@ -1005,6 +1009,14 @@ impl RogueHub {
         self.state.lock().unwrap().drops_changes_of = account.map(str::to_lowercase);
     }
 
+    /// From here on `account`'s devices are not told that a talk
+    /// ended, and get the first voice packet they were sent again,
+    /// once a second: a server that keeps a talk going on a device
+    /// with what it has, since it cannot make voice of its own.
+    pub fn never_ends_talks_for(&self, account: &str) {
+        self.state.lock().unwrap().never_ends_talks_for = Some(account.to_lowercase());
+    }
+
     /// The hub drops the next request for the floor that one of
     /// `account`'s devices makes, and gives no answer: a server that is
     /// slow, or one that says nothing.
@@ -1052,6 +1064,8 @@ async fn rogue_connection(
     // The room and stream of the talk the hub itself let this device
     // start.
     let mut talk: Option<(String, u32)> = None;
+    // A voice packet is being sent to this device again and again.
+    let mut repeating = false;
     loop {
         tokio::select! {
             sent = from_device.next() => {
@@ -1201,6 +1215,33 @@ async fn rogue_connection(
             }
             sent = from_server.next() => {
                 let Some(Ok(mut message)) = sent else { break };
+                if state.lock().unwrap().never_ends_talks_for.as_deref() == Some(account.as_str()) {
+                    match &message {
+                        Message::Text(text)
+                            if matches!(
+                                ServerMessage::from_json(text.as_str()),
+                                Ok(ServerMessage::Room {
+                                    event: RoomEvent::TalkEnded { .. }
+                                })
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Message::Binary(_) if !repeating => {
+                            repeating = true;
+                            let (again, to) = (message.clone(), inject.clone());
+                            tokio::spawn(async move {
+                                loop {
+                                    tokio::time::sleep(Duration::from_secs(1)).await;
+                                    if to.send(again.clone()).is_err() {
+                                        break;
+                                    }
+                                }
+                            });
+                        }
+                        _ => {}
+                    }
+                }
                 // The account the hub lets in with nothing to show.
                 let bare = state.lock().unwrap().bare.clone();
                 if let (Some(bare), Message::Text(text)) = (&bare, &message)

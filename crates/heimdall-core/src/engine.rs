@@ -2023,10 +2023,17 @@ struct Incoming {
     /// When it started, by our clock.
     at: u64,
     started: Instant,
-    /// When a frame of it last came: a turn whose end never comes (the
-    /// message lost, the server gone quiet) ends here after
-    /// [`STREAM_SILENCE`] without one.
+    /// When a frame of it last came that opened as the talker's: a
+    /// turn whose end never comes (the message lost, the server gone
+    /// quiet) ends here after [`STREAM_SILENCE`] without one. A frame
+    /// that does not open, or one played already and sent again, does
+    /// not count: any server can send those for as long as it likes.
+    /// For a turn whose audio is dropped unopened, every frame counts.
     heard: tokio::time::Instant,
+    /// When it ends here whatever comes: the longest a talk may be
+    /// where it is, and [`STREAM_SILENCE`] more. None where no limit
+    /// is known.
+    ends_by: Option<tokio::time::Instant>,
     /// Already told the user a frame would not open.
     warned: bool,
     /// The turn's log span.
@@ -4266,7 +4273,12 @@ async fn session<M: Mic, S: Speaker>(
         let replay_at = s.replay_due();
         let renew_at = s.renew_at;
         let recheck_at = s.recheck.values().min().copied();
-        let streams_quiet_at = s.streams.values().map(|i| i.heard + STREAM_SILENCE).min();
+        let streams_quiet_at = s
+            .streams
+            .values()
+            .flat_map(|i| [Some(i.heard + STREAM_SILENCE), i.ends_by])
+            .flatten()
+            .min();
         let out = tokio::select! {
             _ = crate::audio::device_gone() => {
                 s.device_gone();
@@ -7371,8 +7383,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             return;
         };
-        incoming.heard = tokio::time::Instant::now();
         if incoming.held || incoming.ignored {
+            // Dropped unopened, so nothing says whose it is.
+            incoming.heard = tokio::time::Instant::now();
             return;
         }
         let opened = match &incoming.source {
@@ -7418,6 +7431,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match opened {
             Ok((voice, seq)) => {
                 incoming.frames += 1;
+                incoming.heard = tokio::time::Instant::now();
                 if incoming.source != Source::Echo
                     && incoming.recorded.len() < messages::MAX_RECORDED
                 {
@@ -8161,6 +8175,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.last_heard = heard;
             self.emit_talk_targets();
         }
+        let ends_by = self.stream_ends_by(&source);
         self.streams.insert(
             stream,
             Incoming {
@@ -8176,6 +8191,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 at: unix_now(),
                 started: Instant::now(),
                 heard: tokio::time::Instant::now(),
+                ends_by,
                 warned: false,
                 span,
                 frames: 0,
@@ -8211,6 +8227,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
+    /// When an incoming turn from `source` that starts now ends on this
+    /// device, whatever its server sends.
+    fn stream_ends_by(&self, source: &Source) -> Option<tokio::time::Instant> {
+        let Source::Room(id) = source else {
+            return None;
+        };
+        let seconds = self.rooms.get(id)?.talk_limit;
+        (seconds > 0).then(|| {
+            tokio::time::Instant::now() + Duration::from_secs(seconds.into()) + STREAM_SILENCE
+        })
+    }
+
     /// A turn not to be heard: kept track of only so its audio is dropped
     /// as it comes, instead of waiting among the early audio.
     fn ignore_stream(
@@ -8220,12 +8248,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         source: Source,
         talker: Option<(String, String)>,
     ) {
+        let ends_by = self.stream_ends_by(&source);
         self.streams.insert(
             stream,
             Incoming {
                 from,
                 source,
                 talker,
+                ends_by,
                 // Its audio is dropped unopened.
                 turn: [0; TURN_LEN],
                 codec: crate::audio::Codec::Opus,
@@ -8293,13 +8323,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.voices_cut();
     }
 
-    /// Ends the incoming turns no frame came for in [`STREAM_SILENCE`].
+    /// Ends the incoming turns no frame came for in [`STREAM_SILENCE`],
+    /// and those that have lasted longer than a talk may.
     fn end_quiet_streams(&mut self) {
         let now = tokio::time::Instant::now();
         let quiet: Vec<u32> = self
             .streams
             .iter()
-            .filter(|(_, i)| i.heard + STREAM_SILENCE <= now)
+            .filter(|(_, i)| {
+                i.heard + STREAM_SILENCE <= now || i.ends_by.is_some_and(|by| by <= now)
+            })
             .map(|(stream, _)| *stream)
             .collect();
         for stream in quiet {
