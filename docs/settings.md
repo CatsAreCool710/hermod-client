@@ -351,10 +351,14 @@ drops what is over.
 Each packet carries a copy of the one before (Opus's in-band FEC, or the
 whole Codec2 packet before), so one lost on the way is rebuilt from the
 next, and a voice waits a moment
-before it plays, to ride out packets that come unevenly. That wait is
-0.2 seconds by default; when a voice runs dry, it grows, up to 0.8
-seconds, and it comes back down while voice plays smoothly. Missed voice
-messages are only downloaded when you play them.
+before it plays, to ride out packets that come unevenly. The app
+measures how unevenly they come and waits that long and a little more:
+20 ms on a steady connection, and up to 0.8 seconds on one that needs
+it. When a voice runs dry, the wait grows; it comes back down while
+voice plays smoothly. When more of a voice is waiting than needed, as
+at the start of a talk, the app shortens the pauses in it until it has
+caught up. There is no setting for this. Missed voice messages are
+only downloaded when you play them.
 
 The sound volume is how loud Heimdall's sounds play, from 0% to 100% of
 the sound file; it is 50% by default. It does not change voices.
