@@ -2125,11 +2125,24 @@ impl Playout {
         } else {
             late
         };
-        let behind = (late - a.earliest) as f32;
+        // Later than any wait covers is a break in the talk, not an
+        // uneven connection: the talker stopped sending for a while,
+        // or sound was lost for that long. It makes no voice wait, and
+        // the voice is measured afresh from here. Counted as
+        // unevenness, one packet sent 14 seconds after another would
+        // make every voice on this device wait the longest there is,
+        // for minutes.
+        let most = (per_ms * MOST_MARGIN_MS) as f32;
+        let mut behind = (late - a.earliest) as f32;
+        if behind > most {
+            a.earliest = late;
+            behind = 0.0;
+        }
         self.spread *= 0.5f32.powf(seconds as f32 / SPREAD_HALVES_S);
         if behind > self.spread {
             self.spread += (behind - self.spread) * SPREAD_RISE;
         }
+        self.spread = self.spread.min(most);
         // How much more waits than needs to: known only while it plays.
         let mut over = match v.buffering {
             true => 0,
@@ -3845,6 +3858,27 @@ mod tests {
         }
         p.drop_finished();
         assert!(p.margin() >= often + 40);
+    }
+
+    #[test]
+    fn a_break_in_a_talk_makes_no_voice_wait() {
+        let (mut p, start) = playout();
+        // One piece, nothing for 14 seconds, then the talk goes on
+        // evenly: a break, which no wait would have covered.
+        p.push(1, &[0.5; 20], start);
+        for n in 0..50u64 {
+            p.push(1, &[0.5; 20], start + ms(14_000 + 20 * n));
+        }
+        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+        // A piece 300 ms late after the break still counts, as before.
+        p.push(1, &[0.5; 20], start + ms(14_000 + 20 * 50 + 300));
+        let late = p.margin();
+        assert!((LEAST_MARGIN_MS + 50..150).contains(&late), "{late}");
+        // Breaks again and again do not add up.
+        for n in 1..20u64 {
+            p.push(1, &[0.5; 20], start + ms(20_000 + 2_000 * n));
+        }
+        assert!(p.margin() <= late, "{}", p.margin());
     }
 
     #[test]
