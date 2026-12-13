@@ -3723,27 +3723,35 @@ mod tests {
 
     #[test]
     fn a_lost_packet_is_rebuilt_from_the_next() {
-        let tone: Vec<f32> = (0..SAMPLE_RATE as usize * 3)
-            .map(|i| (i as f32 * 0.05).sin() * 0.3)
-            .collect();
+        let sound: Vec<f32> = (0..SAMPLE_RATE as usize * 3).map(voiced).collect();
         let loudness = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32;
         for quality in [Quality::Standard, Quality::High] {
             for length in PacketLength::ALL {
-                let packets = MicEncoder::with_quality(SAMPLE_RATE, quality, length).push(&tone);
+                let packets = MicEncoder::with_quality(SAMPLE_RATE, quality, length).push(&sound);
                 let samples = packet_samples(quality, length);
-                // Packet 30 lost: what stands in for it, from packet
-                // 31's copy, is the tone, near its full loudness.
-                let mut dec = StreamDecoder::new(SAMPLE_RATE, Codec::Opus);
-                for (seq, p) in packets.iter().enumerate().take(30) {
-                    dec.decode(seq as u32, p);
-                }
-                let both = dec.decode_now(31, &packets[31]);
-                assert_eq!(both.len(), samples * 2);
-                let rebuilt = loudness(&both[..samples]);
-                let whole = loudness(&tone[..]);
+                // One packet lost, at each of thirty places: what stands
+                // in for it, from the next packet's copy, against the
+                // same packet when it came. How close depends on the
+                // place and on the build of Opus, so the middle of the
+                // thirty is what counts.
+                let mut rebuilt: Vec<f32> = (20..50)
+                    .map(|lost| {
+                        let mut dec = StreamDecoder::new(SAMPLE_RATE, Codec::Opus);
+                        let mut all = StreamDecoder::new(SAMPLE_RATE, Codec::Opus);
+                        for (seq, p) in packets.iter().enumerate().take(lost) {
+                            dec.decode(seq as u32, p);
+                            all.decode(seq as u32, p);
+                        }
+                        let came = all.decode(lost as u32, &packets[lost]);
+                        let both = dec.decode_now(lost as u32 + 1, &packets[lost + 1]);
+                        assert_eq!(both.len(), samples * 2);
+                        loudness(&both[..samples]) / loudness(&came)
+                    })
+                    .collect();
+                rebuilt.sort_by(f32::total_cmp);
                 assert!(
-                    rebuilt > whole * 0.3,
-                    "{quality:?} {length:?}: rebuilt {rebuilt}, the tone {whole}"
+                    rebuilt[rebuilt.len() / 2] > 0.5,
+                    "{quality:?} {length:?}: rebuilt {rebuilt:?} of the packet that came"
                 );
             }
         }
