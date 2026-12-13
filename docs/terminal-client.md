@@ -282,10 +282,10 @@ alone lists the sound packs.
 | `channel invitations` (or `channel invites`, `channel inv`) | Lists invites waiting, and so does `list` after it. `join N` or `decline N` answers one; `accept N` works in place of `join N`, and `reject N` in place of `decline N`; `auto on` joins those from verified contacts automatically, `auto off` has them wait. |
 
 End a command with `in CHANNEL` for another than the selected one, as in
-`channel who in Lobby`. `who`, `hear`, `info`, `show`, `rules`, `share`, `link`, `mute`,
-`unmute`, `connect`, `disconnect`, `private`, `public`, `open` and
-`delete` (or `close`) also take the channel's name straight after, as
-in `channel disconnect Lobby`.
+`channel who in Lobby`. `who`, `hear`, `info`, `show`, `rules`,
+`share`, `link`, `mute`, `unmute`, `connect`, `disconnect`, `private`,
+`public`, `open` and `delete` also take the channel's name straight
+after, as in `channel disconnect Lobby`.
 
 A channel's staff are its Owners, Admins and Moderators. Each level may
 do what the levels below it may. Nobody kicks or bans someone at their
@@ -326,7 +326,7 @@ Owner out first changes that person's level with `channel staff`.
 | `channel private` | Owners | Makes it invite-only, after asking: the channel's key changes and the server forgets its name. |
 | `channel public` | Owners | Makes it public, after asking. |
 | `channel open` | Owners | Opens a channel that is on your server only to other servers, after asking: "Opening General to other servers moves it to #General@example.org. Old links stop working." It cannot be put back on one server only. |
-| `channel delete` (or `channel close`) | Owners | Deletes it for everyone, after asking: its history and settings are deleted on the server, and this cannot be undone. |
+| `channel delete` | Owners | Deletes it for everyone, after asking: its history and settings are deleted on the server, and this cannot be undone. |
 
 Staff act under their own account's keys; staff can interrupt someone
 who is talking. A channel always keeps at least
@@ -557,7 +557,7 @@ do what the roles below it may; `help` lists what yours allows.
 | `server delete-report N` | Moderators | Deletes report N and what it holds, after asking. Its reporter is not told. |
 | `server forward N` | Moderators | Passes report N on to the admins of the other server it concerns, if the reporter allowed that. The server says what happened, as in "Passed report 4 on to example.net, without the reporter's name and without their note." See [reporting](reporting.md#for-server-staff). |
 | `server channels` | Moderators | Lists the server's channels: name (or ID, for an invite-only one), Owners, members (with the channel's own limit, as in "12 members of at most 40", where the server's admins gave it one), who is online now, who is blocked from it, and whether it is suspended. Never what is said in them. |
-| `server delete CHANNEL` (or `server close CHANNEL`) | Moderators | Deletes a channel for everyone, after asking: its history and settings are deleted, and this cannot be undone. |
+| `server delete CHANNEL` | Moderators | Deletes a channel for everyone, after asking: its history and settings are deleted, and this cannot be undone. |
 | `server channel-remove NAME from CHANNEL` | Moderators | Removes an account from a channel and stops it rejoining. For an account on another server, `NAME` is its full address, such as `kim@example.net`. |
 | `server channel-allow NAME in CHANNEL` | Moderators | Lets it rejoin. |
 | `server channel-suspend CHANNEL` | Moderators | Suspends a channel, after asking: everyone in it is put out, and nobody can open it until the suspension is lifted. Nothing in it is deleted. Add `because` and a reason for the record if you like, as in `server channel-suspend Lobby because spam`. An invite-only channel goes by its ID from `server channels`. See [suspending a channel](reporting.md#suspending-a-channel). |

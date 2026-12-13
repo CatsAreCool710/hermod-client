@@ -266,8 +266,8 @@ full: it has 1000 members, the most example.net allows.": the server
 that hosts a channel sets its limit.
 
 A member's place is free again when the member leaves the channel, is
-banned from it, or does not open it for 30 days. Closing a channel, or
-disconnecting it, keeps the place. Leaving frees the place only while
+banned from it, or does not open it for 30 days. Disconnecting a
+channel keeps the place. Leaving frees the place only while
 your app is connected to the channel's server; a channel you leave
 while offline, or while it is disconnected, keeps your place for those
 30 days.

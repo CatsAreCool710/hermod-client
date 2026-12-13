@@ -591,7 +591,7 @@ pub fn server_channel_lines(channels: &[heimdall_proto::ServerChannel]) -> Vec<S
     }];
     lines.extend(channels.iter().map(server_channel_line));
     lines.push(
-        "Type server delete CHANNEL to delete one, server channel-suspend CHANNEL to close one for everyone until server channel-unsuspend CHANNEL, server channel-remove NAME from CHANNEL to remove someone and stop them rejoining, or server channel-allow NAME in CHANNEL to let them back. For someone on another server, NAME is their full address, like kim@example.net. An invite-only channel goes by its ID.".into(),
+        "Type server delete CHANNEL to delete one, server channel-suspend CHANNEL to suspend one, which nobody can open until server channel-unsuspend CHANNEL, server channel-remove NAME from CHANNEL to remove someone and stop them rejoining, or server channel-allow NAME in CHANNEL to let them back. For someone on another server, NAME is their full address, like kim@example.net. An invite-only channel goes by its ID.".into(),
     );
     lines
 }
@@ -1733,10 +1733,10 @@ Account: account devices lists your logged-in devices; account logout-device N (
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys shows the same, passkeys included; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
 Channel staff: channel info lists the staff (owners, admins and moderators) and the rules. Moderators: channel kick NAME removes someone. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link. channel reports lists the reports members sent to the channel's admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
 Channel admins: channel limit SECONDS sets the talk time limit; channel kick-and-change-key NAME (or kick-key NAME), in an invite-only channel, removes someone and changes the channel's key at once, after asking, so that the server that hosts the channel cannot let them back in: use it when you do not trust that server. channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, and channel any-server deletes the list. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role; channel staff NAME moderator or none does the same. channel listener NAME makes someone a listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's admins, and channel reports on allows it again. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
-Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete (or close) deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
+Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
-Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the admins of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL (or close) deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. server channel-suspend CHANNEL closes a channel for everyone and puts out those in it, without deleting anything, until server channel-unsuspend CHANNEL; add because and a reason for the record if you like, as in server channel-suspend Lobby because spam. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
+Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the admins of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. server channel-suspend CHANNEL suspends a channel: those in it are put out and nobody can open it, with nothing deleted, until server channel-unsuspend CHANNEL; add because and a reason for the record if you like, as in server channel-suspend Lobby because spam. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
 Server admins: server shows the settings, sign-up requests and the accounts too. server approve NAME, reject NAME, disable NAME, enable NAME. server local NAME makes an account local to this server, after asking: other servers are told nothing about it, it reaches no other server, and the person cannot change it back; server federated NAME lets it reach other servers again. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
 Server owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server pair makes a pairing ticket, shown once, that lets one other server pair with this one, so that each is on the other's allow list; it lasts 30 minutes, or as many as you add, as in server pair 60. Give it to the other server's operator, who enters it there with heimdall-server federation pair use. server signups closed, approval or open sets who can sign up. server talk-limit 90s sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, voice-quality (the highest voice quality anyone talks at on the server: ultra-low, very-low, low, medium, standard or high), text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, public-channels and private-channels (everyone, staff, admins for the server's admins and owners only, or nobody), channels-per-account (public channels one account can have), private-channels-per-account (invite-only ones), public-members-per-channel and private-members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; owners are made on the server itself.
 Audio: audio says the microphone and speakers in use, and whether you are deafened. audio devices lists them, numbered; audio microphone N and audio speakers N choose one by number or part of its name, or default. audio deafen stops every voice playing, and again starts them; audio deafen on or off for one way. audio voice-activity turns voice activity on or off: talking starts when you speak and stops when you go quiet. They hold for every Heimdall app on this computer.
@@ -1886,10 +1886,9 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
             "server",
             "signups" | "approve" | "reject" | "approve-bot" | "reject-bot" | "disable" | "enable"
             | "announce" | "motd" | "restart" | "talk-limit" | "set" | "make-admin"
-            | "remove-admin" | "staff" | "channels" | "close" | "delete" | "channel-remove"
-            | "channel-allow" | "channel-suspend" | "channel-unsuspend" | "block" | "unblock"
-            | "reports" | "warn" | "suspend" | "unsuspend" | "restrict" | "unrestrict" | "local"
-            | "federated" | "pair",
+            | "remove-admin" | "staff" | "channels" | "delete" | "channel-remove" | "channel-allow"
+            | "channel-suspend" | "channel-unsuspend" | "block" | "unblock" | "reports" | "warn"
+            | "suspend" | "unsuspend" | "restrict" | "unrestrict" | "local" | "federated" | "pair",
         ) => sub.as_str(),
         (_, "") => {
             return Input::Say(format!(
@@ -2180,13 +2179,13 @@ fn command(group: &str, word: &str, rest: &str, ctx: &Context) -> Input {
             None => need("the account's name and moderator, admin or none"),
         },
         "channels" => admin(AdminRequest::Channels),
-        "close" | "delete" if !rest.is_empty() => Input::Confirm(
+        "delete" if !rest.is_empty() => Input::Confirm(
             Command::ServerChannel(ServerChannelAction::Close, rest.to_string()),
             format!(
                 "Delete {rest} for everyone? Its history and settings are deleted on the server, and this cannot be undone."
             ),
         ),
-        "close" | "delete" => need("the channel's name, or its ID from server channels"),
+        "delete" => need("the channel's name, or its ID from server channels"),
         // server channel-suspend CHANNEL, or CHANNEL because REASON.
         "channel-suspend" if !rest.is_empty() => {
             // ASCII lower case keeps every byte where it was, so a
@@ -2865,7 +2864,7 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
                 (
                     None,
                     "who" | "hear" | "info" | "show" | "rules" | "share" | "link" | "private"
-                    | "public" | "open" | "mute" | "unmute" | "close" | "delete" | "connect"
+                    | "public" | "open" | "mute" | "unmute" | "delete" | "connect"
                     | "disconnect",
                 ) if !args.is_empty() && !(sub == "link" && is_link_word(args)) => {
                     ("", Some(args))
@@ -3523,10 +3522,10 @@ fn moderate(what: &str, arg: &str) -> Result<Moderate, String> {
         "servers" | "any-server" => Err(format!(
             "Type channel {what}, or channel {what} followed by in and the channel's name."
         )),
-        "close" | "delete" if !arg.is_empty() => Err(format!(
+        "delete" if !arg.is_empty() => Err(format!(
             "Type channel {what}, or channel {what} followed by the channel's name."
         )),
-        "close" | "delete" => Ok(Moderate::Close),
+        "delete" => Ok(Moderate::Close),
         // Short for channel staff NAME admin, and so on.
         "owner" | "admin" | "moderator" | "mod" => {
             let level = Level::named(if what == "mod" { "moderator" } else { what });
@@ -4872,7 +4871,7 @@ mod tests {
             })
         );
         assert!(matches!(run("server reports", None), Input::AdminShow));
-        for line in ["server close Lobby", "server delete Lobby"] {
+        for line in ["server delete Lobby"] {
             assert!(
                 matches!(
                     run(line, None),
@@ -4947,12 +4946,7 @@ mod tests {
             run("channel staff Sam none", Some(&lobby)),
             Input::Engine(Command::Moderate { what: Moderate::Staff(n, None), .. }) if n == "Sam"
         ));
-        for line in [
-            "channel close",
-            "channel close Lobby",
-            "channel delete",
-            "channel delete Lobby",
-        ] {
+        for line in ["channel delete", "channel delete Lobby"] {
             assert!(
                 matches!(
                     run(line, Some(&lobby)),
