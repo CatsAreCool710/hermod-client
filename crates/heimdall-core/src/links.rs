@@ -884,6 +884,19 @@ pub fn holds_ticket_link(text: &str) -> bool {
     })
 }
 
+/// Whether a link that the system started the desktop app with must
+/// not stay on the command line of the app as it runs: one that works
+/// like a password ([`holds_secret_link`]), or one that carries a
+/// ticket or a channel's key ([`holds_ticket_link`]). Any program of
+/// any user can list processes and read their command lines for as
+/// long as they run. The system hands a `heimdall:` link to its
+/// handler on the command line and in no other way, so the copy it
+/// starts is not the one that runs on: it gives the link to the copy
+/// that runs, over the channel only this user's copies share, and ends.
+pub fn leaves_command_line(text: &str) -> bool {
+    holds_secret_link(text) || holds_ticket_link(text)
+}
+
 /// This computer: localhost, or a loopback address. Narrower than
 /// [`crate::engine::is_local_host`], which also takes the local network
 /// and .test names for a server typed in by hand.
@@ -980,6 +993,16 @@ mod tests {
         };
         assert_eq!(found.describe(), "a contact link for kim@example.org");
         assert!(holds_ticket_link(contact) && !holds_secret_link(contact));
+        // Neither kind stays on the command line of the app as it
+        // runs. A link to a public channel may.
+        for link in [contact, invite, "heimdall://login?token=abc"] {
+            assert!(leaves_command_line(link), "{link}");
+        }
+        assert!(leaves_command_line(&format!(
+            "{channel}#AAECAwQFBgcICQoLDA0ODw.AAAAAAAAAAAAAAAAAAAAAA"
+        )));
+        assert!(!leaves_command_line(channel));
+        assert!(!leaves_command_line("--quit"));
         assert!(!format!("{found:?}").contains("AAECAwQF"));
         assert_eq!(parse_link("heimdall://contact/example.org/kim"), None);
         // What a link says of itself never holds its secret.

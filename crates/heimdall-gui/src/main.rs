@@ -5357,13 +5357,9 @@ fn settings() -> Config {
     )
 }
 
-/// A `heimdall:` link from the command line, as when the system opens one
-/// from the web or a mail: a login link, an invitation or a channel link.
-fn link_argument() -> Option<String> {
-    link_in_args(std::env::args().skip(1))
-}
-
-/// The first argument that is a `heimdall:` link, in any case.
+/// The first argument that is a `heimdall:` link, in any case: as when
+/// the system opens one from the web or a mail, a login link, an
+/// invitation, a contact link or a channel link.
 fn link_in_args(mut args: impl Iterator<Item = String>) -> Option<String> {
     args.find(|a| {
         a.trim_start()
@@ -5394,6 +5390,39 @@ fn version_argument(mut args: impl Iterator<Item = String>) -> Option<String> {
 /// Whether the app was started only to close the copy already running.
 fn wants_quit(mut args: impl Iterator<Item = String>) -> bool {
     args.any(|a| a.trim().eq_ignore_ascii_case(QUIT_ARGUMENT))
+}
+
+/// What a copy of the app does as it starts.
+#[derive(Debug, PartialEq, Eq)]
+enum Start {
+    /// Another copy runs: it is told this, a link or [`IPC_SHOW`] or
+    /// [`IPC_QUIT`], and this copy ends.
+    Tell(String),
+    /// Asked to close the running copy, and none runs: this copy ends,
+    /// and certainly starts none.
+    End,
+    /// No other copy runs, and this one was started with a link that
+    /// must not stay on a command line
+    /// ([`links::leaves_command_line`]): it starts a copy with nothing
+    /// on its command line, gives it the link as a second copy does,
+    /// and ends.
+    HandOver(String),
+    /// This copy is the app, with the link it was started with, if any.
+    Run(Option<String>),
+}
+
+/// What this copy does, from its command line and whether another copy
+/// runs already.
+fn start_plan(args: &[String], another_runs: bool) -> Start {
+    let quit = wants_quit(args.iter().cloned());
+    let link = link_in_args(args.iter().cloned());
+    match (another_runs, quit, link) {
+        (true, true, _) => Start::Tell(IPC_QUIT.to_string()),
+        (true, false, link) => Start::Tell(link.unwrap_or_else(|| IPC_SHOW.to_string())),
+        (false, true, _) => Start::End,
+        (false, false, Some(link)) if links::leaves_command_line(&link) => Start::HandOver(link),
+        (false, false, link) => Start::Run(link),
+    }
 }
 
 /// Stops a close that may be stopped, saying whether it was. Windows
@@ -5527,52 +5556,54 @@ fn main() {
         // One copy per user. A second copy (say, opened by a link)
         // hands its link to the first and quits.
         let mut checker = SingleInstanceChecker::new(&links::instance_name(), None);
-        let quit = wants_quit(std::env::args().skip(1));
-        if let Some(checker) = &checker
-            && checker.is_another_running()
-        {
-            let message = if quit {
-                IPC_QUIT.to_string()
-            } else {
-                link_argument().unwrap_or_else(|| IPC_SHOW.to_string())
-            };
-            if let Some(conn) =
-                IPCClient::new().make_connection("localhost", &links::ipc_service(), IPC_TOPIC)
-            {
-                conn.execute_string(&message);
-            }
-            std::process::exit(0);
-        }
-        // Asked to close the running copy, and none runs: nothing to do,
-        // and certainly not to start one.
-        if quit {
-            std::process::exit(0);
-        }
-        // A login link or an invitation works like a password: this copy
-        // would run on with it on its command line, for any program
-        // listing processes to read. It starts another without it, and
-        // hands it over as a second copy does.
-        if let Some(link) = link_argument().filter(|l| links::holds_secret_link(l))
-            && let Ok(exe) = std::env::current_exe()
-        {
-            // Let go of, so the new copy is the first.
-            drop(checker.take());
-            if std::process::Command::new(exe).spawn().is_ok() {
-                for _ in 0..300 {
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                    if let Some(conn) = IPCClient::new().make_connection(
-                        "localhost",
-                        &links::ipc_service(),
-                        IPC_TOPIC,
-                    ) {
-                        conn.execute_string(&link);
-                        break;
-                    }
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let another_runs = checker.as_ref().is_some_and(|c| c.is_another_running());
+        // The link this copy runs with, if it runs.
+        let started_with = match start_plan(&args, another_runs) {
+            Start::Tell(message) => {
+                if let Some(conn) =
+                    IPCClient::new().make_connection("localhost", &links::ipc_service(), IPC_TOPIC)
+                {
+                    conn.execute_string(&message);
                 }
                 std::process::exit(0);
             }
-            checker = SingleInstanceChecker::new(&links::instance_name(), None);
-        }
+            Start::End => std::process::exit(0),
+            // A login link or an invitation works like a password, and
+            // a contact link or a link to an invite-only channel
+            // carries a ticket. This copy would run on with it on its
+            // command line, for any program listing processes to read.
+            // It starts another with nothing on its command line, and
+            // hands the link over as a second copy does: over DDE on
+            // Windows, and elsewhere over a socket only this user can
+            // reach. The link is on no command line after this copy
+            // ends.
+            Start::HandOver(link) => {
+                if let Ok(exe) = std::env::current_exe() {
+                    // Let go of, so the new copy is the first.
+                    drop(checker.take());
+                    if std::process::Command::new(exe).spawn().is_ok() {
+                        for _ in 0..300 {
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            if let Some(conn) = IPCClient::new().make_connection(
+                                "localhost",
+                                &links::ipc_service(),
+                                IPC_TOPIC,
+                            ) {
+                                conn.execute_string(&link);
+                                break;
+                            }
+                        }
+                        std::process::exit(0);
+                    }
+                    // No other copy could be started: this one runs,
+                    // with the link, so that the link still works.
+                    checker = SingleInstanceChecker::new(&links::instance_name(), None);
+                }
+                Some(link)
+            }
+            Start::Run(link) => link,
+        };
         if let Some(checker) = checker {
             Box::leak(Box::new(checker));
         }
@@ -6394,7 +6425,7 @@ fn main() {
 
         // Log in by itself where possible: a link we were opened with,
         // once the user says yes to it, or the login saved last time.
-        let link = link_argument();
+        let link = started_with;
         if link.is_some() || !app.borrow_mut().login_saved() {
             if username.get_value().is_empty() {
                 username.set_focus();
@@ -6468,6 +6499,51 @@ mod tests {
         }
         assert_eq!(args(&[]), None);
         assert_eq!(args(&["--flag", "https://example.org"]), None);
+    }
+
+    /// A copy started with a link that carries a ticket, or that works
+    /// like a password, never runs on as the app: the running copy is
+    /// told, or a copy with an empty command line is started and told.
+    #[test]
+    fn a_link_with_a_ticket_does_not_stay_on_the_apps_command_line() {
+        let plan = |list: &[&str], another_runs| {
+            let args: Vec<String> = list.iter().map(|a| a.to_string()).collect();
+            start_plan(&args, another_runs)
+        };
+        let public = "heimdall://channel/heimdall.test/Book%20club";
+        let invite_only =
+            "heimdall://channel/heimdall.test/Den#AAECAwQFBgcICQoLDA0ODw.AAAAAAAAAAAAAAAAAAAAAA";
+        let local = "heimdall://local-channel/heimdall.test/Den#AAECAwQFBgcICQoLDA0ODw";
+        let contact = "heimdall://contact/heimdall.test/kim#AAECAwQFBgcICQoLDA0ODw";
+        let login = "heimdall://login?address=kim%40heimdall.test&token=abc";
+        let invite = "heimdall://invite?domain=heimdall.test&code=abcdefghijklmnop";
+        // Another copy runs: it gets whatever this one was started with.
+        for link in [public, invite_only, local, contact, login, invite] {
+            assert_eq!(plan(&[link], true), Start::Tell(link.to_string()));
+        }
+        assert_eq!(plan(&[], true), Start::Tell(IPC_SHOW.to_string()));
+        assert_eq!(plan(&["--quit"], true), Start::Tell(IPC_QUIT.to_string()));
+        assert_eq!(
+            plan(&["--quit", contact], true),
+            Start::Tell(IPC_QUIT.to_string())
+        );
+        // No copy runs. A link with a ticket, a key or a login in it is
+        // handed to a copy started without it.
+        for link in [invite_only, local, contact, login, invite] {
+            assert_eq!(plan(&[link], false), Start::HandOver(link.to_string()));
+            assert_eq!(
+                plan(&["--flag", &link.to_uppercase()], false),
+                Start::HandOver(link.to_uppercase())
+            );
+        }
+        // A link to a public channel carries nothing to keep, and
+        // nothing at all is the usual start.
+        assert_eq!(plan(&[public], false), Start::Run(Some(public.to_string())));
+        assert_eq!(plan(&[], false), Start::Run(None));
+        // Asked to close the running copy when none runs: nothing
+        // starts, with a link or without.
+        assert_eq!(plan(&["--quit"], false), Start::End);
+        assert_eq!(plan(&["--quit", contact], false), Start::End);
     }
 
     #[test]
