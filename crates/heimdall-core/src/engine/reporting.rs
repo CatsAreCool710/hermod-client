@@ -180,7 +180,6 @@ struct Draft {
     /// each.
     subject: String,
     /// Why it was not sent. Empty while the server has not answered.
-    #[serde(default)]
     reason: String,
 }
 
@@ -1912,13 +1911,6 @@ mod tests {
             line.ends_with(": About Kim. No items. Not sent: your server has not answered yet."),
             "{line}"
         );
-        // A draft kept by an app from before blocking was asked about
-        // reads as one that does not block.
-        let old: Draft = serde_json::from_str(
-            r#"{"request":{"about":{"person":"Kim"}},"about":"Kim","subject":"person kim@example.org"}"#,
-        )
-        .unwrap();
-        assert!(!old.request.block && old.reason.is_empty());
         // A reason ends as a sentence, however the server wrote it.
         assert_eq!(sentence(" Try again later. "), "Try again later.");
         assert_eq!(sentence("Why?"), "Why?");
