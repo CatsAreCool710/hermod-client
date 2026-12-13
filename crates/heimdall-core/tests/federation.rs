@@ -2592,3 +2592,204 @@ async fn an_account_local_to_its_server_reaches_no_other_server() {
         (to_sam, at("sam", ORG), "and again".into())
     );
 }
+
+/// A contact link gets its holder's contact request to someone who
+/// takes requests from nobody new, on their own server or another,
+/// until it is used up, ends or is revoked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
+    use heimdall_core::engine::{ContactLinkAct, LinkTerms};
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut bo = Client::logged_in(&servers[0], "Bo").await;
+    let mut root = Client::logged_in(&servers[0], "Root").await;
+    let near = Client::logged_in(&servers[1], "Sam").await;
+    let mut near_bo = Client::logged_in(&servers[1], "Bo").await;
+    let mut near_root = Client::logged_in(&servers[1], "Root").await;
+    kim.send(Command::SetInvitesFrom(InvitesFrom::Contacts));
+    kim.wait(|e| matches!(e, Event::Invitations { from, .. } if *from == InvitesFrom::Contacts))
+        .await;
+    let link = |kim: &Client, expires_in, uses| {
+        kim.send(Command::ContactLink(ContactLinkAct::Create(LinkTerms {
+            expires_in,
+            uses,
+            label: Some("Choir".into()),
+        })));
+    };
+    async fn made(kim: &mut Client) -> (String, String) {
+        let Event::ContactLink { link, about } =
+            kim.wait(|e| matches!(e, Event::ContactLink { .. })).await
+        else {
+            unreachable!()
+        };
+        (link, about)
+    }
+    let kim_address = at("kim", NET);
+
+    // Without a link, a request is dropped, and its sender is not told.
+    bo.send(Command::AddContact(at("Kim", NET)));
+    bo.wait_say("You can talk once they accept your contact request.")
+        .await;
+
+    // One link, for one person.
+    link(&kim, Some(3600), Some(1));
+    let (first, about) = made(&mut kim).await;
+    assert!(
+        first.starts_with(&format!("heimdall://contact/{NET}/kim#")),
+        "the link names her address"
+    );
+    assert_eq!(
+        about,
+        "It lasts 1 hour and lets 1 person send you a contact request, whatever requests you take otherwise."
+    );
+    // Sam, on another server, follows it: the app says whom it is for
+    // and asks, and Kim gets the request.
+    sam.send(Command::AskJoinLink(first.clone()));
+    let Event::Confirm { question, command } =
+        sam.wait(|e| matches!(e, Event::Confirm { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        question.to_lowercase(),
+        format!("this is a contact link for {kim_address}. send them a contact request?")
+    );
+    sam.send(*command);
+    sam.wait_say("You can talk once they accept your contact request.")
+        .await;
+    kim.wait_say(&format!("sam@{ORG} wants to add you as a contact"))
+        .await;
+    // It is used up: the next holder's request is dropped.
+    root.send(Command::AddContactLink(first.clone()));
+    root.wait_say("You can talk once they accept your contact request.")
+        .await;
+
+    // A link for five, followed by someone on Kim's own server and by
+    // Bo, whose earlier request she never got.
+    link(&kim, Some(3600), Some(5));
+    let (second, _) = made(&mut kim).await;
+    near.send(Command::AddContactLink(second.clone()));
+    kim.wait_say(&format!("sam@{NET} wants to add you as a contact"))
+        .await;
+    bo.send(Command::AddContactLink(second.clone()));
+    kim.wait_say(&format!("bo@{ORG} wants to add you as a contact"))
+        .await;
+    // Nothing came from Root, whose link was used up, and Bo's came
+    // once, with the link.
+    let asked = |kim: &Client, who: &str| {
+        let start = format!("say(\"{who} wants to add you");
+        kim.earlier()
+            .iter()
+            .filter(|e| e.to_lowercase().starts_with(&start))
+            .count()
+    };
+    assert_eq!(asked(&kim, &at("root", ORG)), 0, "{:?}", kim.earlier());
+    assert_eq!(asked(&kim, &at("bo", ORG)), 1, "{:?}", kim.earlier());
+
+    // The open links: the first is used up, the second has three left.
+    kim.send(Command::ContactLink(ContactLinkAct::List));
+    let Event::ContactLinks { links, lines } =
+        kim.wait(|e| matches!(e, Event::ContactLinks { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(links.len(), 1);
+    assert_eq!(lines[0], "You have 1 open contact link:");
+    assert!(
+        lines[1].ends_with("label Choir, ends in 59 minutes, 3 uses left, used 2 times.")
+            || lines[1].ends_with("label Choir, ends in 1 hour, 3 uses left, used 2 times."),
+        "{lines:?}"
+    );
+    assert!(!format!("{links:?} {lines:?}").contains(second.split('#').nth(1).unwrap()));
+
+    // Revoked: it lets nobody else through.
+    kim.send(Command::ContactLink(ContactLinkAct::Revoke(links[0].id)));
+    kim.wait_say("Revoked 1 contact link. Nobody new can send you a contact request with it. Your contacts stay.")
+        .await;
+    near_bo.send(Command::AddContactLink(second.clone()));
+    near_bo
+        .wait_say("You can talk once they accept your contact request.")
+        .await;
+    kim.send(Command::ContactLink(ContactLinkAct::List));
+    kim.wait(|e| {
+        matches!(e, Event::ContactLinks { links, lines }
+            if links.is_empty() && lines == &["You have no open contact links."])
+    })
+    .await;
+
+    // One that ends: after its time it lets nobody through.
+    link(&kim, Some(1), None);
+    let (third, _) = made(&mut kim).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    near_root.send(Command::AddContactLink(third));
+    near_root
+        .wait_say("You can talk once they accept your contact request.")
+        .await;
+
+    // Her own link is no use to her, and a blocked person's request is
+    // dropped whatever link it comes with.
+    kim.send(Command::AddContactLink(first));
+    kim.wait_say("That is your own contact link.").await;
+    kim.send(Command::Block(BlockTarget::Person(at("root", ORG))));
+    kim.wait(|e| matches!(e, Event::Blocked { .. })).await;
+    link(&kim, None, None);
+    let (fourth, about) = made(&mut kim).await;
+    assert_eq!(
+        about,
+        "It does not end and lets any number of people send you a contact request, whatever requests you take otherwise."
+    );
+    root.send(Command::AddContactLink(fourth.clone()));
+    root.wait_say("You can talk once they accept your contact request.")
+        .await;
+    // What was dropped did not arrive before this one, which does.
+    near_root.send(Command::AddContactLink(fourth));
+    kim.wait(|e| {
+        matches!(e, Event::Say(t) if t.to_lowercase().starts_with("root")
+            && t.contains("wants to add you as a contact"))
+    })
+    .await;
+    assert_eq!(asked(&kim, &at("root", ORG)), 0, "{:?}", kim.earlier());
+    for bo in ["bo", &at("bo", NET)] {
+        assert_eq!(asked(&kim, bo), 0, "{:?}", kim.earlier());
+    }
+    // Root of her own server: once, with the link that holds, and not
+    // with the one that had ended.
+    assert_eq!(
+        asked(&kim, "root") + asked(&kim, &at("root", NET)),
+        1,
+        "{:?}",
+        kim.earlier()
+    );
+
+    // Kim makes her account local to her server: a link of hers works
+    // for people there, and from another server she is not found.
+    kim.send(Command::SetLocalAccount {
+        on: true,
+        leave: false,
+    });
+    kim.wait(|e| matches!(e, Event::LocalAccount { on: true, .. }))
+        .await;
+    link(&kim, None, None);
+    let (fifth, about) = made(&mut kim).await;
+    assert_eq!(
+        about,
+        format!(
+            "It does not end and lets any number of people send you a contact request, whatever requests you take otherwise. Your account is local to {NET}, so the link works only for people on {NET}."
+        )
+    );
+    // Someone on the other server, which still remembers her keys from
+    // before: the request is made, and her server refuses it.
+    let mut far = Client::logged_in(&servers[0], "Kim").await;
+    far.send(Command::AddContactLink(fifth.clone()));
+    far.wait_say(&format!("Could not send that to kim@{NET}."))
+        .await;
+    near_bo.send(Command::AddContactLink(fifth));
+    kim.wait(|e| {
+        matches!(e, Event::Say(t) if t.to_lowercase().starts_with("bo")
+            && t.contains("wants to add you as a contact"))
+    })
+    .await;
+    assert_eq!(asked(&kim, &at("bo", ORG)), 1, "{:?}", kim.earlier());
+    assert_eq!(asked(&kim, &at("kim", ORG)), 0, "{:?}", kim.earlier());
+}

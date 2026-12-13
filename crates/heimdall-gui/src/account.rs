@@ -350,6 +350,20 @@ pub(crate) fn open_link(app: &Shared, text: &str, from_system: bool) {
         HeimdallLink::Login(link) => crate::confirm_login_link(app, link),
         HeimdallLink::Invite(invite) => invite_link(app, invite),
         HeimdallLink::Channel(channel) => channel_link(app, &channel, from_system),
+        HeimdallLink::Contact(contact) => {
+            let what = HeimdallLink::Contact(contact.clone()).describe();
+            let logged_in = app.borrow().logged_in();
+            if !logged_in {
+                let mut a = app.borrow_mut();
+                a.pending_link = Some(contact.to_string());
+                a.status_line(&format!(
+                    "Got {what}. You are asked about it once you are logged in."
+                ));
+                return;
+            }
+            // The engine asks, with whom the link is for.
+            app.borrow().send(Command::AskJoinLink(contact.to_string()));
+        }
     }
 }
 
@@ -549,6 +563,15 @@ pub(crate) fn signup_dialog(
                     tell(
                         &app,
                         format!("Got {what}. You will join the channel once you are logged in."),
+                        false,
+                    );
+                }
+                Some(HeimdallLink::Contact(contact)) => {
+                    let what = HeimdallLink::Contact(contact.clone()).describe();
+                    with_app(&app, move |a| a.pending_link = Some(contact.to_string()));
+                    tell(
+                        &app,
+                        format!("Got {what}. You are asked about it once you are logged in."),
                         false,
                     );
                 }

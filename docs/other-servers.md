@@ -815,6 +815,65 @@ In the desktop app, it is **File > Account > Invites > Take contact
 requests and channel invites from**. In the terminal clients, it is
 `settings set invites-from VALUE`.
 
+### Contact links
+
+A contact link lets whoever holds it send you a contact request,
+whatever you chose above. It does not add them: the request waits for
+your answer, as any contact request does. A link looks like
+`heimdall://contact/example.org/kim#` followed by a ticket, which is
+a random secret your app makes.
+
+Each link has three limits, which you choose when you make it.
+
+| Limit | Choices | Default |
+|-------|---------|---------|
+| How long it lasts | 1 hour, 1 day, 7 days, or it does not end. The terminal clients also take any number of minutes, hours or days up to 366 days. | 7 days |
+| How many people it lets send you a request | 1, 5, 25, or any number. The terminal clients take any number from 1 to 100000. | 1 person |
+| Label | A note for your own list of links. The server can read it. | None |
+
+- In the desktop app, make one with **Conversations > Share a contact
+  link...**, with **Share a contact link...** in the Contacts section's
+  More options menu, or with **File > Account > Invites > Share a
+  contact link...**. The app copies the link and says "Copied a contact
+  link. It lasts 7 days and lets 1 person send you a contact request,
+  whatever requests you take otherwise." The link is shown once.
+- **Conversations > Contact links...** lists your open links, with
+  **Revoke** and **Revoke all**. The list never shows a link itself.
+- In the terminal clients, it is `contact link`, `contact link create`,
+  `contact link list`, `contact link revoke N` and `contact link revoke
+  all`.
+- An account can have 100 open contact links.
+
+To use a link someone gave you, paste it where you paste a channel
+link: **File > Paste a link**, **Conversations > Add contact...**, or
+the input line of a terminal client. The app asks "This is a contact
+link for kim@example.org. Send them a contact request?" After **Yes**
+it adds them, and says "You can talk once they accept your contact
+request."
+
+A link works from any server that talks to yours. If your account is
+local to your server, your links work only for people on your server,
+and the app says so when it makes one.
+
+What happens to a link:
+
+- The ticket travels inside the contact request, which is encrypted to
+  you. No server on the way sees it.
+- Your app asks your own server whether the ticket holds. Your server
+  keeps a fingerprint of each ticket, its label, when it ends and how
+  many times it was used. It learns the address of each person whose
+  request came with one of your tickets.
+- A link counts one use for each person, however often they send a
+  request with it.
+- A request with a ticket that ended, was used up or was revoked is
+  dropped as any other, and its sender is not told.
+- A link does not get a request past a block. Someone you blocked, or
+  someone on a server you blocked, stays blocked.
+- Revoking a link stops new requests with it. The contacts you have
+  stay.
+- Anyone who has the link can use it until it ends or is used up. Send
+  it only to the people you mean it for.
+
 ## An account that is local to your server
 
 An account can be local to its server. Other servers are told nothing

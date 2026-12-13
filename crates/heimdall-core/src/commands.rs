@@ -184,6 +184,8 @@ pub fn event_lines(event: &Event, attached: bool) -> Vec<String> {
             format!("Link to {channel}: {link}")
         }],
         Event::ChannelLinks { lines, .. } => lines.clone(),
+        Event::ContactLink { link, about } => vec![format!("Contact link: {link} {about}")],
+        Event::ContactLinks { lines, .. } => lines.clone(),
         Event::PublicChannels { lines, .. } => lines.clone(),
         // Each program asks it its own way.
         Event::Confirm { question, .. } => vec![question.clone()],
@@ -1686,7 +1688,7 @@ Channels: channel create NAME, or channel create private NAME for an invite-only
   channel disconnect [CHANNEL] stops everything from a channel on all your devices while you stay a member: no voice, no messages and no notifications come from it, and you do not count among those who can hear. channel connect [CHANNEL] opens it again, and what was said meanwhile comes from its history.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
-Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server, and what they say or write in any channel is not played, shown or kept; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report [NAME] reports someone, by name or address, to your server's admins; channel report [in CHANNEL] reports a channel. history report shows them what was said. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. settings set sort added, name, online or recent orders the lists on every device; settings set sort-here does it on this device only, or account to follow the account's.
+Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. contact link makes a link that lets 1 person send you a contact request for 7 days, whatever requests you take otherwise; contact link create takes expires, uses and label as channel link create does; contact link list lists your open contact links; contact link revoke N or contact link revoke all ends them. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server, and what they say or write in any channel is not played, shown or kept; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report [NAME] reports someone, by name or address, to your server's admins; channel report [in CHANNEL] reports a channel. history report shows them what was said. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. settings set sort added, name, online or recent orders the lists on every device; settings set sort-here does it on this device only, or account to follow the account's.
 History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history play N plays voice message N of the history last shown, downloading it first if it is not on this device. history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N reports whoever sent item N to your server's admins, with that item and up to 4 earlier ones of theirs; history report N N N sends exactly those items. Words go as plain text and voice messages as plain recordings, never as signed messages. After any report command, add as and what happened (spam, harassment, hate, sexual, impersonation, illegal or other), then note and your own words. For someone, or a conversation, on another server, here keeps the report on your server, named lets your name be passed on with it, and with-note your note; no-recordings leaves recordings out. The report is shown first: yes sends it. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. history keep [NAME] DAYS HOURS sets how long the server keeps a conversation's messages and voice; history keep [NAME] off keeps none.
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Heimdall link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover WORDS restores keys on an unlinked device. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the admins have not resolved it. account reports drafts lists the reports that were not sent, which this device keeps; account reports draft N reads one again and sends it, and account reports draft delete N deletes it.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys lists passkeys; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
@@ -1825,6 +1827,7 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
             return Input::ContactRequests(args.to_string());
         }
         ("contact", "block" | "unblock" | "blocked") => return blocking(&sub, args),
+        ("contact", "link" | "links") => return contact_link(args),
         ("history", "show") => "history",
         ("history", "clear" | "keep") => sub.as_str(),
         (
@@ -2944,6 +2947,44 @@ fn is_link_word(args: &str) -> bool {
 }
 
 /// What `channel link create` takes.
+const CONTACT_LINK_CREATE: &str = "Type contact link create, then any of these: expires and 1h, 1d, 7d or never; uses and 1, 5, 25 or unlimited; label and a note, which comes last. Without them a link lasts 7 days and lets 1 person send you a contact request.";
+
+/// `contact link`: a link that lets its holder send this account a
+/// contact request. `contact link create` takes its limits, `contact
+/// link list` lists the open ones, `contact link revoke N` and `contact
+/// link revoke all` end them.
+fn contact_link(args: &str) -> Input {
+    use crate::engine::ContactLinkAct;
+    let act = |act| Input::Engine(Command::ContactLink(act));
+    let (word, rest) = split_word(args);
+    match word.as_str() {
+        "" => act(ContactLinkAct::Create(crate::engine::contact_link_terms())),
+        "create" | "new" => {
+            match link_terms_from(rest, crate::engine::contact_link_terms(), CONTACT_LINK_CREATE)
+            {
+                Ok(terms) => act(ContactLinkAct::Create(terms)),
+                Err(problem) => Input::Say(problem),
+            }
+        }
+        "list" if rest.is_empty() => act(ContactLinkAct::List),
+        "revoke" if matches!(rest, "all" | "everything") => Input::Confirm(
+            Command::ContactLink(ContactLinkAct::RevokeAll),
+            "Revoke every contact link? Nobody new can send you a contact request with them afterwards. Your contacts stay.".into(),
+        ),
+        "revoke" => match rest.parse::<u64>() {
+            Ok(link) => act(ContactLinkAct::Revoke(link)),
+            Err(_) => Input::Say(
+                "Type contact link revoke and the link's number, which contact link list shows, or contact link revoke all."
+                    .into(),
+            ),
+        },
+        _ => Input::Say(
+            "Type contact link for a link, contact link create for one with its own limits, contact link list for the open links, contact link revoke and a number, or contact link revoke all."
+                .into(),
+        ),
+    }
+}
+
 const LINK_CREATE: &str = "Type channel link create, then any of these: expires and 1h, 1d, 7d or never; uses and 1, 5, 25 or unlimited; label and a note, which comes last. Without them a link lasts 7 days and lets 25 people in.";
 
 /// `channel link`: a link to the channel with the usual limits.
@@ -2982,20 +3023,31 @@ fn channel_link(channel: String, args: &str) -> Input {
 /// The limits of a new invite link, as typed after `channel link
 /// create`.
 fn link_terms(args: &str) -> Result<crate::engine::LinkTerms, String> {
-    let mut terms = crate::engine::LinkTerms::default();
+    link_terms_from(args, crate::engine::LinkTerms::default(), LINK_CREATE)
+}
+
+/// The limits typed in `args`, on top of `terms`; `help` is said when
+/// they do not read.
+fn link_terms_from(
+    args: &str,
+    mut terms: crate::engine::LinkTerms,
+    help: &str,
+) -> Result<crate::engine::LinkTerms, String> {
     let mut rest = args.trim();
     while !rest.is_empty() {
         let (word, after) = split_word(rest);
         if word == "label" {
             if after.is_empty() {
-                return Err(LINK_CREATE.into());
+                return Err(help.into());
             }
             terms.label = Some(after.to_string());
             break;
         }
         let (value, after) = split_word(after);
         match word.as_str() {
-            "expires" | "lasts" => terms.expires_in = link_lasts(&value)?,
+            "expires" | "lasts" => {
+                terms.expires_in = link_lasts(&value).map_err(|_| help.to_string())?;
+            }
             "uses" => {
                 terms.uses = match value.as_str() {
                     "unlimited" | "any" => None,
@@ -3003,11 +3055,11 @@ fn link_terms(args: &str) -> Result<crate::engine::LinkTerms, String> {
                         n.parse::<u32>()
                             .ok()
                             .filter(|n| (1..=heimdall_proto::MOST_TICKET_USES).contains(n))
-                            .ok_or(LINK_CREATE)?,
+                            .ok_or(help)?,
                     ),
                 }
             }
-            _ => return Err(LINK_CREATE.into()),
+            _ => return Err(help.into()),
         }
         rest = after;
     }
@@ -5771,6 +5823,58 @@ mod tests {
         assert!(matches!(
             run("channel link revoke twelve", Some(&lobby)),
             Input::Say(m) if m.contains("the link's number")
+        ));
+        // Contact links: seven days and one person, or the limits typed.
+        use crate::engine::ContactLinkAct;
+        for typed in ["contact link", "contact link create"] {
+            assert!(
+                matches!(
+                    run(typed, Some(&lobby)),
+                    Input::Engine(Command::ContactLink(ContactLinkAct::Create(terms)))
+                        if terms == LinkTerms { expires_in: Some(7 * 86_400), uses: Some(1), label: None }
+                ),
+                "{typed}"
+            );
+        }
+        assert!(matches!(
+            run("contact link create expires never uses 5 label Choir friends", Some(&lobby)),
+            Input::Engine(Command::ContactLink(ContactLinkAct::Create(terms)))
+                if terms == LinkTerms {
+                    expires_in: None,
+                    uses: Some(5),
+                    label: Some("Choir friends".into()),
+                }
+        ));
+        for bad in [
+            "contact link create expires soon",
+            "contact link create uses 0",
+            "contact link create label",
+        ] {
+            assert!(
+                matches!(run(bad, Some(&lobby)), Input::Say(m) if m.starts_with("Type contact link create")),
+                "{bad}"
+            );
+        }
+        assert!(matches!(
+            run("contact link list", Some(&lobby)),
+            Input::Engine(Command::ContactLink(ContactLinkAct::List))
+        ));
+        assert!(matches!(
+            run("contact link revoke 12", Some(&lobby)),
+            Input::Engine(Command::ContactLink(ContactLinkAct::Revoke(12)))
+        ));
+        assert!(matches!(
+            run("contact link revoke all", Some(&lobby)),
+            Input::Confirm(Command::ContactLink(ContactLinkAct::RevokeAll), question)
+                if question.starts_with("Revoke every contact link?")
+        ));
+        assert!(matches!(
+            run("contact link revoke twelve", Some(&lobby)),
+            Input::Say(m) if m.contains("the link's number")
+        ));
+        assert!(matches!(
+            run("contact link mine", Some(&lobby)),
+            Input::Say(m) if m.starts_with("Type contact link for a link")
         ));
         assert!(matches!(
             run("channel link revoke-all", Some(&lobby)),

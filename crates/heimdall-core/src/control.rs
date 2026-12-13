@@ -100,6 +100,8 @@ pub fn allowed(command: &Command) -> bool {
             | Command::SetAutoJoin(_)
             | Command::JoinLink(_)
             | Command::AskJoinLink(_)
+            | Command::AddContactLink(_)
+            | Command::ContactLink(_)
             | Command::SetNickname { .. }
             | Command::ChannelLink(_)
             | Command::AddContact(_)

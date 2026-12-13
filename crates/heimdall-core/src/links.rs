@@ -759,6 +759,8 @@ pub enum HeimdallLink {
     Invite(heimdall_proto::InviteLink),
     /// A channel to add, once logged in.
     Channel(heimdall_proto::ChannelLink),
+    /// Someone to send a contact request to, once logged in.
+    Contact(heimdall_proto::ContactLink),
 }
 
 impl std::fmt::Debug for HeimdallLink {
@@ -772,6 +774,7 @@ impl std::fmt::Debug for HeimdallLink {
                 .finish_non_exhaustive(),
             HeimdallLink::Invite(i) => f.debug_tuple("Invite").field(i).finish(),
             HeimdallLink::Channel(c) => f.debug_tuple("Channel").field(c).finish(),
+            HeimdallLink::Contact(c) => f.debug_tuple("Contact").field(c).finish(),
         }
     }
 }
@@ -792,6 +795,7 @@ impl HeimdallLink {
                 )
             }
             HeimdallLink::Channel(c) => format!("a link to the channel {} on {}", c.name, c.domain),
+            HeimdallLink::Contact(c) => format!("a contact link for {}", c.address()),
         }
     }
 }
@@ -827,6 +831,9 @@ pub fn parse_link(text: &str) -> Option<HeimdallLink> {
     }
     if let Ok(invite) = link.parse() {
         return Some(HeimdallLink::Invite(invite));
+    }
+    if let Ok(contact) = link.parse() {
+        return Some(HeimdallLink::Contact(contact));
     }
     link.parse().ok().map(HeimdallLink::Channel)
 }
@@ -935,6 +942,15 @@ mod tests {
             found.describe(),
             "a link to the channel Book club on example.org"
         );
+        // A contact link names whom it is for, and keeps its ticket
+        // out of what it says of itself.
+        let contact = "heimdall://contact/example.org/kim#AAECAwQFBgcICQoLDA0ODw";
+        let Some(found @ HeimdallLink::Contact(_)) = parse_link(&format!("<{contact}>")) else {
+            panic!("{contact}")
+        };
+        assert_eq!(found.describe(), "a contact link for kim@example.org");
+        assert!(!format!("{found:?}").contains("AAECAwQF"));
+        assert_eq!(parse_link("heimdall://contact/example.org/kim"), None);
         // What a link says of itself never holds its secret.
         let login = parse_link(login).unwrap();
         assert_eq!(

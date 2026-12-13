@@ -52,7 +52,7 @@ pub const LINK_USES: [(Option<u32>, &str); 4] = [
 ];
 
 /// A stretch of time in words: "7 days", "1 hour", "45 minutes".
-fn span_words(seconds: u64) -> String {
+pub(super) fn span_words(seconds: u64) -> String {
     let (n, unit) = match seconds {
         s if s >= 86_400 => (s / 86_400, "day"),
         s if s >= 3600 => (s / 3600, "hour"),
@@ -79,7 +79,18 @@ pub fn link_terms_words(terms: &LinkTerms) -> String {
 /// made by kim@example.org, label Choir, ends in 6 days, 3 uses left,
 /// used 2 times."
 pub fn link_line(link: &TicketInfo, now: u64) -> String {
-    let mut line = format!("Link {}: made by {}", link.id, link.by);
+    format!(
+        "Link {}: made by {}{}",
+        link.id,
+        link.by,
+        link_rest(link, now)
+    )
+}
+
+/// What a link's line says after whose it is: ", label Choir, ends in
+/// 6 days, 3 uses left, used 2 times."
+pub(super) fn link_rest(link: &TicketInfo, now: u64) -> String {
+    let mut line = String::new();
     if let Some(label) = &link.label {
         line.push_str(&format!(", label {label}"));
     }

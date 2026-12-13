@@ -367,6 +367,10 @@ guide has
 | `contact words [NAME]` | Shows the safety words. |
 | `contact verify [NAME]`, `contact unverify [NAME]` | Marks the contact verified, or not. |
 | `contact accept [NAME]` | Accepts their new keys. |
+| `contact link` | Makes a contact link and shows it: "Contact link:", the link, and "It lasts 7 days and lets 1 person send you a contact request, whatever requests you take otherwise." Whoever holds the link can send you a contact request, whatever `invites-from` is set to. The link is shown once. See [contact links](other-servers.md#contact-links). |
+| `contact link create [expires TIME] [uses N] [label NOTE]` | Makes a contact link with its own limits. `expires` takes `1h`, `1d`, `7d`, any number of minutes, hours or days up to 366 days, or `never`; the default is `7d`. `uses` takes a number from 1 to 100000, or `unlimited`; the default is `1`. `label` comes last, and the server can read it. |
+| `contact link list` | Lists your open contact links, never a link itself. |
+| `contact link revoke N`, `contact link revoke all` | Revokes link N of that list, or every link after you type `yes`. The contacts you have stay. |
 | `contact requests` | Lists contact requests. `accept N` accepts one, so you can talk; `decline N` declines it without telling them. |
 | `requests` | Lists contact requests and channel invites in one numbered list. `requests accept N` accepts or joins one; `requests decline N` declines it; `requests block N` blocks its sender; `requests block N server` blocks everyone on their server. They are not told. |
 | `block ADDRESS`, `block @DOMAIN` | Stops contact requests and channel invites from a person, or from everyone on a server. With `@DOMAIN`, what the people on that server say or write in any channel or conversation is also not played, shown or kept on your devices. They are not told. `contact block` does the same. See [blocking](other-servers.md#blocking). |
@@ -497,6 +501,10 @@ how loud sounds play, 0 to 100 (50 by default), and plays one. See
 [sounds](sounds.md).
 
 ## Links on the input line
+
+A contact link pasted on the input line, or given to `account paste`,
+is asked about first: "This is a contact link for kim@example.org. Send
+them a contact request?" Type `yes` to send it.
 
 A Heimdall link pasted on the input line is opened as `account paste`
 opens it: a channel link joins the channel, and a login link or invite

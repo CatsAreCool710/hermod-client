@@ -43,6 +43,7 @@ use crate::transport::{self, Frame, QuicDoc};
 
 mod channels;
 mod connect;
+mod contact_links;
 mod links;
 pub mod listen;
 mod listening;
@@ -94,6 +95,9 @@ pub struct NewChannel {
     #[serde(default)]
     pub anyway: bool,
 }
+pub use contact_links::{
+    ContactLinkAct, contact_link_lines, contact_link_terms, contact_link_words,
+};
 pub use listen::{ListenMode, Listening, SwitchAnnounce};
 pub use listening::{ListenAct, listening_lines};
 pub use local::{local_account_words, local_cannot_reach};
@@ -556,6 +560,14 @@ pub enum Command {
     },
     /// Add someone as a contact, or add back someone who added us.
     AddContact(String),
+    /// Follow a contact link (`heimdall://contact/DOMAIN/NAME#TICKET`):
+    /// send the account it is for a contact request that carries the
+    /// link's ticket, which reaches them whatever requests they take
+    /// otherwise. [`Command::AskJoinLink`] with such a link says whom
+    /// it is for and asks first.
+    AddContactLink(String),
+    /// Make, list or revoke this account's contact links.
+    ContactLink(ContactLinkAct),
     /// Take a channel or contact off the list. A contact's conversation is
     /// closed for both sides.
     Remove(Target),
@@ -1316,6 +1328,16 @@ pub enum Event {
     /// those this account made. Never a link itself.
     ChannelLinks {
         channel: String,
+        links: Vec<heimdall_proto::TicketInfo>,
+        lines: Vec<String>,
+    },
+    /// A new contact link, to copy or show: whoever holds it can send
+    /// this account a contact request. `about` says how long it lasts
+    /// and how many people it lets do that.
+    ContactLink { link: String, about: String },
+    /// This account's open contact links, with `lines` to say or show.
+    /// Never a link itself.
+    ContactLinks {
         links: Vec<heimdall_proto::TicketInfo>,
         lines: Vec<String>,
     },
@@ -2782,6 +2804,18 @@ struct Session<'a, M: Mic, S: Speaker> {
     inbox: Vec<InboxItem>,
     /// Invitations waiting for the directory to confirm their sender.
     invites: Vec<(i64, Invite)>,
+    /// Contact requests that came with a contact ticket and wait for
+    /// this account's server to say whether it holds.
+    ticket_waits: Vec<(i64, Invite)>,
+    /// Whose contact request came with a ticket that holds, while the
+    /// request is taken.
+    ticket_passed: HashSet<String>,
+    /// Contact links being made: the ticket's hash to the link and its
+    /// terms, until the server has the hash.
+    pending_contact_links: HashMap<Vec<u8>, (String, LinkTerms)>,
+    /// The ticket of a contact link being followed, by the address it
+    /// is for, until the contact request is sealed.
+    contact_link_tickets: HashMap<String, heimdall_proto::JoinTicket>,
     /// We made the account's keys and wait for the server to take them:
     /// another new device may have set the account up first.
     provisional: bool,
@@ -3922,6 +3956,10 @@ async fn session<M: Mic, S: Speaker>(
         solo: None,
         inbox: Vec::new(),
         invites: Vec::new(),
+        ticket_waits: Vec::new(),
+        ticket_passed: HashSet::new(),
+        pending_contact_links: HashMap::new(),
+        contact_link_tickets: HashMap::new(),
         provisional: false,
         sent_vault: None,
         recovering: None,
@@ -6593,6 +6631,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // Whoever adds first hosts the conversation: this account's
         // server.
         let room_key = RoomKey::random();
+        // From a contact link: its ticket goes in the sealed request.
+        let ticket = self.contact_link_tickets.remove(address);
         let invite = match secret.invite(
             &self.address,
             address,
@@ -6602,7 +6642,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             None,
             None,
             self.vault.profile.share.as_ref(),
-            None,
+            ticket.as_ref(),
         ) {
             Ok(sealed) => sealed,
             Err(e) => {
@@ -6659,6 +6699,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         && !self.is_blocked(&invite.from)
                         && (self.vault.invites_from != InvitesFrom::Server
                             || self.elsewhere(&invite.from).is_none()
+                            || (invite.channel.is_none() && invite.ticket.is_some())
                             || invite
                                 .channel
                                 .as_ref()
@@ -6725,7 +6766,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let known = self.contact(&name).cloned();
         // A contact request from someone whose requests are not taken is
         // dropped, and they are not told.
-        if !known.as_ref().is_some_and(|c| c.added) && !self.takes_from(&address, false) {
+        if !known.as_ref().is_some_and(|c| c.added)
+            && !self.takes_from(&address, false)
+            && !(self.ticket_passed.contains(&address) && !self.is_blocked(&address))
+        {
+            // One that came with a contact link's ticket waits for the
+            // account's server to say whether the ticket holds. It is
+            // not taken out of the inbox until then.
+            if let Some(ask) = self.ask_contact_ticket(item, &address, &invite) {
+                return ask;
+            }
             tracing::debug!("a contact request this account does not take");
             return out;
         }
@@ -8424,6 +8474,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Command::DeclineInvitation(id) => self.answer_invitation(&id, false),
             Command::SetAutoJoin(on) => self.set_auto_join(on),
+            Command::AddContactLink(text) => self.follow_contact_link(&text, false),
+            Command::ContactLink(act) => self.contact_link(act),
+            // A contact link given where a channel's is taken.
+            Command::JoinLink(text) if text.parse::<heimdall_proto::ContactLink>().is_ok() => {
+                self.follow_contact_link(&text, false)
+            }
+            Command::AskJoinLink(text) if text.parse::<heimdall_proto::ContactLink>().is_ok() => {
+                self.follow_contact_link(&text, true)
+            }
             Command::JoinLink(text) => self.join_link(&text),
             Command::AskJoinLink(text) => {
                 match text.parse::<heimdall_proto::ChannelLink>() {
@@ -9090,6 +9149,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ServerMessage::Keep { keep } => self.emit(Event::Keep(keep)),
             ServerMessage::LocalAccount { on, locked } => {
                 out.extend(self.local_account_told(on, locked));
+            }
+            ServerMessage::ContactTickets { answer } => {
+                out.extend(self.contact_tickets_answered(answer));
             }
             ServerMessage::BotState { bot, pending } => self.bot_state(bot, pending),
             ServerMessage::IdentityChanged { identity } => {

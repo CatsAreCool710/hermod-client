@@ -162,7 +162,7 @@ The buttons under each list:
 
 | Section | Buttons |
 |---------|---------|
-| Contacts | **Add contact...**, **Remove contact** |
+| Contacts | **Add contact...**, **Share a contact link...**, **Remove contact** |
 | Private channels | **New channel...**, **Join channel...**, **Invite someone...**, **Who is online**, **Leave channel** |
 | Public channels | **Find public channels...**, **Join channel...**, **New channel...**, **Who is online**, **Leave channel** |
 | Local channels | **Find local channels...**, **Join channel...**, **New channel...**, **Who is online**, **Leave channel** |
@@ -428,7 +428,7 @@ lists them.
 | Account... | | Your display name, status, invites, security, keys and devices. See [the Account dialog](#the-account-dialog). |
 | Settings... | Ctrl+, | What this computer does. See [the Settings dialog](#the-settings-dialog). |
 | Speak announcements | Ctrl+Shift+S | A check box: whether announcements are spoken: through your screen reader on Windows, through Speech Dispatcher on Linux. On by default when a screen reader is running. |
-| Paste a link | Ctrl+Shift+K | Opens the Heimdall link on the clipboard: a channel link joins the channel, a login link logs in after asking, an invite link opens Create a new account. |
+| Paste a link | Ctrl+Shift+K | Opens the Heimdall link on the clipboard: a channel link joins the channel, a contact link sends its owner a contact request after asking, a login link logs in after asking, an invite link opens Create a new account. |
 | Log in on a phone... | | Shows a QR code that Heimdall on your phone scans to log in as you, and the link itself to copy. It works once, for ten minutes; anyone who has it can log in as you. Then link the phone with Link a device. |
 | Link a device... | Ctrl+Shift+L | Gives a new device your account's keys, with the code it shows. See [keys and devices](keys-and-devices.md). |
 | Reports you sent... | | Lists the reports your server holds from you, newest first, each with whom it is about, when, and whether it was received, looked at or taken back. Withdraw takes back one that no moderator has resolved, after asking: what it held is deleted from the server. |
@@ -475,6 +475,8 @@ The **Listening** submenu:
 | Join channel... | Ctrl+Shift+A | Joins an existing channel by its name, or by a link to it. Before it joins from a link, the app asks, and says what the channel is and who made it, as in "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels." or "Join test? One of example.org's public channels." A channel on another server is typed by its address, as in `#Lobby@example.org`; see [people on other servers](other-servers.md#channels-on-other-servers). On your own server, `Lobby` finds a channel of either kind, `&Lobby` only one that is on your server only, and `#Lobby` only one that is open to other servers. |
 | Public channels... | | Opens the list of channels on your server's public list: its public channels, and the invite-only channels their owners put there. **Join** joins a public channel, **Ask to join** asks the admins of an invite-only one to let you in, and **Another server...** shows another server's list. See [the public list and asking to join](#the-public-list-and-asking-to-join). |
 | Add contact... | Ctrl+K | Adds a person by name or address, as in `kim` or `kim@example.org`. You can talk once they accept. Someone on another server needs their whole address; see [people on other servers](other-servers.md). |
+| Share a contact link... | | Makes a link that lets whoever holds it send you a contact request, whatever you chose under "Take contact requests and channel invites from". A dialog asks how long **The link lasts** (1 hour, 1 day, 7 days, which is the default, or Does not end), how many people it lets send you a contact request (1 person, which is the default, 5 people, 25 people or Any number of people), and for an optional label, which the server can read. **Copy link** copies the link and says what it allows. The link is shown once. See [contact links](other-servers.md#contact-links). |
+| Contact links... | | Lists your open contact links with their labels, when they end and how often they were used. **Revoke** ends the selected link and **Revoke all** ends every one, after asking. The contacts you have stay. |
 | Invites and requests... | Ctrl+Shift+J | Lists contact requests and the channel invites waiting for you, in a dialog. The Requests section holds the same, and the requests to join your channels. Accept, decline or block a contact request; join or decline an invite, or block its sender when they are not a contact. Block asks whether to block the person or everyone on their server. Declining and blocking do not tell them. |
 | Blocked people and servers... | | Lists the people and servers whose contact requests and channel invites do not reach you. What people on a blocked server say or write is also not played, shown or kept. Block someone adds one; choosing an entry unblocks it, after asking. See [blocking](other-servers.md#blocking). |
 | Leave or remove... | Ctrl+D | Leaves the selected channel, or removes the selected contact, after asking. Removing a contact closes the conversation for both of you. Removing Echo, the test contact, takes it off every device until a contact named echo is added again. |
@@ -869,7 +871,7 @@ larger by dragging its edge; the controls grow with it.
 | Category | What is in it |
 |----------|---------------|
 | Profile | Display name; status; status message. People see your display name with your address after it. Both are encrypted so the server cannot read them. |
-| Invites | "Auto-join channels when a verified contact invites you" (off by default); Invites waiting; "Take contact requests and channel invites from": Anyone (the default), People on my server, or My contacts; Blocked people and servers. Inviting someone to the server itself is in Admin, Invite someone to this server. |
+| Invites | "Auto-join channels when a verified contact invites you" (off by default); Invites waiting; "Take contact requests and channel invites from": Anyone (the default), People on my server, or My contacts; Share a contact link; Contact links; Blocked people and servers. Inviting someone to the server itself is in Admin, Invite someone to this server. |
 | Security | Change password; Authenticator app, backup codes and passkeys; Open my account page (if the server has web pages). |
 | Keys and devices | Devices; Link a device; Create a new recovery key; Change keys and unlink other devices; Start over with new keys. |
 | Lists | Sort conversations, on every device: in the order added, by name, online first, or most recent first. Pinned conversations come first. |

@@ -1,7 +1,9 @@
 //! The dialogs for invite links to an invite-only channel: what a new
 //! link allows, and the open links with a way to revoke them.
 
-use heimdall_core::engine::{Command, LINK_LASTS, LINK_USES, LinkTerms};
+use heimdall_core::engine::{
+    Command, ContactLinkAct, LINK_LASTS, LINK_USES, LinkTerms, contact_link_terms,
+};
 use heimdall_proto::TicketInfo;
 use wxdragon::prelude::*;
 
@@ -21,22 +23,46 @@ fn offered<T: Copy + PartialEq>(all: &[(T, &'static str)], usual: T) -> (Vec<&'s
 /// Asks how long a new invite link to `channel` lasts, how many people
 /// it lets in, and for a label. None if the person cancels.
 pub fn ask_terms(parent: &Frame, channel: &str) -> Option<LinkTerms> {
-    let usual = LinkTerms::default();
-    let dialog = Dialog::builder(parent, &format!("Invite link to {channel}")).build();
+    terms_dialog(
+        parent,
+        &format!("Invite link to {channel}"),
+        LinkTerms::default(),
+        "The link lets &in",
+        "La&bel, shown in the list of invite links (optional; the server can read it)",
+    )
+}
+
+/// Asks how long a new contact link lasts, how many people it lets send
+/// a contact request, and for a label. None if the person cancels.
+pub fn ask_contact_terms(parent: &Frame) -> Option<LinkTerms> {
+    terms_dialog(
+        parent,
+        "Share a contact link",
+        contact_link_terms(),
+        "The link lets this many send you a contact &request",
+        "La&bel, shown in the list of contact links (optional; the server can read it)",
+    )
+}
+
+/// The dialog both kinds of link ask their terms with: `lets` and
+/// `note` label the number of people and the label.
+fn terms_dialog(
+    parent: &Frame,
+    title: &str,
+    usual: LinkTerms,
+    lets: &str,
+    note: &str,
+) -> Option<LinkTerms> {
+    let dialog = Dialog::builder(parent, title).build();
     let gap = dialog.from_dip_int(crate::GAP);
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
     let (labels, at) = offered(&LINK_LASTS, usual.expires_in);
     let lasts = choice(&dialog, &sizer, "The link &lasts", &labels);
     lasts.set_selection(at);
     let (labels, at) = offered(&LINK_USES, usual.uses);
-    let uses = choice(&dialog, &sizer, "The link lets &in", &labels);
+    let uses = choice(&dialog, &sizer, lets, &labels);
     uses.set_selection(at);
-    let label = field(
-        &dialog,
-        &sizer,
-        "La&bel, shown in the list of invite links (optional; the server can read it)",
-        TextCtrlStyle::empty(),
-    );
+    let label = field(&dialog, &sizer, note, TextCtrlStyle::empty());
     let row = button_row(&dialog, &sizer);
     let copy = Button::builder(&dialog)
         .with_id(ID_OK)
@@ -68,6 +94,18 @@ const REVOKE_ALL: i32 = 2;
 /// `lines` has a heading, then one line for each of `links`. The person
 /// can revoke the selected link, or all of them.
 pub fn show(app: &crate::Shared, channel: &str, links: &[TicketInfo], lines: &[String]) {
+    show_links(app, Some(channel), links, lines);
+}
+
+/// Shows the account's open contact links, as the engine listed them.
+/// The person can revoke the selected link, or all of them.
+pub fn show_contact(app: &crate::Shared, links: &[TicketInfo], lines: &[String]) {
+    show_links(app, None, links, lines);
+}
+
+/// The list both kinds of link are shown in: a channel's invite links,
+/// or the account's contact links when there is no channel.
+fn show_links(app: &crate::Shared, channel: Option<&str>, links: &[TicketInfo], lines: &[String]) {
     let frame = app.borrow().w.frame;
     let Some((heading, rows)) = lines.split_first() else {
         return;
@@ -76,7 +114,11 @@ pub fn show(app: &crate::Shared, channel: &str, links: &[TicketInfo], lines: &[S
         app.borrow_mut().say(heading);
         return;
     }
-    let dialog = Dialog::builder(&frame, &format!("Invite links to {channel}")).build();
+    let title = match channel {
+        Some(channel) => format!("Invite links to {channel}"),
+        None => "Contact links".to_string(),
+    };
+    let dialog = Dialog::builder(&frame, &title).build();
     let gap = dialog.from_dip_int(crate::GAP);
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
     let text = StaticText::builder(&dialog).with_label(heading).build();
@@ -104,6 +146,30 @@ pub fn show(app: &crate::Shared, channel: &str, links: &[TicketInfo], lines: &[S
     let chosen = dialog.show_modal();
     let selected = list.get_selection().and_then(|i| links.get(i as usize));
     dialog.destroy();
+    let Some(channel) = channel else {
+        match (chosen, selected) {
+            (REVOKE_ONE, Some(link)) => {
+                let question = format!(
+                    "Revoke contact link {}? Nobody new can send you a contact request with it afterwards. Your contacts stay.",
+                    link.id
+                );
+                if crate::confirm(&frame, &question, "Revoke contact link") {
+                    app.borrow()
+                        .send(Command::ContactLink(ContactLinkAct::Revoke(link.id)));
+                }
+            }
+            (REVOKE_ONE, None) => app.borrow_mut().say("Select a link first."),
+            (REVOKE_ALL, _) => {
+                let question = "Revoke every contact link? Nobody new can send you a contact request with them afterwards. Your contacts stay.";
+                if crate::confirm(&frame, question, "Revoke all contact links") {
+                    app.borrow()
+                        .send(Command::ContactLink(ContactLinkAct::RevokeAll));
+                }
+            }
+            _ => {}
+        }
+        return;
+    };
     match (chosen, selected) {
         (REVOKE_ONE, Some(link)) => {
             let question = format!(
@@ -146,5 +212,10 @@ mod tests {
             ["1 person", "5 people", "25 people", "Any number of people"]
         );
         assert_eq!(labels[at as usize], "25 people");
+        // A contact link starts on seven days and one person.
+        let (labels, at) = offered(&LINK_LASTS, contact_link_terms().expires_in);
+        assert_eq!(labels[at as usize], "7 days");
+        let (labels, at) = offered(&LINK_USES, contact_link_terms().uses);
+        assert_eq!(labels[at as usize], "1 person");
     }
 }

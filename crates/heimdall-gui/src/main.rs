@@ -184,6 +184,8 @@ const ID_SECTION_PREVIOUS: i32 = 1140;
 const ID_PANE_NEXT: i32 = 1141;
 const ID_PANE_PREVIOUS: i32 = 1142;
 const ID_REQUEST_ANSWER: i32 = 1143;
+const ID_CONTACT_LINK: i32 = 1144;
+const ID_CONTACT_LINKS: i32 = 1145;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -1863,8 +1865,14 @@ impl App {
                     format!("Copied a link to {channel}.")
                 });
             }
+            Event::ContactLink { link, about } => {
+                Clipboard::get().set_text(&link);
+                self.say(&format!("Copied a contact link. {about}"));
+            }
             // The list of invite links opens on the main window.
             event @ Event::ChannelLinks { .. } => return Some(event),
+            // So does the list of contact links.
+            event @ Event::ContactLinks { .. } => return Some(event),
             // So do a server's public list, and the requests to join a
             // channel when the person asked for them. A request that
             // comes by itself is said, and shows in the channel's row.
@@ -2761,6 +2769,20 @@ fn action(app: &Shared, id: i32) {
             a.focus_pane(next);
         }
         ID_REQUEST_ANSWER => answer_request(app),
+        ID_CONTACT_LINK | ID_CONTACT_LINKS => {
+            use heimdall_core::engine::ContactLinkAct;
+            if !app.borrow().logged_in() {
+                app.borrow_mut().say("Log in first.");
+                return;
+            }
+            if id == ID_CONTACT_LINKS {
+                app.borrow()
+                    .send(Command::ContactLink(ContactLinkAct::List));
+            } else if let Some(terms) = invite_links::ask_contact_terms(&frame) {
+                app.borrow()
+                    .send(Command::ContactLink(ContactLinkAct::Create(terms)));
+            }
+        }
         ID_INVITATIONS => {
             let (requests, waiting) = {
                 let app = app.borrow();
@@ -4183,6 +4205,7 @@ fn buttons_of(section: Section) -> &'static [(&'static str, i32)] {
     match section {
         Section::Contacts => &[
             ("Add contact...", ID_ADD_CONTACT),
+            ("Share a contact link...", ID_CONTACT_LINK),
             ("Remove contact", ID_REMOVE),
         ],
         Section::Private => &[
@@ -4905,6 +4928,16 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             ID_ADD_CONTACT,
             "Add &contact...\tCtrl+K",
             "Add a person to your contacts",
+        )
+        .append_item(
+            ID_CONTACT_LINK,
+            "S&hare a contact link...",
+            "Make a link that lets its holder send you a contact request",
+        )
+        .append_item(
+            ID_CONTACT_LINKS,
+            "Contact lin&ks...",
+            "Your open contact links, to revoke",
         )
         .append_item(
             ID_INVITATIONS,
@@ -5944,6 +5977,9 @@ fn main() {
                             }) => show_soon(move || {
                                 invite_links::show(&app, &channel, &links, &lines)
                             }),
+                            Some(Event::ContactLinks { links, lines }) => {
+                                show_soon(move || invite_links::show_contact(&app, &links, &lines))
+                            }
                             Some(Event::PublicChannels {
                                 domain,
                                 channels,

@@ -120,6 +120,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match command {
             Command::Scripted(inner) => self.local_account_refuses(inner),
             Command::AddContact(who) | Command::InviteToChannel { who, .. } => person(who),
+            Command::AddContactLink(text) => {
+                let link = text.parse::<heimdall_proto::ContactLink>().ok()?;
+                person(&link.address())
+            }
             Command::TalkStart(Target::Contact(who))
             | Command::Nudge(Target::Contact(who))
             | Command::SendMessage {
@@ -149,6 +153,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 (asked(&new.name, new.open) == Reach::Federated).then(no_open_channel)?
             }
             Command::JoinLink(text) | Command::AskJoinLink(text) => {
+                if let Ok(link) = text.parse::<heimdall_proto::ContactLink>() {
+                    return person(&link.address());
+                }
                 let link = text.parse::<heimdall_proto::ChannelLink>().ok()?;
                 match self.elsewhere(&format!("@{}", link.domain)) {
                     Some(hub) => reach(&heimdall_proto::channel_address(&link.name, &hub)),

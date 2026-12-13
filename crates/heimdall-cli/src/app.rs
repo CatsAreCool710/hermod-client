@@ -564,7 +564,8 @@ pub(crate) enum Typed {
     Login(LoginLink),
     /// A server invitation: sign up with it.
     Invite(InviteLink),
-    /// A channel to add once logged in: its link, and what it is.
+    /// A channel to add, or someone to send a contact request to, once
+    /// logged in: the link, and what to say of it meanwhile.
     Channel { link: String, what: String },
     /// A link this version cannot read.
     BadLink,
@@ -575,8 +576,25 @@ pub(crate) fn typed(text: &str) -> Typed {
         Some(HeimdallLink::Login(l)) => Typed::Login(l),
         Some(HeimdallLink::Invite(i)) => Typed::Invite(i),
         Some(link @ HeimdallLink::Channel(_)) => {
-            let what = link.describe();
+            let what = format!(
+                "That is {}. You will join it once you are logged in.",
+                printable(&link.describe())
+            );
             let HeimdallLink::Channel(c) = link else {
+                unreachable!()
+            };
+            Typed::Channel {
+                link: c.to_string(),
+                what,
+            }
+        }
+        // Asked about once logged in, as a channel's is.
+        Some(link @ HeimdallLink::Contact(_)) => {
+            let what = format!(
+                "That is {}. You are asked about it once you are logged in.",
+                printable(&link.describe())
+            );
+            let HeimdallLink::Contact(c) = link else {
                 unreachable!()
             };
             Typed::Channel {
@@ -604,6 +622,8 @@ pub(crate) fn pasted(text: &str) -> Pasted {
     let what = link.describe();
     match link {
         HeimdallLink::Channel(c) => Pasted::Join(c.to_string()),
+        // The engine says whom it is for and asks.
+        HeimdallLink::Contact(c) => Pasted::Join(c.to_string()),
         HeimdallLink::Login(_) => Pasted::Say(format!(
             "That is {what}. To log in with it on this computer, run heimdall-cli login --link and paste it when asked, where it is not shown. To log out of the account used here now first, type account logout."
         )),
@@ -878,10 +898,7 @@ fn hosted(
             Typed::Login(l) => link = Some(l),
             Typed::Invite(i) => invited = Some(i),
             Typed::Channel { link, what } => {
-                out!(
-                    "That is {}. You will join it once you are logged in.",
-                    printable(&what)
-                );
+                out!("{what}");
                 *join_after.lock() = Some(link);
             }
             Typed::Address(_) | Typed::BadLink => {
@@ -960,10 +977,7 @@ fn hosted(
                     }
                 }
                 Typed::Channel { link, what } => {
-                    out!(
-                        "That is {}. You will join it once you are logged in.",
-                        printable(&what)
-                    );
+                    out!("{what}");
                     *join_after.lock() = Some(link);
                 }
                 Typed::BadLink => out!("That is not a Heimdall link this version can read."),
@@ -1915,10 +1929,7 @@ fn ask_signup(
                 None => return Next::Quit,
             },
             Typed::Channel { link, what } => {
-                out!(
-                    "That is {}. You will join it once you are logged in.",
-                    printable(&what)
-                );
+                out!("{what}");
                 *join_after.lock() = Some(link);
             }
             Typed::BadLink => out!("That is not a Heimdall link this version can read."),
@@ -2094,6 +2105,8 @@ pub(crate) fn on_event(
         | Event::Say(_)
         | Event::ChannelLink { .. }
         | Event::ChannelLinks { .. }
+        | Event::ContactLink { .. }
+        | Event::ContactLinks { .. }
         | Event::PublicChannels { .. }
         | Event::JoinRequests { .. }
         | Event::Retention { .. }
@@ -2509,9 +2522,18 @@ mod tests {
             typed(CHANNEL),
             Typed::Channel {
                 link: CHANNEL.into(),
-                what: "a link to the channel Book club on example.org".into()
+                what: "That is a link to the channel Book club on example.org. You will join it once you are logged in.".into()
             }
         );
+        let contact = "heimdall://contact/example.org/kim#AAECAwQFBgcICQoLDA0ODw";
+        assert_eq!(
+            typed(contact),
+            Typed::Channel {
+                link: contact.into(),
+                what: "That is a contact link for kim@example.org. You are asked about it once you are logged in.".into()
+            }
+        );
+        assert_eq!(pasted(contact), Pasted::Join(contact.into()));
         assert_eq!(typed("heimdall://nothing"), Typed::BadLink);
 
         // A bare name is on the invitation's domain; another domain is not.

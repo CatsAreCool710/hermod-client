@@ -290,6 +290,12 @@ pub(crate) fn account_dialog(app: &Shared) {
         1,
         "Requests and invites from anyone else are dropped, and their senders are not told. With My contacts, no contact request reaches you.",
     );
+    paged.text(
+        1,
+        "A contact link lets whoever holds it send you a contact request, whatever you take requests from.",
+    );
+    paged.command(1, "S&hare a contact link...", app, crate::ID_CONTACT_LINK);
+    paged.command(1, "Contact lin&ks...", app, crate::ID_CONTACT_LINKS);
     paged.command(1, "&Blocked people and servers...", app, crate::ID_BLOCKED);
 
     paged.command(2, "Change pass&word...", app, crate::ID_CHANGE_PASSWORD);

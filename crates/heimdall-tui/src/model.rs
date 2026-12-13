@@ -365,6 +365,8 @@ pub fn pasted(text: &str) -> Pasted {
     let what = link.describe();
     match link {
         HeimdallLink::Channel(c) => Pasted::Join(c.to_string()),
+        // The engine says whom it is for and asks.
+        HeimdallLink::Contact(c) => Pasted::Join(c.to_string()),
         HeimdallLink::Login(_) => Pasted::Say(format!(
             "That is {what}. To log in with it, type account logout, which forgets this computer's login and keys for the account used now, then paste it at the address on the login screen."
         )),
@@ -978,6 +980,16 @@ impl Model {
                 }
                 self.login.message = vec![format!(
                     "That is {}. It is added once you are logged in. Type your address to log in.",
+                    printable(&what)
+                )];
+            }
+            Some(link @ HeimdallLink::Contact(_)) => {
+                let what = link.describe();
+                if let HeimdallLink::Contact(c) = link {
+                    self.login.join_after = Some(c.to_string());
+                }
+                self.login.message = vec![format!(
+                    "That is {}. You are asked about it once you are logged in. Type your address to log in.",
                     printable(&what)
                 )];
             }
@@ -1897,6 +1909,8 @@ impl Model {
             | Event::Say(_)
             | Event::ChannelLink { .. }
             | Event::ChannelLinks { .. }
+            | Event::ContactLink { .. }
+            | Event::ContactLinks { .. }
             | Event::PublicChannels { .. }
             | Event::JoinRequests { .. }
             | Event::Retention { .. }
