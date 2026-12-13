@@ -105,6 +105,18 @@ pub fn allowed(command: &Command) -> bool {
             | Command::ContactLink(_)
             | Command::SetNickname { .. }
             | Command::ChannelLink(_)
+            // A channel's invite links, the public lists and requests
+            // to join: what the terminal commands `channel link`,
+            // `channel browse`, `channel ask` and `channel requests`
+            // send.
+            | Command::CreateChannelLink { .. }
+            | Command::ChannelLinks(_)
+            | Command::RevokeChannelLink { .. }
+            | Command::RevokeChannelLinks(_)
+            | Command::PublicChannels(_)
+            | Command::AskToJoin(_)
+            | Command::JoinRequests(_)
+            | Command::AnswerJoinRequest { .. }
             // A pairing ticket is an admin request with a ticket made here,
             // which the socket carries anyway.
             | Command::PairTicket { .. }
@@ -1297,6 +1309,30 @@ mod tests {
             r#"{"TalkTargets":{"mode":"selected","selected":{"kind":"channel","name":"Lobby"},"last_heard":null}}"#
         );
         assert!(allowed(&Command::Talk) && allowed(&Command::SetTalkMode(Default::default())));
+        // What `channel link`, `channel browse`, `channel ask` and
+        // `channel requests` send goes through too.
+        for command in [
+            Command::CreateChannelLink {
+                channel: "Den".into(),
+                terms: Default::default(),
+            },
+            Command::ChannelLinks("Den".into()),
+            Command::RevokeChannelLink {
+                channel: "Den".into(),
+                link: 1,
+            },
+            Command::RevokeChannelLinks("Den".into()),
+            Command::PublicChannels(None),
+            Command::AskToJoin("Den".into()),
+            Command::JoinRequests("Den".into()),
+            Command::AnswerJoinRequest {
+                channel: "Den".into(),
+                who: "sam@example.org".into(),
+                let_in: true,
+            },
+        ] {
+            assert!(allowed(&command), "{command:?}");
+        }
         assert_eq!(
             line(&Command::SendMessage {
                 to: Target::Contact("sam@example.org".into()),
