@@ -2239,13 +2239,24 @@ struct Vault {
     join_tickets: std::collections::BTreeMap<String, links::PendingTicket>,
     /// For each invite-only channel's room that the channel moved to
     /// while this account was a member: the ticket for that room which
-    /// the admin who moved the channel signed, and sealed for the
-    /// members of the room it left ([`heimdall_proto::MoveNote`]).
-    /// Every device of the account shows it when it comes into the
-    /// room's encrypted group, for as long as the channel is there:
-    /// the ticket the account once joined with names another room.
+    /// the admin who moved the channel made and signed, and sealed for
+    /// the members of the room it left ([`heimdall_proto::MoveNote`]).
+    /// Every device of the account signs for it and shows it when it
+    /// comes into the room's encrypted group, for as long as the
+    /// channel is there: the ticket the account once joined with names
+    /// another room.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    move_passes: std::collections::BTreeMap<String, heimdall_proto::TicketRecord>,
+    move_passes: std::collections::BTreeMap<String, heimdall_proto::MovePass>,
+    /// For each invite-only channel's room: the accounts that came into
+    /// its encrypted group with no ticket that checks out, and are
+    /// still in it. This account's devices take them out and seal
+    /// nothing for the room while they are there. Kept here so that
+    /// they are remembered when a device connects again or the app
+    /// starts again: a server that hosts the channel can refuse the
+    /// change that takes such an account out, and close the
+    /// connection.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    refused_joins: std::collections::BTreeMap<String, std::collections::BTreeSet<joins::Refused>>,
     /// The listed invite-only channels this account asked to join and
     /// has no answer about yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2570,9 +2581,12 @@ struct Policy {
     /// on the channel's staff.
     ended: Vec<String>,
     /// Accounts that came into an invite-only channel's group with a
-    /// ticket that did not check out, as addresses are compared: taken
-    /// out, as someone banned is.
-    refused: HashSet<String>,
+    /// ticket that did not check out: taken out, as someone banned is.
+    /// Each is an address as addresses are compared, with the identity
+    /// key its device showed. The key is part of it: anyone who gets
+    /// into the group can show a device under another member's
+    /// address, and that must not take the member's own devices out.
+    refused: HashSet<joins::Refused>,
 }
 
 impl Policy {
@@ -2595,11 +2609,7 @@ impl Policy {
         if self.ended.iter().any(|e| same_address(e, &m.address)) {
             return false;
         }
-        if !self.refused.is_empty()
-            && self
-                .refused
-                .contains(&heimdall_proto::account_key(&m.address))
-        {
+        if !self.refused.is_empty() && self.refused.contains(&joins::refused(m)) {
             return false;
         }
         if self.refreshing.contains(&m.address) {
@@ -2956,10 +2966,13 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// when the channel's server let it in.
     ticket_joins: HashMap<String, Instant>,
     /// For each invite-only channel's room: the accounts that came into
-    /// its group with a ticket that did not check out, as addresses
-    /// are compared. They do not belong in the group
-    /// ([`Session::joins_judged`]).
-    refused_joins: HashMap<String, HashSet<String>>,
+    /// its group with a ticket that did not check out, while this
+    /// device was connected. They do not belong in the group
+    /// ([`Session::joins_judged`]). The vault has them too
+    /// ([`Vault::refused_joins`]), and what counts is both: another
+    /// device of this account may clear the vault's before this one
+    /// has seen the account go.
+    refused_joins: HashMap<String, HashSet<joins::Refused>>,
     /// The channels a move to a new key is due for, and when this
     /// device makes each unless another has: see
     /// [`Session::key_move_due`].
@@ -5378,9 +5391,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // The join ticket this account came with, until it is in.
         let pending = self.vault.join_tickets.get(&key.id());
         let ticket = pending.and_then(|t| heimdall_proto::JoinTicket::from_text(&t.ticket));
-        // This device signs, with the account's key, that the account
-        // joins with this ticket: as a guest for the time the link
-        // said, or as a member, and to listen only if the link said so.
+        // This device signs that the account joins with this ticket:
+        // as a guest for the time the link said, or as a member, and
+        // to listen only if the link said so. It signs with the
+        // account's key, and with the ticket's own, which proves that
+        // it holds the ticket. The ticket itself goes to no server.
         // The channel's server lets a new member in only with that. The
         // members' devices go by it too, not by a server's word: they
         // take a guest out of the group at the end of a pass, hold a
@@ -5389,7 +5404,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             (Some(pending), Some(ticket), Some(secret)) => Some(secret.sign_join_accept(
                 &key.id(),
                 &self.address,
-                &ticket.hash(),
+                ticket,
                 pending.guest.unwrap_or(0),
                 pending.listener,
                 self.sign_time(),
@@ -5403,7 +5418,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             auth_key: key.auth_key(),
             proof,
             watch,
-            ticket,
             accept,
         }))
     }
@@ -5675,7 +5689,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             refreshing: self.refreshing.clone(),
             rules: self.channel_rules(id),
             ended: self.ended_guests(id),
-            refused: self.refused_joins.get(id).cloned().unwrap_or_default(),
+            refused: self.refused_in(id),
             directory: self
                 .directory
                 .iter()
@@ -5745,12 +5759,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match self.keys.tidy(&key, &|m| policy.belongs(m)) {
             Ok(Some(c)) => (vec![Self::commit_message(id, c)], false),
             Ok(None) => {
-                // Whoever's guest pass ended is out of the group now.
+                // Whoever's guest pass ended is out of the group now,
+                // and so is whoever joined with no ticket that checks
+                // out.
                 self.ended_settled(id);
+                let out = self.refused_settled(id);
                 let members = self.keys.members(id);
                 let clean = !members.is_empty()
                     && members.iter().all(|m| policy.known(m) && policy.trusted(m));
-                (Vec::new(), clean)
+                (out, clean)
             }
             Err(e) => {
                 self.group_failed(id, e);
@@ -5901,22 +5918,25 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             && local <= epoch
         {
             let mut caught_up = true;
+            // What remembering whom this device turned down sends.
+            let mut judged = Vec::new();
             for c in commits {
                 let applied = self.keys.apply(&key, c.epoch, &c.commit);
-                self.joins_judged(&id, c.accept);
+                judged.extend(self.joins_judged(&id, c.accept));
                 if !matches!(applied, Ok(Applied::Merged | Applied::Stale)) {
                     caught_up = false;
                     break;
                 }
             }
             if caught_up && self.keys.epoch(&id) == Some(epoch) {
-                let out = self.in_sync(&id);
+                judged.extend(self.in_sync(&id));
                 self.lists_changed();
-                return out;
+                return judged;
             }
             // Could not follow along: join afresh.
             self.keys.forget(&id);
-            return self.fetch(&id).into_iter().collect();
+            judged.extend(self.fetch(&id));
+            return judged;
         }
         let Some(info) = group_info else {
             self.keys.forget(&id);
@@ -5940,24 +5960,31 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// into the room's encrypted group: the ticket this account joined
     /// the room with and what it signed for it, as the channel's
     /// server handed both back, or else the ticket that the move to
-    /// this room carried. What the account signed says which room the
-    /// server's pair is for: after a move the server still hands on
-    /// the ticket for the room the channel left.
+    /// this room carried, signed for here. What the account signed
+    /// says which room the server's pair is for: after a move the
+    /// server still hands on the ticket for the room the channel left.
     fn join_note(&self, id: &str) -> heimdall_proto::JoinNote {
         let joined = self.join_notes.get(id);
         let accept = self.join_accepts.get(id).filter(|accept| {
-            joined.is_some_and(|ticket| ticket.fits(accept))
+            joined.is_some_and(|ticket| ticket.taken_with(id, accept))
                 && self
                     .identity
                     .as_ref()
                     .is_some_and(|i| accept.holds(id, &i.identity_key))
         });
-        match (accept, self.vault.move_passes.get(id)) {
-            (None, Some(pass)) => heimdall_proto::JoinNote {
-                ticket: Some(pass.clone()),
-                accept: None,
+        match (accept, self.vault.move_passes.get(id), self.keys.secret()) {
+            (None, Some(pass), Some(secret)) => heimdall_proto::JoinNote {
+                ticket: Some(pass.record.clone()),
+                accept: Some(secret.sign_join_accept(
+                    id,
+                    &self.address,
+                    &pass.ticket,
+                    0,
+                    false,
+                    self.sign_time(),
+                )),
             },
-            (accept, _) => heimdall_proto::JoinNote {
+            (accept, ..) => heimdall_proto::JoinNote {
                 ticket: joined.cloned(),
                 accept: accept.cloned(),
             },
@@ -6042,8 +6069,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let applied = self.keys.apply(&key, epoch, &commit);
         // Whoever the change brought in is looked at before the group
         // is tidied, which takes out whom this turns down.
-        self.joins_judged(&id, accept);
-        let out = match applied {
+        let mut out = self.joins_judged(&id, accept);
+        out.extend(match applied {
             Ok(Applied::Merged) => self.in_sync(&id),
             Ok(Applied::Stale) => Vec::new(),
             // The members' devices keep taking this device out of an
@@ -6073,10 +6100,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.keys.forget(&id);
                 self.fetch(&id).into_iter().collect()
             }
-        };
+        });
         // Someone may have joined or left the group.
         self.lists_changed();
-        let mut out = out;
         out.extend(self.audit_removals());
         out
     }
@@ -11028,7 +11054,7 @@ mod tests {
         assert!(policy.belongs(&sam));
         // Nor does an account that came in with a join ticket that did
         // not check out, however its address is written.
-        policy.refused = HashSet::from([heimdall_proto::account_key("Sam@Example.org")]);
+        policy.refused = HashSet::from([super::joins::refused(&member("Sam@Example.org", "x", 2))]);
         assert!(!policy.belongs(&sam) && !policy.trusted(&sam));
         assert!(policy.belongs(&member("kim@example.org", "laptop-0001", 1)));
         policy.refused.clear();

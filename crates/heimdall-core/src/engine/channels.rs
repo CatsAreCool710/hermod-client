@@ -1016,6 +1016,7 @@ pub(super) fn same_channel(a: &str, b: &str) -> bool {
 pub(super) fn forget_channel(v: &mut super::Vault, name: &str, room: &str) {
     v.join_tickets.remove(room);
     v.move_passes.remove(room);
+    v.refused_joins.remove(room);
     let k = heimdall_proto::channel_key(name);
     v.channels.retain(|c| heimdall_proto::channel_key(c) != k);
     v.private_channels.remove(&k);
@@ -1084,7 +1085,7 @@ pub(super) struct PendingMove {
     tries: u32,
     /// The ticket for the new room that went with the move, once it
     /// was sent: an invite-only room's members show it.
-    pass: Option<heimdall_proto::TicketRecord>,
+    pass: Option<heimdall_proto::MovePass>,
 }
 
 /// Where a channel moved, as the server said.
@@ -1320,17 +1321,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // The members' devices take nobody into an invite-only room's
         // encrypted group without a ticket, and the tickets of the room
         // the channel leaves are not for the new one. So the move
-        // carries one: signed here for the new room, with no terms and
-        // a hash that no ticket has, and sealed with the key, so that
-        // only the members of the group as it is now get it.
+        // carries one: made and signed here for the new room, with no
+        // terms, and sealed with the key, so that only the members of
+        // the group as it is now get it. No server is told of it.
         let pass = (!public).then(|| {
-            admin.sign_ticket(
+            let ticket = heimdall_proto::JoinTicket::random();
+            let record = admin.sign_ticket(
                 &new_room,
                 &self.address,
-                &heimdall_proto::JoinTicket::random().hash(),
+                (&ticket.hash(), &ticket.key()),
                 &heimdall_proto::TicketTerms::default(),
                 self.sign_time(),
-            )
+            );
+            heimdall_proto::MovePass { ticket, record }
         });
         let note = MoveNote {
             key: key.to_bytes().to_vec(),
@@ -1569,7 +1572,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         name: &str,
         new_room: &str,
         key: [u8; 32],
-        pass: Option<heimdall_proto::TicketRecord>,
+        pass: Option<heimdall_proto::MovePass>,
     ) -> Vec<Out> {
         // Whoever was kicked with a change of key, and was still in the
         // group this move was sealed for: another admin moved the
@@ -1661,6 +1664,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // now. The one for the new room is kept only for an
             // invite-only room: a public one takes anyone.
             v.move_passes.remove(&old);
+            v.refused_joins.remove(&old);
             match pass.clone().filter(|_| !public) {
                 Some(pass) => {
                     v.move_passes.insert(new.clone(), pass);

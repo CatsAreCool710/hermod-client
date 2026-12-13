@@ -771,7 +771,8 @@ person out until an Admin or Owner lifts it.
 An invite-only channel takes a new member only with an invite link or
 an invitation. Each holds two secrets: the channel's key, and a join
 ticket. The key lets an app read and hear the channel. The ticket is
-what the channel's server checks before it lets a new account in. Both
+what lets a new account in: your app shows the channel's server, and
+the members' apps, that it holds the ticket. Both
 are in the part of the link after the number sign, which no app sends
 to a server when the link is opened.
 
@@ -817,8 +818,10 @@ when it is made.
 What the channel's server knows about a link: a fingerprint of the
 ticket, which channel it is for, who made it, its label, when it ends,
 and its number of uses so far. It does not know the channel's name or
-its key, and it never has the ticket itself until someone joins with
-it.
+its key, and it never has the ticket itself. When you join, your app
+signs with a key that only the ticket gives. The server checks that
+signature, and so does every member's app. A copy of everything the
+server stores lets nobody into the channel.
 
 Once you are in the channel you do not need a ticket again, on any of
 your devices, while you stay a member. You need a new link in these
@@ -854,7 +857,24 @@ out of the channel's encrypted group." When the link is not one that a
 member or the staff signed, it says "Sam joined Den with an invite
 link that did not check out: nobody in the channel signed the link.
 This device takes them out of the channel's encrypted group." The
-person who was taken out is told "The members' apps did not take the
+other reasons it can give in that message are:
+
+- "their app did not show what they signed to join"
+- "the link they showed is not the one they signed for"
+- "they did not show that they hold the link": the newcomer has what
+  the link's maker signed, which the channel's server stores, and not
+  the link itself.
+- "whoever made the link does not belong in the channel": the link is
+  from someone whom your app is taking out of the channel.
+- "only the channel's staff can invite people to it"
+- "a guest made the link, and guests cannot invite"
+- "a listener made the link, and it is not listen-only"
+
+Your account remembers whom your app takes out until they are out of
+the channel, on all your devices and when the app starts again. Until
+then your app sends no voice and no messages to the channel.
+
+The person who was taken out is told "The members' apps did not take the
 invite link you joined Den with: they could not check who made it. Den
 stays in your channels, closed. Ask a member for a new invite link,
 and join with it."

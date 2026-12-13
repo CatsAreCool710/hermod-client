@@ -2100,7 +2100,6 @@ async fn eavesdropper(
             auth_key: room.auth_key(),
             proof: room.prove(&challenge),
             watch: None,
-            ticket: None,
             accept: None,
         },
     };
@@ -6834,6 +6833,74 @@ async fn the_key_alone_gets_nobody_into_an_invite_only_channel() {
     )
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
+    bo.send(Command::History(den.clone()));
+    let Event::History { items, .. } = bo.wait(|e| matches!(e, Event::History { .. })).await else {
+        unreachable!()
+    };
+    assert!(
+        !items.iter().any(|i| i.line().contains("for members")),
+        "{items:?}"
+    );
+}
+
+/// Whom a member's device turned down stays turned down when the
+/// device connects again. Here the channel's server ([`RogueHub`]) lets
+/// Bo in with nothing to show, drops the change by which Kim's device
+/// takes Bo out, and Kim's app closes. Before, a device remembered
+/// whom it turned down only for as long as it was connected: when Kim
+/// came back, Bo was a member like any other, and read all that was
+/// said. Now the account's vault remembers, so Kim's device takes Bo
+/// out as soon as it is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn whom_a_device_turned_down_stays_out_when_it_connects_again() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    kim.send(Command::ChannelLink("Den".into()));
+    let Event::ChannelLink { link, .. } =
+        kim.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+
+    // The hub lets Bo in with nothing to show, and keeps Bo in.
+    hub.lets_in_bare("Bo");
+    hub.drops_changes_of(Some("Kim"));
+    bo.send(Command::JoinLink(link));
+    const REFUSED: &str = "bo came into Den with no invite link to show, and is not on its staff. This device takes them out of the channel's encrypted group.";
+    kim.wait_up_to(
+        Duration::from_secs(60),
+        |e| matches!(e, Event::Say(said) if said == REFUSED),
+    )
+    .await;
+    close(&mut kim).await;
+    drop(kim);
+
+    // Kim's app starts again, with nothing in memory.
+    hub.drops_changes_of(None);
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    // Bo's device is taken out until it gives up.
+    bo.wait_up_to(Duration::from_secs(120), |e| {
+        matches!(e, Event::Say(said) if said.starts_with("The members' apps did not take the invite link you joined Den with"))
+    })
+    .await;
+    kim.wait_up_to(Duration::from_secs(60), |e| {
+        *e == Event::Secured(den.clone())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    kim.send(Command::SendMessage {
+        to: den.clone(),
+        text: "for members".into(),
+        reply_to: None,
+    });
+    tokio::time::sleep(Duration::from_secs(2)).await;
     bo.send(Command::History(den.clone()));
     let Event::History { items, .. } = bo.wait(|e| matches!(e, Event::History { .. })).await else {
         unreachable!()

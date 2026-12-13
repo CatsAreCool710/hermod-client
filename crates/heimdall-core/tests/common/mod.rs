@@ -901,6 +901,9 @@ struct Rogue {
     signs_for: Option<String>,
     /// The account it lets in with nothing to show, in lower case.
     bare: Option<String>,
+    /// The account whose changes to encrypted groups it drops, in
+    /// lower case.
+    drops_changes_of: Option<String>,
     /// The account it hands the ticket of the first room it joined
     /// for every room after, in lower case, with that room, ticket and
     /// what the account signed for it, once seen.
@@ -989,6 +992,14 @@ impl RogueHub {
     /// that is an account the server let in on the key alone.
     pub fn lets_in_bare(&self, account: &str) {
         self.state.lock().unwrap().bare = Some(account.to_lowercase());
+    }
+
+    /// From here on the hub drops every change `account`'s devices
+    /// make to an encrypted group, and gives no answer: a server that
+    /// keeps in a group whom the members' devices take out of it.
+    /// `None` ends that.
+    pub fn drops_changes_of(&self, account: Option<&str>) {
+        self.state.lock().unwrap().drops_changes_of = account.map(str::to_lowercase);
     }
 
     /// From here on `account` comes into every room after the first it
@@ -1084,13 +1095,14 @@ async fn rogue_connection(
                                 RoomRequest::CreateTicket {
                                     room,
                                     hash,
+                                    key,
                                     label,
                                     expires_in,
                                     uses,
                                     guest,
                                     listener,
                                     made,
-                                    signature: Some(_),
+                                    signature: _,
                                 },
                         }) if state.lock().unwrap().signs_for.as_deref()
                             == Some(account.as_str()) =>
@@ -1108,25 +1120,33 @@ async fn rogue_connection(
                             let forged = heimdall_e2ee::AccountSecret::generate().sign_ticket(
                                 &room,
                                 &format!("{account}@example.org"),
-                                &hash,
+                                (&hash, &key),
                                 &terms,
                                 made,
                             );
                             let request = RoomRequest::CreateTicket {
                                 room,
                                 hash,
+                                key,
                                 label,
                                 expires_in,
                                 uses,
                                 guest,
                                 listener,
                                 made,
-                                signature: Some(forged.signature),
+                                signature: forged.signature,
                             };
                             let forged = Message::text(ClientMessage::Room { request }.to_json());
                             if to_server.send(forged).await.is_err() {
                                 break;
                             }
+                            continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::Commit { .. },
+                        }) if state.lock().unwrap().drops_changes_of.as_deref()
+                            == Some(account.as_str()) =>
+                        {
                             continue;
                         }
                         Ok(ClientMessage::Room {

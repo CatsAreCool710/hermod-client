@@ -312,17 +312,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         None
     }
 
-    /// What asks the channel's server to take the ticket with `hash`,
-    /// which has `terms`. None, and said, before this device has the
+    /// What asks the channel's server to take `ticket`, which has
+    /// `terms`, by its hash and the public half of its key: the ticket
+    /// itself stays here. None, and said, before this device has the
     /// account's key.
     fn create_ticket(
         &mut self,
         id: &str,
-        hash: Vec<u8>,
+        ticket: &JoinTicket,
         terms: heimdall_proto::TicketTerms,
     ) -> Option<Out> {
         // Signed by this device with the account's key, over the room,
-        // this account, the hash, every one of the terms and the time.
+        // this account, the hash, the ticket's key, every one of the
+        // terms and the time.
         // The channel's server takes a ticket from the staff only as a
         // key on the signed staff list signed it. A member's it keeps as
         // it comes, and the members' devices check it against the
@@ -334,7 +336,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return None;
         };
         let made = self.sign_time();
-        let record = secret.sign_ticket(id, &self.address, &hash, &terms, made);
+        let (hash, key) = (ticket.hash().to_vec(), ticket.key());
+        let record = secret.sign_ticket(id, &self.address, (&hash, &key), &terms, made);
         let heimdall_proto::TicketTerms {
             label,
             expires_in,
@@ -345,13 +348,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         Some(room(RoomRequest::CreateTicket {
             room: id.to_string(),
             hash,
+            key,
             label,
             expires_in,
             uses,
             guest,
             listener,
             made,
-            signature: Some(record.signature),
+            signature: record.signature,
         }))
     }
 
@@ -411,7 +415,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             domain,
             name: local.to_string(),
             key: Some(self.channel_room(channel).to_bytes()),
-            ticket: Some(ticket),
+            ticket: Some(ticket.clone()),
             local: self.reach_of(channel) == heimdall_proto::Reach::Local,
             maker: self.maker_of(channel),
             guest: checked.guest,
@@ -421,7 +425,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             label: checked.label.clone(),
             ..terms
         };
-        let Some(request) = self.create_ticket(&id, hash.clone(), checked) else {
+        let Some(request) = self.create_ticket(&id, &ticket, checked) else {
             return Vec::new();
         };
         self.pending_links.insert(
@@ -468,7 +472,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let hash = ticket.hash().to_vec();
         let Some(request) = self.create_ticket(
             &id,
-            hash.clone(),
+            ticket,
             heimdall_proto::TicketTerms {
                 label: Some("Invitation".into()),
                 expires_in: Some(heimdall_proto::INVITATION_TICKET_DAYS * 86_400),

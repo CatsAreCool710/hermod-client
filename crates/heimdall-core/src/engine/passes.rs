@@ -808,6 +808,11 @@ fn guest_until_words(until: u64) -> String {
 mod tests {
     use super::*;
 
+    /// A join ticket for the tests: the same for the same number.
+    fn ticket(n: u8) -> heimdall_proto::JoinTicket {
+        heimdall_proto::JoinTicket::from_text(&heimdall_proto::to_b64(&[n; 16])).unwrap()
+    }
+
     /// Someone who joined with a listen-only ticket is held to
     /// listening by what their own device signed, as the server handed
     /// it on, and by nothing the server says besides: not by a
@@ -823,7 +828,7 @@ mod tests {
         );
         let keys = [sam.identity_key()];
         let at = 1_800_000_000;
-        let listens = sam.sign_join_accept("room", "sam@example.org", &[7; 32], 0, true, at);
+        let listens = sam.sign_join_accept("room", "sam@example.org", &ticket(7), 0, true, at);
         let held = |joins: &[JoinAccept], keys: &[Vec<u8>], rules: Option<&Policy>| {
             listens_by_ticket(joins, "room", "Sam@example.org", keys, rules)
         };
@@ -837,16 +842,16 @@ mod tests {
             &[other.identity_key()],
             None
         ));
-        let forged = other.sign_join_accept("room", "sam@example.org", &[7; 32], 0, true, at);
+        let forged = other.sign_join_accept("room", "sam@example.org", &ticket(7), 0, true, at);
         assert!(!held(std::slice::from_ref(&forged), &keys, None));
         let elsewhere =
-            sam.sign_join_accept("other room", "sam@example.org", &[7; 32], 0, true, at);
+            sam.sign_join_accept("other room", "sam@example.org", &ticket(7), 0, true, at);
         assert!(!held(&[elsewhere], &keys, None));
-        let of_another = sam.sign_join_accept("room", "ana@example.org", &[7; 32], 0, true, at);
+        let of_another = sam.sign_join_accept("room", "ana@example.org", &ticket(7), 0, true, at);
         assert!(!held(&[of_another], &keys, None));
         // A member who signed for a ticket that lets them talk is none,
         // though the server hands on the signature with the bit set.
-        let talks = sam.sign_join_accept("room", "sam@example.org", &[8; 32], 0, false, at);
+        let talks = sam.sign_join_accept("room", "sam@example.org", &ticket(8), 0, false, at);
         let changed = JoinAccept {
             listener: true,
             ..talks.clone()
@@ -855,14 +860,15 @@ mod tests {
         assert!(!held(&[changed], &keys, None));
         // The newest counts. Joined again later with a ticket that
         // lets them talk: a member. The other way round: a Listener.
-        let later = sam.sign_join_accept("room", "sam@example.org", &[9; 32], 0, false, at + 60);
+        let later = sam.sign_join_accept("room", "sam@example.org", &ticket(9), 0, false, at + 60);
         assert!(!held(&[listens.clone(), later], &keys, None));
-        let earlier = sam.sign_join_accept("room", "sam@example.org", &[9; 32], 0, false, at - 60);
+        let earlier =
+            sam.sign_join_accept("room", "sam@example.org", &ticket(9), 0, false, at - 60);
         assert!(held(&[earlier, listens.clone()], &keys, None));
         // A forged one that claims to be newer does not hide the real
         // one.
         let newer_forged =
-            other.sign_join_accept("room", "sam@example.org", &[7; 32], 0, false, at + 600);
+            other.sign_join_accept("room", "sam@example.org", &ticket(7), 0, false, at + 600);
         assert!(held(&[listens.clone(), newer_forged], &keys, None));
         // Until the rules say an admin made them a full member after
         // they joined. Kept long before, and back with a listen-only
@@ -895,7 +901,8 @@ mod tests {
         let keys = [sam.identity_key()];
         let (start, hour) = (1_800_000_000, 3600);
         let end = start + u64::from(hour);
-        let signed = sam.sign_join_accept("room", "sam@example.org", &[7; 32], hour, false, start);
+        let signed =
+            sam.sign_join_accept("room", "sam@example.org", &ticket(7), hour, false, start);
         assert!(pass_is_over(&signed, "room", &keys, None, end));
         assert!(pass_is_over(&signed, "room", &keys, None, end + 86_400));
         // A device that pins an older key and knows the listed one too.
@@ -913,7 +920,7 @@ mod tests {
             end
         ));
         let forged =
-            other.sign_join_accept("room", "sam@example.org", &[7; 32], hour, false, start);
+            other.sign_join_accept("room", "sam@example.org", &ticket(7), hour, false, start);
         assert!(!pass_is_over(&forged, "room", &keys, None, end));
         // What Sam signed for another channel, or what was changed
         // since: another account, a shorter pass, an earlier start.

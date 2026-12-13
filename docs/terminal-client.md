@@ -365,10 +365,11 @@ above. The messages are the same as in the desktop app: see
 An invite-only channel takes a new member only with an invite link or
 an invitation. Each holds the channel's key and a join ticket, both
 after the number sign, which the program sends to no server when the
-link is opened. The channel's server checks the ticket before it lets a
-new account in. It keeps a fingerprint of the ticket, who made it, its
-label, when it ends and how many times it was used. It does not know
-the channel's name or key.
+link is opened. The channel's server checks that the program holds the
+ticket before it lets a new account in: the program signs with a key
+that only the ticket gives. It keeps a fingerprint of the ticket, who
+made it, its label, when it ends and how many times it was used. It
+does not know the channel's name or key, and is never sent the ticket.
 
 `channel link create expires 1d uses 5 label Choir` answers with one
 line: "Invite link to Den:", the link, and "It lasts 1 day and lets 5
