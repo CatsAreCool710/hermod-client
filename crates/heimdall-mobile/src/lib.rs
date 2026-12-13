@@ -1643,7 +1643,7 @@ mod tests {
             }],
             bots: Vec::new(),
             settings: serde_json::from_str(
-                r#"{"signups":"closed","talk_seconds":60,"voice_packet_ms":10,
+                r#"{"signups":"closed","talk_seconds":60,"voice_quality":"high","voice_packet_ms":10,
                 "history":{"text_days":30,"text_count":1000,"voice_hours":24,"voice_count":100},
                 "invites":{"members":false,"days":7,"per_member":0},"announcement_days":7}"#,
             )
@@ -1776,7 +1776,7 @@ mod tests {
 
     #[test]
     fn server_settings_are_checked_as_the_server_checks_them() {
-        let now = r#"{"signups":"closed","talk_seconds":60,"voice_packet_ms":10,
+        let now = r#"{"signups":"closed","talk_seconds":60,"voice_quality":"high","voice_packet_ms":10,
             "history":{"text_days":30,"text_count":1000,"voice_hours":24,"voice_count":100},
             "invites":{"members":false,"days":7,"per_member":0},"announcement_days":7}"#;
         let fine =
