@@ -220,6 +220,10 @@ pub(super) struct PendingTicket {
     /// channel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) guest: Option<u32>,
+    /// The link said the ticket is listen-only: this device signs for
+    /// that too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) listener: bool,
 }
 
 impl std::fmt::Debug for PendingTicket {
@@ -236,6 +240,7 @@ impl PendingTicket {
             ticket: ticket.map(JoinTicket::to_text).unwrap_or_default(),
             invited,
             guest: None,
+            listener: false,
         }
     }
 }
@@ -283,14 +288,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// What asks the channel's server to take the ticket with `hash`,
-    /// which has `terms`.
-    fn create_ticket(&self, id: &str, hash: Vec<u8>, terms: heimdall_proto::TicketTerms) -> Out {
-        // Signed where this account is on the channel's staff, over the
-        // hash and every one of the terms: the channel's server takes a
-        // staff member's ticket only as it was signed, so no server on
-        // the way changes it or makes one in this account's name.
-        let action = heimdall_proto::ticket_create_action(&hash, &terms);
-        let signature = self.admin_signature(id, &action);
+    /// which has `terms`. None, and said, before this device has the
+    /// account's key.
+    fn create_ticket(
+        &mut self,
+        id: &str,
+        hash: Vec<u8>,
+        terms: heimdall_proto::TicketTerms,
+    ) -> Option<Out> {
+        // Signed by this device with the account's key, over the room,
+        // this account, the hash, every one of the terms and the time.
+        // The channel's server takes a ticket from the staff only as a
+        // key on the signed staff list signed it. A member's it keeps as
+        // it comes, and the members' devices check it against the
+        // member's key in the encrypted group when someone joins with
+        // it. So no server on the way changes a ticket or makes one in
+        // this account's name.
+        let Some(secret) = self.keys.secret() else {
+            self.say("Still connecting for conversations. Try again in a moment.");
+            return None;
+        };
+        let made = self.sign_time();
+        let record = secret.sign_ticket(id, &self.address, &hash, &terms, made);
         let heimdall_proto::TicketTerms {
             label,
             expires_in,
@@ -298,7 +317,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             guest,
             listener,
         } = terms;
-        room(RoomRequest::CreateTicket {
+        Some(room(RoomRequest::CreateTicket {
             room: id.to_string(),
             hash,
             label,
@@ -306,8 +325,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             uses,
             guest,
             listener,
-            signature,
-        })
+            made,
+            signature: Some(record.signature),
+        }))
     }
 
     /// A link to a channel, for the user to share: for an invite-only
@@ -376,7 +396,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             label: checked.label.clone(),
             ..terms
         };
-        let request = self.create_ticket(&id, hash.clone(), checked);
+        let Some(request) = self.create_ticket(&id, hash.clone(), checked) else {
+            return Vec::new();
+        };
         self.pending_links.insert(
             hash,
             PendingLink {
@@ -419,7 +441,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     ) -> Vec<Out> {
         let id = self.channel_id(channel);
         let hash = ticket.hash().to_vec();
-        let request = self.create_ticket(
+        let Some(request) = self.create_ticket(
             &id,
             hash.clone(),
             heimdall_proto::TicketTerms {
@@ -429,7 +451,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 guest: None,
                 listener: false,
             },
-        );
+        ) else {
+            return Vec::new();
+        };
         self.pending_links.insert(
             hash,
             PendingLink {

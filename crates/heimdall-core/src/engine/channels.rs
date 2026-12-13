@@ -506,6 +506,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// when they verified you). Any member may, as anyone holding the key
     /// could pass it on anyway.
     pub(super) fn invite_to_channel(&mut self, channel: &str, who: &str) -> Vec<Out> {
+        self.invite_answering(channel, who, None)
+    }
+
+    /// As [`Session::invite_to_channel`], for an invitation that
+    /// answers a request to join made with `request`: it carries that
+    /// token, by which the asker's device knows it for the answer.
+    pub(super) fn invite_answering(
+        &mut self,
+        channel: &str,
+        who: &str,
+        request: Option<&heimdall_proto::RequestToken>,
+    ) -> Vec<Out> {
         if !self.has_channel(channel) {
             self.say(format!("{channel} is not in your channels."));
             return Vec::new();
@@ -554,6 +566,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.maker_of(channel).as_deref(),
             self.vault.profile.share.as_ref(),
             ticket.as_ref(),
+            request,
         ) {
             Ok(data) => {
                 let said = if trust == Trust::Stranger {
@@ -621,9 +634,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let contact = self.contact(from).is_some_and(|c| c.added);
-        // This account asked to join the channel: the invitation is the
-        // answer, from whoever on the channel's staff sent it.
-        let asked = self.asked_of(&channel, &invite.hub);
+        // This account asked to join the channel, and the invitation
+        // carries the token of that request, which only the channel's
+        // staff were shown: it is the answer, from whoever of them sent
+        // it. One that only names the channel is an invitation like any
+        // other.
+        let asked = self.asked_of(&channel, &invite.hub, invite.request.as_ref());
         // From someone whose invites are not taken: dropped, and they are
         // not told.
         if !(self.takes_from(&address, contact) || asked && !self.is_blocked(&address)) {
@@ -1701,6 +1717,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ticket: invite.ticket.clone().unwrap_or_default(),
             invited: true,
             guest: None,
+            listener: false,
         };
         self.join_channel(
             &invite.channel,
@@ -1757,6 +1774,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // kept until the channel has opened.
         let ticket = link.key.map(|_| super::links::PendingTicket {
             guest: link.guest.filter(|_| link.ticket.is_some()),
+            listener: link.listener && link.ticket.is_some(),
             ..super::links::PendingTicket::new(link.ticket.as_ref(), false)
         });
         // What the link says of whoever joins with it, before joining:

@@ -29,9 +29,27 @@ pub(super) struct Asked {
     pub(super) hub: String,
     /// When this account asked, in Unix seconds.
     pub(super) at: u64,
+    /// The token this account's device made for the request, as text.
+    /// The channel's server keeps it with the request and shows it to
+    /// the channel's staff, and their answer carries it back: an
+    /// invitation or a refusal that names the channel and has another
+    /// token, or none, is no answer to this request. None for a
+    /// request made by an app from before there were tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) token: Option<String>,
 }
 
 impl Asked {
+    /// Whether `token` is the one this request was made with.
+    fn has(&self, token: Option<&heimdall_proto::RequestToken>) -> bool {
+        match (&self.token, token) {
+            (Some(mine), Some(theirs)) => {
+                heimdall_proto::RequestToken::from_text(mine).is_some_and(|mine| mine == *theirs)
+            }
+            _ => false,
+        }
+    }
+
     fn is(&self, channel: &str, hub: &str) -> bool {
         self.hub.eq_ignore_ascii_case(hub)
             && heimdall_proto::channel_key(&self.channel) == heimdall_proto::channel_key(channel)
@@ -226,8 +244,23 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(format!("{} is already in your channels.", channel.trim()));
             return Vec::new();
         }
+        // The request has a token, which its answer must carry. Asking
+        // again sends the one this account has for the channel, from
+        // whichever of its devices asked first.
+        let (name, hub) = self.listed_parts(channel);
+        let now = super::unix_now();
+        let token = self
+            .vault
+            .asked
+            .iter()
+            .find(|a| a.waits(now) && a.is(&name, &hub))
+            .and_then(|a| a.token.as_deref())
+            .and_then(heimdall_proto::RequestToken::from_text)
+            .unwrap_or_else(heimdall_proto::RequestToken::random);
+        self.asking.insert(one_line(channel, 320), token.to_text());
         vec![room(RoomRequest::AskToJoin {
             name: channel.to_string(),
+            token: Some(token),
         })]
     }
 
@@ -241,6 +274,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let channel = one_line(channel, 320);
         let shown = super::channel_words(&channel);
         let (name, hub) = self.listed_parts(&channel);
+        let token = self.asking.remove(&channel);
         let Some(result) = result else {
             self.say(match problem {
                 Some(LookupProblem::NotFederating) => {
@@ -278,13 +312,25 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 format!("You cannot ask to join {shown} right now. Try again later.")
             }
         });
+        // Kept with the token the server has now: the one just sent.
         if !matches!(result, AskResult::Sent | AskResult::Waiting)
-            || self.vault.asked.iter().any(|a| a.is(&name, &hub))
+            || token.is_none()
+            || self
+                .vault
+                .asked
+                .iter()
+                .any(|a| a.is(&name, &hub) && a.token == token)
         {
             return Vec::new();
         }
         let now = super::unix_now();
         self.edit(move |v| {
+            // A request that waits keeps the time it was made.
+            let at = v
+                .asked
+                .iter()
+                .find(|a| a.waits(now) && a.is(&name, &hub))
+                .map_or(now, |a| a.at);
             v.asked.retain(|a| a.waits(now) && !a.is(&name, &hub));
             if v.asked.len() >= MOST_ASKED {
                 v.asked.remove(0);
@@ -292,19 +338,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             v.asked.push(Asked {
                 channel: name.clone(),
                 hub: hub.clone(),
-                at: now,
+                at,
+                token: token.clone(),
             });
         })
     }
 
     /// Whether this account asked to join the channel `channel` of the
-    /// server `hub`, and still waits for an answer.
-    pub(super) fn asked_of(&self, channel: &str, hub: &str) -> bool {
+    /// server `hub` with `token`, and still waits for an answer. What
+    /// names the channel and carries another token, or none, answers
+    /// nothing this account asked: whoever sends it knows the
+    /// channel's name, not the request.
+    pub(super) fn asked_of(
+        &self,
+        channel: &str,
+        hub: &str,
+        token: Option<&heimdall_proto::RequestToken>,
+    ) -> bool {
         let now = super::unix_now();
         self.vault
             .asked
             .iter()
-            .any(|a| a.waits(now) && a.is(channel, hub))
+            .any(|a| a.waits(now) && a.is(channel, hub) && a.has(token))
     }
 
     /// The request to join `channel` of `hub` has its answer.
@@ -318,9 +373,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// A note from the inbox says a request to join was declined. It is
     /// signed by nobody, so it counts only for a request this account
-    /// made and still waits on.
+    /// made and still waits on, and only with that request's token,
+    /// which the channel's staff were shown.
     pub(super) fn join_declined(&mut self, note: &JoinDeclined) -> Vec<Out> {
-        if !self.asked_of(&note.channel, &note.hub) {
+        if !self.asked_of(&note.channel, &note.hub, Some(&note.token)) {
             tracing::debug!("a note that declines a request this account does not wait on");
             return Vec::new();
         }
@@ -418,6 +474,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .map(|request| JoinRequest {
                 from: one_line(&request.from, 320),
                 at: request.at,
+                token: request.token,
             })
             .filter(|request| {
                 let (name, domain) = heimdall_proto::split_address(&request.from);
@@ -500,9 +557,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let_in {
             // The invitation goes once the channel's server has taken its
             // ticket. Nothing waiting for a ticket means nothing was sent,
-            // and why was said.
+            // and why was said. It carries the request's token, so the
+            // asker's device takes it as the answer.
             let before = self.pending_links.len();
-            let mut out = self.invite_to_channel(channel, &address);
+            let mut out = self.invite_answering(channel, &address, request.token.as_ref());
             if self.pending_links.len() == before {
                 return out;
             }
@@ -523,7 +581,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 .get(&id)
                 .map(|l| l.name.clone())
                 .unwrap_or_else(|| super::channel_parts(channel).0.to_string());
-            let note = JoinDeclined::new(&hub, &listed);
+            // A request from before there were tokens has none: its
+            // asker's app takes no note as the answer, and none is
+            // made up that it would.
+            let token = request
+                .token
+                .clone()
+                .unwrap_or_else(heimdall_proto::RequestToken::random);
+            let note = JoinDeclined::new(&hub, &listed, token);
             let data = match heimdall_e2ee::account::seal_join_declined(&identity, &note) {
                 Ok(data) => data,
                 Err(e) => {
@@ -764,15 +829,29 @@ mod tests {
 
     #[test]
     fn a_request_is_for_one_channel_of_one_server_and_waits_thirty_days() {
+        let token = heimdall_proto::RequestToken::random();
         let asked = Asked {
             channel: "General".into(),
             hub: "example.org".into(),
             at: 1_000,
+            token: Some(token.to_text()),
         };
         assert!(asked.is("GENERAL", "Example.Org"));
         assert!(!asked.is("General", "example.net"));
         assert!(!asked.is("Lobby", "example.org"));
         assert!(asked.waits(1_000 + 29 * 86_400));
         assert!(!asked.waits(1_000 + 30 * 86_400));
+        // Its answer carries the token it was made with: no other, and
+        // not none.
+        assert!(asked.has(Some(&token)));
+        assert!(!asked.has(Some(&heimdall_proto::RequestToken::random())));
+        assert!(!asked.has(None));
+        // A request an app from before made has no token, and nothing
+        // is its answer.
+        let old = Asked {
+            token: None,
+            ..asked
+        };
+        assert!(!old.has(Some(&token)) && !old.has(None));
     }
 }

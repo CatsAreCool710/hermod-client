@@ -5092,6 +5092,16 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     });
     kim.wait_say("Bo@example.org is not waiting to join Den")
         .await;
+    // An invitation that only names Den is not the answer to what Sam
+    // asked: anyone who knows the channel's name could send one. It
+    // comes from Kim, who is no contact of Sam's, so Sam's device
+    // drops it. The answer comes right behind it, with the token of
+    // Sam's own request, and is the one invitation Sam gets.
+    kim.send(Command::InviteToChannel {
+        channel: "Den".into(),
+        who: "Sam".into(),
+    });
+    kim.wait_say("Invited Sam to Den").await;
     kim.send(Command::AnswerJoinRequest {
         channel: "Den".into(),
         who: "sam@example.org".into(),
@@ -5101,6 +5111,12 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
         .await;
     accept_invitation(&mut sam, "Den").await;
     sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    let said: Vec<&String> = sam
+        .earlier()
+        .iter()
+        .filter(|e| e.starts_with("Say(") && e.contains("who is not a contact, to Den."))
+        .collect();
+    assert_eq!(said.len(), 1, "{said:#?}");
     let (waiting, lines) = join_requests(&mut kim, "Den").await;
     assert!(waiting.is_empty());
     assert_eq!(lines, ["Nobody is waiting to join Den."]);

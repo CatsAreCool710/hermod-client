@@ -93,9 +93,9 @@ pub(super) enum RuleChange {
     /// Whether people who see the channel on the public list may ask to
     /// join it.
     JoinRequests(bool),
-    /// Someone made a Listener, with the time from which what they
-    /// send is dropped, or a full member again: their address.
-    Listener(String, Option<u64>),
+    /// Someone made a Listener, or a full member again: their address.
+    /// The rules list a mark of it.
+    Listener(String, bool),
     /// A guest made a member whose time does not end, and when: their
     /// address. A pass they signed for before then takes them out of
     /// nothing.
@@ -173,13 +173,11 @@ impl RuleChange {
             RuleChange::Reports(taken) => p.no_reports = !taken,
             RuleChange::MemberInvites(may) => p.no_member_invites = !may,
             RuleChange::JoinRequests(taken) => p.no_join_requests = !taken,
-            RuleChange::Listener(address, since) => {
-                p.listeners.retain(|l| !same_address(&l.address, address));
-                if let Some(since) = since {
-                    p.listeners.push(Listed {
-                        address: address.clone(),
-                        since: *since,
-                    });
+            RuleChange::Listener(address, on) => {
+                let mark = heimdall_proto::moderation::listener_mark(address);
+                p.listeners.retain(|l| *l != mark);
+                if *on {
+                    p.listeners.push(mark);
                 }
             }
             RuleChange::Kept(address, since) => {

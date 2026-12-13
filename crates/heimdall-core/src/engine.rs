@@ -44,6 +44,7 @@ use crate::transport::{self, Frame, QuicDoc};
 mod channels;
 mod connect;
 mod contact_links;
+mod joins;
 mod links;
 pub mod listen;
 mod listening;
@@ -2512,6 +2513,15 @@ const MAX_GROUP_FAILURES: u32 = 5;
 /// never end.
 const MAX_REMOVALS: u32 = 30;
 
+/// Times this device may be taken out of the group of an invite-only
+/// channel it joined with a ticket before it takes that as the members'
+/// devices turning the ticket down ([`Session::join_turned_down`]).
+const MAX_TICKET_REMOVALS: u32 = 5;
+
+/// How long after joining with a ticket that holds. Later, being taken
+/// out is looked at as for any member ([`MAX_REMOVALS`]).
+const TICKET_JOIN_WINDOW: Duration = Duration::from_secs(600);
+
 /// Frames held while waiting for the floor: two seconds.
 const MAX_HELD: usize = 100;
 
@@ -2540,6 +2550,10 @@ struct Policy {
     /// it told the room: taken out, as someone banned is. Never anyone
     /// on the channel's staff.
     ended: Vec<String>,
+    /// Accounts that came into an invite-only channel's group with a
+    /// ticket that did not check out, as addresses are compared: taken
+    /// out, as someone banned is.
+    refused: HashSet<String>,
 }
 
 impl Policy {
@@ -2560,6 +2574,13 @@ impl Policy {
             return false;
         }
         if self.ended.iter().any(|e| same_address(e, &m.address)) {
+            return false;
+        }
+        if !self.refused.is_empty()
+            && self
+                .refused
+                .contains(&heimdall_proto::account_key(&m.address))
+        {
             return false;
         }
         if self.refreshing.contains(&m.address) {
@@ -2891,6 +2912,23 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// For each channel's room, its guests and those who joined with a
     /// listen-only ticket, as the server that hosts it said.
     passes: HashMap<String, passes::Passes>,
+    /// The requests to join this device sent and has no answer from
+    /// the server about yet: the channel as it was typed, and the
+    /// request's token as text.
+    asking: HashMap<String, String>,
+    /// For each invite-only channel's room this account joined with a
+    /// ticket: the ticket as its maker signed it, as the channel's
+    /// server handed it over. This device shows it in the change that
+    /// brings it into the encrypted group.
+    join_notes: HashMap<String, heimdall_proto::TicketRecord>,
+    /// The rooms this device joined with a ticket in this session, and
+    /// when the channel's server let it in.
+    ticket_joins: HashMap<String, Instant>,
+    /// For each invite-only channel's room: the accounts that came into
+    /// its group with a ticket that did not check out, as addresses
+    /// are compared. They do not belong in the group
+    /// ([`Session::joins_judged`]).
+    refused_joins: HashMap<String, HashSet<String>>,
     /// The channels a move to a new key is due for, and when this
     /// device makes each unless another has: see
     /// [`Session::key_move_due`].
@@ -4036,6 +4074,10 @@ async fn session<M: Mic, S: Speaker>(
         listen_at: None,
         tell_at: None,
         passes: HashMap::new(),
+        asking: HashMap::new(),
+        join_notes: HashMap::new(),
+        ticket_joins: HashMap::new(),
+        refused_joins: HashMap::new(),
         key_moves: HashMap::new(),
         key_move_at: None,
         pair_tickets: Vec::new(),
@@ -5239,17 +5281,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // The join ticket this account came with, until it is in.
         let pending = self.vault.join_tickets.get(&key.id());
         let ticket = pending.and_then(|t| heimdall_proto::JoinTicket::from_text(&t.ticket));
-        // For a guest pass this device signs, with the account's key,
-        // that the account joins as a guest for the time the link said.
-        // The channel's server lets a guest in only with that, and the
-        // members' devices take a guest out of the group at the end of
-        // a pass only on it: not on a server's word.
-        let accept = match (pending.and_then(|t| t.guest), &ticket, self.keys.secret()) {
-            (Some(seconds), Some(ticket), Some(secret)) => Some(secret.sign_guest_accept(
+        // This device signs, with the account's key, that the account
+        // joins with this ticket: as a guest for the time the link
+        // said, or as a member, and to listen only if the link said so.
+        // The channel's server lets a new member in only with that. The
+        // members' devices go by it too, not by a server's word: they
+        // take a guest out of the group at the end of a pass, hold a
+        // Listener to listening, and check the ticket against it.
+        let accept = match (pending, &ticket, self.keys.secret()) {
+            (Some(pending), Some(ticket), Some(secret)) => Some(secret.sign_join_accept(
                 &key.id(),
                 &self.address,
                 &ticket.hash(),
-                seconds,
+                pending.guest.unwrap_or(0),
+                pending.listener,
                 self.sign_time(),
             )),
             _ => None,
@@ -5533,6 +5578,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             refreshing: self.refreshing.clone(),
             rules: self.channel_rules(id),
             ended: self.ended_guests(id),
+            refused: self.refused_joins.get(id).cloned().unwrap_or_default(),
             directory: self
                 .directory
                 .iter()
@@ -5759,10 +5805,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         {
             let mut caught_up = true;
             for c in commits {
-                if !matches!(
-                    self.keys.apply(&key, c.epoch, &c.commit),
-                    Ok(Applied::Merged | Applied::Stale)
-                ) {
+                let applied = self.keys.apply(&key, c.epoch, &c.commit);
+                self.joins_judged(&id, c.accept);
+                if !matches!(applied, Ok(Applied::Merged | Applied::Stale)) {
                     caught_up = false;
                     break;
                 }
@@ -5780,7 +5825,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.keys.forget(&id);
             return self.fetch(&id).into_iter().collect();
         };
-        match self.keys.join(&key, epoch, &info) {
+        // The ticket this account joined with goes into the change that
+        // brings this device in, for the members' devices to check.
+        let note = heimdall_proto::JoinNote {
+            ticket: self.join_notes.get(&id).cloned(),
+        }
+        .to_bytes();
+        match self.keys.join(&key, epoch, &info, &note) {
             Ok(c) => vec![Self::commit_message(&id, c)],
             Err(e) => {
                 self.group_failed(&id, e);
@@ -5825,14 +5876,39 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.fetch(&id).into_iter().collect()
     }
 
-    fn room_committed(&mut self, id: String, epoch: u64, commit: Vec<u8>) -> Vec<Out> {
+    fn room_committed(
+        &mut self,
+        id: String,
+        epoch: u64,
+        commit: Vec<u8>,
+        accept: Option<heimdall_proto::JoinAccept>,
+    ) -> Vec<Out> {
         let _room = self.room_span(&id).entered();
         let Some(key) = self.rooms.get(&id).map(|r| r.key.clone()) else {
             return Vec::new();
         };
-        let out = match self.keys.apply(&key, epoch, &commit) {
+        let applied = self.keys.apply(&key, epoch, &commit);
+        // Whoever the change brought in is looked at before the group
+        // is tidied, which takes out whom this turns down.
+        self.joins_judged(&id, accept);
+        let out = match applied {
             Ok(Applied::Merged) => self.in_sync(&id),
             Ok(Applied::Stale) => Vec::new(),
+            // The members' devices keep taking this device out after it
+            // joined with a ticket: the ticket did not check out for
+            // them.
+            Ok(Applied::Removed)
+                if self
+                    .ticket_joins
+                    .get(&id)
+                    .is_some_and(|at| at.elapsed() < TICKET_JOIN_WINDOW)
+                    && self.rooms.get_mut(&id).is_some_and(|r| {
+                        r.removals += 1;
+                        r.removals > MAX_TICKET_REMOVALS
+                    }) =>
+            {
+                self.join_turned_down(&id)
+            }
             Ok(Applied::Removed)
                 if self.rooms.get_mut(&id).is_some_and(|r| {
                     r.removals += 1;
@@ -6741,6 +6817,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             None,
             self.vault.profile.share.as_ref(),
             ticket.as_ref(),
+            None,
         ) {
             Ok(sealed) => sealed,
             Err(e) => {
@@ -6791,17 +6868,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 // inbox again after each login.
                 Ok(_) if self.invites.iter().any(|(id, _)| *id == item.id) => {}
                 // An invitation to a channel this account asked to join
-                // is taken from whoever on its staff sends it.
+                // is taken from whoever on its staff sends it: one that
+                // carries the token of this account's request.
                 Ok(invite)
                     if heimdall_proto::split_address(&invite.from).1.is_some()
                         && !self.is_blocked(&invite.from)
                         && (self.vault.invites_from != InvitesFrom::Server
                             || self.elsewhere(&invite.from).is_none()
                             || (invite.channel.is_none() && invite.ticket.is_some())
-                            || invite
-                                .channel
-                                .as_ref()
-                                .is_some_and(|c| self.asked_of(c, &invite.hub))) =>
+                            || invite.channel.as_ref().is_some_and(|c| {
+                                self.asked_of(c, &invite.hub, invite.request.as_ref())
+                            })) =>
                 {
                     out.extend(self.lookup(&invite.from, true));
                     self.invites.push((item.id, invite));
@@ -9817,15 +9894,30 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 channel,
                 retention,
                 last,
+                ticket,
                 ..
             } => {
                 let mut back = None;
+                // The ticket this account joined with, as its maker
+                // signed it: shown when this device comes into the
+                // group. Held as the server gave it; the members'
+                // devices check it, and this device's change carries at
+                // most what a note may hold.
+                match ticket {
+                    Some(record) => {
+                        self.join_notes.insert(id.clone(), record);
+                    }
+                    None => {
+                        self.join_notes.remove(&id);
+                    }
+                }
                 self.suspended_said.remove(&id);
                 self.full_said.remove(&id);
                 self.ticket_said.remove(&id);
                 self.listing_reset(&id);
                 // The ticket it came in with has done its work.
                 if self.vault.join_tickets.contains_key(&id) {
+                    self.ticket_joins.insert(id.clone(), Instant::now());
                     let room = id.clone();
                     out.extend(self.edit(move |v| {
                         v.join_tickets.remove(&room);
@@ -10036,7 +10128,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 room: id,
                 epoch,
                 commit,
-            } => out.extend(self.room_committed(id, epoch, commit)),
+                accept,
+            } => out.extend(self.room_committed(id, epoch, commit, accept)),
             RoomEvent::Posted {
                 room: id,
                 from,
@@ -10103,7 +10196,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 let from = self.display(&talker.address);
                 let (said_in, said_of) = (id.clone(), talker.address.clone());
-                if self.listener_drops(&id, &talker.address, None) {
+                if self.listener_drops(&id, &talker.address) {
                     // A Listener the server gave the floor all the
                     // same: not heard, not said, and not kept.
                     tracing::warn!("not heard: a listener was given the floor");
@@ -10584,6 +10677,7 @@ mod tests {
             )]),
             refreshing: HashSet::new(),
             ended: Vec::new(),
+            refused: HashSet::new(),
             rules: None,
         };
         let sam = member("sam@example.org", "phone-00001", 2);
@@ -10618,6 +10712,13 @@ mod tests {
         assert!(!policy.belongs(&sam) && !policy.trusted(&sam));
         assert!(policy.belongs(&member("kim@example.org", "laptop-0001", 1)));
         policy.ended.clear();
+        assert!(policy.belongs(&sam));
+        // Nor does an account that came in with a join ticket that did
+        // not check out, however its address is written.
+        policy.refused = HashSet::from([heimdall_proto::account_key("Sam@Example.org")]);
+        assert!(!policy.belongs(&sam) && !policy.trusted(&sam));
+        assert!(policy.belongs(&member("kim@example.org", "laptop-0001", 1)));
+        policy.refused.clear();
         assert!(policy.belongs(&sam));
         // In a room for two contacts, nobody else belongs.
         policy.rules = None;

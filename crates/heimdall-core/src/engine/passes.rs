@@ -11,17 +11,26 @@
 //! owners moves it to a new key when the server says that is due.
 //!
 //! A Listener hears and reads in a channel, and does not talk, write or
-//! react. The channel's signed rules list its Listeners, each with the
-//! time it was listed. What comes from one of those is dropped here,
-//! whatever the server lets through: live, and kept if the sender
-//! sealed a time in it that is not before the listing. The server also
-//! names those who joined with a listen-only ticket. That is its word:
-//! it is shown, and nothing is dropped on it.
+//! react. The channel's signed rules list a mark of each Listener's
+//! address. Nothing new is taken from one of those here, live or kept
+//! by a server, whatever the server lets through: no clock decides it,
+//! so a Listener's device that lies about the time gains nothing. What
+//! this device already has from them stays.
+//!
+//! Someone who joined with a listen-only ticket signed for that
+//! ([`JoinAccept`]). The server that hosts the channel hands the
+//! signature on, with the list of passes and with the change that
+//! brought the account into the encrypted group. This device holds the
+//! account to listening on that signature, checked against the
+//! account's key, until the channel's signed rules say an admin made
+//! the account a full member since. It keeps what it was handed while
+//! the channel is open: a server that stops naming the account frees
+//! nobody.
 
 use std::time::{Duration, Instant};
 
 use heimdall_proto::moderation::Level;
-use heimdall_proto::{GuestAccept, GuestInfo, RoomRequest, same_address};
+use heimdall_proto::{GuestInfo, JoinAccept, RoomRequest, same_address};
 
 use super::moderation::RuleChange;
 use super::{Mic, Out, Session, Speaker, Target, channel_words, one_line, room};
@@ -40,14 +49,21 @@ const MOVE_WITHIN_MS: u64 = 10_000;
 /// server's.
 const MOST_NAMED: usize = 5000;
 
+/// Most signatures for joining kept for one account in one channel:
+/// the newest count.
+const JOINS_EACH: usize = 4;
+
 /// What the server that hosts a channel said of its guests and of those
 /// who joined it with a listen-only ticket, and what this device said
 /// of that to its user.
 #[derive(Default)]
 pub(super) struct Passes {
     guests: Vec<GuestInfo>,
-    /// Those who joined with a listen-only ticket, as addresses.
-    listeners: Vec<String>,
+    /// What accounts signed to join with a ticket, as the server handed
+    /// it on, checked or not: the newest that checks out says whether
+    /// its account joined to listen only
+    /// ([`Session::ticket_listener`]).
+    joins: Vec<JoinAccept>,
     /// Guests whose passes ended: the address, when this device heard,
     /// and when the guest signed for the pass. Taken out of the group.
     ended: Vec<(String, Instant, u64)>,
@@ -101,41 +117,103 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .map(|g| g.until)
     }
 
-    /// Whether the account at `address` joined room `id` with a
-    /// listen-only ticket, as the server that hosts it says.
-    fn ticket_listener(&self, id: &str, address: &str) -> bool {
-        self.passes
-            .get(id)
-            .is_some_and(|p| p.listeners.iter().any(|l| same_address(l, address)))
+    /// The identity keys the account at `address` may have signed
+    /// with, as this device knows them: the one its server lists, those
+    /// pinned for a contact, and this account's own. A member of a
+    /// channel's group is looked up as it comes in, so its key is
+    /// there.
+    fn signing_keys(&self, address: &str) -> Vec<Vec<u8>> {
+        let mut keys = self.identity_keys(address);
+        if same_address(address, &self.address)
+            && let Some(identity) = &self.identity
+        {
+            keys.push(identity.identity_key.clone());
+        }
+        keys
     }
 
-    /// Whether what the account at `address` sent in room `id` is
-    /// dropped because it is a Listener there: by the channel's signed
-    /// rules alone, never by what the server says. `at` is the time the
-    /// sender sealed in something the server kept, and none for what
-    /// comes live. What a Listener sent before being listed stays.
-    pub(super) fn listener_drops(&self, id: &str, address: &str, at: Option<u64>) -> bool {
-        let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| &r.conversation) else {
+    /// Whether the account at `address` joined room `id` with a
+    /// listen-only ticket and is held to it: the newest thing it
+    /// signed to join that this device was handed, and that checks out
+    /// against a key of the account's, says so, and the channel's
+    /// signed rules do not say an admin made it a full member since. A
+    /// server's word alone makes nobody a Listener, and frees nobody.
+    pub(super) fn ticket_listener(&self, id: &str, address: &str) -> bool {
+        let Some(p) = self.passes.get(id) else {
             return false;
         };
-        let Some(since) = self
-            .channel_rules(id)
-            .and_then(|rules| rules.listener_since(address))
-        else {
+        if !p
+            .joins
+            .iter()
+            .any(|a| a.listener && same_address(&a.address, address))
+        {
             return false;
-        };
-        at.is_none_or(|at| at >= since)
-            && !self
-                .channel_admins(name)
+        }
+        let keys = self.signing_keys(address);
+        listens_by_ticket(
+            &p.joins,
+            id,
+            address,
+            &keys,
+            self.channel_rules(id).as_ref(),
+        )
+    }
+
+    /// Keeps what an account signed to join room `id` with a ticket, as
+    /// the server that hosts it handed it on. Nothing is believed of it
+    /// here: [`Session::ticket_listener`] checks it when it counts.
+    pub(super) fn joined_with(&mut self, id: &str, accept: JoinAccept) {
+        if heimdall_proto::split_address(&accept.address).1.is_none()
+            || accept.address.len() > 320
+            || accept.signature.len() != 64
+        {
+            return;
+        }
+        let p = self.passes.entry(id.to_string()).or_default();
+        if p.joins.iter().any(|a| a.signature == accept.signature) {
+            return;
+        }
+        // The newest few of one account count: an old one played again
+        // pushes out nothing newer.
+        let mut same: Vec<u64> = p
+            .joins
+            .iter()
+            .filter(|a| same_address(&a.address, &accept.address))
+            .map(|a| a.at)
+            .collect();
+        if same.len() >= JOINS_EACH {
+            same.sort_unstable();
+            let oldest = same[0];
+            if accept.at <= oldest {
+                return;
+            }
+            if let Some(i) = p
+                .joins
                 .iter()
-                .any(|a| same_address(&a.address, address))
+                .position(|a| same_address(&a.address, &accept.address) && a.at == oldest)
+            {
+                p.joins.remove(i);
+            }
+        }
+        if p.joins.len() >= MOST_NAMED {
+            p.joins.remove(0);
+        }
+        p.joins.push(accept);
+    }
+
+    /// Whether nothing new is taken from the account at `address` in
+    /// room `id`, live or kept by a server, because it is a Listener
+    /// there: the channel's signed rules list it, or it signed to join
+    /// with a listen-only ticket. Never by what the server says alone.
+    /// What this device already has from the account stays.
+    pub(super) fn listener_drops(&self, id: &str, address: &str) -> bool {
+        self.is_listener(id, address)
     }
 
     /// Whether the account at `address` is a Listener in room `id`, as
     /// it is shown and as this account is told of itself: the
-    /// channel's signed rules list it, or the server says it joined
-    /// with a listen-only ticket. Nobody on the channel's staff is one.
-    /// What others send is dropped by [`Session::listener_drops`].
+    /// channel's signed rules list it, or it signed to join with a
+    /// listen-only ticket. Nobody on the channel's staff is one.
     pub(super) fn is_listener(&self, id: &str, address: &str) -> bool {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| &r.conversation) else {
             return false;
@@ -210,12 +288,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// The server that hosts channel `id` says who is a guest there and
-    /// until when, and who joined with a listen-only ticket.
+    /// until when, and hands on what those who joined with a
+    /// listen-only ticket signed.
     pub(super) fn passes_arrived(
         &mut self,
         id: &str,
         guests: Vec<GuestInfo>,
-        listeners: Vec<String>,
+        listeners: Vec<JoinAccept>,
     ) {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return;
@@ -229,11 +308,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 accept: g.accept,
             })
             .collect();
-        let listeners: Vec<String> = listeners
-            .into_iter()
-            .take(MOST_NAMED)
-            .map(|l| one_line(&l, 320).to_lowercase())
-            .collect();
+        // What each signed is kept beside what this device has already:
+        // an account the server names no more stays held to what it
+        // signed.
+        for accept in listeners.into_iter().take(MOST_NAMED) {
+            self.joined_with(id, accept);
+        }
+        for accept in guests.iter().filter_map(|g| g.accept.clone()) {
+            self.joined_with(id, accept);
+        }
         let mine = guests
             .iter()
             .find(|g| same_address(&g.address, &self.address))
@@ -244,7 +327,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .retain(|(a, ..)| !guests.iter().any(|g| same_address(&g.address, a)));
         let said = std::mem::replace(&mut p.said_until, mine);
         p.guests = guests;
-        p.listeners = listeners;
         let shown = channel_words(&name);
         match (said, mine) {
             (was, Some(until)) if was != Some(until) => {
@@ -303,7 +385,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         &mut self,
         id: &str,
         who: Vec<String>,
-        accepted: Vec<GuestAccept>,
+        accepted: Vec<JoinAccept>,
     ) -> Vec<Out> {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return Vec::new();
@@ -343,7 +425,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let any = !out_of_group.is_empty();
         for (address, signed) in out_of_group {
-            p.listeners.retain(|l| !same_address(l, &address));
+            p.joins.retain(|l| !same_address(&l.address, &address));
             if !p.ended.iter().any(|(a, ..)| same_address(a, &address)) {
                 p.ended.push((address, now, signed));
             }
@@ -499,10 +581,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(format!(
                 "{name} is now a listener in {channel}: they hear and read there, and cannot talk, write or react."
             ));
-            // With the time: what they sent before stays, and what a
-            // server hands on as kept from after it is dropped.
-            let since = self.sign_time();
-            return self.publish(id, RuleChange::Listener(address, Some(since)));
+            return self.publish(id, RuleChange::Listener(address, true));
         }
         if !listed && !by_ticket {
             self.say(format!("{name} is not a listener in {channel}."));
@@ -510,8 +589,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let mut out = Vec::new();
         if by_ticket {
-            // They joined with a listen-only ticket, which the server
-            // holds them to until one of the staff says otherwise.
+            // They joined with a listen-only ticket. The server holds
+            // them to it until one of the staff says otherwise, and so
+            // does every member's device, by what they signed: the
+            // signed rules say, with the time, that it holds no more.
             let action = heimdall_proto::listener_clear_action(&address);
             let Some(signature) = self.admin_signature(id, &action) else {
                 self.say("Still connecting for conversations. Try again in a moment.");
@@ -527,7 +608,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             "{name} is a full member of {channel} again: they can talk, write and react there."
         ));
         if listed {
-            out.extend(self.publish(id, RuleChange::Listener(address, None)));
+            out.extend(self.publish(id, RuleChange::Listener(address.clone(), false)));
+        }
+        if by_ticket {
+            let since = self.sign_time();
+            out.extend(self.publish(id, RuleChange::Kept(address, since)));
         }
         out
     }
@@ -564,7 +649,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// The guests and Listeners of channel `id` in words, for the
     /// channel's summary: "Guests: Sam until 18:00." and "Listeners:
     /// Ana." None of either says nothing.
-    pub(super) fn passes_summary(&self, id: &str) -> Vec<String> {
+    pub(super) fn passes_summary(&mut self, id: &str) -> Vec<String> {
         let mut parts = Vec::new();
         let guests: Vec<String> = self
             .passes
@@ -585,22 +670,52 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !guests.is_empty() {
             parts.push(format!("Guests: {}.", guests.join(", ")));
         }
-        let mut listeners: Vec<String> = self
-            .channel_rules(id)
-            .map(|rules| rules.listeners.into_iter().map(|l| l.address).collect())
-            .unwrap_or_default();
-        if let Some(p) = self.passes.get(id) {
-            for l in &p.listeners {
-                if !listeners.iter().any(|known| same_address(known, l)) {
-                    listeners.push(l.clone());
-                }
+        // The rules list marks, not addresses: a Listener is named
+        // here if this device knows the account, from the channel's
+        // group or from what the account signed to join.
+        let mut known: Vec<String> = Vec::new();
+        let members = self.keys.members(id).into_iter().map(|m| m.address);
+        let signed = self
+            .passes
+            .get(id)
+            .into_iter()
+            .flat_map(|p| p.joins.iter().map(|a| a.address.to_lowercase()));
+        for address in members.chain(signed) {
+            if !known.iter().any(|k| same_address(k, &address)) {
+                known.push(address);
             }
         }
-        let listeners: Vec<String> = listeners
+        let listeners: Vec<String> = known
             .iter()
-            .filter(|l| self.is_listener(id, l))
+            .filter(|l| !same_address(l, &self.address) && self.is_listener(id, l))
             .map(|l| self.display(l))
             .collect();
+        let listed = self
+            .channel_rules(id)
+            .map_or(0, |rules| rules.listeners.len());
+        let unnamed = listed.saturating_sub(
+            known
+                .iter()
+                .filter(|l| {
+                    self.channel_rules(id)
+                        .is_some_and(|rules| rules.lists_listener(l))
+                })
+                .count(),
+        );
+        if !listeners.is_empty() {
+            parts.push(format!("Listeners: {}.", listeners.join(", ")));
+        }
+        if unnamed > 0 {
+            parts.push(format!(
+                "{unnamed} more {} listed as listeners and {} no device in the channel now.",
+                if unnamed == 1 {
+                    "account is"
+                } else {
+                    "accounts are"
+                },
+                if unnamed == 1 { "has" } else { "have" },
+            ));
+        }
         if !listeners.is_empty() {
             parts.push(format!("Listeners: {}.", listeners.join(", ")));
         }
@@ -623,7 +738,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 /// more than a day, and `rules`, the channel's, do not say that an
 /// admin made the guest a member since.
 fn pass_is_over(
-    accept: &GuestAccept,
+    accept: &JoinAccept,
     room: &str,
     keys: &[Vec<u8>],
     rules: Option<&heimdall_proto::moderation::Policy>,
@@ -632,6 +747,33 @@ fn pass_is_over(
     accept.ended(now)
         && !rules.is_some_and(|r| r.keeps(&accept.address, accept.at))
         && keys.iter().any(|key| accept.holds(room, key))
+}
+
+/// Whether the account at `address` is held to listening in `room` by
+/// what it signed to join: of `joins`, what this device was handed,
+/// the newest one of the account's that checks out against one of
+/// `keys`, the identity keys this device knows the account by, is for
+/// a listen-only ticket, and `rules`, the channel's, do not say that
+/// an admin made the account a full member since.
+fn listens_by_ticket(
+    joins: &[JoinAccept],
+    room: &str,
+    address: &str,
+    keys: &[Vec<u8>],
+    rules: Option<&heimdall_proto::moderation::Policy>,
+) -> bool {
+    let mut signed: Vec<&JoinAccept> = joins
+        .iter()
+        .filter(|a| same_address(&a.address, address))
+        .collect();
+    signed.sort_by_key(|a| std::cmp::Reverse(a.at));
+    let Some(newest) = signed
+        .into_iter()
+        .find(|a| keys.iter().any(|key| a.holds(room, key)))
+    else {
+        return false;
+    };
+    newest.listener && !rules.is_some_and(|r| r.keeps(address, newest.at))
 }
 
 /// "until 18:00", for this account's own pass.
@@ -645,6 +787,78 @@ fn guest_until_words(until: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Someone who joined with a listen-only ticket is held to
+    /// listening by what their own device signed, as the server handed
+    /// it on, and by nothing the server says besides: not by a
+    /// signature of another key, for another room or another account.
+    /// The newest thing the account signed counts, and the channel's
+    /// signed rules free the account once an admin kept it.
+    #[test]
+    fn a_ticket_listener_is_held_by_their_own_signature() {
+        use heimdall_proto::moderation::{Listed, Policy};
+        let (sam, other) = (
+            heimdall_e2ee::AccountSecret::generate(),
+            heimdall_e2ee::AccountSecret::generate(),
+        );
+        let keys = [sam.identity_key()];
+        let at = 1_800_000_000;
+        let listens = sam.sign_join_accept("room", "sam@example.org", &[7; 32], 0, true, at);
+        let held = |joins: &[JoinAccept], keys: &[Vec<u8>], rules: Option<&Policy>| {
+            listens_by_ticket(joins, "room", "Sam@example.org", keys, rules)
+        };
+        assert!(held(std::slice::from_ref(&listens), &keys, None));
+        // Handed nothing, a server's word makes nobody a Listener.
+        assert!(!held(&[], &keys, None));
+        // Nor does a signature by a key that is not the account's, one
+        // for another channel, or one whose terms were changed since.
+        assert!(!held(
+            std::slice::from_ref(&listens),
+            &[other.identity_key()],
+            None
+        ));
+        let forged = other.sign_join_accept("room", "sam@example.org", &[7; 32], 0, true, at);
+        assert!(!held(std::slice::from_ref(&forged), &keys, None));
+        let elsewhere =
+            sam.sign_join_accept("other room", "sam@example.org", &[7; 32], 0, true, at);
+        assert!(!held(&[elsewhere], &keys, None));
+        let of_another = sam.sign_join_accept("room", "ana@example.org", &[7; 32], 0, true, at);
+        assert!(!held(&[of_another], &keys, None));
+        // A member who signed for a ticket that lets them talk is none,
+        // though the server hands on the signature with the bit set.
+        let talks = sam.sign_join_accept("room", "sam@example.org", &[8; 32], 0, false, at);
+        let changed = JoinAccept {
+            listener: true,
+            ..talks.clone()
+        };
+        assert!(!held(std::slice::from_ref(&talks), &keys, None));
+        assert!(!held(&[changed], &keys, None));
+        // The newest counts. Joined again later with a ticket that
+        // lets them talk: a member. The other way round: a Listener.
+        let later = sam.sign_join_accept("room", "sam@example.org", &[9; 32], 0, false, at + 60);
+        assert!(!held(&[listens.clone(), later], &keys, None));
+        let earlier = sam.sign_join_accept("room", "sam@example.org", &[9; 32], 0, false, at - 60);
+        assert!(held(&[earlier, listens.clone()], &keys, None));
+        // A forged one that claims to be newer does not hide the real
+        // one.
+        let newer_forged =
+            other.sign_join_accept("room", "sam@example.org", &[7; 32], 0, false, at + 600);
+        assert!(held(&[listens.clone(), newer_forged], &keys, None));
+        // Until the rules say an admin made them a full member after
+        // they joined. Kept long before, and back with a listen-only
+        // ticket: a Listener.
+        let kept = |since| Policy {
+            kept: vec![Listed {
+                address: "sam@example.org".into(),
+                since,
+            }],
+            ..Policy::default()
+        };
+        let one = std::slice::from_ref(&listens);
+        assert!(!held(one, &keys, Some(&kept(at + 10))));
+        assert!(held(one, &keys, Some(&kept(at - 86_400))));
+        assert!(held(one, &keys, Some(&Policy::default())));
+    }
 
     /// A server's word that a pass ended takes a guest out of the
     /// group only with the guest's own signature for a pass that is
@@ -661,7 +875,7 @@ mod tests {
         let keys = [sam.identity_key()];
         let (start, hour) = (1_800_000_000, 3600);
         let end = start + u64::from(hour);
-        let signed = sam.sign_guest_accept("room", "sam@example.org", &[7; 32], hour, start);
+        let signed = sam.sign_join_accept("room", "sam@example.org", &[7; 32], hour, false, start);
         assert!(pass_is_over(&signed, "room", &keys, None, end));
         assert!(pass_is_over(&signed, "room", &keys, None, end + 86_400));
         // A device that pins an older key and knows the listed one too.
@@ -678,21 +892,22 @@ mod tests {
             None,
             end
         ));
-        let forged = other.sign_guest_accept("room", "sam@example.org", &[7; 32], hour, start);
+        let forged =
+            other.sign_join_accept("room", "sam@example.org", &[7; 32], hour, false, start);
         assert!(!pass_is_over(&forged, "room", &keys, None, end));
         // What Sam signed for another channel, or what was changed
         // since: another account, a shorter pass, an earlier start.
         assert!(!pass_is_over(&signed, "other room", &keys, None, end));
         for changed in [
-            GuestAccept {
+            JoinAccept {
                 address: "ana@example.org".into(),
                 ..signed.clone()
             },
-            GuestAccept {
+            JoinAccept {
                 seconds: 60,
                 ..signed.clone()
             },
-            GuestAccept {
+            JoinAccept {
                 at: start - 86_400,
                 ..signed.clone()
             },

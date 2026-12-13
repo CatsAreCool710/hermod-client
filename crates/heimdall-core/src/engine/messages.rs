@@ -618,10 +618,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 if self.server_blocked(&checked.member.address) {
                     return None;
                 }
-                // A Listener does not react. What the server kept from
-                // before they were one stays: by the time the sender
-                // sealed in it, against the time in the signed rules.
-                if self.listener_drops(id, &checked.member.address, (!live).then_some(checked.at)) {
+                // A Listener does not react: nothing new is taken from
+                // one, live or kept by the server.
+                if self.listener_drops(id, &checked.member.address) {
                     return None;
                 }
                 let live = live && checked.at.abs_diff(unix_now()) <= NOTE_FRESH_SECONDS;
@@ -647,11 +646,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.server_blocked(&checked.member.address) {
             return None;
         }
-        // Nor is a Listener, whom the server let write all the same.
-        // What the server kept from before they were one stays. A
-        // server that hands on as kept what a Listener wrote since
-        // gets it dropped too: the time is sealed in the message.
-        if self.listener_drops(id, &checked.member.address, (!live).then_some(checked.at)) {
+        // Nor is a Listener, whom the server let write all the same,
+        // or whose message the server kept and hands on now. A device
+        // cannot tell when a kept message was written, since the
+        // sender's device says the time, so it takes none: what it has
+        // from before they were a Listener stays.
+        if self.listener_drops(id, &checked.member.address) {
             tracing::warn!("not shown: a listener's message came through");
             return None;
         }
@@ -916,9 +916,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.server_blocked(&member.address) {
             return None;
         }
-        // Nor is one a Listener recorded after being made one, which
-        // the server kept all the same.
-        if self.listener_drops(id, &member.address, Some(at)) {
+        // Nor is one from a Listener, whenever its sender says it was
+        // recorded.
+        if self.listener_drops(id, &member.address) {
             tracing::warn!("not kept: a listener's voice message came through");
             return None;
         }
@@ -1287,7 +1287,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         if member.address == self.address
             || self.server_blocked(&member.address)
-            || self.listener_drops(&id, &member.address, None)
+            || self.listener_drops(&id, &member.address)
         {
             return;
         }
