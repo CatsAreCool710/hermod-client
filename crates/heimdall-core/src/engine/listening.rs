@@ -137,6 +137,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
+    /// Voices stopped being played for a reason of their own: this
+    /// device is deafened, Solo is on, a voice is muted, or their room
+    /// is gone. The push-to-talk key follows them no longer, at once,
+    /// and the apps are told: they take where the key talks from what
+    /// they were told last.
+    pub(super) fn voices_cut(&mut self) {
+        self.scanner_sync();
+        self.listen_at = self.scanner.deadline();
+        self.key_changed(true);
+    }
+
     /// Stops playing these voices: they are kept as missed voice
     /// messages. The names of those who were talking.
     fn stop_voices(&mut self, streams: &[u32]) -> Vec<String> {

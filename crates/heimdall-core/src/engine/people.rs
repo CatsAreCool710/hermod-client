@@ -535,11 +535,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let here = self.here(&id);
         // Members who disconnected the channel do not hear it: named
         // apart, and not counted.
-        let away = self.away(&id).clone();
+        let away = self.away_now(&id);
         let mut disconnected: Vec<String> = self
             .listeners(&id)
             .iter()
-            .filter(|l| away.contains_key(&l.address))
+            .filter(|l| away.contains(&l.address))
             .map(|l| self.display(&l.address))
             .collect();
         disconnected.sort();
@@ -549,14 +549,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let mut elsewhere: Vec<String> = self
             .listeners(&id)
             .iter()
-            .filter(|l| !away.contains_key(&l.address) && quiet.contains(&l.address))
+            .filter(|l| !away.contains(&l.address) && quiet.contains(&l.address))
             .map(|l| self.display(&l.address))
             .collect();
         elsewhere.sort();
         let hearers = self
             .listeners(&id)
             .into_iter()
-            .filter(|l| !away.contains_key(&l.address) && !quiet.contains(&l.address))
+            .filter(|l| !away.contains(&l.address) && !quiet.contains(&l.address))
             .map(|l| Hearer {
                 display_name: self.display_name_of(&l.address),
                 verified: self

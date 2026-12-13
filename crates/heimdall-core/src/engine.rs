@@ -7044,6 +7044,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.speaker.voice_ended(stream);
             }
         }
+        self.voices_cut();
     }
 
     /// Opens an incoming frame and plays it.
@@ -7892,6 +7893,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.speaker.voice_ended(stream);
             }
         }
+        self.voices_cut();
     }
 
     /// Stops the incoming turns `which` picks at once: from now on they
@@ -7910,6 +7912,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             tracing::debug!(stream, "cut off while playing");
             self.speaker.voice_cut(stream);
         }
+        self.voices_cut();
     }
 
     /// Ends the incoming turns no frame came for in [`STREAM_SILENCE`].
@@ -7936,7 +7939,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.echo_turn = new_turn();
         }
         if incoming.ignored {
-            self.scanner.dropped(stream);
+            self.voices_cut();
             return;
         }
         let speaker_stream = stream;

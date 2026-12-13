@@ -5887,6 +5887,92 @@ async fn one_channel_at_a_time_plays_the_selected_channel_only() {
     assert_eq!(voices_played(&sam), 3, "{:?}", sam.played());
 }
 
+/// Someone with a device in a channel now hears it, whatever their
+/// account said before: one that disconnected the channel, left it and
+/// joined it again is counted among those who can hear, though no word
+/// that it connected again ever came.
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_in_a_channel_now_counts_as_hearing_it() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let hears = |n: u32| {
+        move |c: &[heimdall_proto::ChannelInfo], _: &[heimdall_proto::ContactInfo]| {
+            c.iter().any(|c| c.name == "Den" && c.can_hear == n)
+        }
+    };
+    kim.wait_lists(hears(1)).await;
+    sam.send(Command::SetConnected(den.clone(), false));
+    kim.wait_lists(hears(0)).await;
+    sam.send(Command::Remove(den.clone()));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    sam.send(Command::AddChannel("den".into()));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    kim.wait_lists(hears(1)).await;
+}
+
+/// The push-to-talk key follows a voice only while that voice is
+/// heard. One that Solo for a contact silences, or whose channel this device
+/// disconnects, lets go of the key at once, and the apps are told: they
+/// take where the key talks from what they were told last.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_key_lets_go_of_a_voice_that_is_no_longer_heard() {
+    use heimdall_core::engine::ListenAct;
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let held = |want: Option<Target>| move |e: &Event| matches!(e, Event::TalkTargets { held, .. } if *held == want);
+    sam.send(Command::Select(Some(lobby.clone())));
+    sam.send(Command::Listen(ListenAct::Hold(30)));
+    sam.wait_say("The hold time is 30 seconds.").await;
+    sam.send(Command::Listen(ListenAct::TalkBack(true)));
+    sam.wait_say("Talk back to the last channel heard is on.")
+        .await;
+
+    // Kim talks in Den, and the key goes there. Sam turns Solo on for
+    // a contact while Kim still talks: the voice goes quiet, and the
+    // key is back at the Lobby at once, said and told.
+    kim.send(Command::TalkStart(den.clone()));
+    sam.wait(held(Some(den.clone()))).await;
+    sam.send(Command::Solo(Some(echo())));
+    sam.wait_all(&[
+        &held(None),
+        &|e| matches!(e, Event::Say(t) if t == "Back to Lobby."),
+    ])
+    .await;
+    sam.send(Command::Talk);
+    sam.wait(|e| *e == talking(true, &lobby)).await;
+    sam.send(Command::TalkStop);
+    assert_eq!(sam.wait(is_talking).await, talking(false, &lobby));
+    // The silenced voice ends: no hold time starts for it.
+    kim.send(Command::TalkStop);
+    kim.wait(|e| *e == talking(false, &den)).await;
+    sam.send(Command::Solo(None));
+    sam.wait_say("Solo off: every conversation is heard.").await;
+    // Once what Sam just said is sent.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    sam.send(Command::Talk);
+    assert_eq!(sam.wait(is_talking).await, talking(true, &lobby));
+    sam.send(Command::TalkStop);
+    assert_eq!(sam.wait(is_talking).await, talking(false, &lobby));
+
+    // The same when the voice's channel is disconnected on this device
+    // while it plays.
+    kim.send(Command::TalkStart(den.clone()));
+    sam.wait(held(Some(den.clone()))).await;
+    sam.send(Command::SetConnected(den.clone(), false));
+    sam.wait(held(None)).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    sam.send(Command::Talk);
+    assert_eq!(sam.wait(is_talking).await, talking(true, &lobby));
+    sam.send(Command::TalkStop);
+    assert_eq!(sam.wait(is_talking).await, talking(false, &lobby));
+    kim.send(Command::TalkStop);
+}
+
 /// Scanning and talking back: after a voice on a channel, the
 /// push-to-talk key talks there for the hold time, then to the selected
 /// conversation again, and each move is announced.

@@ -214,6 +214,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         &self.away[id]
     }
 
+    /// The members who disconnected the channel and have no device in
+    /// it now. One with a device in it hears, whatever it said before:
+    /// the word that it connected again may never have come, or may
+    /// carry an earlier time than the one it follows, and someone who
+    /// hears is never left out of who can hear.
+    pub(super) fn away_now(&mut self, id: &str) -> std::collections::BTreeSet<String> {
+        let here = self.here(id);
+        self.away(id)
+            .keys()
+            .filter(|address| !here.contains(*address))
+            .cloned()
+            .collect()
+    }
+
     /// A member said whether their account is connected to the channel:
     /// the newest word of each account counts.
     pub(super) fn connection_said(&mut self, id: &str, address: &str, connected: bool, at: u64) {
@@ -256,11 +270,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// members who disconnected the channel and those whose devices in
     /// it all play another channel.
     pub(super) fn hearing_now(&mut self, id: &str) -> Vec<heimdall_e2ee::audience::Listener> {
-        let away = self.away(id).clone();
+        let away = self.away_now(id);
         let elsewhere = self.listening_elsewhere(id);
         self.hearing(id)
             .into_iter()
-            .filter(|l| !away.contains_key(&l.address) && !elsewhere.contains(&l.address))
+            .filter(|l| !away.contains(&l.address) && !elsewhere.contains(&l.address))
             .collect()
     }
 
