@@ -301,7 +301,7 @@ Owner out first changes that person's level with `channel staff`.
 | `channel any-server` | Admins | Deletes the list: people on any server can join. |
 | `channel servers` | Everyone | Shows the list with the staff and the rules, as `channel info` does. |
 | `channel keep DAYS HOURS`, `channel keep off` | Admins | How long the server keeps the channel's history. |
-| `channel quality LOWEST HIGHEST`, `channel quality ONE`, `channel quality any` | Admins | The voice quality members may send: `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`. |
+| `channel quality LOWEST HIGHEST`, `channel quality ONE`, `channel quality any` | Admins | The voice quality members may send: `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`. A highest quality above the one the server's Owners allow is refused: "The highest voice quality on example.org is low. Choose a highest quality for Lobby that is no higher." |
 | `channel welcome TEXT`, `channel welcome off` | Admins | Sets or clears the selected channel's welcome message. |
 | `channel reports` (or `channel reports list`), `channel reports N`, `channel reports delete N` | Moderators | Lists the reports members sent to the channel's admins, reads report N, or deletes it from this device after asking. This device keeps them. See [reports to a channel's admins](reporting.md#reports-to-a-channels-admins). |
 | `channel reports off`, `channel reports on` | Admins | Says whether the channel takes reports to its admins. It takes them to start with. |
@@ -535,6 +535,7 @@ do what the roles below it may; `help` lists what yours allows.
 | `server restart off` | Owners | Cancels the planned restart; everyone is told that too. |
 | `server pair [MINUTES]` | Owners | Makes a pairing ticket and prints it, this once, on a line that starts "Pairing ticket:". Two servers that have federation on use one to put each other on their allow lists. The ticket lasts 30 minutes, or the number of minutes you give, from 1 to 1440. Give it to the other server's operator in a way you trust: they run `heimdall-server federation pair use` there and enter it. It pairs one server. Your device makes the ticket, and the server keeps only its hash. |
 | `server talk-limit 90s` (or `server turn 90s`) | Owners | Sets the server-wide talk time limit, up to ten minutes (or `2m`; a bare number is seconds). Channels can set a shorter one. |
+| `server set voice-quality low` (or `server set quality low`) | Owners | Sets the highest voice quality anyone talks at on the server: `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`, which is the default. Channels and people choose within it. Everyone in a conversation there hears "The highest voice quality on example.org is now low." |
 | `server staff NAME moderator`, `admin` or `none` | Owners | Chooses the server's staff. Owners are made on the server itself, and no Owner's role changes from here. |
 
 An invite-only channel has no name the server knows: give its ID from

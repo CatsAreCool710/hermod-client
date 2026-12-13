@@ -328,6 +328,26 @@ Owners may set the lowest and highest voice quality members may send
 there (`channel quality`, or **Channel > Channel settings... > Voice
 quality...** in the desktop app); your app follows it.
 
+Three choices decide the quality of a talk, and the lowest limit wins:
+
+1. The server's Owners set the highest voice quality anyone talks at
+   on it (**Admin > Server settings... > Highest voice quality
+   (channels and people choose within it)**, or
+   `server set voice-quality`). It is high by default, which is every
+   quality. The server that hosts a conversation decides: for a
+   channel on another server, that server's limit counts.
+2. A channel's Admins and Owners choose the lowest and highest quality
+   for the channel, no higher than the server's limit.
+3. You choose your own quality. Your app moves it into the channel's
+   range, and never sends above the server's limit.
+
+When an Owner changes the limit, your app says so once: "The highest
+voice quality on example.org is now low." Your next talk follows it.
+Where the limit is below high, a channel's information says "Its
+server takes voice up to low quality." The server cannot hear a talk,
+so it holds each talk to the amount of data its limit allows, and
+drops what is over.
+
 Each packet carries a copy of the one before (Opus's in-band FEC, or the
 whole Codec2 packet before), so one lost on the way is rebuilt from the
 next, and a voice waits a moment

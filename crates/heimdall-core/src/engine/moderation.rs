@@ -1109,6 +1109,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ));
                 self.publish(&id, RuleChange::History(retention))
             }
+            Moderate::Quality(Some(range)) if range.highest > self.most_quality(&id) => {
+                let server = match self.rooms.get(&id).and_then(|r| r.hub.clone()) {
+                    Some(hub) => hub,
+                    None => self.domain.clone(),
+                };
+                self.say(format!(
+                    "The highest voice quality on {server} is {}. Choose a highest quality for {channel} that is no higher.",
+                    self.most_quality(&id).name().replace('-', " ")
+                ));
+                Vec::new()
+            }
             Moderate::Quality(range) => {
                 self.say(format!(
                     "Setting voice in {channel} to {}.",
@@ -1681,6 +1692,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             parts.push(format!(
                 "Voice is sent at {}.",
                 super::describe_quality_range(Some(range))
+            ));
+        }
+        let most = self.most_quality(id);
+        if most < crate::audio::Quality::High {
+            parts.push(format!(
+                "Its server takes voice up to {} quality.",
+                most.name().replace('-', " ")
             ));
         }
         if let Some(text) = self.welcome_text(id) {

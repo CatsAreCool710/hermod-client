@@ -124,6 +124,28 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
                 .build()
         },
     );
+    let qualities = heimdall_proto::moderation::VoiceQuality::ALL;
+    let quality = labelled(
+        &dialog,
+        &sizer,
+        "Highest voice &quality (channels and people choose within it)",
+        |d| {
+            Choice::builder(d)
+                .with_choices(
+                    qualities
+                        .iter()
+                        .map(|q| heimdall_core::audio_settings::quality_words(*q).to_string())
+                        .collect(),
+                )
+                .with_selection(
+                    qualities
+                        .iter()
+                        .position(|q| *q == now.voice_quality)
+                        .map(|i| i as u32),
+                )
+                .build()
+        },
+    );
     let h = now.history;
     let text_days = number(
         &dialog,
@@ -277,6 +299,10 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
                 .get(at(&turn))
                 .copied()
                 .filter(|s| *s != now.talk_seconds),
+            voice_quality: qualities
+                .get(at(&quality))
+                .copied()
+                .filter(|q| *q != now.voice_quality),
             text_days: changed(h.text_days, spun(&text_days)),
             text_count: changed(h.text_count, spun(&text_count)),
             voice_hours: changed(h.voice_hours, spun(&voice_hours)),

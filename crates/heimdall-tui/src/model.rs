@@ -3170,6 +3170,7 @@ mod tests {
                 name: None,
                 signups: heimdall_proto::SignupMode::Closed,
                 talk_seconds: 90,
+                voice_quality: heimdall_proto::moderation::VoiceQuality::High,
                 history: heimdall_proto::Retention::NONE,
                 invites: heimdall_proto::InviteRules {
                     members: false,

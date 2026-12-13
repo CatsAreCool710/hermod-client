@@ -3558,7 +3558,20 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         )
         .then_some(Moderate::AnyServer),
         ID_CH_KEEP => retention_dialog(frame, &channel).map(Moderate::History),
-        ID_CH_QUALITY => quality_dialog(frame, &channel).map(Moderate::Quality),
+        ID_CH_QUALITY => {
+            // Only the qualities the channel's server allows are offered.
+            let most = app
+                .borrow()
+                .items
+                .iter()
+                .flatten()
+                .find_map(|i| match i {
+                    Item::Channel(c) if c.name == channel => c.most_quality,
+                    _ => None,
+                })
+                .unwrap_or(VoiceQuality::High);
+            quality_dialog(frame, &channel, most).map(Moderate::Quality)
+        }
         ID_CH_TAKE_REPORTS => choose(
             frame,
             &format!(
@@ -3711,11 +3724,24 @@ fn retention_presets() -> [(&'static str, Retention); 5] {
 }
 
 /// A channel's voice quality rule: any, or the lowest and then the
-/// highest allowed. `None` when cancelled.
-fn quality_dialog(frame: &dyn WxWidget, name: &str) -> Option<Option<QualityRange>> {
+/// highest allowed, of those up to `most`, the highest its server
+/// allows. `None` when cancelled.
+fn quality_dialog(
+    frame: &dyn WxWidget,
+    name: &str,
+    most: VoiceQuality,
+) -> Option<Option<QualityRange>> {
     let words = |q: &VoiceQuality| heimdall_core::audio_settings::quality_words(*q).to_string();
-    let mut choices = vec!["Any quality: each member's own choice".to_string()];
-    choices.extend(VoiceQuality::ALL.iter().map(words));
+    let allowed: Vec<VoiceQuality> = VoiceQuality::ALL
+        .into_iter()
+        .filter(|q| *q <= most)
+        .collect();
+    let mut choices = vec![if most < VoiceQuality::High {
+        "Any quality the server allows: each member's own choice".to_string()
+    } else {
+        "Any quality: each member's own choice".to_string()
+    }];
+    choices.extend(allowed.iter().map(words));
     let lowest = choose(
         frame,
         &format!("Lowest voice quality members send in {name}. Their apps follow it."),
@@ -3725,12 +3751,9 @@ fn quality_dialog(frame: &dyn WxWidget, name: &str) -> Option<Option<QualityRang
     )?;
     let lowest = match lowest.checked_sub(1) {
         None => return Some(None),
-        Some(i) => VoiceQuality::ALL[i],
+        Some(i) => allowed[i],
     };
-    let higher: Vec<VoiceQuality> = VoiceQuality::ALL
-        .into_iter()
-        .filter(|q| *q >= lowest)
-        .collect();
+    let higher: Vec<VoiceQuality> = allowed.into_iter().filter(|q| *q >= lowest).collect();
     let names: Vec<String> = higher.iter().map(words).collect();
     let highest = choose(
         frame,

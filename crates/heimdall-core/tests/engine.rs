@@ -537,6 +537,99 @@ async fn a_login_link_for_a_phone_logs_it_in_once() {
     assert!(matches!(&connected, Event::Connected { name, .. } if name == "Kim"));
 }
 
+/// A server's Owner sets the highest voice quality. Every device in a
+/// conversation there hears, once; a talk comes down to it whatever
+/// the device and the channel chose; and a channel's staff choose
+/// within it.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_talks_above_the_servers_highest_voice_quality() {
+    let server = start_server().await;
+    let mut root = Client::logged_in(&server, "Root").await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let moderate = |what| Command::Moderate {
+        channel: "Den".into(),
+        what,
+    };
+    let set = |quality| {
+        Command::Send(ClientMessage::Admin(AdminRequest::SetSettings {
+            change: heimdall_proto::SettingsChange {
+                voice_quality: Some(quality),
+                ..Default::default()
+            },
+        }))
+    };
+
+    // As a server starts, any quality goes: the talk is Opus, which
+    // the speakers of these tests write as a bare "start".
+    kim.send(Command::TalkStart(den.clone()));
+    sam.wait_say("Kim talking in Den").await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    let started = |client: &Client| {
+        let played = client.played();
+        played.iter().rfind(|p| p.starts_with("start")).cloned()
+    };
+    assert_eq!(started(&sam).as_deref(), Some("start"));
+
+    // The Owner allows ultra low and no more. Kim and Sam are in two
+    // channels there, and hear it once.
+    root.send(set(VoiceQuality::UltraLow));
+    root.wait_say("Highest voice quality is now ultra low.")
+        .await;
+    for who in [&mut kim, &mut sam] {
+        who.wait_say("The highest voice quality on example.org is now ultra low.")
+            .await;
+        who.wait_lists(|channels, _| {
+            channels
+                .iter()
+                .all(|c| c.most_quality == Some(VoiceQuality::UltraLow))
+        })
+        .await;
+    }
+    // Kim's next talk is at ultra low, in either channel: its signed
+    // note says Codec2.
+    for (to, name) in [(&den, "Den"), (&lobby, "Lobby")] {
+        kim.send(Command::TalkStart(to.clone()));
+        sam.wait_say(&format!("Kim talking in {name}")).await;
+        kim.send(Command::TalkStop);
+        sam.wait_say("Kim done").await;
+        assert_eq!(started(&sam).as_deref(), Some("start Codec2"));
+    }
+    // The channel's staff choose within the server's limit: a range
+    // above it is refused, and the channel says what its server takes.
+    kim.send(moderate(Moderate::Quality(Some(QualityRange {
+        lowest: VoiceQuality::Low,
+        highest: VoiceQuality::Standard,
+    }))));
+    kim.wait_say(
+        "The highest voice quality on example.org is ultra low. Choose a highest quality for Den that is no higher.",
+    )
+    .await;
+    kim.send(moderate(Moderate::Show));
+    kim.wait_say("Its server takes voice up to ultra low quality.")
+        .await;
+    // The new limit was said once, not once a channel.
+    let told = |said: &&String| said.contains("example.org is now ultra low");
+    assert_eq!(kim.earlier().iter().filter(told).count(), 1);
+
+    // The Owner allows every quality again: the lists no longer name
+    // a limit, and a range is the staff's to set.
+    root.send(set(VoiceQuality::High));
+    kim.wait_say("The highest voice quality on example.org is now high.")
+        .await;
+    kim.wait_lists(|channels, _| channels.iter().all(|c| c.most_quality.is_none()))
+        .await;
+    kim.send(moderate(Moderate::Quality(Some(QualityRange {
+        lowest: VoiceQuality::Low,
+        highest: VoiceQuality::Standard,
+    }))));
+    sam.wait_say("Voice in Den is now sent at low to standard quality")
+        .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn admins_get_the_admin_state_and_status_is_echoed() {
     let server = start_server().await;

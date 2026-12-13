@@ -2456,6 +2456,8 @@ struct Room {
     clean: bool,
     /// The longest turn here, in seconds; 0 for none known.
     talk_limit: u32,
+    /// The highest voice quality the server that hosts it allows.
+    quality: crate::audio::Quality,
     /// For a channel: its admins and rules.
     channel: Option<moderation::ChannelInfo>,
     /// How long the server keeps its history, and its newest number there.
@@ -3020,6 +3022,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Where automatic quality has brought our turns, from how the
     /// connection kept up.
     auto_quality: crate::audio::Quality,
+    /// The server whose changed highest voice quality was last said,
+    /// and that quality ([`Session::limits_changed`]).
+    quality_told: Option<(String, crate::audio::Quality)>,
     /// Half duplex hushed the speakers for our turn.
     hushed: bool,
     /// Our turn began: how it goes out is tallied from now.
@@ -4182,6 +4187,7 @@ async fn session<M: Mic, S: Speaker>(
         own_frames: Vec::new(),
         own_codec: crate::audio::Codec::Opus,
         auto_quality: crate::audio_settings::QualityChoice::AUTO_START,
+        quality_told: None,
         hushed: false,
         link_begin: false,
         link_judge: false,
@@ -4898,6 +4904,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 guest_until: self.guest_until(&id, &self.address),
                 listener: self.listens_only(&id),
                 level: self.my_level(&name),
+                most_quality: Some(self.most_quality(&id))
+                    .filter(|q| *q < crate::audio::Quality::High),
                 private: self.is_private(&name),
                 muted: prefs.muted,
                 read_aloud: prefs.read_aloud,
@@ -5307,6 +5315,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     warned: false,
                     clean: false,
                     talk_limit: 0,
+                    quality: crate::audio::Quality::High,
                     channel: None,
                     retention: Retention::NONE,
                     last: 0,
@@ -7796,15 +7805,56 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// The quality a turn to `to` is sent at: the one chosen, or with
     /// automatic quality where the connection has brought it, kept within
-    /// a channel's rule.
+    /// a channel's rule, and never above what the server that hosts the
+    /// conversation allows.
     fn turn_quality(&self, to: &Target) -> crate::audio::Quality {
         let quality = crate::audio_settings::get()
             .quality
             .fixed()
             .unwrap_or(self.auto_quality);
-        match self.room_of(to).and_then(|id| self.channel_rules(&id)) {
+        let Some(id) = self.room_of(to) else {
+            return quality;
+        };
+        let quality = match self.channel_rules(&id) {
             Some(rules) => rules.voice_quality(quality),
             None => quality,
+        };
+        quality.min(self.most_quality(&id))
+    }
+
+    /// The highest voice quality the server that hosts a room allows.
+    pub(crate) fn most_quality(&self, id: &str) -> crate::audio::Quality {
+        self.rooms
+            .get(id)
+            .map_or(crate::audio::Quality::High, |r| r.quality)
+    }
+
+    /// The server that hosts a room changed what it allows there: the
+    /// talk time limit and the highest voice quality. Every open room
+    /// of the server says so at once, so a changed quality is said once
+    /// for the server, not once for each conversation.
+    fn limits_changed(&mut self, id: &str, talk_limit: u32, quality: crate::audio::Quality) {
+        let Some(r) = self.rooms.get_mut(id) else {
+            return;
+        };
+        r.talk_limit = talk_limit;
+        if let Some(channel) = &mut r.channel {
+            channel.talk_limit = talk_limit;
+        }
+        let was = std::mem::replace(&mut r.quality, quality);
+        let server = r.hub.clone().unwrap_or_else(|| self.domain.clone());
+        if was == quality {
+            return;
+        }
+        self.lists_changed();
+        let told = (server, quality);
+        if self.quality_told.as_ref() != Some(&told) {
+            self.say(format!(
+                "The highest voice quality on {} is now {}.",
+                told.0,
+                quality.name().replace('-', " ")
+            ));
+            self.quality_told = Some(told);
         }
     }
 
@@ -10052,6 +10102,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 room: id,
                 others,
                 talk_limit,
+                quality,
                 channel,
                 retention,
                 last,
@@ -10097,6 +10148,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     r.opened = true;
                     r.subs = others.into_iter().map(|s| (s, None)).collect();
                     r.avail.clear();
+                    r.quality = quality;
                     r.retention = retention;
                     r.last = last;
                     r.caught_up = false;
@@ -10152,6 +10204,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 room: id,
                 retention,
             } => self.retention_changed(id, retention),
+            RoomEvent::Limits {
+                room: id,
+                talk_limit,
+                quality,
+            } => self.limits_changed(&id, talk_limit, quality),
             RoomEvent::ChannelChanged {
                 room: id,
                 state,

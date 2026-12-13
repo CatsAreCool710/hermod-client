@@ -2950,6 +2950,16 @@ mod tests {
                 "{quality:?}: {said}"
             );
             costs.push(kbits);
+            // What goes to the server is what the protocol says this
+            // quality sends, so a server whose highest quality this is
+            // lets it all through: it allows half as much again.
+            assert_eq!(voice as u32, quality.packet_bytes(), "{quality:?}");
+            assert_eq!((each * 1000.0).round() as u32, quality.packet_ms());
+            let sealed = (voice + heimdall_e2ee::AUDIO_SEAL_BYTES) as f64 / each;
+            assert!(
+                sealed * 1.4 < f64::from(quality.most_bytes_a_second()),
+                "{quality:?}: {sealed}"
+            );
         }
         assert!(costs.is_sorted(), "{costs:?}");
     }
