@@ -522,16 +522,24 @@ The desktop app speaks through your screen reader with
 `heimdall.exe`. The installer and the portable copy include them; a copy
 you built has them in `target\release`.
 
-## Files from an earlier version
+## Files from another version
 
-When an update changes the layout of the key store or the history file,
-Heimdall first saves a copy of it beside it, in the `keys` folder of the
-data folder. The copy is named like the file (your address, then `.db`
-for the keys or `.db.history` for the history) with `.before-` and a
-number at the end. Only the newest copy of each is kept, encrypted like
-the file itself. If the update goes wrong, close Heimdall, put each copy
-in the place of its file (remove the ending), and start the version you
-had before. Logging out deletes the copies with the files.
+When an update changes the layout of the key store, Heimdall first
+saves a copy of it beside it, in the `keys` folder of the data folder.
+The copy is named like the key store (your address, then `.db`) with
+`.before-` and a number at the end, and is encrypted like the key store
+itself. Heimdall deletes the copy as soon as the key store opens after
+the update. A copy that is still there is from an update that did not
+finish: close Heimdall, put the copy in the place of the key store
+(remove the ending), and start the version you had before. Logging out
+deletes the copy with the key store.
+
+The history has no copy. Heimdall does not open a history that another
+version made, and says "This device's history was made by another
+version of Heimdall, which this one cannot read. Delete the history
+file to start a new one". The history file is beside the key store,
+named like it with `.history` at the end. Deleting it loses what this
+computer kept of your conversations, and nothing else.
 
 ## Links do not open the app
 

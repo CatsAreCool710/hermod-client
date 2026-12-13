@@ -57,9 +57,8 @@ installs it again, which repairs the program files.
 
 Running an older installer over a newer Heimdall warns first, with No as
 the default answer: going back is not supported, and the older version
-may not be able to open what the newer one saved. Before the first start
-after an update that changes the layout of the history, Heimdall keeps a
-copy of it (see [troubleshooting](troubleshooting.md#files-from-an-earlier-version)).
+may not be able to open what the newer one saved (see
+[troubleshooting](troubleshooting.md#files-from-another-version)).
 
 A silent install (`/S`) updates in the same way, but stops instead of
 asking if Heimdall is running or the installed version is newer.
