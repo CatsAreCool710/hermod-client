@@ -842,7 +842,10 @@ Each link has three limits, which you choose when you make it.
 - In the terminal clients, it is `contact link`, `contact link create`,
   `contact link list`, `contact link revoke N` and `contact link revoke
   all`.
-- An account can have 100 open contact links.
+- An account can have 100 open contact links. You can make 20 links at
+  once and 60 an hour after that, contact links and invite links
+  together. Past that the server says "You are making links too fast.
+  Wait a few minutes."
 
 To use a link someone gave you, paste it where you paste a channel
 link: **File > Paste a link**, **Conversations > Add contact...**, or

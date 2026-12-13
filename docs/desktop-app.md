@@ -605,7 +605,10 @@ controls:
 link to Den. It lasts 7 days and lets 25 people in." For a guest pass
 it adds "Whoever joins with it is a guest for 1 day.", and for a
 listen-only link "Whoever joins with it only listens." **Cancel** makes
-no link. A channel can have 100 open invite links at a time.
+no link. A channel can have 100 open invite links at a time. You can
+make 20 links at once and 60 an hour after that, invite links and
+contact links together. Past that the server says "You are making
+links too fast. Wait a few minutes."
 
 **Channel > Invite someone...** sends an invitation instead. It
 carries its own ticket, which lets one account in and lasts 30 days.

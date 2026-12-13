@@ -321,7 +321,9 @@ line: "Invite link to Den:", the link, and "It lasts 1 day and lets 5
 people in." The link is shown once.
 `channel invite NAME` sends an invitation with its own ticket, which
 lets one account in and lasts 30 days. A channel can have 100 open
-invite links at a time.
+invite links at a time. You can make 20 links at once and 60 an hour
+after that, invite links and contact links together. Past that the
+server says "You are making links too fast. Wait a few minutes."
 
 `channel link list` reads like "Den has 2 open invite links:" and then
 "Link 12: made by kim@example.org, label Choir, ends in 6 days, 3 uses
