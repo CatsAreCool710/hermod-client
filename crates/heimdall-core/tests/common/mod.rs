@@ -904,6 +904,9 @@ struct Rogue {
     /// The account whose changes to encrypted groups it drops, in
     /// lower case.
     drops_changes_of: Option<String>,
+    /// The account whose next request for the floor it drops, in
+    /// lower case.
+    drops_floor_request_of: Option<String>,
     /// The account it hands the ticket of the first room it joined
     /// for every room after, in lower case, with that room, ticket and
     /// what the account signed for it, once seen.
@@ -1000,6 +1003,13 @@ impl RogueHub {
     /// `None` ends that.
     pub fn drops_changes_of(&self, account: Option<&str>) {
         self.state.lock().unwrap().drops_changes_of = account.map(str::to_lowercase);
+    }
+
+    /// The hub drops the next request for the floor that one of
+    /// `account`'s devices makes, and gives no answer: a server that is
+    /// slow, or one that says nothing.
+    pub fn drops_next_floor_request_of(&self, account: &str) {
+        self.state.lock().unwrap().drops_floor_request_of = Some(account.to_lowercase());
     }
 
     /// From here on `account` comes into every room after the first it
@@ -1147,6 +1157,14 @@ async fn rogue_connection(
                         }) if state.lock().unwrap().drops_changes_of.as_deref()
                             == Some(account.as_str()) =>
                         {
+                            continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::TalkStart { .. },
+                        }) if state.lock().unwrap().drops_floor_request_of.as_deref()
+                            == Some(account.as_str()) =>
+                        {
+                            state.lock().unwrap().drops_floor_request_of = None;
                             continue;
                         }
                         Ok(ClientMessage::Room {

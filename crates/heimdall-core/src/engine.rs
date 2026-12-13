@@ -2694,9 +2694,13 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// the floor.
     slow_floor_said: bool,
     /// Requests for the floor we gave up waiting for, whose answers have
-    /// not come: the server answers in order, so the next answers are
-    /// theirs, not the turn asked for since, whose note and key differ.
-    stale_floor: u32,
+    /// not come, each with where it asked and when it gave up: the
+    /// server answers in order, so the next answer about that
+    /// conversation is theirs, not the turn asked for since, whose note
+    /// and key differ. One is forgotten when its answer comes, when
+    /// the conversation's server says why there is none, and after
+    /// [`STALE_FLOOR_FOR`].
+    stale_floors: Vec<(Source, tokio::time::Instant)>,
     /// When we let go of a granted floor, to end the turn even if the
     /// encoder never hands over its last frame.
     released_at: Option<tokio::time::Instant>,
@@ -3698,6 +3702,12 @@ async fn connect(login: &Login) -> anyhow::Result<(Route, Option<String>)> {
 /// How long to wait for the server to give us the floor.
 const FLOOR_WAIT: Duration = Duration::from_secs(5);
 
+/// How long the answer to a request for the floor is waited for after
+/// this device gave the request up. An answer about the same
+/// conversation that comes later is taken as one to what was asked
+/// since.
+const STALE_FLOOR_FOR: Duration = Duration::from_secs(30);
+
 /// How long the floor may take, when another server gives it, before
 /// the app says it is waiting for that server.
 const SLOW_FLOOR: Duration = Duration::from_secs(1);
@@ -4065,7 +4075,7 @@ async fn session<M: Mic, S: Speaker>(
         told_too_slow: false,
         asked_at: None,
         slow_floor_said: false,
-        stale_floor: 0,
+        stale_floors: Vec::new(),
         released_at: None,
         vox_asking: false,
         reopen_due: false,
@@ -5441,6 +5451,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// The server that hosts room `id` cannot be asked. Said once for
     /// each server, however many conversations it hosts.
     fn hub_unreachable(&mut self, id: &str, problem: heimdall_proto::LookupProblem) {
+        self.stale_floors_gone(id);
         let Some(r) = self.rooms.get_mut(id) else {
             return;
         };
@@ -7328,6 +7339,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.talk_to == Some(Source::Room(id.to_string())) && self.talk != Talk::Idle {
             self.cut_off(Some("you are no longer in that conversation".into()));
         }
+        self.stale_floors_gone(id);
         let streams: Vec<u32> = self
             .streams
             .iter()
@@ -7949,9 +7961,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn granted(&mut self, stream: u32, source: Source) -> Vec<Out> {
         let _turn = self.turn_span.clone().entered();
         let mut out = Vec::new();
-        if self.stale_floor > 0 {
+        if self.stale_answer(&source) {
             // The answer to a request given up on, already given back.
-            self.stale_floor -= 1;
             tracing::debug!(stream, "grant for a request given up on");
             return out;
         }
@@ -8050,6 +8061,27 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
+    /// Whether an answer about the floor in `source` is one to a
+    /// request this device gave up on. If so, that request is done
+    /// with.
+    fn stale_answer(&mut self, source: &Source) -> bool {
+        self.stale_floors
+            .retain(|(_, at)| at.elapsed() < STALE_FLOOR_FOR);
+        let Some(i) = self.stale_floors.iter().position(|(s, _)| s == source) else {
+            return false;
+        };
+        self.stale_floors.remove(i);
+        true
+    }
+
+    /// No answer will come to the requests for the floor in room `id`
+    /// that this device gave up on: the room is gone, or its server
+    /// cannot be reached.
+    fn stale_floors_gone(&mut self, id: &str) {
+        self.stale_floors
+            .retain(|(s, _)| !matches!(s, Source::Room(room) if room == id));
+    }
+
     /// No answer came to our request for the floor: the floor is given
     /// back at once, so the server, which answers in order, ends what it
     /// may have granted before a new request comes.
@@ -8065,7 +8097,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         tracing::warn!(state = ?self.talk, "no answer to the request to talk");
         self.asked_at = None;
         // Its answer may still come; it is not the next turn's.
-        self.stale_floor += 1;
+        if let Some(source) = self.talk_to.clone() {
+            self.stale_floors
+                .push((source, tokio::time::Instant::now()));
+        }
         let back = self.talk_to.as_ref().map(Self::end_for);
         self.refused("The server did not answer. Try again.".into());
         back.into_iter().collect()
@@ -10401,9 +10436,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 out.extend(self.granted(stream, Source::Room(id)))
             }
             RoomEvent::Busy { room: id, note } => {
-                if self.stale_floor > 0 {
+                if self.stale_answer(&Source::Room(id.clone())) {
                     // The answer to a request given up on.
-                    self.stale_floor -= 1;
                     return out;
                 }
                 // Only an answer to our own request for this room counts.
@@ -10585,6 +10619,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     && let Some(handled) = self.background_failed(id, request, &message)
                 {
                     out.extend(handled);
+                    return out;
+                }
+                // Why a request for the floor that this device gave up
+                // on got no floor. The person was told that no answer
+                // came, and the answer to what they asked since is
+                // still to come.
+                if let Some(id) = &id
+                    && request.as_deref().is_none_or(|r| r == "talk_start")
+                    && self.stale_answer(&Source::Room(id.clone()))
+                {
                     return out;
                 }
                 if matches!(self.talk_to, Some(Source::Room(_))) && self.awaiting_floor() {

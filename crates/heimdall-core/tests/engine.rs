@@ -6843,6 +6843,42 @@ async fn the_key_alone_gets_nobody_into_an_invite_only_channel() {
     );
 }
 
+/// A request for the floor that gets no answer costs one press, in
+/// that conversation. Here the server ([`RogueHub`]) says nothing to
+/// Kim's request in one channel. Before, the device counted one answer
+/// still to come, whatever it was about, so it threw away the floor it
+/// was given in any other conversation, said that the server did not
+/// answer, and did so at every press until it connected again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unanswered_request_for_the_floor_costs_one_press() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+
+    hub.drops_next_floor_request_of("Kim");
+    kim.send(Command::TalkStart(lobby.clone()));
+    kim.wait_up_to(
+        Duration::from_secs(30),
+        |e| matches!(e, Event::Say(said) if said == "The server did not answer. Try again."),
+    )
+    .await;
+    kim.send(Command::TalkStop);
+
+    // In another channel the key works at once, and Sam hears Kim.
+    assert_eq!(frames_played(&sam), 0, "{:?}", sam.played());
+    kim.send(Command::TalkStart(den.clone()));
+    kim.wait(|e| *e == talking(true, &den)).await;
+    sam.wait_say("Kim talking in Den").await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(frames_played(&sam) > 0, "{:?}", sam.played());
+}
+
 /// Whom a member's device turned down stays turned down when the
 /// device connects again. Here the channel's server ([`RogueHub`]) lets
 /// Bo in with nothing to show, drops the change by which Kim's device
