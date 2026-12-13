@@ -1686,6 +1686,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let ticket = super::links::PendingTicket {
             ticket: invite.ticket.clone().unwrap_or_default(),
             invited: true,
+            guest: None,
         };
         self.join_channel(
             &invite.channel,
@@ -1740,9 +1741,29 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         });
         // An invite-only channel's link carries a join ticket, which is
         // kept until the channel has opened.
-        let ticket = link
-            .key
-            .map(|_| super::links::PendingTicket::new(link.ticket.as_ref(), false));
+        let ticket = link.key.map(|_| super::links::PendingTicket {
+            guest: link.guest.filter(|_| link.ticket.is_some()),
+            ..super::links::PendingTicket::new(link.ticket.as_ref(), false)
+        });
+        // What the link says of whoever joins with it, before joining:
+        // a guest's device signs for the pass as it is said here.
+        if link.ticket.is_some() {
+            match (link.guest, link.listener) {
+                (Some(seconds), listens) => self.say(format!(
+                    "This link is a guest pass: you are a member of {name} for {} from when you join{}.",
+                    super::links::span_words(seconds.into()),
+                    if listens {
+                        ", and you only listen there"
+                    } else {
+                        ""
+                    }
+                )),
+                (None, true) => self.say(format!(
+                    "This link is listen-only: you hear and read in {name}, and do not talk, write or react there."
+                )),
+                (None, false) => {}
+            }
+        }
         self.join_channel(&name, key, None, hub.as_deref(), ticket)
     }
 

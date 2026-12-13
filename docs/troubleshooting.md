@@ -184,6 +184,15 @@ channel has a new key since it was made. "This invite link is from
 before invite links had tickets, and lets nobody in." means it was made
 by an older version of the app. A new link fixes both.
 
+"This invite link did not check out: it does not say what the channel's
+server has for it, or this device's clock is more than 5 minutes off."
+is said for a guest pass. Your app signs for a guest pass with the time
+on your computer, and the channel's server refuses a signature whose
+time is more than 5 minutes from its own. Set your computer's clock and
+open the link again. If the clock is right, the link was changed on its
+way to you or was made by an older version of the app: ask for a new
+one.
+
 ### "Den did not open: this account is no longer one of its members."
 
 You were in this invite-only channel, and have not opened it for 365

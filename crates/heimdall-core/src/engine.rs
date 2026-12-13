@@ -5230,6 +5230,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             None => (None, key.prove(challenge)),
         };
+        // The join ticket this account came with, until it is in.
+        let pending = self.vault.join_tickets.get(&key.id());
+        let ticket = pending.and_then(|t| heimdall_proto::JoinTicket::from_text(&t.ticket));
+        // For a guest pass this device signs, with the account's key,
+        // that the account joins as a guest for the time the link said.
+        // The channel's server lets a guest in only with that, and the
+        // members' devices take a guest out of the group at the end of
+        // a pass only on it: not on a server's word.
+        let accept = match (pending.and_then(|t| t.guest), &ticket, self.keys.secret()) {
+            (Some(seconds), Some(ticket), Some(secret)) => Some(secret.sign_guest_accept(
+                &key.id(),
+                &self.address,
+                &ticket.hash(),
+                seconds,
+                self.sign_time(),
+            )),
+            _ => None,
+        };
         Some(room(RoomRequest::Open {
             room: key.id(),
             hub: hub.map(str::to_string),
@@ -5237,12 +5255,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             auth_key: key.auth_key(),
             proof,
             watch,
-            // The join ticket this account came with, until it is in.
-            ticket: self
-                .vault
-                .join_tickets
-                .get(&key.id())
-                .and_then(|t| heimdall_proto::JoinTicket::from_text(&t.ticket)),
+            ticket,
+            accept,
         }))
     }
 
@@ -9879,7 +9893,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 guests,
                 listeners,
             } => self.passes_arrived(&id, guests, listeners),
-            RoomEvent::GuestsEnded { room: id, who } => out.extend(self.guests_ended(&id, who)),
+            RoomEvent::GuestsEnded {
+                room: id,
+                who,
+                accepted,
+            } => out.extend(self.guests_ended(&id, who, accepted)),
             RoomEvent::GuestEnded { room: id } => self.guest_ended(&id),
             RoomEvent::KeyMoveDue { room: id } => self.key_move_due(&id),
             RoomEvent::ListenOnly { room: id } => self.listen_only(&id),
@@ -10069,7 +10087,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 let from = self.display(&talker.address);
                 let (said_in, said_of) = (id.clone(), talker.address.clone());
-                if self.is_listener(&id, &talker.address) {
+                if self.listener_drops(&id, &talker.address, None) {
                     // A Listener the server gave the floor all the
                     // same: not heard, not said, and not kept.
                     tracing::warn!("not heard: a listener was given the floor");

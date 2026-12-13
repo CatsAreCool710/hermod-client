@@ -86,31 +86,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let ask = |request| vec![account(ClientMessage::ContactTickets { request })];
         match act {
             ContactLinkAct::Create(terms) => {
-                let label = terms
-                    .label
-                    .as_deref()
-                    .map(|l| one_line(l, 256))
-                    .filter(|l| !l.is_empty());
-                if label
-                    .as_ref()
-                    .is_some_and(|l| l.chars().count() > heimdall_proto::MAX_TICKET_LABEL)
-                {
-                    self.say(format!(
-                        "A label has at most {} characters.",
-                        heimdall_proto::MAX_TICKET_LABEL
-                    ));
-                    return Vec::new();
-                }
-                if terms
-                    .expires_in
-                    .is_some_and(|s| s == 0 || s > heimdall_proto::MOST_TICKET_SECONDS)
-                    || terms
-                        .uses
-                        .is_some_and(|n| n == 0 || n > heimdall_proto::MOST_TICKET_USES)
-                {
-                    self.say("A contact link lasts at most a year and lets at most 100,000 people send a request.");
-                    return Vec::new();
-                }
+                // A contact link has a channel link's limits: one check.
+                let label = match terms.ticket_terms() {
+                    Ok(checked) => checked.label,
+                    Err(why @ heimdall_proto::BadTicketTerms::Label) => {
+                        self.say(why.to_string());
+                        return Vec::new();
+                    }
+                    Err(_) => {
+                        self.say("A contact link lasts at most a year and lets at most 100,000 people send a request.");
+                        return Vec::new();
+                    }
+                };
                 let (name, domain) = heimdall_proto::split_address(&self.address);
                 let ticket = JoinTicket::random();
                 let hash = ticket.hash().to_vec();

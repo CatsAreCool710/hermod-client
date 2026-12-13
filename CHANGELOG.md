@@ -17,6 +17,8 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Upgrading
 
+- From a development build with guest passes: a guest pass link made before this update lets nobody in. The app says "This invite link did not check out". Make new links after updating the app and the server. Listeners made before this update are listeners still, and their stored messages from before stay.
+
 - After updating, an owner of each channel that people on other servers were in opens it to other servers again: **Channel > Channel settings... > Open to other servers...**, or `channel open`. People on other servers can then join it again, by its new address, such as `#General@example.org`. Send new links for every public channel.
 - After updating, make new invite links for your invite-only channels and share those: **Channel > Copy invite link...**, or `channel link` in the terminal apps. Send invitations again that nobody had answered. Anyone who had not opened an invite-only channel in the 30 days before the server was updated needs a new link to open it again.
 - A server now keeps a limit on invite-only channels for each account, 25 unless its owners change it, and a new server lets only its staff create public channels. If creating a channel is refused, the message says why: "Only server staff can create public channels here." or "You have 25 invite-only channels, the most this server allows one account. Deleting one frees a slot."
@@ -128,6 +130,10 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 - A browser login stays logged in when Stay logged in is checked, asks whether to stay logged in when it wasn't, and sets up a first device's keys.
 
 ### Security
+
+- A server that hosts a channel can no longer have your app remove a member from the channel's encrypted group by saying that a guest pass ended. A guest's app signs for its pass when it joins, and your app removes a guest only on that signature, once its time is over by your device's clock. A link to a guest pass says that it is one, and the app says so as you join: "This link is a guest pass: you are a member of Den for 1 hour from when you join."
+- Someone on a channel's staff signs every term of an invite link they make: how long it lasts, how many people it lets in, whether it is a guest pass, whether it is listen-only, and its label. A server on the way can no longer change the link.
+- The app drops what a listener sends only by the channel's signed rules, which now give each listener the time they were made one. A server can no longer silence a member by saying they joined with a listen-only link, or pass on as stored what a listener sent after being made one. Someone who joined with a listen-only link is held to listening by the channel's server, and by every member's app once an Admin or Owner makes them a listener in **Channel settings...**.
 
 - The terminal apps do not take a contact link, or a link to an invite-only channel, on a shell's command line, where the shell's history and other programs see its ticket. Start the app and use `account paste`. A link to a public channel is still taken there.
 - The warning that people do not see the same conversation names who has another state in a channel: "Warning: you and Sam do not see the same conversation in Lobby." It said "people in Lobby" before, so staff could not tell whom to remove when one person's app caused it.

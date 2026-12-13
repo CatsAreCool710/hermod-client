@@ -619,8 +619,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     return None;
                 }
                 // A Listener does not react. What the server kept from
-                // before they were one stays.
-                if live && self.is_listener(id, &checked.member.address) {
+                // before they were one stays: by the time the sender
+                // sealed in it, against the time in the signed rules.
+                if self.listener_drops(id, &checked.member.address, (!live).then_some(checked.at)) {
                     return None;
                 }
                 let live = live && checked.at.abs_diff(unix_now()) <= NOTE_FRESH_SECONDS;
@@ -647,8 +648,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return None;
         }
         // Nor is a Listener, whom the server let write all the same.
-        // What the server kept from before they were one stays.
-        if live && self.is_listener(id, &checked.member.address) {
+        // What the server kept from before they were one stays. A
+        // server that hands on as kept what a Listener wrote since
+        // gets it dropped too: the time is sealed in the message.
+        if self.listener_drops(id, &checked.member.address, (!live).then_some(checked.at)) {
             tracing::warn!("not shown: a listener's message came through");
             return None;
         }
@@ -911,6 +914,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // A voice message from a server this account blocks is not
         // kept, so it is never missed or played.
         if self.server_blocked(&member.address) {
+            return None;
+        }
+        // Nor is one a Listener recorded after being made one, which
+        // the server kept all the same.
+        if self.listener_drops(id, &member.address, Some(at)) {
+            tracing::warn!("not kept: a listener's voice message came through");
             return None;
         }
         let uid = to_b64(&turn);
@@ -1278,7 +1287,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         if member.address == self.address
             || self.server_blocked(&member.address)
-            || self.is_listener(&id, &member.address)
+            || self.listener_drops(&id, &member.address, None)
         {
             return;
         }

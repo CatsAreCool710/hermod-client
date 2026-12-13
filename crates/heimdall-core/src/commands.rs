@@ -3086,13 +3086,7 @@ fn link_terms_from(
             "guest" => {
                 terms.guest = match value.as_str() {
                     "off" | "no" | "none" => None,
-                    value => Some(
-                        link_lasts(value)
-                            .ok()
-                            .flatten()
-                            .filter(|s| *s <= heimdall_proto::MOST_GUEST_SECONDS)
-                            .ok_or(help)?,
-                    ),
+                    value => Some(link_lasts(value).ok().flatten().ok_or(help)?),
                 }
             }
             "expires" | "lasts" => {
@@ -3101,19 +3095,19 @@ fn link_terms_from(
             "uses" => {
                 terms.uses = match value.as_str() {
                     "unlimited" | "any" => None,
-                    n => Some(
-                        n.parse::<u32>()
-                            .ok()
-                            .filter(|n| (1..=heimdall_proto::MOST_TICKET_USES).contains(n))
-                            .ok_or(help)?,
-                    ),
+                    n => Some(n.parse::<u32>().ok().ok_or(help)?),
                 }
             }
             _ => return Err(help.into()),
         }
         rest = after;
     }
-    Ok(terms)
+    // What a link can be is checked in one place, for every app and
+    // server. A label is checked when the link is made, and said then.
+    match terms.ticket_terms() {
+        Ok(_) | Err(heimdall_proto::BadTicketTerms::Label) => Ok(terms),
+        Err(_) => Err(help.into()),
+    }
 }
 
 /// How long a link lasts, in seconds: `45m`, `1h`, `7d`, `2w`, or

@@ -11,7 +11,8 @@
 use heimdall_e2ee::AccountSecret;
 use heimdall_proto::RoomRequest;
 use heimdall_proto::moderation::{
-    Admin, ChannelState, Level, NextRoster, Policy, RosterPin, SignedRoster,
+    Admin, ChannelState, KEPT_FOR_SECONDS, Level, Listed, MAX_KEPT, NextRoster, Policy, RosterPin,
+    SignedRoster,
 };
 
 use super::{Mic, Out, Session, Speaker, Target, room};
@@ -92,8 +93,13 @@ pub(super) enum RuleChange {
     /// Whether people who see the channel on the public list may ask to
     /// join it.
     JoinRequests(bool),
-    /// Someone made a Listener, or a full member again: their address.
-    Listener(String, bool),
+    /// Someone made a Listener, with the time from which what they
+    /// send is dropped, or a full member again: their address.
+    Listener(String, Option<u64>),
+    /// A guest made a member whose time does not end, and when: their
+    /// address. A pass they signed for before then takes them out of
+    /// nothing.
+    Kept(String, u64),
 }
 
 /// Puts `domain` on a list of servers, in lower case, once.
@@ -167,11 +173,28 @@ impl RuleChange {
             RuleChange::Reports(taken) => p.no_reports = !taken,
             RuleChange::MemberInvites(may) => p.no_member_invites = !may,
             RuleChange::JoinRequests(taken) => p.no_join_requests = !taken,
-            RuleChange::Listener(address, on) => {
-                p.listeners.retain(|l| !same_address(l, address));
-                if *on {
-                    p.listeners.push(address.clone());
+            RuleChange::Listener(address, since) => {
+                p.listeners.retain(|l| !same_address(&l.address, address));
+                if let Some(since) = since {
+                    p.listeners.push(Listed {
+                        address: address.clone(),
+                        since: *since,
+                    });
                 }
+            }
+            RuleChange::Kept(address, since) => {
+                // Entries too old to matter go: no pass signed that
+                // long ago can still take anyone out of the group.
+                p.kept.retain(|k| {
+                    !same_address(&k.address, address)
+                        && k.since.saturating_add(KEPT_FOR_SECONDS) > *since
+                });
+                let room = p.kept.len().saturating_sub(MAX_KEPT - 1);
+                p.kept.drain(..room);
+                p.kept.push(Listed {
+                    address: address.clone(),
+                    since: *since,
+                });
             }
         }
     }

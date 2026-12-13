@@ -1,21 +1,27 @@
 //! Guest passes and Listeners, as this device sees them.
 //!
 //! A guest is a member of an invite-only channel until a guest pass
-//! ends. The server that hosts the channel says who is a guest and
-//! until when, puts a guest out at the end, and tells the room, whose
-//! devices take the guest out of the encrypted group. The guests who
+//! ends. The guest's device signs for the pass when it joins. The
+//! server that hosts the channel says who is a guest and until when,
+//! puts a guest out at the end, and tells the room, with what the
+//! guest signed. Each device takes the guest out of the encrypted
+//! group on that signature, once its time is over by the device's own
+//! clock: the server's word alone takes nobody out. The guests who
 //! left still hold the room's key, so one of the channel's admins or
 //! owners moves it to a new key when the server says that is due.
 //!
 //! A Listener hears and reads in a channel, and does not talk, write or
-//! react. The channel's signed rules list its Listeners, and the server
-//! names those who joined with a listen-only ticket. What comes live
-//! from either is dropped here, whatever the server lets through.
+//! react. The channel's signed rules list its Listeners, each with the
+//! time it was listed. What comes from one of those is dropped here,
+//! whatever the server lets through: live, and kept if the sender
+//! sealed a time in it that is not before the listing. The server also
+//! names those who joined with a listen-only ticket. That is its word:
+//! it is shown, and nothing is dropped on it.
 
 use std::time::{Duration, Instant};
 
 use heimdall_proto::moderation::Level;
-use heimdall_proto::{GuestInfo, RoomRequest, same_address};
+use heimdall_proto::{GuestAccept, GuestInfo, RoomRequest, same_address};
 
 use super::moderation::RuleChange;
 use super::{Mic, Out, Session, Speaker, Target, channel_words, one_line, room};
@@ -42,9 +48,9 @@ pub(super) struct Passes {
     guests: Vec<GuestInfo>,
     /// Those who joined with a listen-only ticket, as addresses.
     listeners: Vec<String>,
-    /// Guests whose passes ended, and when this device heard: taken out
-    /// of the group.
-    ended: Vec<(String, Instant)>,
+    /// Guests whose passes ended: the address, when this device heard,
+    /// and when the guest signed for the pass. Taken out of the group.
+    ended: Vec<(String, Instant, u64)>,
     /// The end of this account's own pass, as last said to the user.
     said_until: Option<u64>,
     /// The user was told this account is a Listener here.
@@ -103,9 +109,33 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .is_some_and(|p| p.listeners.iter().any(|l| same_address(l, address)))
     }
 
-    /// Whether the account at `address` is a Listener in room `id`: the
+    /// Whether what the account at `address` sent in room `id` is
+    /// dropped because it is a Listener there: by the channel's signed
+    /// rules alone, never by what the server says. `at` is the time the
+    /// sender sealed in something the server kept, and none for what
+    /// comes live. What a Listener sent before being listed stays.
+    pub(super) fn listener_drops(&self, id: &str, address: &str, at: Option<u64>) -> bool {
+        let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| &r.conversation) else {
+            return false;
+        };
+        let Some(since) = self
+            .channel_rules(id)
+            .and_then(|rules| rules.listener_since(address))
+        else {
+            return false;
+        };
+        at.is_none_or(|at| at >= since)
+            && !self
+                .channel_admins(name)
+                .iter()
+                .any(|a| same_address(&a.address, address))
+    }
+
+    /// Whether the account at `address` is a Listener in room `id`, as
+    /// it is shown and as this account is told of itself: the
     /// channel's signed rules list it, or the server says it joined
     /// with a listen-only ticket. Nobody on the channel's staff is one.
+    /// What others send is dropped by [`Session::listener_drops`].
     pub(super) fn is_listener(&self, id: &str, address: &str) -> bool {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| &r.conversation) else {
             return false;
@@ -134,18 +164,40 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// The guests of room `id` whose passes ended a short while ago:
-    /// they do not belong in its group.
+    /// they do not belong in its group. Not one the channel's rules
+    /// say an admin made a member since they signed for the pass.
     pub(super) fn ended_guests(&self, id: &str) -> Vec<String> {
+        let rules = self.channel_rules(id);
         self.passes
             .get(id)
             .map(|p| {
                 p.ended
                     .iter()
-                    .filter(|(_, at)| at.elapsed() < ENDED_FOR)
-                    .map(|(address, _)| address.clone())
+                    .filter(|(address, heard, signed)| {
+                        heard.elapsed() < ENDED_FOR
+                            && !rules.as_ref().is_some_and(|r| r.keeps(address, *signed))
+                    })
+                    .map(|(address, ..)| address.clone())
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// The identity keys this device knows the account at `address`
+    /// by: the one its server lists, and those pinned for a contact.
+    fn identity_keys(&self, address: &str) -> Vec<Vec<u8>> {
+        let mut keys: Vec<Vec<u8>> = self
+            .directory
+            .iter()
+            .filter(|(listed, _)| same_address(listed, address))
+            .filter_map(|(_, l)| l.identity.as_ref().map(|i| i.identity_key.clone()))
+            .collect();
+        for c in &self.vault.contacts {
+            if same_address(&self.contact_address(&c.name), address) {
+                keys.extend(c.keys());
+            }
+        }
+        keys
     }
 
     /// Room `id`'s group holds nobody the rules or an ended pass shut
@@ -174,6 +226,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .map(|g| GuestInfo {
                 address: one_line(&g.address, 320).to_lowercase(),
                 until: g.until,
+                accept: g.accept,
             })
             .collect();
         let listeners: Vec<String> = listeners
@@ -188,7 +241,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let p = self.passes.entry(id.to_string()).or_default();
         // Someone back with a new pass is not one whose pass ended.
         p.ended
-            .retain(|(a, _)| !guests.iter().any(|g| same_address(&g.address, a)));
+            .retain(|(a, ..)| !guests.iter().any(|g| same_address(&g.address, a)));
         let said = std::mem::replace(&mut p.said_until, mine);
         p.guests = guests;
         p.listeners = listeners;
@@ -237,37 +290,68 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// The server that hosts channel `id` says the guest passes of
-    /// `who` ended: they are taken out of its group, as someone the
-    /// rules ban is. Nobody on the channel's staff goes on the server's
-    /// word, and neither does this account.
-    pub(super) fn guests_ended(&mut self, id: &str, who: Vec<String>) -> Vec<Out> {
+    /// `who` ended, and hands on what each of them signed for the pass
+    /// (`accepted`). A guest is taken out of the channel's group, as
+    /// someone the rules ban is, only on the guest's own signature:
+    /// it checks out against a key this device knows the account by,
+    /// its time is over by this device's clock, and the rules do not
+    /// say that an admin made the guest a member since. So the server's
+    /// word puts nobody out of the group who did not sign for a pass
+    /// that is over. Nobody on the channel's staff goes, nor does this
+    /// account.
+    pub(super) fn guests_ended(
+        &mut self,
+        id: &str,
+        who: Vec<String>,
+        accepted: Vec<GuestAccept>,
+    ) -> Vec<Out> {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return Vec::new();
         };
         let staff = self.channel_admins(&name);
+        let rules = self.channel_rules(id);
         let me = self.address.clone();
         let now = Instant::now();
-        let p = self.passes.entry(id.to_string()).or_default();
-        p.ended.retain(|(_, at)| at.elapsed() < ENDED_FOR);
-        let mut any = false;
-        for address in who.into_iter().take(MOST_NAMED) {
-            let address = one_line(&address, 320).to_lowercase();
+        let clock = super::unix_now();
+        let mut out_of_group = Vec::new();
+        for accept in accepted.into_iter().take(MOST_NAMED) {
+            let address = one_line(&accept.address, 320).to_lowercase();
             if same_address(&address, &me)
                 || staff.iter().any(|a| same_address(&a.address, &address))
+                || !pass_is_over(
+                    &accept,
+                    id,
+                    &self.identity_keys(&address),
+                    rules.as_ref(),
+                    clock,
+                )
             {
                 continue;
             }
-            p.guests.retain(|g| !same_address(&g.address, &address));
-            p.listeners.retain(|l| !same_address(l, &address));
-            if !p.ended.iter().any(|(a, _)| same_address(a, &address)) {
-                p.ended.push((address, now));
-            }
-            any = true;
+            out_of_group.push((address, accept.at));
         }
+        let p = self.passes.entry(id.to_string()).or_default();
+        p.ended.retain(|(_, at, _)| at.elapsed() < ENDED_FOR);
+        // Who the server no longer counts as a guest is its to say: the
+        // lists show it. That takes nobody out of the group.
+        for address in who.into_iter().take(MOST_NAMED) {
+            let address = one_line(&address, 320).to_lowercase();
+            if same_address(&address, &me) {
+                continue;
+            }
+            p.guests.retain(|g| !same_address(&g.address, &address));
+        }
+        let any = !out_of_group.is_empty();
+        for (address, signed) in out_of_group {
+            p.listeners.retain(|l| !same_address(l, &address));
+            if !p.ended.iter().any(|(a, ..)| same_address(a, &address)) {
+                p.ended.push((address, now, signed));
+            }
+        }
+        self.lists_changed();
         if !any {
             return Vec::new();
         }
-        self.lists_changed();
         self.tidy(id)
     }
 
@@ -415,7 +499,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(format!(
                 "{name} is now a listener in {channel}: they hear and read there, and cannot talk, write or react."
             ));
-            return self.publish(id, RuleChange::Listener(address, true));
+            // With the time: what they sent before stays, and what a
+            // server hands on as kept from after it is dropped.
+            let since = self.sign_time();
+            return self.publish(id, RuleChange::Listener(address, Some(since)));
         }
         if !listed && !by_ticket {
             self.say(format!("{name} is not a listener in {channel}."));
@@ -440,7 +527,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             "{name} is a full member of {channel} again: they can talk, write and react there."
         ));
         if listed {
-            out.extend(self.publish(id, RuleChange::Listener(address, false)));
+            out.extend(self.publish(id, RuleChange::Listener(address, None)));
         }
         out
     }
@@ -461,11 +548,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.say(format!(
             "{name} is now a member of {channel}: their guest pass no longer ends."
         ));
-        vec![room(RoomRequest::KeepGuest {
+        let mut out = vec![room(RoomRequest::KeepGuest {
             room: id.to_string(),
-            who: address,
+            who: address.clone(),
             signature,
-        })]
+        })];
+        // And in the signed rules, with the time: what the guest
+        // signed for the pass takes them out of no device's group
+        // afterwards, whatever a server says.
+        let since = self.sign_time();
+        out.extend(self.publish(id, RuleChange::Kept(address, since)));
+        out
     }
 
     /// The guests and Listeners of channel `id` in words, for the
@@ -494,7 +587,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let mut listeners: Vec<String> = self
             .channel_rules(id)
-            .map(|rules| rules.listeners)
+            .map(|rules| rules.listeners.into_iter().map(|l| l.address).collect())
             .unwrap_or_default();
         if let Some(p) = self.passes.get(id) {
             for l in &p.listeners {
@@ -523,6 +616,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 }
 
+/// Whether what a guest signed for a pass to `room` takes the guest
+/// out of the room's group at `now`, by this device's clock: the
+/// signature is by one of `keys`, the identity keys this device knows
+/// the account by, the time signed for is over and has not been for
+/// more than a day, and `rules`, the channel's, do not say that an
+/// admin made the guest a member since.
+fn pass_is_over(
+    accept: &GuestAccept,
+    room: &str,
+    keys: &[Vec<u8>],
+    rules: Option<&heimdall_proto::moderation::Policy>,
+    now: u64,
+) -> bool {
+    accept.ended(now)
+        && !rules.is_some_and(|r| r.keeps(&accept.address, accept.at))
+        && keys.iter().any(|key| accept.holds(room, key))
+}
+
 /// "until 18:00", for this account's own pass.
 fn guest_until_words(until: u64) -> String {
     format!(
@@ -534,6 +645,99 @@ fn guest_until_words(until: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server's word that a pass ended takes a guest out of the
+    /// group only with the guest's own signature for a pass that is
+    /// over: not one by another key, for another room or another
+    /// account, not before its time, not long after, and not once an
+    /// admin made the guest a member.
+    #[test]
+    fn a_guest_goes_only_on_their_own_signature_for_a_pass_that_is_over() {
+        use heimdall_proto::moderation::{Listed, Policy};
+        let (sam, other) = (
+            heimdall_e2ee::AccountSecret::generate(),
+            heimdall_e2ee::AccountSecret::generate(),
+        );
+        let keys = [sam.identity_key()];
+        let (start, hour) = (1_800_000_000, 3600);
+        let end = start + u64::from(hour);
+        let signed = sam.sign_guest_accept("room", "sam@example.org", &[7; 32], hour, start);
+        assert!(pass_is_over(&signed, "room", &keys, None, end));
+        assert!(pass_is_over(&signed, "room", &keys, None, end + 86_400));
+        // A device that pins an older key and knows the listed one too.
+        let both = [other.identity_key(), sam.identity_key()];
+        assert!(pass_is_over(&signed, "room", &both, None, end));
+
+        // The server names someone who signed for nothing, or hands on
+        // a signature by a key that is not the account's.
+        assert!(!pass_is_over(&signed, "room", &[], None, end));
+        assert!(!pass_is_over(
+            &signed,
+            "room",
+            &[other.identity_key()],
+            None,
+            end
+        ));
+        let forged = other.sign_guest_accept("room", "sam@example.org", &[7; 32], hour, start);
+        assert!(!pass_is_over(&forged, "room", &keys, None, end));
+        // What Sam signed for another channel, or what was changed
+        // since: another account, a shorter pass, an earlier start.
+        assert!(!pass_is_over(&signed, "other room", &keys, None, end));
+        for changed in [
+            GuestAccept {
+                address: "ana@example.org".into(),
+                ..signed.clone()
+            },
+            GuestAccept {
+                seconds: 60,
+                ..signed.clone()
+            },
+            GuestAccept {
+                at: start - 86_400,
+                ..signed.clone()
+            },
+        ] {
+            assert!(!pass_is_over(&changed, "room", &keys, None, end));
+        }
+        // Not while the pass lasts, by this device's clock, whatever
+        // the server's says. The clocks may be five minutes apart.
+        assert!(!pass_is_over(&signed, "room", &keys, None, start + 60));
+        assert!(!pass_is_over(&signed, "room", &keys, None, end - 301));
+        assert!(pass_is_over(&signed, "room", &keys, None, end - 300));
+        // Nor more than a day after: a server that kept the signature
+        // cannot use it against a member who joined again since.
+        assert!(!pass_is_over(&signed, "room", &keys, None, end + 86_401));
+        // Nor once the rules say an admin made the guest a member.
+        let kept = |since| Policy {
+            kept: vec![Listed {
+                address: "Sam@example.org".into(),
+                since,
+            }],
+            ..Policy::default()
+        };
+        assert!(!pass_is_over(
+            &signed,
+            "room",
+            &keys,
+            Some(&kept(start + 10)),
+            end
+        ));
+        // Someone kept long before, who came back as a guest, goes.
+        assert!(pass_is_over(
+            &signed,
+            "room",
+            &keys,
+            Some(&kept(start - 86_400)),
+            end
+        ));
+        assert!(pass_is_over(
+            &signed,
+            "room",
+            &keys,
+            Some(&Policy::default()),
+            end
+        ));
+    }
 
     #[test]
     fn a_guest_pass_is_said_with_its_end() {

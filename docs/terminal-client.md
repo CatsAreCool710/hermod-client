@@ -332,9 +332,11 @@ Once you are in the channel you do not need a ticket again. A member
 who has not opened the channel for 365 days needs a new link. When a
 link does not let you in, the program says "This invite link has
 expired.", "This invite link has been used up.", "This invite link no
-longer works." or "This invite link is from before invite links had
-tickets, and lets nobody in.", each followed by "Ask one of the admins
-of Den for a new one." When a channel's key changes, every invite link
+longer works.", "This invite link is from before invite links had
+tickets, and lets nobody in." or, for a guest pass, "This invite link
+did not check out: it does not say what the channel's server has for
+it, or this device's clock is more than 5 minutes off.", each followed
+by "Ask one of the admins of Den for a new one." When a channel's key changes, every invite link
 to it stops working. The desktop app's guide has
 [the same in full](desktop-app.md#invite-links-to-an-invite-only-channel).
 
@@ -343,7 +345,10 @@ to it stops working. The desktop app's guide has
 `channel link create guest 1d uses 1` makes a guest pass: whoever
 joins with it is a member for one day, counted from joining, and the
 program adds "Whoever joins with it is a guest for 1 day." A guest
-pass lasts 30 days at most. The guest is told "Your guest pass for Den
+pass lasts 30 days at most. Someone who opens the link is told "This
+link is a guest pass: you are a member of Den for 1 day from when you
+join.", and their program signs for the pass with the account's key.
+The guest is told "Your guest pass for Den
 ends at 18:00." at joining and at each connection, and `channel hear`
 and `channel info` say who is a guest and until when. When the pass
 ends the channel's server removes the guest, who is told "Your guest

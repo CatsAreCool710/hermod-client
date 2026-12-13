@@ -1877,6 +1877,7 @@ async fn eavesdropper(
             proof: room.prove(&challenge),
             watch: None,
             ticket: None,
+            accept: None,
         },
     };
     ws.send(text(open.to_json())).await.unwrap();
@@ -6291,6 +6292,9 @@ async fn a_guest_pass_ends_and_the_channel_gets_a_new_key() {
     // so. Kim sees it where she asks who can hear.
     bo.send(Command::JoinLink(hour));
     bo.wait_all(&[
+        &|e| {
+            matches!(e, Event::Say(t) if t == "This link is a guest pass: you are a member of Den for 1 hour from when you join.")
+        },
         &|e| *e == Event::Secured(den.clone()),
         &|e| matches!(e, Event::Say(t) if t.starts_with("Your guest pass for Den ends ")),
     ])

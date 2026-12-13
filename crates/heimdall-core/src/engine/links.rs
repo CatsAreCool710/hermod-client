@@ -31,6 +31,23 @@ pub struct LinkTerms {
     pub listener: bool,
 }
 
+impl LinkTerms {
+    /// These as the channel's server takes them and its staff sign
+    /// them, checked as every server and app checks them.
+    pub fn ticket_terms(
+        &self,
+    ) -> Result<heimdall_proto::TicketTerms, heimdall_proto::BadTicketTerms> {
+        heimdall_proto::TicketTerms {
+            label: self.label.as_deref().map(|l| one_line(l, 256)),
+            expires_in: self.expires_in,
+            uses: self.uses,
+            guest: self.guest,
+            listener: self.listener,
+        }
+        .checked()
+    }
+}
+
 impl Default for LinkTerms {
     /// 7 days, 25 people, no label, full members.
     fn default() -> Self {
@@ -178,6 +195,12 @@ pub fn ticket_refused_words(channel: &str, why: TicketRefusal, invited: bool) ->
         TicketRefusal::Needed => {
             format!("This {what} is from before invite links had tickets, and lets nobody in.")
         }
+        // A guest pass the channel's server could not match with what
+        // this device signed for it: the link said another length than
+        // the pass has, or the clocks are far apart.
+        TicketRefusal::Terms => format!(
+            "This {what} did not check out: it does not say what the channel's server has for it, or this device's clock is more than 5 minutes off."
+        ),
     };
     format!("{problem} Ask one of the admins of {channel} for a new one.")
 }
@@ -192,6 +215,11 @@ pub(super) struct PendingTicket {
     /// It came in an invitation, not a link.
     #[serde(default)]
     pub(super) invited: bool,
+    /// The link said the ticket is a guest pass, for this many seconds
+    /// from joining: this device signs for that when it opens the
+    /// channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) guest: Option<u32>,
 }
 
 impl std::fmt::Debug for PendingTicket {
@@ -207,6 +235,7 @@ impl PendingTicket {
         PendingTicket {
             ticket: ticket.map(JoinTicket::to_text).unwrap_or_default(),
             invited,
+            guest: None,
         }
     }
 }
@@ -253,19 +282,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         None
     }
 
-    /// What asks the channel's server to take the ticket with `hash`.
-    fn create_ticket(
-        &self,
-        id: &str,
-        hash: Vec<u8>,
-        expires_in: Option<u32>,
-        uses: Option<u32>,
-        label: Option<String>,
-        (guest, listener): (Option<u32>, bool),
-    ) -> Out {
-        // Signed where this account is on the channel's staff, so that
-        // it counts when the rules keep invitations to them.
-        let signature = self.admin_signature(id, &heimdall_proto::ticket_create_action(&hash));
+    /// What asks the channel's server to take the ticket with `hash`,
+    /// which has `terms`.
+    fn create_ticket(&self, id: &str, hash: Vec<u8>, terms: heimdall_proto::TicketTerms) -> Out {
+        // Signed where this account is on the channel's staff, over the
+        // hash and every one of the terms: the channel's server takes a
+        // staff member's ticket only as it was signed, so no server on
+        // the way changes it or makes one in this account's name.
+        let action = heimdall_proto::ticket_create_action(&hash, &terms);
+        let signature = self.admin_signature(id, &action);
+        let heimdall_proto::TicketTerms {
+            label,
+            expires_in,
+            uses,
+            guest,
+            listener,
+        } = terms;
         room(RoomRequest::CreateTicket {
             room: id.to_string(),
             hash,
@@ -303,6 +335,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ticket: None,
                 local: self.reach_of(channel) == heimdall_proto::Reach::Local,
                 maker: self.maker_of(channel),
+                guest: None,
+                listener: false,
             };
             self.emit(super::Event::ChannelLink {
                 channel: channel.to_string(),
@@ -317,43 +351,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(problem);
             return Vec::new();
         }
-        let label = terms
-            .label
-            .as_deref()
-            .map(|l| one_line(l, 256))
-            .filter(|l| !l.is_empty());
-        if label
-            .as_ref()
-            .is_some_and(|l| l.chars().count() > heimdall_proto::MAX_TICKET_LABEL)
-        {
-            self.say(format!(
-                "A label has at most {} characters.",
-                heimdall_proto::MAX_TICKET_LABEL
-            ));
-            return Vec::new();
-        }
-        if terms
-            .expires_in
-            .is_some_and(|s| s == 0 || s > heimdall_proto::MOST_TICKET_SECONDS)
-            || terms
-                .uses
-                .is_some_and(|n| n == 0 || n > heimdall_proto::MOST_TICKET_USES)
-        {
-            self.say(format!(
-                "An invite link lasts at most 366 days and lets in at most {} people.",
-                heimdall_proto::MOST_TICKET_USES
-            ));
-            return Vec::new();
-        }
-        if terms
-            .guest
-            .is_some_and(|s| s == 0 || s > heimdall_proto::MOST_GUEST_SECONDS)
-        {
-            self.say("A guest pass lasts at most 30 days.");
-            return Vec::new();
-        }
+        let checked = match terms.ticket_terms() {
+            Ok(checked) => checked,
+            Err(why) => {
+                self.say(why.to_string());
+                return Vec::new();
+            }
+        };
         let ticket = JoinTicket::random();
         let hash = ticket.hash().to_vec();
+        // The link says what the ticket makes of whoever joins with it:
+        // a guest's device signs for the pass it was shown.
         let link = ChannelLink {
             domain,
             name: local.to_string(),
@@ -361,16 +369,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ticket: Some(ticket),
             local: self.reach_of(channel) == heimdall_proto::Reach::Local,
             maker: self.maker_of(channel),
+            guest: checked.guest,
+            listener: checked.listener,
         };
-        let terms = LinkTerms { label, ..terms };
-        let request = self.create_ticket(
-            &id,
-            hash.clone(),
-            terms.expires_in,
-            terms.uses,
-            terms.label.clone(),
-            (terms.guest, terms.listener),
-        );
+        let terms = LinkTerms {
+            label: checked.label.clone(),
+            ..terms
+        };
+        let request = self.create_ticket(&id, hash.clone(), checked);
         self.pending_links.insert(
             hash,
             PendingLink {
@@ -416,10 +422,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let request = self.create_ticket(
             &id,
             hash.clone(),
-            Some(heimdall_proto::INVITATION_TICKET_DAYS * 86_400),
-            Some(1),
-            Some("Invitation".into()),
-            (None, false),
+            heimdall_proto::TicketTerms {
+                label: Some("Invitation".into()),
+                expires_in: Some(heimdall_proto::INVITATION_TICKET_DAYS * 86_400),
+                uses: Some(1),
+                guest: None,
+                listener: false,
+            },
         );
         self.pending_links.insert(
             hash,

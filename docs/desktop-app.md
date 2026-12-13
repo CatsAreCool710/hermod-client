@@ -650,6 +650,14 @@ channel off your list:
 - "This invite link is from before invite links had tickets, and lets
   nobody in. Ask one of the admins of Den for a new one.": it was made
   by an older version of the app.
+- "This invite link did not check out: it does not say what the
+  channel's server has for it, or this device's clock is more than 5
+  minutes off. Ask one of the admins of Den for a new one.": the link is
+  a [guest pass](#guest-passes) and the channel's server could not
+  match it with what your app signed for it. Set your computer's clock
+  first, then open the link again. A new link is needed if the link was
+  changed on its way to you, or was made by an older version of the
+  app.
 
 For an invitation the messages say "This invite" in place of "This
 invite link".
@@ -673,6 +681,12 @@ the moment the guest joins, not from when the link was made. A guest
 hears, reads, talks and writes as any member does. Links make members
 unless you choose otherwise in **Whoever joins is**.
 
+- When you open a link that is a guest pass, the app says "This link is
+  a guest pass: you are a member of Den for 1 hour from when you join."
+  For one that is also listen-only it ends ", and you only listen
+  there." Your app then signs, with your account's key, that your
+  account joins the channel as a guest for that time. The channel's
+  server lets a guest in only with that signature.
 - When you join with a guest pass, the app says "Your guest pass for
   Den ends at 18:00." For an end on another day it says the day too, as
   in "Your guest pass for Den ends on Mon 18:00." It says so again each
@@ -706,10 +720,29 @@ unless you choose otherwise in **Whoever joins is**.
   for them.
 
 The channel's server knows who is a guest and when each pass ends, and
-tells the channel's members. That is the server's word. It is not
-signed by the channel's staff. Nobody on a channel's staff is removed
-because the server says a pass ended. A public channel has no guest
-passes: anyone can join it.
+tells the channel's members. It also hands them what each guest's app
+signed. When the server says a pass ended, your app takes that guest
+out of the channel's encrypted group only if all of this holds:
+
+- The guest's own signature for the pass checks out against the
+  guest's key as your app knows it.
+- The time the guest signed for is over by your computer's clock, and
+  has not been over for more than a day.
+- The channel's rules, which its Admins and Owners sign, do not say
+  that the guest was made a member since.
+- The account is not on the channel's staff.
+
+The server's word alone removes nobody from the encrypted group. When
+an Admin or Owner makes a guest a member, their app writes that into
+the channel's rules with the time, so a server cannot use the guest's
+old signature afterwards. If your computer's clock is more than 5
+minutes off, a guest pass does not let you in, and the app says "This
+invite link did not check out: it does not say what the channel's
+server has for it, or this device's clock is more than 5 minutes off.
+Ask one of the admins of Den for a new one." A guest pass link made by
+an older version of the app says nothing of the pass, and is refused
+the same way. A public channel has no guest passes: anyone can join
+it.
 
 #### Listeners
 
@@ -740,13 +773,28 @@ they hear "You are a full member of Den again: you can talk, write and
 react there." A channel can have 1000 listeners. Nobody on a channel's
 staff is a listener: take someone off the staff first.
 
-Who listens is part of the channel's rules, which its admins and owners
-sign. The channel's server refuses a listener the floor and their
-messages, and every member's app drops what comes from a listener as it
-arrives. For someone who joined with a listen-only link, the server
-says so until an admin or owner makes them a listener in the rules or
-a full member. Messages and voice messages a person sent before they
-became a listener stay.
+Who listens is part of the channel's rules, which its Admins and Owners
+sign. The rules give each listener the time they were made one. The
+channel's server refuses a listener the floor and their messages. Every
+member's app drops what comes from a listener in the rules as it
+arrives, and drops a stored message or voice message from one if the
+time sealed inside it is not before the time in the rules. Messages and
+voice messages a person sent before they became a listener stay.
+
+When you open a listen-only link, the app says "This link is
+listen-only: you hear and read in Den, and do not talk, write or react
+there." For someone who joined with a listen-only link, the server
+says so until an Admin or Owner makes them a listener in the rules or
+a full member. That is the server's word: the apps show it, and the
+server refuses that person the floor and their messages. No app drops
+anything on it. To have every member's app hold that person to
+listening, make them a listener in **Channel settings...**.
+
+An Admin's, Owner's or Moderator's app signs each invite link it makes,
+over all of it: how long it lasts, how many people it lets in, whether
+it is a guest pass and for how long, whether it is listen-only, and its
+label. The channel's server takes a link from the channel's staff only
+as it was signed.
 
 #### The public list and asking to join
 
