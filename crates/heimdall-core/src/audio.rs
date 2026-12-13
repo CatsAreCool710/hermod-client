@@ -1882,6 +1882,9 @@ struct VoiceStream {
     ended: bool,
     /// How loud its voice plays: 1.0 as it comes.
     gain: f32,
+    /// Samples the speakers took while sound of it waited to begin: how
+    /// long it has waited, by the speakers' own clock.
+    waited: usize,
     /// How its sound has been arriving.
     arrival: Arrival,
 }
@@ -2017,8 +2020,17 @@ impl Playout {
         let margin = self.margin();
         self.asked += 1;
         for v in self.voices.values_mut() {
-            if v.buffering && (v.samples.len() >= v.arrival.piece + margin || v.ended) {
-                v.buffering = false;
+            // A voice begins once its sound has waited for the margin:
+            // its next piece is due one piece after the one that waits,
+            // and by then the margin of it is left. Or at once, when a
+            // piece and the margin wait already, as at the start of a
+            // talk, whose first pieces come together.
+            if v.buffering {
+                v.waited += usize::from(!v.samples.is_empty());
+                if v.waited > margin || v.samples.len() >= v.arrival.piece + margin || v.ended {
+                    v.buffering = false;
+                    v.waited = 0;
+                }
             }
             if !v.buffering {
                 match v.samples.pop_front() {
@@ -2203,6 +2215,7 @@ impl Playback {
                 buffering: true,
                 ended: false,
                 gain: 1.0,
+                waited: 0,
                 arrival: Arrival::default(),
             },
         );
@@ -2864,19 +2877,22 @@ mod tests {
 
     #[test]
     fn streams_buffer_then_mix() {
-        let mut p = Playout::default();
+        // A sample a millisecond: a piece is 3, and the margin 20.
+        let mut p = Playout::new(1000);
         let voice = |samples: &[f32]| VoiceStream {
             samples: samples.iter().copied().collect(),
             buffering: true,
             ended: false,
             gain: 1.0,
+            waited: 0,
             arrival: Arrival {
                 piece: 3,
                 ..Default::default()
             },
         };
-        p.voices.insert(1, voice(&[0.1, 0.1]));
-        // Only two of three samples so far: still buffering, silent.
+        p.voices.insert(1, voice(&[0.1; 22]));
+        // A sample short of a piece and the margin: still buffering,
+        // silent.
         assert_eq!(p.next_sample(), 0.0);
         p.voices.get_mut(&1).unwrap().samples.push_back(0.1);
         assert_eq!(p.next_sample(), 0.1);
@@ -3191,6 +3207,7 @@ mod tests {
                 buffering: true,
                 ended: false,
                 gain: 1.0,
+                waited: 0,
                 arrival: Arrival::default(),
             },
         );
@@ -3211,6 +3228,35 @@ mod tests {
         assert!(p.voices[&1].buffering);
         p.push(1, &[0.5; 20], start + ms(20));
         assert!(p.next_sample() > 0.0);
+    }
+
+    #[test]
+    fn a_long_piece_plays_once_it_has_waited_for_the_margin() {
+        // A packet of 120 ms: the next is due 120 ms after it. Waiting
+        // for that one too would be 100 ms more than the margin.
+        let (mut p, start) = playout();
+        p.push(1, &[0.5; 120], start);
+        for _ in 0..LEAST_MARGIN_MS {
+            assert_eq!(p.next_sample(), 0.0);
+        }
+        assert!(p.next_sample() > 0.0);
+        // The next piece comes when it is due, with the margin left.
+        for _ in 1..120 - LEAST_MARGIN_MS {
+            assert!(p.next_sample() > 0.0);
+        }
+        assert_eq!(p.voices[&1].samples.len(), LEAST_MARGIN_MS);
+        p.push(1, &[0.5; 120], start + ms(120));
+        for _ in 0..120 {
+            assert!(p.next_sample() > 0.0);
+        }
+        assert!(!p.voices[&1].buffering);
+        // The speakers taking nothing is not the voice waiting.
+        let (mut p, start) = playout();
+        for _ in 0..100 {
+            assert_eq!(p.next_sample(), 0.0);
+        }
+        p.push(1, &[0.5; 120], start);
+        assert_eq!(p.next_sample(), 0.0);
     }
 
     #[test]
@@ -3315,6 +3361,7 @@ mod tests {
                 buffering: false,
                 ended: false,
                 gain: 1.0,
+                waited: 0,
                 arrival: Arrival::default(),
             },
         );
