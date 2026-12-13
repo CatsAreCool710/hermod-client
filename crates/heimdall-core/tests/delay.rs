@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use heimdall_core::audio::{Codec, MicEncoder, Pull, Quality, Speakers, Tone};
 use heimdall_core::audio_settings::QualityChoice;
-use heimdall_core::engine::{Command, Login, Mic, Secret, Speaker};
+use heimdall_core::engine::{Command, Event, Login, Mic, Secret, Speaker};
 use heimdall_proto::Target;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -328,8 +328,27 @@ async fn measure(
     heimdall_core::audio_settings::update(|s| s.quality = quality).unwrap();
     let mut kim = app(server, kim.0, kim.1);
     let mut sam = app(server, sam.0, sam.1);
-    kim.client.wait_logged_in().await;
-    sam.client.wait_logged_in().await;
+    for client in [&mut kim.client, &mut sam.client] {
+        client.wait_logged_in().await;
+        // A server that keeps its accounts from one run to the next has
+        // the keys of an earlier run's device, which is gone: this one
+        // starts over with new keys.
+        let unlinked = std::env::var_os("HEIMDALL_DELAY_DIR").is_some()
+            && tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if let Some(Event::NeedsLink { .. }) = client.events.recv().await {
+                        break;
+                    }
+                }
+            })
+            .await
+            .is_ok();
+        if unlinked {
+            client.send(Command::StartOver);
+            client.wait(|e| *e == Event::Linked).await;
+            client.wait_logged_in().await;
+        }
+    }
     let target: Target = share_channel(&mut kim.client, &mut sam.client, channel).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
 
