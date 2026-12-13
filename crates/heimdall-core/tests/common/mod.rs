@@ -838,11 +838,13 @@ pub fn frames_played(client: &Client) -> usize {
 /// A server that does not keep to a channel's rules, for the tests of
 /// what a device does by itself. It stands between the devices that log
 /// in through it and a real server, and passes on everything both ways,
-/// but for two things a server should not do. It keeps a channel's new
+/// but for three things a server should not do. It keeps a channel's new
 /// rules from one account's devices ([`RogueHub::keeps_rules_from`]).
-/// And it gives that account the floor itself, whatever the rules say
+/// It gives that account the floor itself, whatever the rules say
 /// ([`RogueHub::gives_floor_to`]): the real server is never asked, and
-/// the account's voice goes to the other devices behind the hub.
+/// the account's voice goes to the other devices behind the hub. And it
+/// makes join tickets in an account's name
+/// ([`RogueHub::signs_tickets_of`]).
 pub struct RogueHub {
     /// Where devices log in to be behind it: `127.0.0.1:port`.
     pub addr: String,
@@ -856,6 +858,8 @@ struct Rogue {
     floor_to: Option<String>,
     /// The account it keeps new rules from, in lower case.
     no_rules_to: Option<String>,
+    /// The account whose join tickets it signs itself, in lower case.
+    signs_for: Option<String>,
     /// The way to each device behind it, with its account in lower case.
     devices: Vec<(
         String,
@@ -900,6 +904,17 @@ impl RogueHub {
     /// From here on `account`'s devices are not told of new rules.
     pub fn keeps_rules_from(&self, account: &str) {
         self.state.lock().unwrap().no_rules_to = Some(account.to_lowercase());
+    }
+
+    /// From here on the hub makes the join tickets of `account` its
+    /// own: a ticket the account's device asks the channel's server to
+    /// keep goes on in the account's name, with the same hash, terms
+    /// and time, under a signature by a key of the hub's. This is what
+    /// a server between a member's device and a channel's server can
+    /// do: the channel's server has no key to check a member's
+    /// signature with.
+    pub fn signs_tickets_of(&self, account: &str) {
+        self.state.lock().unwrap().signs_for = Some(account.to_lowercase());
     }
 }
 
@@ -974,6 +989,56 @@ async fn rogue_connection(
                             });
                             talk = Some((room, stream));
                             if to_device.send(granted).await.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request:
+                                RoomRequest::CreateTicket {
+                                    room,
+                                    hash,
+                                    label,
+                                    expires_in,
+                                    uses,
+                                    guest,
+                                    listener,
+                                    made,
+                                    signature: Some(_),
+                                },
+                        }) if state.lock().unwrap().signs_for.as_deref()
+                            == Some(account.as_str()) =>
+                        {
+                            // The same ticket, in the account's name,
+                            // signed with a key that is not the
+                            // account's.
+                            let terms = heimdall_proto::TicketTerms {
+                                label: label.clone(),
+                                expires_in,
+                                uses,
+                                guest,
+                                listener,
+                            };
+                            let forged = heimdall_e2ee::AccountSecret::generate().sign_ticket(
+                                &room,
+                                &format!("{account}@example.org"),
+                                &hash,
+                                &terms,
+                                made,
+                            );
+                            let request = RoomRequest::CreateTicket {
+                                room,
+                                hash,
+                                label,
+                                expires_in,
+                                uses,
+                                guest,
+                                listener,
+                                made,
+                                signature: Some(forged.signature),
+                            };
+                            let forged = Message::text(ClientMessage::Room { request }.to_json());
+                            if to_server.send(forged).await.is_err() {
                                 break;
                             }
                             continue;

@@ -6433,6 +6433,108 @@ async fn a_guest_pass_ends_and_the_channel_gets_a_new_key() {
     );
 }
 
+/// A join ticket that a server made in a member's name lets nobody stay
+/// in an invite-only channel. Here a server between Sam's device and
+/// the channel's server ([`RogueHub`]) puts its own signature on the
+/// ticket Sam's device makes. The channel's server cannot tell: it has
+/// no key to check a member's signature with, and lets Bo in with the
+/// link. The members' devices can tell, each for itself, from Sam's
+/// key in the encrypted group: they say so and take Bo out, and Bo's
+/// device gives up and says why. A link Kim makes past the hub lets Bo
+/// in after that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_a_server_made_in_a_members_name_lets_nobody_stay() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    async fn link(client: &mut Client) -> String {
+        client.send(Command::ChannelLink("Den".into()));
+        let Event::ChannelLink { link, .. } = client
+            .wait(|e| matches!(e, Event::ChannelLink { .. }))
+            .await
+        else {
+            unreachable!()
+        };
+        link
+    }
+    // Sam comes in with a link of Kim's, which the hub has no part in.
+    let from_kim = link(&mut kim).await;
+    sam.send(Command::JoinLink(from_kim));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // Sam makes a link, and the hub signs its ticket in Sam's place.
+    hub.signs_tickets_of("Sam");
+    let from_sam = link(&mut sam).await;
+    bo.send(Command::JoinLink(from_sam));
+    // Someone who is no contact goes by the name in their address.
+    const REFUSED: &str = "bo joined Den with an invite link that did not check out: nobody in the channel signed the link. This device takes them out of the channel's encrypted group.";
+    kim.wait_up_to(
+        Duration::from_secs(60),
+        |e| matches!(e, Event::Say(said) if said == REFUSED),
+    )
+    .await;
+    sam.wait_up_to(
+        Duration::from_secs(60),
+        |e| matches!(e, Event::Say(said) if said == REFUSED),
+    )
+    .await;
+    bo.wait_up_to(Duration::from_secs(120), |e| {
+        matches!(e, Event::Say(said) if said.starts_with(
+            "The members' apps did not take the invite link you joined Den with: they could not check who made it."
+        ))
+    })
+    .await;
+    // Bo hears nothing of what is said in the channel after that, once
+    // the members' devices have changed the group's keys for the last
+    // time.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    kim.send(Command::SendMessage {
+        to: den.clone(),
+        text: "for members".into(),
+        reply_to: None,
+    });
+    sam.wait_up_to(
+        Duration::from_secs(30),
+        |e| matches!(e, Event::Item { live: true, item, .. } if !item.own),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    bo.send(Command::History(den.clone()));
+    let Event::History { items, .. } = bo.wait(|e| matches!(e, Event::History { .. })).await else {
+        unreachable!()
+    };
+    assert!(
+        !items.iter().any(|i| i.line().contains("for members")),
+        "{items:?}"
+    );
+
+    // A link that Kim's device signed lets Bo in, and Bo stays.
+    let from_kim = link(&mut kim).await;
+    bo.send(Command::JoinLink(from_kim));
+    bo.wait_up_to(Duration::from_secs(60), |e| {
+        matches!(e, Event::Lists { channels, .. }
+            if channels.iter().any(|c| c.name == "Den" && c.can_hear >= 2))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    kim.send(Command::SendMessage {
+        to: den.clone(),
+        text: "for Bo too".into(),
+        reply_to: None,
+    });
+    bo.wait_up_to(
+        Duration::from_secs(30),
+        |e| matches!(e, Event::Item { live: true, item, .. } if !item.own),
+    )
+    .await;
+}
+
 /// A device takes nothing new from a Listener, whatever the server
 /// does. Here the server is one that does not keep to the rules
 /// ([`RogueHub`]): it gives Sam the floor itself and passes his voice
