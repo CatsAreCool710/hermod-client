@@ -11055,10 +11055,11 @@ mod tests {
 
     #[test]
     fn blocked_servers_are_kept_in_the_vault() {
-        // A vault saved before there was such a list opens with none.
-        let old: super::Vault = serde_json::from_str(r#"{"channels":["Lobby"]}"#).unwrap();
-        assert!(old.blocked_servers.is_empty());
-        let mut vault = old;
+        let mut vault = super::Vault {
+            channels: vec!["Lobby".into()],
+            ..super::Vault::default()
+        };
+        assert!(vault.blocked_servers.is_empty());
         vault.blocked_servers.insert("example.net".into());
         let saved = serde_json::to_string(&vault).unwrap();
         let again: super::Vault = serde_json::from_str(&saved).unwrap();

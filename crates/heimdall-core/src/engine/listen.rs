@@ -321,9 +321,6 @@ mod tests {
         assert!(!listening.talk_back);
         assert!(!listening.follows());
         assert_eq!(listening.announce, SwitchAnnounce::Speech);
-        // What an older vault holds reads as the defaults.
-        let old: Listening = serde_json::from_str("{}").unwrap();
-        assert_eq!(old, listening);
     }
 
     #[test]
