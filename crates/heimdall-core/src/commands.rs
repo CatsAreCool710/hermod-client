@@ -2189,7 +2189,9 @@ fn command(group: &str, word: &str, rest: &str, ctx: &Context) -> Input {
         "close" | "delete" => need("the channel's name, or its ID from server channels"),
         // server channel-suspend CHANNEL, or CHANNEL because REASON.
         "channel-suspend" if !rest.is_empty() => {
-            let lower = rest.to_lowercase();
+            // ASCII lower case keeps every byte where it was, so a
+            // place found in it is a place in what was typed.
+            let lower = rest.to_ascii_lowercase();
             let (channel, reason) = match lower.rfind(" because ") {
                 Some(at) if at > 0 => (rest[..at].trim(), rest[at + " because ".len()..].trim()),
                 _ => (rest, ""),
@@ -2215,7 +2217,7 @@ fn command(group: &str, word: &str, rest: &str, ctx: &Context) -> Input {
         // NAME in CHANNEL.
         "channel-remove" | "channel-allow" => {
             let joiner = if word == "channel-remove" { " from " } else { " in " };
-            let lower = rest.to_lowercase();
+            let lower = rest.to_ascii_lowercase();
             match lower.rfind(joiner) {
                 Some(at) if at > 0 => {
                     let name = rest[..at].trim().to_string();
@@ -4912,6 +4914,19 @@ mod tests {
         assert!(matches!(
             run("server channel-unsuspend Lobby", None),
             Input::Engine(Command::ServerChannel(ServerChannelAction::Unsuspend, c)) if c == "Lobby"
+        ));
+        // A name whose lower case has another length in bytes is cut
+        // where it was typed (the Turkish dotted capital I is two bytes,
+        // and three in lower case).
+        assert!(matches!(
+            run("server channel-suspend \u{130}\u{130}\u{130} Kul\u{fc}b\u{fc} because spam", None),
+            Input::Confirm(Command::ServerChannel(ServerChannelAction::Suspend(why), c), _)
+                if why == "spam" && c == "\u{130}\u{130}\u{130} Kul\u{fc}b\u{fc}"
+        ));
+        assert!(matches!(
+            run("server channel-remove \u{130}\u{130}\u{130}pek From \u{130}\u{130}\u{130}", None),
+            Input::Engine(Command::ServerChannel(ServerChannelAction::Remove(n), c))
+                if n == "\u{130}\u{130}\u{130}pek" && c == "\u{130}\u{130}\u{130}"
         ));
         for line in ["server channel-suspend", "server channel-unsuspend"] {
             assert!(
