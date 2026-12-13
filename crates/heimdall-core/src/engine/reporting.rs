@@ -1677,14 +1677,6 @@ fn new_report_id() -> String {
     uuid::Uuid::now_v7().as_hyphenated().to_string()
 }
 
-impl Command {
-    /// Whether it sends or reads a report: for an app that asks before a
-    /// report goes.
-    pub fn is_report(&self) -> bool {
-        matches!(self, Command::Report(_) | Command::ReportReview(_))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
