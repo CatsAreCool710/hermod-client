@@ -144,6 +144,16 @@ back:
 {"Say":"That can only be done in the program running Heimdall."}
 ```
 
+A program connected to the socket gets what the app is told, which
+includes a new channel link, a new contact link and a new pairing
+ticket when you or a script make one. A link to an invite-only channel
+holds the channel's key and a join ticket. Only programs that run as
+you can connect: both sides check that the other runs as the same
+user. Such a program can already read your history and join channels
+through the socket, so these are not kept from it. What stays with the
+program running Heimdall is what would let someone take over the
+account, as listed above.
+
 Talking a script starts shows in the app too, and the app says so. In the
 desktop app, Ctrl+T stops it.
 
