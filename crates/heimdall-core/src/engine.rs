@@ -1736,20 +1736,18 @@ pub fn channel_suspended_words(channel: &str, server: &str) -> String {
 /// [`Refusal::Invalid`]; anything not known is [`Refusal::ForNow`], so a
 /// good saved login is never thrown away on a passing fault.
 pub fn refusal(message: &str) -> Refusal {
-    // Older servers word these in lower case with no final stop; newer
-    // ones as sentences. Both count.
+    // The server words some of these in lower case with no final stop,
+    // and some as sentences.
     let m = message.trim().trim_end_matches('.').to_lowercase();
     let starts = |s: &str| m.starts_with(s);
     if m == "wrong username or password"
         || m == "wrong address or password"
         || starts("that login link or saved login is no longer valid")
-        || starts("this app was not given the right to talk")
         || starts("this app is not allowed to talk")
     {
         Refusal::Invalid
     } else if m == "this account is disabled"
         || m == "this account is waiting for an admin to approve it"
-        || starts("this server speaks protocol version")
         || starts("this server uses protocol version")
         || m == "that device id is not valid"
     {
@@ -11365,7 +11363,6 @@ mod tests {
             "wrong username or password",
             "Wrong address or password.",
             "that login link or saved login is no longer valid; log in with your password",
-            "this app was not given the right to talk; approve it again with talk ticked",
             "This app is not allowed to talk. Approve it again and allow talking.",
         ] {
             assert_eq!(refusal(m), Refusal::Invalid, "{m}");
@@ -11373,7 +11370,6 @@ mod tests {
         for m in [
             "this account is disabled",
             "this account is waiting for an admin to approve it",
-            "this server speaks protocol version 9, the client speaks 8; update the client",
             "This server uses protocol version 9 and your app uses 8. Update the app or the server.",
         ] {
             assert_eq!(refusal(m), Refusal::Blocked, "{m}");
