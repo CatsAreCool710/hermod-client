@@ -282,7 +282,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let opened = self.keys.open_stored_note(id, epoch, note)?;
         let checked = self.check_signed(id, &opened.payload, opened.sender?)?;
         if !self.in_window(checked.at, opened.ended, true) {
-            tracing::debug!("a stored turn signed outside its epoch or the server's window");
+            tracing::debug!(
+                "a stored voice message signed outside its epoch or the server's window"
+            );
             return None;
         }
         let Note::Talk { turn, codec } = checked.note else {
@@ -1675,7 +1677,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return self.replay_failed();
         }
         if let Err(e) = self.history.set_frames(item.id, &frames) {
-            tracing::warn!("could not keep a downloaded turn: {e:#}");
+            tracing::warn!("could not keep a downloaded voice message: {e:#}");
         }
         let then = self.replay.as_ref().map_or(Then::Stop, |r| r.then);
         if self.replay.as_ref().is_some_and(|r| r.item == item.id) {

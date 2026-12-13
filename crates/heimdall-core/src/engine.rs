@@ -4625,9 +4625,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match source {
             Some(Source::Room(room)) => {
                 let room = self.room_span(room);
-                tracing::debug_span!(parent: &room, "turn", id = %id)
+                tracing::debug_span!(parent: &room, "talk", id = %id)
             }
-            _ => tracing::debug_span!("turn", id = %id),
+            _ => tracing::debug_span!("talk", id = %id),
         }
     }
 
@@ -7453,7 +7453,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             if let Some(incoming) = self.streams.remove(&stream)
                 && !incoming.ignored
             {
-                tracing::debug!(stream, frames = incoming.frames, "turn ended with its room");
+                tracing::debug!(
+                    stream,
+                    frames = incoming.frames,
+                    "talking ended with its room"
+                );
                 self.speaker.voice_ended(stream);
             }
         }
@@ -8117,7 +8121,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // End of our turn: the last frame is out.
             match self.talk {
                 Talk::Releasing { granted: true } => {
-                    tracing::debug!(frames = self.seq, "turn over");
+                    tracing::debug!(frames = self.seq, "talking over");
                     let end = self.turn_end();
                     self.turn_over();
                     return end.into_iter().collect();
@@ -8277,7 +8281,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.talk == (Talk::Releasing { granted: true }) {
             // The encoder did not hand over its last frame: the turn
             // ends without it.
-            tracing::warn!("the microphone did not finish; ending the turn");
+            tracing::warn!("the microphone did not finish; talking ends anyway");
             self.released_at = None;
             return self.mic_packet(Vec::new());
         }
@@ -8371,7 +8375,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 failed: 0,
             },
         );
-        tracing::debug!(stream, held, "incoming turn");
+        tracing::debug!(stream, held, "incoming voice");
         self.speaker.voice_started(stream, codec);
         let gain = {
             let incoming = &self.streams[&stream];
@@ -8509,7 +8513,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .map(|(stream, _)| *stream)
             .collect();
         for stream in quiet {
-            tracing::warn!(stream, "an incoming turn went quiet without ending");
+            tracing::warn!(stream, "incoming voice went quiet without ending");
             self.incoming_end(stream, None);
         }
     }
@@ -8532,7 +8536,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             stream,
             frames = incoming.frames,
             failed = incoming.failed,
-            "incoming turn over"
+            "incoming voice over"
         );
         self.speaker.voice_ended(speaker_stream);
         if let (Source::Room(id), Some((address, _))) = (&incoming.source, &incoming.talker) {
@@ -10680,11 +10684,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .filter(|r| r.opened)
                     .map(|r| r.conversation.clone())
                 else {
-                    tracing::debug!(stream, "a turn in a room not open here");
+                    tracing::debug!(stream, "voice in a room not open here");
                     return out;
                 };
                 let Some((talker, turn, codec)) = self.talker(&id, &note) else {
-                    tracing::debug!(stream, "a turn whose note does not check out");
+                    tracing::debug!(stream, "voice whose note does not check out");
                     return out;
                 };
                 // A turn's note comes once: the same turn again is the
@@ -10692,11 +10696,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.seen_turns
                     .retain(|_, at| at.elapsed().as_secs() <= 2 * NOTE_FRESH_SECONDS);
                 if self.seen_turns.insert(turn, Instant::now()).is_some() {
-                    tracing::warn!(stream, "a turn that was already played");
+                    tracing::warn!(stream, "voice that was already played");
                     return out;
                 }
                 if self.streams.len() >= MAX_INCOMING && !self.streams.contains_key(&stream) {
-                    tracing::debug!(stream, "too many turns at once");
+                    tracing::debug!(stream, "too many voices at once");
                     return out;
                 }
                 let from = self.display(&talker.address);

@@ -39,7 +39,7 @@ There are four levels:
   over all of these, for that run.
 
 Lines that belong together carry the same short random id: `conn` for a
-connection, `room` for a conversation, `turn` for one time someone talks.
+connection, `room` for a conversation, `talk` for one time someone talks.
 To follow one through the log, search for its id.
 
 ### A diagnostic report

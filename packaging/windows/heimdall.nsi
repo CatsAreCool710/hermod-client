@@ -118,7 +118,7 @@ FunctionEnd
 
 ; Closes a running Heimdall, after asking: its program cannot be replaced
 ; while it runs. Heimdall is asked to close itself (heimdall.exe --quit),
-; as File, Quit does, so a talk turn ends properly and nothing is lost;
+; as File > Quit does, so talking ends properly and nothing is lost;
 ; if it has not closed after a while, the person is asked to close it.
 ; Silent installs give up instead of asking.
 Function ${un}CloseRunning
@@ -126,7 +126,7 @@ Function ${un}CloseRunning
   ${If} $0 == 0
     Return
   ${EndIf}
-  MessageBox MB_OKCANCEL|MB_ICONQUESTION "${APP} is running and has to close before it can be $2. If you are talking, the turn ends. Your login, settings, keys and history are kept.$\r$\n$\r$\nChoose OK to close ${APP} now, or Cancel to leave it running and stop Setup." /SD IDCANCEL IDOK close
+  MessageBox MB_OKCANCEL|MB_ICONQUESTION "${APP} is running and has to close before it can be $2. If you are talking, talking stops. Your login, settings, keys and history are kept.$\r$\n$\r$\nChoose OK to close ${APP} now, or Cancel to leave it running and stop Setup." /SD IDCANCEL IDOK close
   Abort
   close:
   DetailPrint "Closing ${APP}..."
