@@ -3116,24 +3116,25 @@ fn link_terms_from(
     Ok(terms)
 }
 
-/// How long a link lasts, in seconds: `45m`, `1h`, `7d`, or `never`.
+/// How long a link lasts, in seconds: `45m`, `1h`, `7d`, `2w`, or
+/// `never`. Read by jiff, as the other lengths of time are; a day is 24
+/// hours and a week seven days.
 fn link_lasts(value: &str) -> Result<Option<u32>, String> {
     if matches!(value, "never" | "none") {
         return Ok(None);
     }
-    let (number, unit) = value.split_at(value.len().saturating_sub(1));
-    let each = match unit {
-        "m" => 60,
-        "h" => 3600,
-        "d" => 86_400,
-        _ => return Err(LINK_CREATE.into()),
-    };
-    number
-        .parse::<u32>()
+    value
+        .parse::<jiff::Span>()
         .ok()
-        .and_then(|n| n.checked_mul(each))
-        .filter(|s| (1..=heimdall_proto::MOST_TICKET_SECONDS).contains(s))
-        .map(Some)
+        .and_then(|span| {
+            span.total((
+                jiff::Unit::Second,
+                jiff::SpanRelativeTo::days_are_24_hours(),
+            ))
+            .ok()
+        })
+        .filter(|seconds| (1.0..=f64::from(heimdall_proto::MOST_TICKET_SECONDS)).contains(seconds))
+        .map(|seconds| Some(seconds as u32))
         .ok_or_else(|| LINK_CREATE.to_string())
 }
 
@@ -5911,6 +5912,13 @@ mod tests {
             "channel link create uses 0",
             "channel link create uses 100001",
             "channel link create expires 400d",
+            // Not a length of time, whatever its last character is: a
+            // letter that takes more than one byte is typed input like
+            // any other.
+            "channel link create expires 7\u{434}",
+            "channel link create expires \u{434}",
+            "channel link create expires 7",
+            "channel link create expires -1h",
             "channel link create label",
             "channel link create forever",
         ] {
