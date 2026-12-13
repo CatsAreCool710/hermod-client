@@ -22,8 +22,10 @@ use super::{Chunk, MicBuf, Playout, TurnGate};
 
 /// Samples in one queued buffer: 10 ms.
 const CHUNK: usize = SAMPLE_RATE as usize / 100;
-/// Buffers kept queued for the speakers: 60 ms ahead.
-const QUEUED: usize = 6;
+/// Buffers kept queued for the speakers: 40 ms ahead. Every voice plays
+/// behind them, so fewer is sooner; the thread that fills them wakes
+/// every 5 ms, and a source that still runs dry is started again.
+const QUEUED: usize = 4;
 
 /// A sound thread; stopped and waited for when dropped.
 pub(super) struct Worker {
@@ -146,7 +148,8 @@ pub(super) fn capture(
                     let _ = chunks.try_send(Chunk::Samples(mono));
                 }
             }
-            std::thread::sleep(Duration::from_millis(10));
+            // What the microphone took waits here until it is read.
+            std::thread::sleep(Duration::from_millis(5));
         }
         mic.stop();
     })

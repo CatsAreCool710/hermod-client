@@ -429,8 +429,9 @@ impl Drop for MicBuf {
     }
 }
 
-/// How many pieces of microphone sound may wait for the encoder: a few
-/// seconds' worth. Past that, while the encoder is stuck, sound is
+/// How many pieces of microphone sound may wait for the encoder: more
+/// than a second's worth, as a device gives pieces of 5 ms or more.
+/// Past that, while the encoder is stuck, sound is
 /// dropped rather than kept without end.
 const MIC_QUEUE: usize = 256;
 
