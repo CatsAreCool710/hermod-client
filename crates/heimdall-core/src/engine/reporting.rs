@@ -437,8 +437,7 @@ fn recording_words(audio: Option<&Vec<u8>>, asked: bool, why_not: &str) -> Strin
 }
 
 fn seconds_words(millis: u32) -> String {
-    let secs = millis.div_ceil(1000);
-    format!("{secs} second{}", if secs == 1 { "" } else { "s" })
+    super::span_words(&jiff::Span::new().seconds(millis.div_ceil(1000)))
 }
 
 /// A reported item as a line: "Kim, 10 December 14:03: you will regret

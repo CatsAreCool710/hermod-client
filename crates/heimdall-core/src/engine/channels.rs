@@ -1017,6 +1017,13 @@ pub(super) fn forget_channel(v: &mut super::Vault, name: &str, room: &str) {
     v.nicknames.remove(&k);
     v.disconnected.remove(&k);
     v.connection_owed.remove(&k);
+    // A channel made or joined later under the same name is another
+    // channel: it is not scanned, and is no priority channel, until the
+    // account says so.
+    v.listening.scan.retain(|c| *c != k);
+    if v.listening.priority.as_deref() == Some(k.as_str()) {
+        v.listening.priority = None;
+    }
 }
 
 /// A channel declined or left: invitations to it sent before then are
@@ -1892,7 +1899,11 @@ mod tests {
         v.channel_rosters.insert("lab".into(), trusted(2));
         v.rules_versions.insert("den".into(), 4);
         v.pending_moves.insert("room".into(), false);
+        v.listening.scan = ["den".to_string(), "lab".to_string()].into_iter().collect();
+        v.listening.priority = Some("den".into());
         forget_channel(&mut v, "DEN", "room");
+        assert_eq!(v.listening.scan.iter().collect::<Vec<_>>(), ["lab"]);
+        assert_eq!(v.listening.priority, None);
         assert_eq!(v.channels, ["Lab"]);
         assert_eq!(v.private_channels.keys().collect::<Vec<_>>(), ["lab"]);
         assert_eq!(v.channel_rosters.keys().collect::<Vec<_>>(), ["lab"]);

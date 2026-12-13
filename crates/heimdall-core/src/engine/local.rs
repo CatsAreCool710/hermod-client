@@ -166,6 +166,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::AcceptInvitation(id) => self
                 .invitation_elsewhere(id)
                 .and_then(|channel| reach(&channel)),
+            // Opened, the channel is one that other servers reach, and
+            // a local account is in none of those.
+            Command::Moderate {
+                what: super::Moderate::OpenToServers,
+                ..
+            } => Some(format!(
+                "Your account is local to {domain}, so it cannot open a channel to other servers."
+            )),
             _ => None,
         }
     }
