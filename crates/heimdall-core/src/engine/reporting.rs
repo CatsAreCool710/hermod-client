@@ -53,12 +53,8 @@ pub struct ReportPick {
     /// For a voice message: its recording goes too, if this device has
     /// it. Without it the report says only that there was one, and how
     /// long.
-    #[serde(default = "yes")]
+    #[serde(default = "crate::yes")]
     pub audio: bool,
-}
-
-fn yes() -> bool {
-    true
 }
 
 /// A report as the person filled it in. Its `Debug` leaves out the
