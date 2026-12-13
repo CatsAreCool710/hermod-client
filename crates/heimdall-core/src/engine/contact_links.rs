@@ -248,7 +248,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say("That is your own contact link.");
             return Vec::new();
         }
-        let shown = self.full_address(&address);
+        let shown = super::printable(&self.full_address(&address));
         if ask {
             self.emit(Event::Confirm {
                 question: format!(
