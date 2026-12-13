@@ -402,8 +402,8 @@ invite link to show, unless the account already has a device there or
 is on the channel's staff. When a
 link does not let you in, the program says "This invite link has
 expired.", "This invite link has been used up.", "This invite link no
-longer works.", "This invite link is from before invite links had
-tickets, and lets nobody in." or, for a guest pass, "This invite link
+longer works.", "This invite link is not complete, and lets nobody
+in." or, for a guest pass, "This invite link
 did not check out: it does not say what the channel's server has for
 it, or this device's clock is more than 5 minutes off.", each followed
 by "Ask one of the admins of Den for a new one." When a channel's key changes, every invite link

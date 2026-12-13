@@ -359,11 +359,7 @@ When staff delete someone else's item for everyone, the devices of the
 channel's people delete it, and the servers delete their copy. For a
 channel on another server, your app signs the deletion for that one
 item, so your own server, which passes the request on, cannot point it
-at another item. An item that your app saved before it was updated to
-do this is still deleted on the devices, and the app says "Deleted on
-the devices of everyone in the channel. The servers keep their copy
-until its time runs out: this app saved the item before an update, and
-cannot name it to them."
+at another item.
 
 A ban names a whole address, such as `kim@example.net`, so it holds
 whatever server the person is on. To ban everyone on a server, type an

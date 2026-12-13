@@ -1431,7 +1431,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     // keep of an item: it cannot name the item to the
                     // server that hosts the channel.
                     self.say(
-                        "Deleted on the devices of everyone in the channel. The servers keep their copy until its time runs out: this app saved the item before an update, and cannot name it to them.",
+                        "Deleted on the devices of everyone in the channel. The servers keep their copy until its time runs out: this device cannot name the item to them.",
                     );
                 }
             }

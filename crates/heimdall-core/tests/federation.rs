@@ -1252,7 +1252,7 @@ async fn a_channels_staff_on_another_server() {
     let refused: Vec<&String> = kim
         .earlier()
         .iter()
-        .filter(|e| e.contains("can delete that message") || e.contains("cannot name it"))
+        .filter(|e| e.contains("can delete that message") || e.contains("cannot name the item"))
         .collect();
     assert!(refused.is_empty(), "{refused:?}");
 }
@@ -1266,7 +1266,7 @@ async fn a_channels_staff_on_another_server() {
 async fn staff_delete_an_item_saved_before_the_update_and_are_told_what_stays() {
     use heimdall_proto::moderation::Level;
     use sqlx::ConnectOptions;
-    const TOLD: &str = "Deleted on the devices of everyone in the channel. The servers keep their copy until its time runs out: this app saved the item before an update, and cannot name it to them.";
+    const TOLD: &str = "Deleted on the devices of everyone in the channel. The servers keep their copy until its time runs out: this device cannot name the item to them.";
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("kim.db");

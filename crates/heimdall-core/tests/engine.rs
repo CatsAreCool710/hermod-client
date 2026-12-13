@@ -5028,9 +5028,9 @@ async fn an_invite_link_lets_in_as_many_people_as_it_says() {
     bo.wait_say("This invite link has been used up. Ask one of the admins of Den for a new one.")
         .await;
 
-    // The key alone, as links were before, lets nobody in either.
+    // The key alone, with no ticket, lets nobody in either.
     bo.send(Command::JoinLink(format!("{address}#{key}")));
-    bo.wait_say("This invite link is from before invite links had tickets, and lets nobody in. Ask one of the admins of Den for a new one.")
+    bo.wait_say("This invite link is not complete, and lets nobody in. Ask one of the admins of Den for a new one.")
         .await;
 
     // One that has ended says so.

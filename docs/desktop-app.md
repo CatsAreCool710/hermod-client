@@ -478,12 +478,6 @@ the menu does not have **Delete for everyone...** for them:
 
 **Delete from this computer** deletes any of these from this computer.
 
-When you are on a channel's staff and delete someone else's item, the
-app can say "Deleted on the devices of everyone in the channel. The
-servers keep their copy until its time runs out: this app saved the
-item before an update, and cannot name it to them." This happens only
-in a channel that another server hosts.
-
 ### Replies
 
 A reply is a message that says which message or voice message it
@@ -894,16 +888,16 @@ you opened the link:
   a new one."
 - "This invite link no longer works. Ask one of the admins of Den for a
   new one.": the link is revoked, or the channel has a new key.
-- "This invite link is from before invite links had tickets, and lets
-  nobody in. Ask one of the admins of Den for a new one.": the link
-  comes from an older version of the app.
+- "This invite link is not complete, and lets nobody in. Ask one of
+  the admins of Den for a new one.": the link lost its last part on its
+  way to you.
 - "This invite link did not check out: it does not say what the
   channel's server has for it, or this device's clock is more than 5
   minutes off. Ask one of the admins of Den for a new one.": the link is
   a [guest pass](#guest-passes) and the channel's server could not
   match it with what your app signed for it. Set your computer's clock
   first, then open the link again. You need a new link if the link is
-  not as its maker sent it, or comes from an older version of the app.
+  not as its maker sent it.
 
 For an invitation the messages say "This invite" in place of "This
 invite link".
@@ -987,10 +981,8 @@ afterward. If your computer's clock is more than 5
 minutes off, a guest pass does not let you in, and the app says "This
 invite link did not check out: it does not say what the channel's
 server has for it, or this device's clock is more than 5 minutes off.
-Ask one of the admins of Den for a new one." A guest pass link made by
-an older version of the app says nothing of the pass, and is refused
-the same way. A public channel has no guest passes: anyone can join
-it.
+Ask one of the admins of Den for a new one." A public channel has no
+guest passes: anyone can join it.
 
 #### Listeners
 

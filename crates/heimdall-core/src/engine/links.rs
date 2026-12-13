@@ -211,7 +211,7 @@ pub fn ticket_refused_words(channel: &str, why: TicketRefusal, invited: bool) ->
         TicketRefusal::UsedUp => format!("This {what} has been used up."),
         TicketRefusal::Unknown => format!("This {what} no longer works."),
         TicketRefusal::Needed => {
-            format!("This {what} is from before invite links had tickets, and lets nobody in.")
+            format!("This {what} is not complete, and lets nobody in.")
         }
         // A guest pass the channel's server could not match with what
         // this device signed for it: the link said another length than
@@ -836,7 +836,7 @@ mod tests {
         );
         assert!(
             ticket_refused_words("Den", TicketRefusal::Needed, false)
-                .starts_with("This invite link is from before invite links had tickets")
+                .starts_with("This invite link is not complete, and lets nobody in.")
         );
         // A ticket waiting in the vault is not shown.
         let pending = PendingTicket::new(Some(&JoinTicket::random()), true);

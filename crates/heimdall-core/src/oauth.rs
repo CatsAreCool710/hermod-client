@@ -358,7 +358,7 @@ impl DeviceLogin {
             .meta
             .device_authorization_endpoint
             .as_deref()
-            .context("This server does not offer approving a login from another device. Update the server, or log in with your password")?;
+            .context("This server does not offer approving a login from another device. Log in with your password")?;
         let client = BasicClient::new(ClientId::new(registration.client_id.clone()))
             .set_device_authorization_url(DeviceAuthorizationUrl::new(rebase(
                 endpoint,

@@ -181,9 +181,9 @@ of the channel's staff, or whoever sent the link, for a new one. The
 channel is not added to your list.
 
 "This invite link no longer works." means the link was revoked, or the
-channel has a new key since it was made. "This invite link is from
-before invite links had tickets, and lets nobody in." means it was made
-by an older version of the app. A new link fixes both.
+channel has a new key since it was made. "This invite link is not
+complete, and lets nobody in." means the link lost its last part on its
+way to you. A new link fixes both.
 
 "This invite link did not check out: it does not say what the channel's
 server has for it, or this device's clock is more than 5 minutes off."
@@ -191,8 +191,7 @@ is said for a guest pass. Your app signs for a guest pass with the time
 on your computer, and the channel's server refuses a signature whose
 time is more than 5 minutes from its own. Set your computer's clock and
 open the link again. If the clock is right, the link was changed on its
-way to you or was made by an older version of the app: ask for a new
-one.
+way to you: ask for a new one.
 
 ### "Den did not open: this account is no longer one of its members."
 
@@ -407,13 +406,6 @@ another server can tell which channels a server keeps to itself. After
 an Owner opens a channel, another server can take up to 5 minutes to
 find it.
 
-### A channel link from before an update no longer works
-
-Every channel that existed before channels could be on one server only
-is now on its server only. Links to them that start with
-`heimdall://channel/` no longer open them. Copy a new link:
-**Channel > Copy invite link...**, or `channel link`.
-
 ### "This channel does not take people from your server."
 
 The operators of the server that hosts the channel let in people from
@@ -540,13 +532,6 @@ number at the end. Only the newest copy of each is kept, encrypted like
 the file itself. If the update goes wrong, close Heimdall, put each copy
 in the place of its file (remove the ending), and start the version you
 had before. Logging out deletes the copies with the files.
-
-The key and history files are encrypted with SQLCipher. Files made by an
-earlier version from before that cannot be opened: delete the
-account's `.db` files in the `keys` folder of the data folder, then log in
-and link the device again. Heimdall is very experimental, and an update
-can also ask you to log in or link devices again for other reasons; the
-changelog says when.
 
 ## Links do not open the app
 
