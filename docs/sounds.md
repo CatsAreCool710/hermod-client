@@ -53,8 +53,8 @@ The easiest start is to write the built-in sounds out as a new pack, then
 replace the files you want:
 
 - terminal clients: `sounds new NAME`;
-- desktop app: Settings, Sounds, New pack (see [the desktop
-  app](desktop-app.md#the-sounds-page)).
+- desktop app: **File > Settings > Sounds > New pack...** (see [the
+  desktop app](desktop-app.md#the-sounds-page)).
 
 This writes the built-in sounds of the style in use as WAV files, with a README listing them.
 Change sounds one at a time with `sounds set N FILE` or the desktop app's

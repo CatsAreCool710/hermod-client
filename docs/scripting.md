@@ -10,7 +10,8 @@ Whichever program runs Heimdall serves the socket: the desktop app, the
 terminal UI, `heimdall-cli`, or `heimdall-cli daemon`. Only one program
 serves it at a time; if another Heimdall already does, the desktop app
 says so once and scripts reach that one. In the desktop app, scripting can
-be turned off in Settings, Scripting (see [settings](settings.md)).
+be turned off with **File > Settings > Scripting > Let scripts and other
+programs control Heimdall** (see [settings](settings.md)).
 It is on unless you turn it off.
 
 ## Where it is
@@ -162,7 +163,7 @@ desktop app, Ctrl+T stops it.
 A program that knows when its computer is idle can say so with
 `{"SetIdle":true}`, and `{"SetIdle":false}` when it is in use again:
 while your status is available, this device then shows as away. The
-desktop app does this itself (Status, Away when idle).
+desktop app does this itself (**Status > Away when idle...**).
 
 ## Bots
 

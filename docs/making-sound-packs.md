@@ -11,7 +11,7 @@ sound.
 Write the built-in sounds out as a new pack, then replace the ones you want:
 
 - terminal clients: `sounds new NAME`;
-- desktop app: Settings, Sounds, New pack.
+- desktop app: **File > Settings > Sounds > New pack...**.
 
 This makes a folder named for the pack, with every sound of the style in use
 as a WAV file and a README listing them. You only need files for the sounds

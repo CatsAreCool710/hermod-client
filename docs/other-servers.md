@@ -150,9 +150,28 @@ Declining and blocking do not tell the sender.
 
 ## Channels on your server only
 
-A new channel is on your server only. This is the default for public
-and for invite-only channels, whether or not your server talks to other
-servers.
+A channel is either on your server only or open to other servers. How
+you create a channel decides which it is.
+
+In the terminal clients, a new channel is on your server only by
+default. `channel create NAME` creates a public channel on your server
+only, and `channel create private NAME` creates an invite-only one.
+
+In the desktop app, **Kind of channel** in the **New channel** dialog
+decides:
+
+| Kind | Where the new channel is |
+|------|--------------------------|
+| **Private** | An invite-only channel. **A private channel takes people from** is **This server only** by default, so the channel is on your server only unless you choose **Other servers too**. |
+| **Public** | A public channel that is open to other servers from the start. |
+| **Local** | A public channel that anyone on your server joins by its name. It is on your server only. |
+
+The dialog first offers the kind of the section shown. From Contacts,
+Requests or Reports it offers **Local**, or **Private** where only the
+server's staff create public and local channels.
+
+A channel that is on your server only stays there, whether or not your
+server talks to other servers:
 
 - No other server can find it. Someone on another server who looks up
   its address gets the answer for a channel that does not exist.
@@ -160,11 +179,12 @@ servers.
   to it.
 - Nothing of it is sent to another server.
 
-To create a channel that is open to other servers, choose **Public**
-under **Kind of channel** in the **New channel** dialog. For an
-invite-only channel, choose **Other servers too** under **A private
-channel takes people from**. In the terminal clients, type `channel create open NAME`, or `channel
-create private open NAME` for an invite-only one. Typing the number
+To create a channel that is open to other servers in the desktop app,
+choose **Public** under **Kind of channel**. For an invite-only
+channel, choose **Private** there, and **Other servers too** under **A
+private channel takes people from**. In the terminal clients, type
+`channel create open NAME`, or `channel create private open NAME` for
+an invite-only one. Typing the number
 sign does the same, as in `channel create #General`. The app says
 "Created General on example.org, a public channel that is open to other
 servers. Your server can see who is in it, and so can the server of
@@ -543,7 +563,9 @@ server. It is encrypted when it goes, not before.
   public channel, write it again.
 - To stop a waiting message from going, delete it from the history:
   **Delete from this computer** in the desktop app, `history delete N`
-  in the terminal clients.
+  in the terminal clients. The desktop app does not offer **Delete for
+  everyone...** for a message that waits or was not sent, because no
+  server has it.
 - A waiting message survives closing the app. It goes the next time the
   app is connected and the conversation is back, if less than one hour
   passed since you wrote it.
@@ -852,16 +874,21 @@ Each link has three limits, which you choose when you make it.
 | Label | A note for your own list of links. The server can read it. | None |
 
 - In the desktop app, make one with **Conversations > Share a contact
-  link...**, with **Share a contact link...** in the Contacts section's
-  More options menu, or with **File > Account > Invites > Share a
-  contact link...**. The app copies the link and says "Copied a contact
+  link...**, with the **Share a contact link...** button under the list
+  of the Contacts section, or with **File > Account > Invites > Share a
+  contact link...**. The dialog has three controls: **The link lasts**,
+  **The link lets this many send you a contact request** and **Label,
+  shown in the list of contact links (optional; the server can read
+  it)**. The choices read 1 hour, 1 day, 7 days and Does not end, and
+  1 person, 5 people, 25 people and Any number of people. **Copy link**
+  copies the link, and the app says "Copied a contact
   link. It lasts 7 days and lets 1 person send you a contact request,
   whatever requests you take otherwise." The link is shown once.
 - **Conversations > Contact links...** lists your open links, with
   **Revoke** and **Revoke all**. The list never shows a link itself.
-- In the terminal clients, it is `contact link`, `contact link create`,
-  `contact link list`, `contact link revoke N` and `contact link revoke
-  all`.
+- In the terminal clients, it is `contact link`, `contact link create`
+  (or `contact link new`), `contact link list`, `contact link revoke N`
+  and `contact link revoke all` (or `contact link revoke everything`).
 - An account can have 100 open contact links. You can make 20 links at
   once and 60 an hour after that, contact links and invite links
   together. Past that the server says "You are making links too fast.
@@ -869,7 +896,10 @@ Each link has three limits, which you choose when you make it.
 
 To use a link someone gave you, paste it where you paste a channel
 link: **File > Paste a link**, **Conversations > Add contact...**, or
-the input line of a terminal client. The app asks "This is a contact
+the input line of a terminal client. A portable copy of the desktop
+app takes a link only when you paste it: see [links opened from a
+browser or another
+program](desktop-app.md#links-opened-from-a-browser-or-another-program). The app asks "This is a contact
 link for kim@example.org. Send them a contact request?" After **Yes**
 it adds them, and says "You can talk once they accept your contact
 request."

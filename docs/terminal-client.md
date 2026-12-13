@@ -122,7 +122,7 @@ desktop app or terminal UI running Heimdall, and the other way round.
 | `talk toggle` | Stops talking if you are talking, else as `talk on`. |
 | `talk reply` | Talks to whoever talked to you last. |
 | `talk mode selected` | Talking goes to the selected conversation (the default). |
-| `talk mode reply` | Talking goes to whoever talked to you last; the selected conversation until someone has. The desktop app's Talk, Reply mode is the same setting. |
+| `talk mode reply` | Talking goes to whoever talked to you last; the selected conversation until someone has. **Talk > Reply mode: the push-to-talk key talks to whoever talked last** in the desktop app is the same setting. |
 | `talk status` | Says whether you are talking, and where talking goes. |
 
 `talk status` prints one `name: value` line each, for people and scripts
@@ -153,13 +153,13 @@ scan or talk back to the last channel heard.
 | `play stop` | Stops playing. |
 | `missed` | Says which conversations have missed voice messages. |
 | `solo [NAME]` | Hears only that contact; `solo off` hears everyone again. Solo is for contacts: for a channel, use `channel disconnect` or `channel voice off`. |
-| `listen all`, `listen one`, `listen scan` | Chooses how you listen to your channels: all connected channels (the default), only the selected channel live, or the channels of the scan list one voice at a time. `listen` alone says how you listen. `listening` works in place of `listen`. See [listening to channels](settings.md#listening-to-channels-all-one-at-a-time-or-scan). |
-| `listen talkback on`, `listen talkback off` | Talk back to the last channel heard, off by default: while you listen to all channels, the push-to-talk key talks to the channel a voice came from for the hold time. |
+| `listen all`, `listen one`, `listen scan` | Chooses how you listen to your channels: all connected channels (the default), only the selected channel live, or the channels of the scan list one voice at a time. `listen` alone says how you listen, and so do `listen show` and `listen status`. `listening` works in place of `listen`. See [listening to channels](settings.md#listening-to-channels-all-one-at-a-time-or-scan). |
+| `listen talkback on`, `listen talkback off` | Talk back to the last channel heard, off by default: while you listen to all channels, the push-to-talk key talks to the channel a voice came from for the hold time. `listen talk-back` works in place of `listen talkback`. |
 | `scan add [CHANNEL]`, `scan remove [CHANNEL]` | Puts a channel on the scan list, or takes it off. Without a name they act on the selected channel. `scan rm` is short for `scan remove`. |
-| `scan priority CHANNEL`, `scan priority off` | Sets the channel whose voice cuts in while you scan, or none. |
+| `scan priority CHANNEL`, `scan priority off` (or `scan priority none`) | Sets the channel whose voice cuts in while you scan, or none. |
 | `scan hold SECONDS` | Sets the hold time, 0 to 30. It is 4 to start with. |
-| `scan announce speech`, `sound` or `off` | Chooses how a move of the push-to-talk key to another channel is announced: its name said (the default), a short sound, or nothing. |
-| `scan on`, `scan off`, `scan` | `scan on` is `listen scan`; `scan off` is `listen all`; `scan` alone says how you listen. |
+| `scan announce speech` (or `scan announce name`), `scan announce sound`, `scan announce off` (or `scan announce none`) | Chooses how a move of the push-to-talk key to another channel is announced: its name said (the default), a short sound, or nothing. |
+| `scan on`, `scan off`, `scan` (or `scan list`, `scan show`) | `scan on` is `listen scan`; `scan off` is `listen all`; `scan` alone says how you listen. |
 | `status available`, `away`, `busy` or `invisible` `[MESSAGE]` | Sets your status, with a message if you like. `back` is `status available`. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them. |
 | `help` (or `h`, `?`) | Lists the commands. Staff commands show only to those whose role on the server, or level on a channel's staff, lets them use them. |
 | `log off`, `normal` or `detailed` | Sets the diagnostic log's level; see [logs](troubleshooting.md#logs). |
@@ -190,6 +190,8 @@ voice messages heard, sent or missed, encrypted with a key only it has.
 | `history report N` | Reports whoever sent item N of the history last shown to your server's admins, with that item and up to 4 earlier ones of theirs. `history report N N N` sends exactly the items you number. The app shows the report, and sends it only when you type `yes`. See [reporting](reporting.md#sending-a-report-in-the-terminal-clients) for the words you can add. |
 | `history react N EMOJI` | Reacts to item N of the history last shown with an emoji or a short word; the same again takes it back. The reaction is encrypted like a message, so the server does not learn who reacted to what. |
 | `history emoji WORDS` | Lists the emoji whose names have the words, such as `history emoji thumbs up`, each with its name and short codes. A short code such as `:thumbsup:` becomes its emoji in messages and reactions; emoji typed or pasted in work as they are. |
+| `history delete N` | Deletes item N of the history last shown from this device. `history delete last` deletes the newest message from someone else. |
+| `history delete N everyone` | Deletes item N for everyone, after asking: "Delete this for everyone? The server deletes it, and others' devices stop showing it." It goes when you type `yes`. Only the item's sender, or a channel's staff, can do this. To anyone else the app says "Only its sender, or a channel's staff, can delete it for everyone." `everywhere`, `for everyone` and `all` work in place of `everyone`. See [deleting an item for everyone](#deleting-an-item-for-everyone). |
 | `history clear [NAME]` | Deletes a conversation's history from this computer, after asking. |
 | `history clear all` | Deletes every conversation's history from this computer, after asking. |
 | `history keep [NAME] DAYS HOURS` | Sets how long the server keeps a conversation's messages (days) and voice (hours). |
@@ -211,6 +213,28 @@ It is off by default, and it belongs to your account. Talking,
 deafening or `play stop` ends that, and the rest stay missed. Voice messages in
 channels never play by themselves. See
 [playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back).
+
+### Deleting an item for everyone
+
+`history delete N everyone` sends a signed note, and the other devices
+delete their copy only if the note comes from the item's sender or one
+of the channel's staff. The server deletes its own copy only of an item
+it has. It gives each item it keeps a number, and these items have
+none:
+
+- A message of yours that waits to be sent, or that was not sent.
+- A message you just sent, until the server's number for it arrives.
+- A message or voice message that the server did not keep, as in a
+  conversation whose server history is off.
+- A voice message you heard live or sent, until the server says it
+  kept it.
+
+The terminal clients have no message of their own for such an item.
+The command asks the same question. After `yes` it tells the other
+devices to delete their copy and deletes the item from this device,
+and it asks the server for nothing. The desktop app does not offer
+**Delete for everyone...** for such an item. To stop a waiting message
+from going, `history delete N` is enough.
 
 ## Command groups
 
@@ -244,7 +268,7 @@ unless you name one. Type the group's name alone for a hint.
 | `channel info` | Its staff (Owners, Admins and Moderators), rules and welcome message, and the most history the server lets channels keep. |
 | `channel report [in CHANNEL]` | Reports the channel to your server's admins: the selected one, or the one you name. Its welcome message goes with the report if this computer has it. The app shows the report, and sends it only when you type `yes`. To report someone in the channel, use `history report` or `contact report`. See [reporting](reporting.md). |
 | `channel link` (or `channel share`) | Makes a link to the channel and shows it. For an invite-only channel the link lasts 7 days and lets 25 people in. See [invite links](#invite-links-to-an-invite-only-channel). |
-| `channel link create [expires TIME] [uses N] [guest TIME] [listen-only] [label NOTE]` | Makes an invite link with its own limits. `expires` says how long the link lasts: a time of at most 366 days, as in `45m`, `1h`, `7d` or `2w`, or `never`. The default is `7d`. `lasts` works in place of `expires`. `uses` says how many people the link lets in: a number from 1 to 100,000, or `unlimited`. The default is 25. `guest` makes the link a guest pass, and takes a time up to `30d`. Without it whoever joins is a member. `listen-only` makes whoever joins a listener. `label` takes a note of at most 64 characters on one line. It comes last, and the server can read it. For a time or a number outside these limits the app makes no link and says what the command takes. For a longer label it says "A label has at most 64 characters, on one line." |
+| `channel link create [expires TIME] [uses N] [guest TIME] [listen-only] [label NOTE]` (or `channel link new`) | Makes an invite link with its own limits. `expires` says how long the link lasts: a time of at most 366 days, as in `45m`, `1h`, `7d` or `2w`, or `never` (or `none`). The default is `7d`. `lasts` works in place of `expires`. `uses` says how many people the link lets in: a number from 1 to 100,000, or `unlimited` (or `any`). The default is 25. `guest` makes the link a guest pass, and takes a time up to `30d`. Without it whoever joins is a member. `guest off` (or `guest no`, `guest none`) makes no guest pass, as leaving `guest` out does. `listen-only` (or `listener`) makes whoever joins a listener. `label` takes a note of at most 64 characters on one line. It comes last, and the server can read it. For a time or a number outside these limits the app makes no link and says what the command takes. For a longer label it says "A label has at most 64 characters, on one line." |
 | `channel link list` | Lists the channel's open invite links: yours, or everyone's if you are an Admin or Owner. |
 | `channel link revoke N` | Revokes link N of that list: one you made, or any as an Admin or Owner. |
 | `channel invite NAME` | Invites a contact. |
@@ -279,12 +303,12 @@ Owner out first changes that person's level with `channel staff`.
 | `channel keep DAYS HOURS`, `channel keep off` | Admins | How long the server keeps the channel's history. |
 | `channel quality LOWEST HIGHEST`, `channel quality ONE`, `channel quality any` | Admins | The voice quality members may send: `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`. |
 | `channel welcome TEXT`, `channel welcome off` | Admins | Sets or clears the selected channel's welcome message. |
-| `channel reports`, `channel reports N`, `channel reports delete N` | Moderators | Lists the reports members sent to the channel's admins, reads report N, or deletes it from this device after asking. This device keeps them. See [reports to a channel's admins](reporting.md#reports-to-a-channels-admins). |
+| `channel reports` (or `channel reports list`), `channel reports N`, `channel reports delete N` | Moderators | Lists the reports members sent to the channel's admins, reads report N, or deletes it from this device after asking. This device keeps them. See [reports to a channel's admins](reporting.md#reports-to-a-channels-admins). |
 | `channel reports off`, `channel reports on` | Admins | Says whether the channel takes reports to its admins. It takes them to start with. |
 | `channel link revoke-all` | Admins | Revokes every invite link to an invite-only channel, after asking. The channel's key does not change, nobody is banned, and the members stay. |
 | `channel member-invites off`, `channel member-invites on` | Admins | In an invite-only channel: `off` lets only the channel's staff invite people, `on` lets any member. Any member can, to start with. |
-| `channel requests` | Admins | Lists who asked to join an invite-only channel that is on the public list, as in "Kim (kim@example.org) asks to join General, 2 hours ago." |
-| `channel requests let-in ADDRESS`, `channel requests decline ADDRESS` | Admins | Answers a request. `let-in` sends that person an invitation with a join ticket for one account. `channel requests accept ADDRESS` does the same as `let-in`. `decline` tells them only that the request was declined. |
+| `channel requests` (or `channel requests list`) | Admins | Lists who asked to join an invite-only channel that is on the public list, as in "Kim (kim@example.org) asks to join General, 2 hours ago." |
+| `channel requests let-in ADDRESS`, `channel requests decline ADDRESS` | Admins | Answers a request. `let-in` sends that person an invitation with a join ticket for one account. `channel requests letin ADDRESS` and `channel requests accept ADDRESS` do the same as `let-in`. `decline` tells them only that the request was declined. |
 | `channel requests off`, `channel requests on` | Admins | Says whether people who see the channel on the public list can ask to join it. They can, to start with. |
 | `channel listed on [DESCRIPTION]` | Owners | Puts an invite-only channel on your server's public list, after asking, with a description of at most 200 characters if you type one. The server and everyone who sees the list learn the channel's name and the description. Typing it again changes the description. |
 | `channel listed off` | Owners | Takes the channel off the public list. Requests to join it that wait are dropped. |
@@ -363,6 +387,7 @@ a guest a member whose time does not end.
 
 `channel link create listen-only` makes a link whose holder joins as
 a listener, and the program adds "Whoever joins with it only listens."
+`listener` works in place of `listen-only`.
 `channel listener NAME` makes a member a listener, and `channel
 listener NAME off` makes them a full member again. A listener hears and
 reads, and is told "You are a listener in Den: you hear and read there,
@@ -413,9 +438,9 @@ guide has
 | `contact verify [NAME]`, `contact unverify [NAME]` | Marks the contact verified, or not. |
 | `contact accept [NAME]` | Accepts their new keys. |
 | `contact link` | Makes a contact link and shows it: "Contact link:", the link, and "It lasts 7 days and lets 1 person send you a contact request, whatever requests you take otherwise." Whoever holds the link can send you a contact request, whatever `invites-from` is set to. The link is shown once. `contact links` works in place of `contact link` in each of these commands, so `contact links` alone also makes a link. See [contact links](other-servers.md#contact-links). |
-| `contact link create [expires TIME] [uses N] [label NOTE]` | Makes a contact link with its own limits. `expires` says how long the link lasts: a time of at most 366 days, as in `45m`, `1h`, `7d` or `2w`, or `never`. The default is `7d`. `lasts` works in place of `expires`. `uses` says how many people the link lets send you a request: a number from 1 to 100,000, or `unlimited`. The default is `1`. `label` takes a note of at most 64 characters on one line. It comes last, and the server can read it. The app refuses what is outside these limits as `channel link create` does. `guest` and `listen-only` are for invite links to channels: with either the app makes no link and says "A contact link makes nobody a guest or a listener: those are for invite links to channels." |
+| `contact link create [expires TIME] [uses N] [label NOTE]` (or `contact link new`) | Makes a contact link with its own limits. `expires` says how long the link lasts: a time of at most 366 days, as in `45m`, `1h`, `7d` or `2w`, or `never` (or `none`). The default is `7d`. `lasts` works in place of `expires`. `uses` says how many people the link lets send you a request: a number from 1 to 100,000, or `unlimited` (or `any`). The default is `1`. `label` takes a note of at most 64 characters on one line. It comes last, and the server can read it. The app refuses what is outside these limits as `channel link create` does. `guest` and `listen-only` are for invite links to channels: with either the app makes no link and says "A contact link makes nobody a guest or a listener: those are for invite links to channels." |
 | `contact link list` | Lists your open contact links, never a link itself. |
-| `contact link revoke N`, `contact link revoke all` | Revokes link N of that list, or every link after you type `yes`. The contacts you have stay. |
+| `contact link revoke N`, `contact link revoke all` (or `contact link revoke everything`) | Revokes link N of that list, or every link after you type `yes`. The contacts you have stay. |
 | `contact requests` | Lists contact requests. `accept N` accepts one, so you can talk; `decline N` declines it without telling them. |
 | `requests` | Lists contact requests and channel invites in one numbered list. `requests accept N` accepts or joins one; `requests decline N` declines it; `requests block N` blocks its sender; `requests block N server` blocks everyone on their server. They are not told. |
 | `block ADDRESS`, `block @DOMAIN` | Stops contact requests and channel invites from a person, or from everyone on a server. With `@DOMAIN`, what the people on that server say or write in any channel or conversation is also not played, shown or kept on your devices. They are not told. `contact block` does the same. See [blocking](other-servers.md#blocking). |

@@ -103,6 +103,20 @@ app.
 Pasting a link into the app with **File > Paste a link** never puts it
 on a command line.
 
+A portable copy of the app does not register itself for `heimdall://`
+links. When you follow a link in a browser or another program, nothing
+starts the portable copy, and a portable copy that is running does not
+get the link. If an installed copy has registered itself on the
+computer, the link opens that copy, which has its own login and data.
+Otherwise nothing opens the link.
+
+To use a link with a portable copy, copy the link and choose **File >
+Paste a link** (Ctrl+Shift+K) in the portable copy. It opens the link
+on the clipboard. **Conversations > Join channel...** and
+**Conversations > Add contact...** take a pasted link too, and so does
+the **Address, like kim@example.org** box of the login window. See
+[the portable copy](install.md#the-portable-copy).
+
 ## The main window
 
 Once logged in, the window has, from top to bottom:
@@ -316,10 +330,11 @@ select the row first. The menu has these items:
   you changed it) anywhere in the main window to talk to the selected
   conversation, and let go to stop. Double-tap it (press again within 200
   milliseconds of letting go) to lock talking on; it says "Talk lock on",
-  and the next press stops. In File, Settings, Talking, "Push-to-talk key
-  mode" can instead make it a toggle: press to start, press again to stop.
-- **The global push-to-talk key**, if you choose one in File, Settings,
-  Talking, talks to the selected conversation from any app, even with
+  and the next press stops. In **File > Settings > Talking**,
+  **Push-to-talk key mode** can instead make it a toggle: press to
+  start, press again to stop.
+- **The global push-to-talk key**, if you choose one in **File >
+  Settings > Talking**, talks to the selected conversation from any app, even with
   Heimdall in the background or in the notification area. None is set by
   default. It works as the push-to-talk key does, double-tap and toggle
   included.
@@ -327,20 +342,23 @@ select the row first. The menu has these items:
   of F13 to F24, Pause or Scroll Lock alone, since every other app stops
   getting it. Under Wayland, where apps may not watch keys, your desktop
   sets it instead, through its global shortcuts portal (KDE Plasma,
-  GNOME 48 and later, Hyprland and others): Settings, Talking, Global
-  push-to-talk key, Set in the desktop asks it for the key. Where the desktop has
+  GNOME 48 and later, Hyprland and others): **File > Settings > Talking >
+  Global push-to-talk key... > Set in the desktop...** asks it for the key. Where the desktop has
   no such portal, bind keys to `heimdall-cli talk on` and `talk off`; see
   [talking with your desktop's keys](terminal-client.md#talking-with-your-desktops-keys).
-- **Ctrl+R** (Talk, Reply) talks to whoever talked to you last; again
-  stops. **Talk, Reply mode** makes the push-to-talk key, the global
-  push-to-talk key and Ctrl+T talk to whoever talked last too, or to the selected
-  conversation until someone has.
-- **Ctrl+T**, the Talk button or Talk, Talk or stop talking starts
-  talking; the same again stops.
+- **Ctrl+R** (**Talk > Reply: talk to whoever talked last**) talks to
+  whoever talked to you last; again stops. **Talk > Reply mode: the
+  push-to-talk key talks to whoever talked last** makes the
+  push-to-talk key, the global push-to-talk key and Ctrl+T talk to
+  whoever talked last too, or to the selected conversation until
+  someone has. It is off by default.
+- **Ctrl+T**, the **Talk** button or **Talk > Talk or stop talking**
+  starts talking; the same again stops.
 - While you talk, the right part of the status bar says "Talking to" and
   the conversation's name, and a tone plays when you can start talking.
 - Starting to talk says who can hear, as in "To Testers, 4 can hear",
-  unless you turn that off in File, Settings, Talking.
+  unless you turn off **File > Settings > Talking > Announce who can
+  hear when I talk, as in To Testers, 4 can hear**. It is on by default.
 - If someone you have not verified has joined an invite-only
   conversation since you last talked there, a message box names them
   before you talk. Press the push-to-talk key again to talk anyway.
@@ -358,21 +376,23 @@ select the row first. The menu has these items:
 Heimdall can keep running in the notification area (the system tray,
 beside the clock on Windows; on Linux, the panel's status icons, through
 Ayatana AppIndicator), with its window hidden, so it stays logged in and
-plays incoming voice. In File, Settings, Window:
+plays incoming voice. **File > Settings > Window** has three check
+boxes for it:
 
-- "Closing the window (Alt+F4) puts Heimdall in the notification area".
-  File, Quit (Ctrl+Q) still quits.
-- "Minimizing puts Heimdall in the notification area".
-- "Start in the notification area when the login is saved": Heimdall
+- **Closing the window (Alt+F4) puts Heimdall in the notification
+  area**. **File > Quit** (Ctrl+Q) still quits.
+- **Minimizing puts Heimdall in the notification area**.
+- **Start in the notification area when the login is saved**: Heimdall
   logs in by itself and stays out of the way.
 
 All are off by default. Going there says so.
 
-"Start Heimdall when I log in", on the same page, starts it at login,
+**Start Heimdall when I log in to Windows**, on the same page, starts
+it at login. On Linux it reads **Start Heimdall when I log in**. It is
 off by default; with the login saved and starting in the notification
 area on too, it is there and logged in without a window. On Windows it
-is the usual startup entry, so Settings, Apps, Startup and Task Manager
-list it too, and switching it off there is the same. The installer
+is the usual startup entry, so **Settings > Apps > Startup** in Windows
+and Task Manager list it too, and switching it off there is the same. The installer
 offers it on a first install. On Linux it is an autostart file,
 `~/.config/autostart/Heimdall.desktop`, that GNOME, KDE, Xfce, Cinnamon,
 MATE and LXQt run at login; it starts the program where it is now, so
@@ -412,7 +432,8 @@ The item's menu has these items:
 - **React...**, **Reply by talking** and **Delete from this computer**.
 - For someone else's item: **Report Kim...**, with the sender's name.
 - For your own item, or any item when you are on the channel's staff:
-  **Delete for everyone...**.
+  **Delete for everyone...**. It is there only for an item the server
+  has: see below.
 - **Clear this conversation's history...**.
 
 **Report Kim...** opens the Report dialog about whoever sent the item.
@@ -428,9 +449,35 @@ it takes it back. Reactions read at the end of the item, such as
 announced as it arrives. They are encrypted like messages: the server does not
 learn who reacted to what.
 
-Deleting for everyone sends a signed note. Other devices delete their
+**Delete for everyone...** asks first: "Delete this for everyone? The
+server deletes it, and others' devices stop showing it." Deleting for
+everyone sends a signed note. Other devices delete their
 copy only if the note comes from the item's sender or one of the
 channel's staff, never on the server's word alone.
+
+The menu has **Delete for everyone...** only for an item the server
+has. The server gives each item it keeps a number, and the app names
+the item to the server by that number. These items have no number, so
+the menu does not have **Delete for everyone...** for them:
+
+- A message of yours that waits to be sent, or that was not sent.
+- A message you just sent, until the server's number for it arrives.
+- A message or voice message that the server did not keep, as in a
+  conversation whose server history is off. It is on this computer,
+  and on the devices of those who were connected when it was sent.
+- A voice message you heard live or sent, until the server says it
+  kept it.
+- A line the app wrote in the history itself, as in "Some messages in
+  Lobby on example.org from 14:02 to 14:40 may be missing: example.net
+  could not be reached."
+
+**Delete from this computer** deletes any of these from this computer.
+
+When you are on a channel's staff and delete someone else's item, the
+app can say "Deleted on the devices of everyone in the channel. The
+servers keep their copy until its time runs out: this app saved the
+item before an update, and cannot name it to them." This happens only
+in a channel that another server hosts.
 
 ### Replies
 
@@ -454,7 +501,7 @@ server cannot tell a reply from any other message.
 
 ### Messages and nudges
 
-- **Ctrl+M** (Talk, Write a message) writes a message to the selected
+- **Ctrl+M** (**Talk > Write a message...**) writes a message to the selected
   conversation. Messages are at most 2,000 characters on one line.
   Emoji... (Alt+E) beside Send asks for a word, such as heart or thumbs,
   lists the emoji whose names have it, each read with its name, and puts
@@ -464,19 +511,20 @@ server cannot tell a reply from any other message.
   yours, a nudge, a contact request or an invite also shows as a
   desktop notification: a Windows notification, or one from the Linux
   desktop's notification service. None come for a conversation with
-  notifications muted, nor while your status is Busy. File, Settings,
-  Notifications turns them off.
+  notifications muted, nor while your status is Busy. **File > Settings >
+  Notifications > Show desktop notifications when Heimdall is not in
+  front** turns them off. It is on by default.
 - An incoming message plays a sound and is read aloud, as in "Kim in
   Testers: on my way", and is written in the activity log and the
   history. The conversation list counts it as unread until you select
   the conversation.
-- **Ctrl+Shift+R** (Talk, Read the newest unread message) reads the
+- **Ctrl+Shift+R** (**Talk > Read the newest unread message**) reads the
   newest message that was not read aloud.
-- **Ctrl+G** (Talk, Nudge) gets the selected contact's attention with a
+- **Ctrl+G** (**Talk > Nudge**) gets the selected contact's attention with a
   sound and "Kim nudged you". In a channel, only its staff can nudge.
-- File, Settings, Speech, "Read messages aloud as they arrive" turns reading
-  off for all conversations; Conversations, Conversation settings sets it
-  for one.
+- Turning off **File > Settings > Speech > Read messages aloud as they
+  arrive** stops reading for all conversations. It is on by default.
+  **Conversations > Conversation settings...** sets it for one.
 
 ### Missed voice
 
@@ -484,11 +532,11 @@ Voice you missed is stored on the server, encrypted, for as long as the
 conversation's settings allow, and counts as missed in the conversation
 list.
 
-- **Ctrl+P** (Talk, Play missed voice messages) plays the selected
+- **Ctrl+P** (**Talk > Play missed voice messages**) plays the selected
   conversation's missed voice messages one after another. Live talk comes first: playing pauses
   for it.
-- **Ctrl+Shift+P** (Talk, Play again) replays the last one played, and **Ctrl+Shift+X**
-  stops playing.
+- **Ctrl+Shift+P** (**Talk > Play again**) replays the last one played,
+  and **Ctrl+Shift+X** (**Talk > Stop playing**) stops playing.
 - With **File > Settings > Output > Play missed voice messages from
   contacts when you come back** on, the voice messages from contacts
   that you missed play by themselves when Heimdall connects, oldest
@@ -498,8 +546,8 @@ list.
 
 ## The menus
 
-Every shortcut works from anywhere in the main window. F1 (Help, Keys)
-lists them.
+Every shortcut works from anywhere in the main window. F1 (**Help >
+Keys**) lists them.
 
 ### File
 
@@ -555,7 +603,7 @@ The **Listening** submenu:
 | Join channel... | Ctrl+Shift+A | Joins an existing channel by its name, or by a link to it. Before it joins from a link, the app asks, and says what the channel is and who made it, as in "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels." or "Join test? One of example.org's public channels." A channel on another server is typed by its address, as in `#Lobby@example.org`; see [people on other servers](other-servers.md#channels-on-other-servers). On your own server, `Lobby` finds a channel of either kind, `&Lobby` only one that is on your server only, and `#Lobby` only one that is open to other servers. |
 | Public channels... | | Opens the list of channels on your server's public list: its public channels, and the invite-only channels their Owners put there. **Join** joins a public channel, **Ask to join** asks the Admins and Owners of an invite-only one to let you in, and **Another server...** shows another server's list. See [the public list and asking to join](#the-public-list-and-asking-to-join). |
 | Add contact... | Ctrl+K | Adds a person by name or address, as in `kim` or `kim@example.org`. You can talk once they accept. Someone on another server needs their whole address; see [people on other servers](other-servers.md). |
-| Share a contact link... | | Makes a link that lets whoever holds it send you a contact request, whatever you chose under "Take contact requests and channel invites from". A dialog asks how long **The link lasts**: 1 hour, 1 day, 7 days, which is the default, or Does not end. It asks how many people the link lets send you a contact request: 1 person, which is the default, 5 people, 25 people or Any number of people. It also takes an optional label, which the server can read. **Copy link** copies the link and says what it allows. The link is shown once. See [contact links](other-servers.md#contact-links). |
+| Share a contact link... | | Makes a link that lets whoever holds it send you a contact request, whatever you chose under **File > Account > Invites > Take contact requests and channel invites from**. A dialog with three controls opens. **The link lasts** is 1 hour, 1 day, 7 days, which is the default, or Does not end. **The link lets this many send you a contact request** is 1 person, which is the default, 5 people, 25 people or Any number of people. **Label, shown in the list of contact links (optional; the server can read it)** takes a note of at most 64 characters on one line, and is empty by default. **Copy link** copies the link and says what it allows. **Cancel** makes no link. The link is shown once. See [contact links](other-servers.md#contact-links). |
 | Contact links... | | Lists your open contact links with their labels, when they end and how often they were used. **Revoke** ends the selected link and **Revoke all** ends every one, after asking. The contacts you have stay. |
 | Invites and requests... | Ctrl+Shift+J | Lists contact requests and the channel invites waiting for you, in a dialog. The Requests section holds the same, and the requests to join your channels. Accept, decline or block a contact request; join or decline an invite, or block its sender when they are not a contact. Block asks whether to block the person or everyone on their server. Declining and blocking do not tell them. |
 | Blocked people and servers... | | Lists the people and servers whose contact requests and channel invites do not reach you. What people on a blocked server say or write is also not played, shown or kept. Block someone adds one; choosing an entry unblocks it, after asking. See [blocking](other-servers.md#blocking). |
@@ -568,7 +616,7 @@ The **Listening** submenu:
 | Mute notifications | Ctrl+Shift+U | A check box: the selected conversation's messages and nudges make no sound and are not spoken. They are still saved in the history. |
 | Mute voice | | A check box: nobody in the selected conversation is heard, and their talking is not announced. Muting a contact's voice mutes it everywhere, channels included; muting a channel's voice mutes everyone in it. |
 | Pin to the top | Ctrl+Shift+T | A check box: the selected conversation stays at the top of its list. This computer's own pin changes if it has one, otherwise the account's. See [pinning and sorting](settings.md#pinning-and-sorting). |
-| Conversation settings... | | A dialog for the selected conversation. It says whether the conversation is pinned on every device of your account. It says whether it is pinned on this computer: the same as the account's, pinned here, or not pinned here. It has Mute notifications and Mute voice. It has the volume, a slider from 0% to 200%, and whether the volume applies to all your devices or this device only. That last choice is there only while volumes are synced, in Settings > Output. It says whether the conversation's messages are read aloud: on, off, or the app's setting. A contact's volume is their voice everywhere, channels included. In a channel, its volume and the talker's multiply. |
+| Conversation settings... | | A dialog for the selected conversation. It says whether the conversation is pinned on every device of your account. It says whether it is pinned on this computer: the same as the account's, pinned here, or not pinned here. It has Mute notifications and Mute voice. It has the volume, a slider from 0% to 200%, and whether the volume applies to all your devices or this device only. That last choice is there only while **File > Settings > Output > Sync conversation volumes across your devices** is on, as it is by default. It says whether the conversation's messages are read aloud: on, off, or the app's setting. A contact's volume is their voice everywhere, channels included. In a channel, its volume and the talker's multiply. |
 | Clear activity log | | Empties the activity log. |
 | Sections | | A submenu: the sections of the sidebar and the keys that move between the parts of the window. See the next table and [the sections](#the-sections). |
 
@@ -650,7 +698,8 @@ one's level, and these buttons:
 | Delete channel... | Owners | Deletes it for everyone, after asking: its history and settings are deleted on the server, and this cannot be undone. |
 
 Moderators also delete anyone's message for everyone from the history
-list. The staff list follows changes as they come. Staff act under their
+list, if the server has the message: see [the history
+list](#the-history-list). The staff list follows changes as they come. Staff act under their
 own account's keys. There is no channel password, someone removed from
 the staff loses all staff rights at once, and a channel always keeps an
 Owner.
@@ -674,7 +723,7 @@ controls:
 | **Whoever joins is** | A member, A guest for 1 hour, A guest for 1 day, A guest for 1 week, A guest for a number of days. See [guest passes](#guest-passes). | A member |
 | **Number of days as a guest, 1 to 30, for the last choice above** | A number from 1 to 30. It counts only with **A guest for a number of days**. | 30 |
 | **Whoever joins only listens: they hear and read, and cannot talk, write or react** | A check box. See [listeners](#listeners). | Not checked |
-| **Label** | A note of at most 64 characters, shown in the list of invite links. The server can read it. | Empty |
+| **Label, shown in the list of invite links (optional; the server can read it)** | A note of at most 64 characters on one line. | Empty |
 
 **Copy link** copies the link and says, for example, "Copied an invite
 link to Den. It lasts 7 days and lets 25 people in." For a guest pass
@@ -835,7 +884,8 @@ There are two ways to become one:
   listener in Den: they hear and read there, and cannot talk, write or
   react." This works in public and invite-only channels.
 - Someone joins an invite-only channel with a listen-only link, which
-  is one made with **Whoever joins only listens** checked.
+  is one made with **Whoever joins only listens: they hear and read,
+  and cannot talk, write or react** checked.
 
 As a listener, you hear "You are a listener in Den: you hear and read
 there, and cannot talk, write or react." when it starts. You hear it
@@ -1094,58 +1144,60 @@ is in the log folder." It has two buttons, "Open the log folder"
 
 ## The Account dialog
 
-File, Account holds what goes with your account to every device. It has
-a tab for each category, and OK, Cancel and Apply at the bottom.
+**File > Account...** holds what goes with your account to every
+device. It has a tab for each category, and **OK**, **Cancel** and
+**Apply** at the bottom.
 Ctrl+Tab and Ctrl+Shift+Tab move between the tabs. The dialog can be made
 larger by dragging its edge; the controls grow with it.
 
 | Category | What is in it |
 |----------|---------------|
-| Profile | Display name; status; status message. People see your display name with your address after it. Both are encrypted so the server cannot read them. |
-| Invites | "Auto-join channels when a verified contact invites you" (off by default); Invites waiting; "Take contact requests and channel invites from": Anyone (the default), People on my server, or My contacts; Share a contact link; Contact links; Blocked people and servers. Inviting someone to the server itself is in Admin, Invite someone to this server. |
-| Security | Change password; Authenticator app, backup codes and passkeys; Open my account page (if the server has web pages). |
-| Keys and devices | Devices; Link a device; Create a new recovery key; Change keys and unlink other devices; Start over with new keys. |
-| Lists | Sort conversations, on every device: in the order added, by name, online first, or most recent first. Pinned conversations come first. |
-| Privacy | "Local to this server" (not checked by default), and under it how the account stands, as in "This account can reach other servers." A local account is known to its server only: other servers are told nothing about it, and it reaches no other server. If the server's admins set it, the check box cannot be changed. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
+| Profile | **Display name** takes at most 64 characters, and is empty by default. **Status** has four choices: Available, which is the default; Away; Busy, do not disturb; and Invisible, shown offline to contacts. **Status message** takes at most 100 characters, and is empty by default. People see your display name with your address after it. Your display name and your status message are encrypted so the server cannot read them. |
+| Invites | **Auto-join channels when a verified contact invites you** is a check box, off by default. **Invites waiting...** opens the invites and requests that wait for you. **Take contact requests and channel invites from** is Anyone (the default), People on my server, or My contacts. **Share a contact link...**, **Contact links...** and **Blocked people and servers...** do what the items of the same names in the Conversations menu do. Inviting someone to the server itself is in **Admin > Invite someone to this server...**. |
+| Security | Three buttons: **Change password...**, **Authenticator app, backup codes and passkeys...** and **Open my account page**. The last is there only if the server has web pages. |
+| Keys and devices | Five buttons: **Devices...**, **Link a device...**, **Create a new recovery key...**, **Change keys and unlink other devices...** and **Start over with new keys...**. |
+| Lists | **Sort conversations** sets the order of the lists on every device of your account. It has four choices: In the order added, which is the default; By name; Online first, then by name; and Most recent first. Pinned conversations come first. |
+| Privacy | **Local to this server** is a check box, not checked by default. Under it is how the account stands, as in "This account can reach other servers." A local account is known to its server only: other servers are told nothing about it, and it reaches no other server. If the server's admins set it, the check box cannot be changed. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
 
-If a display name or status message is too long, OK says so and leaves
-the dialog open at that box.
+If a display name or status message is too long, **OK** says so and
+leaves the dialog open at that box.
 
-- **Change password** asks for the current password and the new one
+- **Change password...** asks for the current password and the new one
   twice, all hidden. This device stays logged in; your other devices and
   browsers are logged out.
-- **Authenticator app, backup codes and passkeys** opens Login security,
+- **Authenticator app, backup codes and passkeys...** opens Login security,
   which shows the two-step verification status. Setting up an
-  authenticator app shows the setup key as text, with a Copy button, and
-  its `otpauth://` setup link; enter a code from the app to turn it on.
-  The backup codes are then shown once, to copy and save. Passkeys are listed, to remove one; adding one is done
-  on your account page, in the browser. "Approve a browser's login" logs
+  authenticator app shows the setup key as text, with a **Copy key**
+  button, and its `otpauth://` setup link; enter a code from the app to
+  turn it on. The backup codes are then shown once, to copy and save.
+  Passkeys are listed, to remove one; adding one is done on your
+  account page, in the browser. **Approve a browser's login...** logs
   in a browser that shows a code.
-- **Devices** lists the devices and browsers logged in to your account,
-  with this one marked. Log out device logs the selected one out, after
-  asking.
+- **Devices...** lists the devices and browsers logged in to your account,
+  with this one marked. **Log out device...** logs the selected one
+  out, after asking.
 
 [Keys and devices](keys-and-devices.md) explains the recovery key,
 linking, changing keys and starting over.
 
 ## The Settings dialog
 
-File, Settings (Ctrl+comma) holds what this computer does, laid out like
-the Account dialog.
+**File > Settings...** (Ctrl+comma) holds what this computer does, laid
+out like the Account dialog.
 
 | Category | What is in it |
 |----------|---------------|
-| Talking | Push-to-talk key; the global push-to-talk key (none by default); push-to-talk key mode: hold to talk (double-tap to lock on), or press to start and stop; "Announce who can hear when I talk"; "Always say which server someone on another server is on, as in Kim from example.net" (off by default, see [people on other servers](other-servers.md#addresses)). |
-| Input | **Microphone**, The system's default or one by name, and **Microphone volume**. **Voice activity: talk when I speak, with no key (Ctrl+Shift+H)** is off by default. **Voice activity sensitivity** is medium by default, and **Stop talking after silence of** is 1 second by default. **Noise suppression: removes background noise from your microphone** is off (the default), low, medium or high. **Echo cancellation: stops your speakers being heard through your microphone** and **Automatic gain: evens out how loud your voice is sent** are off by default. **If this device is too slow for these effects** turns them off until you stop talking (the default), warns, or does nothing. **Voice quality I send** is auto (the default: standard, lowered automatically on a poor connection), ultra low, very low, low, medium, standard or high. |
-| Output | **Speakers**, The system's default or one by name, and **Volume of everything Heimdall plays**. **Deafen: hear no one (Ctrl+Shift+D)** is a check box. **Hear others while talking (duplex)** is full duplex (the default) or half duplex, which silences every voice and sound while you talk. **Other conversations while you talk** is play as usual, play quieter (the default) or silent. **Hear yourself when you talk from another device of your account** is off by default. **Sync conversation volumes across your devices** is on by default. **Speed of missed voice messages** is normal speed (the default), or 1.25 to 2 times as fast. **Play missed voice messages from contacts when you come back** is off by default. It belongs to your account and holds on every device, and you can change it only while logged in. See [audio on this computer](settings.md#audio-on-this-computer) and [playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back). The other Input and Output settings hold for every Heimdall app on this computer, and change at once. |
-| Sounds | The sound pack, and each sound to play, turn on or off, or change. See [the Sounds page](#the-sounds-page). |
-| Speech | "Speak announcements through the screen reader"; "Read messages aloud as they arrive". |
-| Notifications | "Show desktop notifications when Heimdall is not in front", on by default. See [messages and nudges](#messages-and-nudges). |
-| History | Most messages per conversation (10,000 by default), most voice messages per conversation (1,000), most space in all (200 megabytes); Clear all history. |
-| Scripting | "Let scripts and other programs control Heimdall". See [scripting](scripting.md). |
-| Diagnostics | The diagnostic log: off, normal, detailed, or "Everything (trace), until Heimdall next starts"; Open the log folder. |
-| Lists | Sort conversations on this computer: the same as your account, or an order of its own. |
-| Window | Closing, minimizing or starting puts Heimdall in [the notification area](#the-notification-area); "Start Heimdall when I log in". Windows and Linux. |
+| Talking | **Push-to-talk key...** chooses the key, which is the backtick (`` ` ``) by default. **Push-to-talk key mode** has two choices. The default is Hold to talk; double-tap to lock talking on until the next press. The other is Press to start talking, press again to stop. A line of text says which global push-to-talk key is set, and **Global push-to-talk key...** chooses one. None is set by default. **Announce who can hear when I talk, as in To Testers, 4 can hear** is a check box, on by default. **Always say which server someone on another server is on, as in Kim from example.net** is a check box, off by default. See [people on other servers](other-servers.md#addresses). |
+| Input | **Microphone** is The system's default, which is the default, or a microphone by name. **Microphone volume** is 0% to 200% in steps of 10%, and 100% (unchanged) by default. **If this device is too slow for these effects** has three choices: Turn them off until I stop talking, and tell me, which is the default; Keep them on, and warn that my voice may lag; and Keep them on silently. **Voice activity: talk when I speak, with no key (Ctrl+Shift+H)** is a check box, off by default. **Voice activity sensitivity** has six choices from Lowest to Very high, and is Medium by default. **Stop talking after silence of** is 0.5 to 3 seconds, and 1 second by default. **Noise suppression: removes background noise from your microphone** is Off (the default), Low, Medium or High, each with what it does. **Echo cancellation: stops your speakers being heard through your microphone** and **Automatic gain: evens out how loud your voice is sent** are check boxes, off by default. **Voice quality I send** is Auto (the default: standard, lowered automatically on a poor connection), Ultra low, Very low, Low, Medium, Standard or High. |
+| Output | **Speakers** is The system's default, which is the default, or speakers by name. **Volume of everything Heimdall plays** is 0% to 100% in steps of 10%, and 100% (unchanged) by default. **Deafen: hear no one (Ctrl+Shift+D)** is a check box, off by default. **Hear others while talking (duplex)** is Full duplex (the default) or Half duplex, which silences every voice and sound while you talk. **Other conversations while you talk** is Play as usual, Play quieter (the default) or Silent. **Hear yourself when you talk from another device of your account** is a check box, off by default. **Sync conversation volumes across your devices** is a check box, on by default. **Speed of missed voice messages** is Normal speed (the default), or 1.25, 1.5, 1.75 or 2 times as fast. **Play missed voice messages from contacts when you come back** is a check box, off by default. It belongs to your account and holds on every device, and you can change it only while logged in. See [audio on this computer](settings.md#audio-on-this-computer) and [playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back). The other Input and Output settings hold for every Heimdall app on this computer, and change at once. |
+| Sounds | **Built-in sound style** is Dispatch radio by default. **Sound pack** is Built-in sounds by default. **Sound volume (not voices)** is 50% by default. **Sounds (checked ones play)** lists each sound, to play, turn on or off, or change. Every sound is on by default. See [the Sounds page](#the-sounds-page). |
+| Speech | **Speak announcements through the screen reader (Ctrl+Shift+S)** is a check box. It is on by default when a screen reader is running, and off otherwise. **Read messages aloud as they arrive** is a check box, on by default. |
+| Notifications | **Show desktop notifications when Heimdall is not in front** is a check box, on by default. See [messages and nudges](#messages-and-nudges). |
+| History | **Most messages per conversation** is 10,000 by default. **Most voice messages per conversation** is 1,000 by default. **Most space in all, in megabytes** is 200 by default. **Clear all history...** deletes the history of every conversation from this computer, after asking. |
+| Scripting | **Let scripts and other programs control Heimdall** is a check box, on by default. See [scripting](scripting.md). |
+| Diagnostics | **Diagnostic log** has four choices: Off; Normal, which is the default; Detailed, for bug reports; and Everything (trace), until Heimdall next starts. **Open the log folder** opens the folder the log is in. |
+| Lists | **Sort conversations on this computer** is Same as your account by default. That choice names the account's order, as in Same as your account (in the order added). The others give this computer an order of its own: In the order added; By name; Online first, then by name; and Most recent first. |
+| Window | **Closing the window (Alt+F4) puts Heimdall in the notification area**, **Minimizing puts Heimdall in the notification area** and **Start in the notification area when the login is saved** are check boxes, off by default. See [the notification area](#the-notification-area). **Start Heimdall when I log in to Windows** is a check box, off by default. On Linux it reads **Start Heimdall when I log in**. Windows and Linux. |
 
 ### The Sounds page
 
@@ -1153,44 +1205,45 @@ the Account dialog.
   Digital radio, Soft or Classic beeps, each with what it sounds like.
   The radio styles have their own sounds for talking and use Soft's for
   the rest. Choosing one uses it at once and plays its "You can talk".
-- **Sound pack**: "Built-in sounds" or a pack by name. Choosing one uses
-  it at once; a pack's own sounds play instead of the style's.
-- **Sound volume (not voices)**: 0% to 100%, 50% by default. Choosing one
-  plays a sound at that volume.
+- **Sound pack**: Built-in sounds (the default) or a pack by name.
+  Choosing one uses it at once; a pack's own sounds play instead of the
+  style's.
+- **Sound volume (not voices)**: 0% to 100% in steps of 10%, 50% by
+  default. Choosing one plays a sound at that volume.
 - **Sounds (checked ones play)**: a list with a check box for each
-  sound, as in "Someone starts talking (built in)" or "(the pack's own)".
-  Space turns the selected one on or off; Enter or a double click plays
+  sound, as in "Someone starts talking (built-in)" or "(the pack's own)".
+  Space turns the selected one on or off; Enter or a double-click plays
   it.
 - **Play** plays the selected sound, even when it is off. **Play all**
   plays every sound, one after another.
 - **Change...** asks for a WAV, OGG, FLAC or MP3 file and makes it the
   selected sound, then plays it. Your file goes into the pack in use. With
-  the built-in sounds, Change first offers to make a pack of your own from
-  them, as "My sounds".
+  the built-in sounds, **Change...** first offers to make a pack of your
+  own from them, named My sounds unless you type another name.
 - **Use built-in** takes the pack's own file for the selected sound out,
   so the built-in one plays.
 - **New pack...** makes a pack from the built-in sounds and uses it.
   **Open the packs folder** opens the folder they are in.
 
-What the Sounds page changes takes effect at once; OK and Cancel are for
-the other pages. Turned-off sounds hold for every Heimdall app on this
+What the Sounds page changes takes effect at once; **OK** and **Cancel**
+are for the other pages. Turned-off sounds hold for every Heimdall app on this
 computer.
 
-**Push-to-talk key** asks you to press the key you want. Keys that
+**Push-to-talk key...** asks you to press the key you want. Keys that
 screen readers or navigation need are refused, with the reason: Insert,
 Caps Lock, Tab, Enter, Space, Escape, the arrows, Home, End, Page Up,
 Page Down, letters and digits, F1, F10, lock keys and modifier keys on
 their own. Escape cancels.
 
-**Global push-to-talk key** asks the same way, for a key with Control, Alt or
+**Global push-to-talk key...** asks the same way, for a key with Control, Alt or
 both (Shift may be added), or F13 to F24, Pause or Scroll Lock alone.
 Insert and Caps Lock are refused, and so is a key alone that typing
-needs. "No global key" removes it; Escape keeps what there was. If
+needs. **No global key** removes it; Escape keeps what there was. If
 another app already uses the key, it says so.
 
 ## Verifying a contact
 
-Conversations, Verify contact (Ctrl+Shift+V) shows two rows of twelve
+**Conversations > Verify contact...** (Ctrl+Shift+V) shows two rows of twelve
 safety words, one row for each of you. You both see the same two rows in
 the same order. Read them to each other in person or by phone; if they
 match, answer Yes and the contact is marked verified. If they do not, the
@@ -1205,8 +1258,8 @@ until you compare the words again and accept the new keys.
 Announcements from the server's admins and the message of the day are
 spoken and written in the activity log. The message of the day is shown
 when you log in only if it changed since this computer last showed it to
-you, and when it changes while you are logged in. Help, Message of the
-day reads it again.
+you, and when it changes while you are logged in. **Help > Message of
+the day** reads it again.
 
 When the admins schedule a restart, it is announced the same way ("The server
 restarts in 5 minutes: Updating."), again ten minutes, one minute and ten
@@ -1216,12 +1269,13 @@ app says the connection was lost and reconnects by itself.
 ## What is saved on this computer
 
 - Your address, the server if you gave one, and this computer's settings.
-- With "Stay logged in on this computer" checked, a device token in the
+- With **Stay logged in on this computer** checked, a device token in the
   system's credential store (Windows Credential Manager, or the Secret
-  Service on Linux). File, Log out revokes it.
+  Service on Linux). **File > Log out** revokes it.
 - This device's encryption keys and its history of each conversation,
-  encrypted with a key in the same credential store. File, Log out
-  deletes them, after asking; closing the window or Quit keeps them.
+  encrypted with a key in the same credential store. **File > Log out**
+  deletes them, after asking; closing the window or **File > Quit**
+  keeps them.
 
 [Troubleshooting](troubleshooting.md) says where the logs are and what
 to do about common problems.

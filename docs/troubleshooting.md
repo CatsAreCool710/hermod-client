@@ -27,7 +27,8 @@ There are four levels:
 | Detailed | Also each time someone talks, each conversation and key change: for bug reports. |
 | Everything | Also every message to and from the server by kind, every command, and each step of connecting and encrypting. It grows fast. |
 
-- In the desktop app: File, Settings, Diagnostics.
+- In the desktop app: **File > Settings > Diagnostics > Diagnostic
+  log**.
 - In the terminal clients, `log off`, `log normal`, `log detailed` or
   `log everything` (or `settings set log ...`) changes it at once, also
   in a Heimdall running in the background.
@@ -59,8 +60,8 @@ in it do name conversations and contacts if the level was detailed or
 everything, so read them before sending. Heimdall only writes the file
 where you say; sending it is up to you.
 
-- Desktop app: Help, Save a diagnostic report..., then choose where to
-  save it. The app says where it was saved.
+- Desktop app: **Help > Save a diagnostic report...**, then choose
+  where to save it. The app says where it was saved.
 - Terminal clients: `settings report FILE`, as in
   `settings report ~/heimdall-report.zip`.
 
@@ -523,8 +524,13 @@ changelog says when.
 
 ## Links do not open the app
 
-- A portable copy writes nothing to the registry, so `heimdall://` links
-  do not open it: paste them into the app instead.
+- A portable copy does not register itself for `heimdall://` links, so
+  nothing opens it when you follow one. If an installed copy has
+  registered itself on the computer, the link opens that copy.
+  Otherwise nothing opens the link. Copy the link and choose **File >
+  Paste a link** (Ctrl+Shift+K) in the portable copy. See [links opened
+  from a browser or another
+  program](desktop-app.md#links-opened-from-a-browser-or-another-program).
 - On Linux, the desktop app registers itself for links when it first runs;
   the Arch package's menu entry does it too. Run the app once.
 - Login links work once, within ten minutes. Get a new one on the account

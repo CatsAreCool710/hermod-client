@@ -17,9 +17,10 @@ app speak through your screen reader, and their licenses in a
 The installer installs for the current user only, without administrator
 rights, into `%LOCALAPPDATA%\Programs\Heimdall`, with a Start menu
 shortcut, an optional desktop shortcut and an entry in Installed apps.
-It can also start Heimdall when you log in to Windows, off by default;
-the app's File, Settings, Window changes that later, as do Settings,
-Apps, Startup and Task Manager.
+It can also start Heimdall when you log in to Windows, off by default.
+**File > Settings > Window > Start Heimdall when I log in to Windows**
+in the app changes that later, as do **Settings > Apps > Startup** in
+Windows and Task Manager.
 
 | What | Where |
 |------|-------|
@@ -43,7 +44,7 @@ and run it. There is no need to uninstall first.
   desktop shortcut you removed is not put back.
 - If Heimdall is running, Setup asks before it closes it: OK closes
   Heimdall, Cancel leaves it running and stops Setup. Closing it this way
-  is the same as File, Quit, so any talking in progress stops. If Heimdall
+  is the same as **File > Quit**, so any talking in progress stops. If Heimdall
   has not closed after 15 seconds (a dialog may be open in it), Setup
   asks you to close it yourself, then choose Retry.
 - The program files are replaced. Your settings, encryption keys,
@@ -68,8 +69,8 @@ The uninstaller also asks before it closes a running Heimdall.
 A portable copy is updated by unpacking the new zip and moving your
 `data` folder into it.
 
-The app makes `heimdall://` links open it, for the current user, when it
-first runs.
+An installed copy registers itself for `heimdall://` links, for the
+current user, when it starts. A portable copy does not: see below.
 
 ### The portable copy
 
@@ -79,9 +80,15 @@ Its `data` folder, beside `heimdall.exe`, is what makes it portable:
 - everything is saved in `data`: settings, keys, history, sound packs,
   logs, and the saved login, which is a file there instead of in the
   Credential Manager;
-- it writes nothing to the registry, so `heimdall://` links do not open
-  it; paste them into the app instead (see
-  [links](logging-in.md#heimdall-links));
+- it writes nothing to the registry and does not register itself for
+  `heimdall://` links. When you follow a link in a browser or another
+  program, nothing opens the portable copy. If an installed copy has
+  registered itself on the computer, the link opens that copy.
+  Otherwise nothing opens the link. To use a link, copy it and choose
+  **File > Paste a link** (Ctrl+Shift+K) in the portable copy. See
+  [links](logging-in.md#heimdall-links) and [links opened from a
+  browser or another
+  program](desktop-app.md#links-opened-from-a-browser-or-another-program);
 - it runs alongside an installed copy, or another portable one, without
   the two getting in each other's way.
 
@@ -134,8 +141,8 @@ with the desktop app, `heimdall-cli`, a menu entry and a short README. Run
 either program from the unpacked folder, or copy them somewhere on your
 `PATH`, such as `~/.local/bin`. For a menu entry, copy `heimdall.desktop`
 to `~/.local/share/applications`. To start it when you log in, turn on
-File, Settings, Window, "Start Heimdall when I log in" once it is where
-it will stay; see [the desktop app](desktop-app.md#the-notification-area).
+**File > Settings > Window > Start Heimdall when I log in** once it is
+where it will stay; see [the desktop app](desktop-app.md#the-notification-area).
 They need GTK 3, ALSA (or PipeWire's
 ALSA support), Speech Dispatcher and OpenSSL:
 

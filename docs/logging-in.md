@@ -56,7 +56,7 @@ app logs in by itself next time:
   `~/.local/share/heimdall/tokens/`; `--no-remember` saves nothing;
 - a portable copy keeps it in its `data` folder.
 
-Logging out (File, Log out in the desktop app; `account logout`
+Logging out (**File > Log out** in the desktop app; `account logout`
 in the terminal clients) gives the token back and deletes this computer's
 keys for the account. You can also log out any device from another one,
 or from the server's account web page; see
@@ -132,8 +132,11 @@ either. Instead:
 - **Desktop app:** an installed copy opens `heimdall://` links from the
   browser and other programs; if it is already running, the link goes to
   it. You can also paste a link into the Address box, into Create a new
-  account, or with File, Paste a link (Ctrl+Shift+K), which reads the
-  clipboard.
+  account, or with **File > Paste a link** (Ctrl+Shift+K), which reads
+  the clipboard. A portable copy does not register itself for
+  `heimdall://` links: nothing opens it when you follow one, so paste
+  the link in one of these ways. If an installed copy has registered
+  itself on the computer, a link you follow opens that copy instead.
 - **Terminal client:** paste a link wherever it asks for your address, or
   use `heimdall-cli login --link`, which asks for it without showing it.
   Once logged in, `account paste` asks for a link without showing it. A
@@ -191,8 +194,8 @@ conversations. On its first login a new device shows an 8-digit code, and
 you have three choices:
 
 1. **Link it** from a device you already have: type the code there.
-   In the terminal clients, `account link CODE`; in the desktop app, File,
-   Link a device (Ctrl+Shift+L). The keys go across encrypted, so the
+   In the terminal clients, `account link CODE`; in the desktop app,
+   **File > Link a device...** (Ctrl+Shift+L). The keys go across encrypted, so the
    server cannot read them.
 2. **Recover** with your recovery key, the 12 words you wrote down:
    in `heimdall-cli`, type `account recover` on the new device and give

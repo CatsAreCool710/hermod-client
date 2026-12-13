@@ -13,8 +13,8 @@ Heimdall keeps two kinds of settings:
 
 ## In the desktop app
 
-File, Account and File, Settings (Ctrl+comma) are laid out with a tab for
-each category, then OK, Cancel and Apply.
+**File > Account...** and **File > Settings...** (Ctrl+comma) are laid
+out with a tab for each category, then **OK**, **Cancel** and **Apply**.
 Ctrl+Tab and Ctrl+Shift+Tab move between the tabs, and Tab from the tabs
 to the controls and on to the buttons; each control has its label just
 before it.
@@ -24,7 +24,7 @@ Account:
 | Category | What is in it |
 |----------|---------------|
 | Profile | Display name, status (available, away, busy or invisible) and status message. |
-| Invites | Auto-join channels when a verified contact invites you; the invites waiting; whose contact requests and channel invites reach you (anyone, by default); the people and servers you block. Inviting someone to this server is in Admin, Invite someone to this server. |
+| Invites | Auto-join channels when a verified contact invites you; the invites waiting; whose contact requests and channel invites reach you (anyone, by default); the people and servers you block. Inviting someone to this server is in **Admin > Invite someone to this server...**. |
 | Security | Change password; authenticator app, backup codes and passkeys; your account page. |
 | Keys and devices | Devices; linking a device; creating a new recovery key; changing keys; starting over. |
 | Lists | How the conversation lists are sorted on every device. |
@@ -39,6 +39,7 @@ Settings:
 | Output | Speakers and the volume of everything Heimdall plays, and deafen (also Ctrl+Shift+D). Whether you hear others while you talk (duplex), and other conversations while you talk. Hearing yourself from your other devices, syncing volumes, and how fast missed voice messages play. Playing missed voice messages from contacts when you come back (off by default; your account's, on every device). |
 | Sounds | The sound pack, the sound volume, and each sound to play, turn on or off, or change (see [sounds](sounds.md)). |
 | Speech | Speak announcements (also Ctrl+Shift+S); read messages aloud as they arrive. |
+| Notifications | Show desktop notifications when Heimdall is not in front (on by default). |
 | History | Most messages and voice messages saved per conversation, and most space in all (10,000, 1,000 and 200 MB unless you change them); clear all history. |
 | Scripting | Let scripts and other programs control Heimdall (see [scripting](scripting.md)). |
 | Diagnostics | The diagnostic log (off, normal, detailed or everything) and its folder. Everything lasts until Heimdall next starts. |
@@ -194,7 +195,7 @@ headphones, or a microphone at a steady distance, you need neither.
 Echo cancellation, automatic gain and noise suppression take work. On a
 device too slow or too busy for them, they would make your voice arrive
 later and later while you talk. You choose what happens then in
-**Settings > Input > If this device is too slow for these effects**, or
+**File > Settings > Input > If this device is too slow for these effects**, or
 with `settings set when-too-slow`. With `turn-off`, the default, they
 are turned off until you stop talking, and you are told. With `warn`,
 they are kept on, and you are warned your voice may lag. With
@@ -206,22 +207,25 @@ speakers do not carry them into your microphone. They can play as usual
 instead, or be silent: then what they say while you talk is not played.
 Sounds are never lowered.
 
-Missed voice messages can play faster (Settings, Output, "Speed of missed
-voice messages", or `settings set replay-speed 150`): 1.25 to 2 times as
-fast, at the same pitch, so voices do not sound high. Live voice always
+Missed voice messages can play faster (**File > Settings > Output >
+Speed of missed voice messages**, or `settings set replay-speed 150`):
+1.25 to 2 times as fast, at the same pitch, so voices do not sound
+high. Normal speed is the default. Live voice always
 plays at normal speed.
 
 Full duplex is the default: while you talk, others' voices play as above,
-and sounds play. Half duplex (Settings, Output, "Hear others while
-talking", or `settings set duplex half`) silences every voice and sound
+and sounds play. Half duplex (**File > Settings > Output > Hear others
+while talking (duplex)**, or `settings set duplex half`) silences every voice and sound
 while you talk, until you stop talking; what was said meanwhile is not
 played later. Only your own talk sounds still play: you can talk, busy,
 a few seconds left, cut off, and stop.
 
 When you talk from another device of your account, this one says so, as
 in "You are talking in Lobby from another device.", and does not play your
-voice. Turn on "Hear yourself" (the desktop app's Settings, Output, or
-`settings set hear-yourself on`) to hear it here too.
+voice. Turn on **File > Settings > Output > Hear yourself when you talk
+from another device of your account** in the desktop app, or type
+`settings set hear-yourself on`, to hear it here too. It is off by
+default.
 
 ### Playing what you missed when you come back
 
@@ -261,8 +265,8 @@ Voice messages in channels never play by themselves.
 ### Voice activity
 
 Voice activity starts talking when it hears your voice and stops when
-you go quiet, with no key: Ctrl+Shift+H in the desktop app (Talk, Voice
-activity), F7 in the terminal UI, `audio vox` (or `audio
+you go quiet, with no key: Ctrl+Shift+H in the desktop app (**Talk >
+Voice activity**), F7 in the terminal UI, `audio vox` (or `audio
 voice-activity`), or `settings set vox on`. It is off by default.
 
 While it is on, the microphone listens on this computer all the time, to
@@ -288,8 +292,9 @@ Echo cancellation helps it further on speakers.
 ### Voice quality, and weak connections
 
 Your voice goes as constant-size packets, so their sizes say nothing of
-what you say. How clearly it goes (Settings, Input, "Voice quality I
-send", or `settings set quality`) is auto (below) or one of:
+what you say. How clearly it goes (**File > Settings > Input > Voice
+quality I send**, or `settings set quality`) is auto (below), which is
+the default, or one of:
 
 - **Ultra low**: Codec2 at 1,600 bit/s, a packet every 120 ms, about
   10 kbit/s with what each packet carries besides. Robotic, but clear
@@ -320,8 +325,8 @@ ultra low. It comes back up a step after three smooth times, to
 standard at most. High is
 only ever chosen, as it takes the most data. A channel's Admins and
 Owners may set the lowest and highest voice quality members may send
-there (`channel quality`, or the desktop app's Channel, Channel
-settings, Voice quality); your app follows it.
+there (`channel quality`, or **Channel > Channel settings... > Voice
+quality...** in the desktop app); your app follows it.
 
 Each packet carries a copy of the one before (Opus's in-band FEC, or the
 whole Codec2 packet before), so one lost on the way is rebuilt from the
@@ -344,9 +349,11 @@ test contact Echo is sorted like any other; pin it to keep it first.
 Pins and the order go to every device of your account. A device can
 also have its own, which counts there instead: a conversation pinned or
 not pinned here, and an order of its own, until set back to "the same as
-the account's". In the desktop app: Conversations, Pin to the top
-(Ctrl+Shift+T), and Conversations, Conversation settings for this
-computer's own pin; Account, Lists and Settings, Lists for the order. In
+the account's". In the desktop app: **Conversations > Pin to the top**
+(Ctrl+Shift+T), and **Conversations > Conversation settings...** for
+this computer's own pin; **File > Account > Lists > Sort
+conversations** and **File > Settings > Lists > Sort conversations on
+this computer** for the order. In
 the terminal clients: `contact pin`, `contact unpin`, `contact pin here`,
 `contact unpin here` and `contact pin here account` (and the same under
 `channel`), and `settings set sort` and `settings set sort-here`. Lists
@@ -498,12 +505,13 @@ change of channel is announced. In the terminal clients:
 - `scan add [CHANNEL]` and `scan remove [CHANNEL]` change the scan list.
   Without a name they act on the selected channel.
 - `scan priority CHANNEL` sets the priority channel and puts it on the
-  scan list. `scan priority off` sets none.
+  scan list. `scan priority off` (or `scan priority none`) sets none.
 - `scan hold SECONDS` sets the hold time.
-- `scan announce speech`, `scan announce sound` and `scan announce off`
-  choose the announcement.
+- `scan announce speech` (or `scan announce name`), `scan announce
+  sound` and `scan announce off` (or `scan announce none`) choose the
+  announcement.
 - `scan on` is `listen scan`, and `scan off` is `listen all`.
-- `scan` alone says how you listen.
+- `scan` alone (or `scan list`, `scan show`) says how you listen.
 
 ### When the push-to-talk key moves
 
@@ -539,8 +547,8 @@ is lost.
 
 Mute notifications makes a conversation's messages and nudges silent: no
 sound, nothing spoken, though they are still saved in its history. Read aloud can
-be on, off, or follow the app's own setting (Settings, Speech, "Read
-messages aloud as they arrive", on by default). The terminal clients do
+be on, off, or follow the app's own setting (**File > Settings > Speech >
+Read messages aloud as they arrive**, on by default). The terminal clients do
 not print the messages of a conversation with notifications muted or
 read aloud off as they arrive; `history` shows
 them.
@@ -557,7 +565,7 @@ there. Mute voice does not change the volume setting.
 
 A conversation has one volume. While **Sync conversation volumes
 across your devices** is on, it goes to every device of your account,
-unless this device has its own. The setting is in **Settings >
+unless this device has its own. The setting is in **File > Settings >
 Output**, or `settings set sync-volumes`, and is on by default. In the
 desktop app's Conversation settings, the volume "applies to" all your
 devices or this device only. In the terminal clients, `contact volume
