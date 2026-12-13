@@ -2197,6 +2197,30 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
+/// Said when the account's saved lists open with its key and are not in
+/// the form this build reads: they are left as they are.
+const VAULT_UNREAD: &str = "Your saved lists are in a form this version of Heimdall does not read. They are left as they are, and what you change now is not saved.";
+
+/// A sealed copy of the vault, opened.
+#[derive(Debug)]
+enum Lists {
+    Read(Box<Vault>),
+    /// It does not open with this account's key.
+    NoKey,
+    /// It opens, and is not a vault as this build reads one.
+    Unread(serde_json::Error),
+}
+
+fn read_vault(secret: &heimdall_e2ee::account::AccountSecret, sealed: &[u8]) -> Lists {
+    let Ok(plain) = secret.open_vault(sealed) else {
+        return Lists::NoKey;
+    };
+    match serde_json::from_slice(&plain) {
+        Ok(vault) => Lists::Read(Box::new(vault)),
+        Err(e) => Lists::Unread(e),
+    }
+}
+
 /// What the account keeps in its vault, sealed so only its devices can
 /// read it: the lists and the status. The server sees only its size.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -2819,6 +2843,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     vault: Vault,
     vault_version: u64,
     vault_loaded: bool,
+    /// A copy of the lists opened with this account's key and was not
+    /// lists this build reads: nothing is saved over it.
+    vault_unread: bool,
     /// Changes not yet saved, applied again on top of what another device
     /// saved meanwhile.
     edits: Vec<Edit>,
@@ -4134,6 +4161,7 @@ async fn session<M: Mic, S: Speaker>(
         vault: Vault::default(),
         vault_version: 0,
         vault_loaded: false,
+        vault_unread: false,
         edits: Vec::new(),
         saving: None,
         rooms: HashMap::new(),
@@ -4405,7 +4433,9 @@ async fn session<M: Mic, S: Speaker>(
 
             command = commands.recv(), if quit_by.is_none() => {
                 match command {
-                    None | Some(Command::Quit) if s.edits.is_empty() || !s.vault_loaded => {
+                    None | Some(Command::Quit)
+                        if s.edits.is_empty() || !s.vault_loaded || s.vault_unread =>
+                    {
                         return Ok(End::Final(LOGGED_OUT.into()));
                     }
                     None | Some(Command::Quit) => {
@@ -5174,7 +5204,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     fn save_vault(&mut self) -> Vec<Out> {
-        if self.saving.is_some() || self.edits.is_empty() || !self.vault_loaded {
+        if self.saving.is_some() || self.edits.is_empty() || !self.vault_loaded || self.vault_unread
+        {
             return Vec::new();
         }
         let Some(secret) = self.keys.secret() else {
@@ -5199,9 +5230,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.vault_version = version;
         self.saving = None;
         self.sent_vault = None;
-        let open = |s: &Self, sealed: &[u8]| -> Option<Vault> {
-            let plain = s.keys.secret()?.open_vault(sealed).ok()?;
-            serde_json::from_slice(&plain).ok()
+        // A copy that opens with the account's key and is not lists this
+        // build reads is not a lost key: it is never saved over. `Err`
+        // says whether it was such a copy.
+        let open = |s: &Self, sealed: &[u8]| -> Result<Vault, bool> {
+            match s.keys.secret().map(|secret| read_vault(secret, sealed)) {
+                Some(Lists::Read(vault)) => Ok(*vault),
+                Some(Lists::NoKey) | None => Err(false),
+                Some(Lists::Unread(e)) => {
+                    tracing::warn!("a copy of the lists opened and could not be read: {e}");
+                    Err(true)
+                }
+            }
         };
         // This device's copy of the newest lists it saw.
         let local = self
@@ -5209,10 +5249,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .recall("vault")
             .await?
             .and_then(|b| heimdall_proto::from_b64(&b))
-            .and_then(|sealed| open(self, &sealed).map(|v| (v, sealed)));
+            .map(|sealed| (open(self, &sealed), sealed));
+        let local_unread = matches!(local, Some((Err(true), _)));
+        let local = local.and_then(|(vault, sealed)| Some((vault.ok()?, sealed)));
         let server = data.as_ref().map(|sealed| (open(self, sealed), sealed));
+        let server_unread = matches!(server, Some((Err(true), _)));
+        let server = server.map(|(vault, sealed)| (vault.ok(), sealed));
+        // The server's copy; or this device's, with none from the server
+        // that opens.
+        let unread = server_unread || local_unread && !matches!(server, Some((Some(_), _)));
         let mut overwrite = false;
         let mut vault = match (server, local) {
+            // Not saved over, by this session: with this device's copy to
+            // go by, or with empty lists.
+            (_, local) if unread => {
+                self.say(VAULT_UNREAD);
+                self.vault_unread = true;
+                local.map(|(ours, _)| ours).unwrap_or_default()
+            }
             // The server's copy is as new as ours, or newer.
             (Some((Some(theirs), sealed)), local)
                 if local
@@ -11386,6 +11440,27 @@ mod tests {
             "something new",
         ] {
             assert_eq!(refusal(m), Refusal::ForNow, "{m}");
+        }
+    }
+
+    /// A copy of the lists that opens with the account's key and does
+    /// not read is told from one whose key is gone: only the second may
+    /// be started again empty.
+    #[test]
+    fn lists_that_open_and_do_not_read_are_not_lists_whose_key_is_lost() {
+        use super::{Lists, Vault, read_vault};
+        let secret = heimdall_e2ee::account::AccountSecret::generate();
+        let vault = Vault {
+            channels: vec!["Lobby".into()],
+            ..Vault::default()
+        };
+        let sealed = secret.seal_vault(&serde_json::to_vec(&vault).unwrap());
+        assert!(matches!(read_vault(&secret, &sealed), Lists::Read(v) if *v == vault));
+        let other = heimdall_e2ee::account::AccountSecret::generate();
+        assert!(matches!(read_vault(&other, &sealed), Lists::NoKey));
+        for not_lists in [&b"not lists"[..], br#"{"channels": "Lobby"}"#] {
+            let sealed = secret.seal_vault(not_lists);
+            assert!(matches!(read_vault(&secret, &sealed), Lists::Unread(_)));
         }
     }
 }
