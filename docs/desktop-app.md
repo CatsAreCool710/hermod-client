@@ -36,28 +36,67 @@ window says "Not logged in". The same is spoken.
   too short, the invite used up), the dialog opens again at the box
   concerned. If the account must wait for an Admin's approval, the app
   says so.
-- **Log in with your browser** asks how: in the browser on this computer,
-  which opens the server's page and comes back by itself; or with a code
-  to approve on another device, where the dialog shows a web address and a
-  short code that works for 15 minutes.
+- **Log in with your browser** asks how. One way is the browser on this
+  computer, which opens the server's page and comes back by itself. The
+  other is a code to approve on another device: the dialog shows a web
+  address and a short code that works for 15 minutes.
 - **Two-step verification.** If your account has an authenticator app on,
   a dialog asks for its 6-digit code or a backup code after the password.
   Cancel stops the login.
 - **Links.** A `heimdall://` link pasted into the Address box is taken out
-  of the box at once, never shown, and opened: a login link logs in after
-  asking, an invite link opens Create a new account with the server and
-  code filled in, and a channel link is saved and joined once you are
-  logged in. Links opened from a browser or another program arrive the
-  same way, and the app always asks before logging in with one.
+  of the box at once, never shown, and opened. A login link logs in
+  after asking. An invite link opens Create a new account with the
+  server and code filled in. A channel link is saved and joined once
+  you are logged in. Links opened from a browser or another program arrive the
+  same way, and the app always asks before logging in with one. See
+  [links opened from a browser or another program](#links-opened-from-a-browser-or-another-program).
 
 [Logging in](logging-in.md) has the details of each.
+
+### Links opened from a browser or another program
+
+When you follow a `heimdall://` link in a browser or another program,
+a Windows or Linux desktop starts the app with the link. That copy of
+the app does not keep a link that holds a secret. These links hold
+one:
+
+- A login link.
+- An invitation to the server.
+- A contact link.
+- A link to an invite-only channel, whether the channel is open to
+  other servers or on one server only.
+
+What that copy does depends on whether the app is running:
+
+- If the app is running, the copy hands the link to the running app
+  and ends. It does this with every link, with a secret or without.
+- If the app is not running, the copy starts the app again without the
+  link, hands the link over, and ends.
+- If the copy cannot start the app again, it keeps running with the
+  link, so that the link still works.
+
+The link is handed over on the channel that the app uses to find a copy
+of itself that is already running. Only programs in your own session on
+the computer can reach that channel. Except in that last case, the app
+that keeps running does
+not have the link on its command line, where other programs on the
+computer could read it. For the short time the first copy runs, the
+link is on its command line, because that is how the desktop hands a
+link over.
+
+A link to a public channel holds no secret. When the app is not
+running, the copy that starts with such a link keeps running as the
+app.
+
+Pasting a link into the app with **File > Paste a link** never puts it
+on a command line.
 
 ## The main window
 
 Once logged in, the window has, from top to bottom:
 
 1. **The menu bar**: File, Talk, Conversations, Channel, Status, Admin
-   (for the server's admins only) and Help.
+   (for the server's staff only) and Help.
 2. **The sections, the list of the section shown, and the history.**
    On the left, "Sections" (Alt+I), a list with a row for each section:
    Contacts, Private channels, Public channels, Local channels, Requests
@@ -129,22 +168,29 @@ The counts change in place. A change of count is not announced by
 itself: what arrives is announced as before, by the message, the voice
 or the request itself.
 
-Two sections are left out of the sidebar when they are always empty for
-your account:
+Three sections are left out of the sidebar when they are always empty
+for your account:
 
+- **Public channels** is left out while your account is local to your
+  server and you are in no public channel that other servers can reach.
+  An account is not local by default. See
+  [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server).
 - **Local channels** is left out while your server's public list has no
   local channel and you are in none. It appears when either changes.
 - **Reports** is shown only to the server's staff.
 
-The other four are always shown. A section with no rows says so in its
+The other three are always shown. A section with no rows says so in its
 list, as in "No local channels yet.", and its buttons find or create
 one.
 
 Keys:
 
 - Ctrl+1 to Ctrl+6 go to a section and put the focus in its list. For a
-  section that is left out, the app says why, as in "Reports is for the
-  server's staff."
+  section that is left out, the app says so. For Local channels it says
+  "Local channels is not shown: this server lists no local channels,
+  and you are in none." For Reports it says "Reports is for the
+  server's staff." For Public channels it says "That section is not
+  shown."
 - Ctrl+Tab goes to the next section and Ctrl+Shift+Tab to the previous
   one, round at the ends. From the sidebar, the focus stays in the
   sidebar. From anywhere else, it goes to the section's list.
@@ -176,12 +222,15 @@ server's public list.
 In **Requests**, Enter, a double-click or **Answer...** answers the
 selected row. A contact request can be accepted, declined or blocked. An
 invite can be joined or declined, and its sender blocked when they are
-not a contact. A row such as `General, private: 2 requests to join`
-opens that channel's requests to join. Declining and blocking do not
-tell the other person.
+not a contact. A row for requests to join opens that channel's requests
+to join. It reads the channel as its own row does, then the number, as
+in `General, private, made by you, this server only: 2 requests to join`.
+Declining and blocking do not tell the other person.
 
 In **Reports**, Enter, a double-click or **Open reports...** opens the
-Reports dialog, where a report is read, resolved, passed on or deleted.
+Reports dialog. Its buttons are **Read...**, **Resolve...**, **Pass
+on...**, **Act on the account...**, **Delete...** and **Done**. See
+[the Admin menu](#admin).
 
 ### The conversation list
 
@@ -218,7 +267,7 @@ devices get it, and no server and no other member learns it. Leave the
 box empty to take it away. A channel has no nickname by default.
 
 A channel whose staff you are on says your level, as in `Testers,
-public, this server only: channel, you are a Moderator, 4 can hear, 2
+public, this server only: channel, you are a moderator, 4 can hear, 2
 online`. Rows come
 with `, 2 unread` and `, 1 missed` added for messages not read aloud and
 voice messages not heard, and `, pinned`, `, notifications muted` or
@@ -232,14 +281,22 @@ one you talk and write to. Typing a letter moves to the next row starting
 with it.
 
 The Applications key, Shift+F10 or a right-click opens the selected
-conversation's menu: Talk, Write a message, Play missed voice messages,
-Who can hear, Mute notifications or Unmute notifications, Mute voice or
-Unmute voice, Pin to the top or Unpin, Conversation settings, Verify (a
-contact), Report to the server's admins (a contact) or Report
-someone to the server's admins (a channel), Disconnect or Connect again
-(a channel), Report this channel to the server's admins (a channel), and
-Leave channel or Remove contact.
-A right-click acts on the row that is selected, so select the row first.
+conversation's menu. A right-click acts on the row that is selected, so
+select the row first. The menu has these items:
+
+- **Talk**, **Write a message...**, **Play missed voice messages** and
+  **Who can hear**.
+- **Mute notifications** or **Unmute notifications**, and **Mute
+  voice** or **Unmute voice**.
+- **Pin to the top** or **Unpin**, and **Conversation settings...**.
+- For a contact: **Verify...** and **Report to the server's
+  admins...**.
+- For a channel: **Report someone to the server's admins...**,
+  **Disconnect** or **Connect again**, and **Report this channel to the
+  server's admins...**.
+- For a channel whose staff you are on: **Reports about General...**,
+  with the channel's name.
+- **Leave channel...** or **Remove contact...**.
 
 ### Talking
 
@@ -275,8 +332,8 @@ A right-click acts on the row that is selected, so select the row first.
 - If someone you have not verified has joined an invite-only
   conversation since you last talked there, a message box names them
   before you talk. Press the push-to-talk key again to talk anyway.
-- In a channel, an Admin can interrupt: talking while someone else talks
-  cuts them off.
+- In a channel, the channel's staff can interrupt. When you are on the
+  staff, talking while someone else talks cuts them off.
 - Talking stops by itself, and says so, when the window loses focus
   (switching to another window, minimizing, a dialog opening). Talking
   with a held push-to-talk key also stops when a menu opens. The
@@ -334,17 +391,22 @@ is at the top and the list opens at the newest. Lines read like:
 | Ctrl+O | On a reply, goes to the message it answers. |
 | Applications key, Shift+F10, or a right-click | Opens the selected item's menu. |
 
-The item's menu has Play and Stop playing and Mark heard or unheard (a
-voice message), Reply and Copy text (a message), Reply in text (a voice
-message), Go to the original (a reply), React, Reply by talking, Report
-(someone else's items), Delete from this computer, Delete for everyone
-(your own items, or any item for a channel's staff) and Clear this
-conversation's history.
+The item's menu has these items:
 
-Report, which reads "Report Kim..." with the sender's name, opens the
-Report dialog about whoever sent the item. The item and up to 10 before
-it are listed, and you check what is sent. Nothing is sent until you
-have read the report and chosen **Send**. See
+- For a voice message: **Play**, **Stop playing**, **Reply in text**,
+  and **Mark heard** or **Mark unheard**.
+- For a message: **Reply** and **Copy text**.
+- For a reply: **Go to the original**.
+- **React...**, **Reply by talking** and **Delete from this computer**.
+- For someone else's item: **Report Kim...**, with the sender's name.
+- For your own item, or any item when you are on the channel's staff:
+  **Delete for everyone...**.
+- **Clear this conversation's history...**.
+
+**Report Kim...** opens the Report dialog about whoever sent the item.
+The item and up to 10 before it are listed, and you check what is
+sent. Nothing is sent until you have read the report and chosen
+**Send**. See
 [reporting to your server's admins](reporting.md).
 
 React offers common emoji, each with what it means, and Find another
@@ -437,8 +499,8 @@ lists them.
 | Paste a link | Ctrl+Shift+K | Opens the Heimdall link on the clipboard: a channel link joins the channel, a contact link sends its owner a contact request after asking, a login link logs in after asking, an invite link opens Create a new account. |
 | Log in on a phone... | | Shows a QR code that Heimdall on your phone scans to log in as you, and the link itself to copy. It works once, for ten minutes; anyone who has it can log in as you. Then link the phone with Link a device. |
 | Link a device... | Ctrl+Shift+L | Gives a new device your account's keys, with the code it shows. See [keys and devices](keys-and-devices.md). |
-| Reports you sent... | | Lists the reports your server holds from you, newest first, each with whom it is about, when, and whether it was received, looked at or taken back. Withdraw takes back one that no Moderator has resolved, after asking: what it held is deleted from the server. |
-| Report drafts... | | Lists the reports that were not sent, which this computer keeps, oldest first. Review and send shows one exactly as it goes, and Send sends it. Delete deletes one from this computer. See [report drafts](reporting.md#report-drafts). |
+| Reports you sent... | | Lists the reports your server holds from you, newest first, each with whom it is about, when, and whether it was received, looked at or taken back. **Withdraw...** takes back one that the server's staff have not resolved, after asking: what it held is deleted from the server. |
+| Report drafts... | | Lists the reports that were not sent, which this computer keeps, oldest first. **Review and send...** shows one exactly as it goes, and **Send** sends it. **Delete...** deletes one from this computer, after asking. See [report drafts](reporting.md#report-drafts). |
 | Log out | Ctrl+L | Logs out. If this computer stays logged in, it asks first: logging out then also deletes this computer's encryption keys and history for the account, so using the account here again needs another of your devices or your recovery key. |
 | Quit | Ctrl+Q | Closes Heimdall. Closing the window does the same; both keep a saved login. |
 
@@ -452,7 +514,7 @@ lists them.
 | Select Echo test | Ctrl+E | Selects Echo, which plays back what you say. |
 | Solo: hear only the selected contact | Ctrl+Shift+O | A check box. While on, only that contact is heard and only their messages are read aloud; the rest count as missed. Solo is for contacts. With a channel selected the app says "Solo is for contacts. Select a contact first. To stop hearing a channel, disconnect it or mute its voice." |
 | Deafen | Ctrl+Shift+D | A check box. While on, you hear no one, nor the sounds of others starting and stopping; who is talking is still announced, as in "Kim talking in General, not heard: you are deafened". The status bar says "Deafened". It stays on when Heimdall starts again, and holds for every Heimdall app on this computer. |
-| Voice activity | Ctrl+Shift+H | A check box. While on, talking starts when you speak and stops when you go quiet, with no key: see [voice activity](settings.md#voice-activity). If you start talking with the push-to-talk key, voice activity does not stop you. |
+| Voice activity | Ctrl+Shift+H | A check box. While on, talking starts when the app hears your voice and stops when you go quiet, with no key: see [voice activity](settings.md#voice-activity). If you start talking with the push-to-talk key, voice activity does not stop you. |
 | Write a message... | Ctrl+M | |
 | Nudge | Ctrl+G | |
 | Play missed voice messages | Ctrl+P | |
@@ -468,7 +530,7 @@ The **Listening** submenu:
 | All channels | A radio item, selected by default: every connected channel is heard. |
 | One channel at a time | A radio item: only the selected channel is heard live. The other channels stay connected, their messages arrive, and their voice is kept as missed voice messages. |
 | Scan | A radio item: the channels of the scan list are heard, one voice at a time. |
-| Scan list... | A dialog with **Channels heard while you scan**, a list of check boxes; **Priority channel**, None by default; **Hold time in seconds**, 0 to 30, 4 by default; and **When the push-to-talk key moves to another channel**: Say the channel's name (the default), Play a sound, or Do nothing. **Save** keeps them for your account. |
+| Scan list... | A dialog with four controls. **Channels heard while you scan** is a list of check boxes. **Priority channel** is None by default. **Hold time in seconds** takes 0 to 30, and is 4 by default. **When the push-to-talk key moves to another channel** is Say the channel's name (the default), Play a sound, or Do nothing. **Save** keeps them for your account. |
 | Talk back to the last channel heard | A check box, off by default. While you listen to all channels, the push-to-talk key talks to the channel a voice came from for the hold time, then to the selected conversation again. |
 | Connect all channels | Connects every channel you disconnected. |
 | Disconnect all channels... | Asks, then disconnects every channel. You stay a member of each. |
@@ -477,11 +539,11 @@ The **Listening** submenu:
 
 | Item | Shortcut | What it does |
 |------|----------|--------------|
-| New channel... | Ctrl+N | One dialog. **Kind of channel** comes first, with three choices. **Private**: only people with an invite can join, and the server does not know its name. **Public**: anyone finds it by its name and joins, people on other servers too. **Local**: anyone on your server finds it by its name and joins, and it stays on your server. Only the server's staff create public and local channels, unless its Owners let everyone. Each choice says the most members such a channel takes as a server starts, 100 for a private channel and 1000 for the others, and ends with how many channels of that kind you have created on this server and how many you can have, as in "Private channels: 2 of 25 used.", once the server has said. Public and local channels are counted together. Where you cannot create a kind, its choice reads "Public channels: you cannot create them on this server." The kind of the section shown is selected first; from Contacts, Requests or Reports it is Local, or Private where only the staff create the others. Then come the name; **A private channel takes people from**, which is **This server only** to start with, or **Other servers too**, and applies to a private channel only (see [channels on your server only](other-servers.md#channels-on-your-server-only)); the talk time limit; how much history the server keeps for offline members; a welcome message for people who join; and contacts to invite. Everything but the kind and the name can be left as it is and changed later in Channel, Channel settings. Its rules are set, and then the invites sent, as soon as the channel is created. |
+| New channel... | Ctrl+N | One dialog. **Kind of channel** comes first, with three choices. **Private**: only people with an invite can join, and the server does not know its name. **Public**: anyone finds it by its name and joins, people on other servers too. **Local**: anyone on your server finds it by its name and joins, and it stays on your server. Only the server's staff create public and local channels, unless its Owners let everyone. Each choice says the most members such a channel takes as a server starts: 100 for an invite-only channel and 1,000 for the others. Once the server has said, each choice ends with how many channels of that kind you have created on this server and how many you can have, as in "Private channels: 2 of 25 used." Public and local channels are counted together. Where you cannot create a kind, its choice reads "Public channels: you cannot create them on this server." The kind of the section shown is selected first; from Contacts, Requests or Reports it is Local, or Private where only the staff create the others. **Name** comes next. Then comes **A private channel takes people from**, which is **This server only** by default, or **Other servers too**. It applies to an invite-only channel only: see [channels on your server only](other-servers.md#channels-on-your-server-only). The rest are **Talk time limit**, **History kept on the server for offline members**, **Welcome message for people who join, if any** and **Invite these contacts**. Everything but the kind and the name can be left as it is and changed later in **Channel > Channel settings...**. Its rules are set, and then the invites sent, as soon as the channel is created. |
 | Join channel... | Ctrl+Shift+A | Joins an existing channel by its name, or by a link to it. Before it joins from a link, the app asks, and says what the channel is and who made it, as in "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels." or "Join test? One of example.org's public channels." A channel on another server is typed by its address, as in `#Lobby@example.org`; see [people on other servers](other-servers.md#channels-on-other-servers). On your own server, `Lobby` finds a channel of either kind, `&Lobby` only one that is on your server only, and `#Lobby` only one that is open to other servers. |
-| Public channels... | | Opens the list of channels on your server's public list: its public channels, and the invite-only channels their Owners put there. **Join** joins a public channel, **Ask to join** asks the Admins of an invite-only one to let you in, and **Another server...** shows another server's list. See [the public list and asking to join](#the-public-list-and-asking-to-join). |
+| Public channels... | | Opens the list of channels on your server's public list: its public channels, and the invite-only channels their Owners put there. **Join** joins a public channel, **Ask to join** asks the Admins and Owners of an invite-only one to let you in, and **Another server...** shows another server's list. See [the public list and asking to join](#the-public-list-and-asking-to-join). |
 | Add contact... | Ctrl+K | Adds a person by name or address, as in `kim` or `kim@example.org`. You can talk once they accept. Someone on another server needs their whole address; see [people on other servers](other-servers.md). |
-| Share a contact link... | | Makes a link that lets whoever holds it send you a contact request, whatever you chose under "Take contact requests and channel invites from". A dialog asks how long **The link lasts** (1 hour, 1 day, 7 days, which is the default, or Does not end), how many people it lets send you a contact request (1 person, which is the default, 5 people, 25 people or Any number of people), and for an optional label, which the server can read. **Copy link** copies the link and says what it allows. The link is shown once. See [contact links](other-servers.md#contact-links). |
+| Share a contact link... | | Makes a link that lets whoever holds it send you a contact request, whatever you chose under "Take contact requests and channel invites from". A dialog asks how long **The link lasts**: 1 hour, 1 day, 7 days, which is the default, or Does not end. It asks how many people the link lets send you a contact request: 1 person, which is the default, 5 people, 25 people or Any number of people. It also takes an optional label, which the server can read. **Copy link** copies the link and says what it allows. The link is shown once. See [contact links](other-servers.md#contact-links). |
 | Contact links... | | Lists your open contact links with their labels, when they end and how often they were used. **Revoke** ends the selected link and **Revoke all** ends every one, after asking. The contacts you have stay. |
 | Invites and requests... | Ctrl+Shift+J | Lists contact requests and the channel invites waiting for you, in a dialog. The Requests section holds the same, and the requests to join your channels. Accept, decline or block a contact request; join or decline an invite, or block its sender when they are not a contact. Block asks whether to block the person or everyone on their server. Declining and blocking do not tell them. |
 | Blocked people and servers... | | Lists the people and servers whose contact requests and channel invites do not reach you. What people on a blocked server say or write is also not played, shown or kept. Block someone adds one; choosing an entry unblocks it, after asking. See [blocking](other-servers.md#blocking). |
@@ -494,7 +556,7 @@ The **Listening** submenu:
 | Mute notifications | Ctrl+Shift+U | A check box: the selected conversation's messages and nudges make no sound and are not spoken. They are still saved in the history. |
 | Mute voice | | A check box: nobody in the selected conversation is heard, and their talking is not announced. Muting a contact's voice mutes it everywhere, channels included; muting a channel's voice mutes everyone in it. |
 | Pin to the top | Ctrl+Shift+T | A check box: the selected conversation stays at the top of its list. This computer's own pin changes if it has one, otherwise the account's. See [pinning and sorting](settings.md#pinning-and-sorting). |
-| Conversation settings... | | Pinned on every device of your account; pinned on this computer: the same as the account's, pinned here, or not pinned here; Mute notifications; Mute voice; the volume, a slider from 0% to 200%, and whether it applies to all your devices or this device only (only while volumes are synced, in Settings, Output); and whether its messages are read aloud: on, off, or the app's setting. A contact's volume is their voice everywhere, channels included; in a channel, its volume and the talker's multiply. |
+| Conversation settings... | | A dialog for the selected conversation. It says whether the conversation is pinned on every device of your account. It says whether it is pinned on this computer: the same as the account's, pinned here, or not pinned here. It has Mute notifications and Mute voice. It has the volume, a slider from 0% to 200%, and whether the volume applies to all your devices or this device only. That last choice is there only while volumes are synced, in Settings > Output. It says whether the conversation's messages are read aloud: on, off, or the app's setting. A contact's volume is their voice everywhere, channels included. In a channel, its volume and the talker's multiply. |
 | Clear activity log | | Empties the activity log. |
 | Sections | | A submenu: the sections of the sidebar and the keys that move between the parts of the window. See the next table and [the sections](#the-sections). |
 
@@ -504,7 +566,7 @@ The **Sections** submenu:
 |------|----------|--------------|
 | Contacts | Ctrl+1 | Goes to the Contacts section and its list. |
 | Private channels | Ctrl+2 | Goes to the Private channels section. |
-| Public channels | Ctrl+3 | Goes to the Public channels section. |
+| Public channels | Ctrl+3 | Goes to the Public channels section. While it is left out, the app says "That section is not shown." |
 | Local channels | Ctrl+4 | Goes to the Local channels section. While it is left out, the app says "Local channels is not shown: this server lists no local channels, and you are in none." |
 | Requests | Ctrl+5 | Goes to the Requests section. |
 | Reports | Ctrl+6 | Goes to the Reports section. For everyone but the server's staff, the app says "Reports is for the server's staff." |
@@ -541,10 +603,11 @@ ban another Admin or an Owner, and an Owner cannot kick or ban another
 Owner. The app says, for example, "Kim is an owner of General, like
 you. You can act only on those below you." An Owner who wants another
 Owner out first changes that person's level in the staff list.
-Channel settings shows what your level allows and nothing else: a line
-saying what you may do, a read-only summary of the channel (staff,
-rules, bans, welcome message, how long its history is kept and the most
-the server allows), the staff list with each one's level, and buttons:
+Channel settings shows what your level allows and nothing else. It has
+a line saying what you may do. It has a read-only summary of the
+channel: staff, rules, bans, welcome message, how long its history is
+kept and the most the server allows. It has the staff list with each
+one's level, and these buttons:
 
 | Button | Who | What it does |
 |--------|-----|--------------|
@@ -630,14 +693,14 @@ when it is made.
 
 What the channel's server knows about a link: a fingerprint of the
 ticket, which channel it is for, who made it, its label, when it ends,
-and how many times it was used. It does not know the channel's name or
+and its number of uses so far. It does not know the channel's name or
 its key, and it never has the ticket itself until someone joins with
 it.
 
 Once you are in the channel you do not need a ticket again, on any of
-your devices. A member who has not opened the channel for 365 days
-needs a new link. The channel then stays in the list, closed, and the
-app says "Den did not open: this account is no longer one of its
+your devices. If you do not open the channel for 365 days, you need a
+new link. The channel then stays in the list, closed, and the app
+says "Den did not open: this account is no longer one of its
 members. Ask one of its admins for a new invite link, and join with
 it."
 
@@ -649,26 +712,25 @@ channel off your list:
 - "This invite link has been used up. Ask one of the admins of Den for
   a new one."
 - "This invite link no longer works. Ask one of the admins of Den for a
-  new one.": it was revoked, or the channel has a new key.
+  new one.": the link is revoked, or the channel has a new key.
 - "This invite link is from before invite links had tickets, and lets
-  nobody in. Ask one of the admins of Den for a new one.": it was made
-  by an older version of the app.
+  nobody in. Ask one of the admins of Den for a new one.": the link
+  comes from an older version of the app.
 - "This invite link did not check out: it does not say what the
   channel's server has for it, or this device's clock is more than 5
   minutes off. Ask one of the admins of Den for a new one.": the link is
   a [guest pass](#guest-passes) and the channel's server could not
   match it with what your app signed for it. Set your computer's clock
-  first, then open the link again. A new link is needed if the link was
-  changed on its way to you, or was made by an older version of the
-  app.
+  first, then open the link again. You need a new link if the link is
+  not as its maker sent it, or comes from an older version of the app.
 
 For an invitation the messages say "This invite" in place of "This
 invite link".
 
-A channel's Admins can keep inviting to its staff: **Who can invite...**
-in **Channel settings...**. A member who then tries is told "Only Den's
-staff can invite people to it." Links that members made before keep
-working until they end or are revoked.
+As an Admin or Owner of a channel, you can keep inviting to its staff:
+**Who can invite...** in **Channel settings...**. A member who then
+tries is told "Only Den's staff can invite people to it." Links that
+members already have keep working until they end or you revoke them.
 
 When a channel's key changes, every invite link and unanswered
 invitation to it stops working.
@@ -678,11 +740,12 @@ A public channel's link has no key and no ticket, and does not end.
 #### Guest passes
 
 A guest pass is an invite link to an invite-only channel that makes
-whoever joins with it a guest. A guest is a member for a set time: 1
-hour, 1 day, 1 week, or a number of days up to 30. The time counts from
-the moment the guest joins, not from when the link was made. A guest
-hears, reads, talks and writes as any member does. Links make members
-unless you choose otherwise in **Whoever joins is**.
+whoever joins with it a guest. As a guest, you are a member for a set
+time: 1 hour, 1 day, 1 week, or a number of days up to 30. The time
+counts from the moment you join, not from the making of the link. You
+hear, read, talk and write as any member does. A link you make gives
+whoever joins a member's place unless you choose otherwise in
+**Whoever joins is**.
 
 - When you open a link that is a guest pass, the app says "This link is
   a guest pass: you are a member of Den for 1 hour from when you join."
@@ -699,10 +762,10 @@ unless you choose otherwise in **Whoever joins is**.
   "Sam Jones (sam@example.org), guest until 18:00, 1 device, not
   verified". **Channel settings...** lists them in its summary: "Guests:
   Sam until 18:00."
-- When the pass ends, the channel's server removes the guest. The guest
-  hears "Your guest pass for Den ended. It stays in your channels, with
-  its history. To join again, ask one of its admins for a new invite
-  link." The others hear "Sam left Den."
+- When your pass ends, the channel's server removes you from the
+  channel. The app says "Your guest pass for Den ended. It stays in
+  your channels, with its history. To join again, ask one of its admins
+  for a new invite link." The others hear "Sam left Den."
 - A guest who left still holds the channel's key. The channel gets a
   new key, as after a ban, which the guest's devices do not get. The
   server asks for this at most once an hour for one channel, so guests
@@ -714,13 +777,13 @@ unless you choose otherwise in **Whoever joins is**.
   the channel stops working then. Until an Admin's or Owner's app is
   connected, the key stays: the guests are out of the channel and
   cannot open it.
-- An Admin or Owner can make a guest a member whose time does not end:
-  **Make a guest a member...** in **Channel settings...**. The app
-  says "Sam is now a member of Den: their guest pass no longer ends.",
-  and the guest hears "You are now a member of Den: your guest pass no
-  longer ends."
-- A member who opens a guest pass stays a member: the pass does nothing
-  for them.
+- As an Admin or Owner, you can make a guest a member whose time does
+  not end: **Make a guest a member...** in **Channel settings...**.
+  The app says "Sam is now a member of Den: their guest pass no longer
+  ends." The guest's app says "You are now a member of Den: your guest
+  pass no longer ends."
+- If you are a member already and open a guest pass, you stay a member:
+  the pass does nothing for you.
 
 The channel's server knows who is a guest and when each pass ends, and
 tells the channel's members. It also hands them what each guest's app
@@ -736,9 +799,9 @@ out of the channel's encrypted group only if all of this holds:
 - The account is not on the channel's staff.
 
 The server's word alone removes nobody from the encrypted group. When
-an Admin or Owner makes a guest a member, their app writes that into
-the channel's rules with the time, so a server cannot use the guest's
-old signature afterwards. If your computer's clock is more than 5
+you make a guest a member, your app writes that into the channel's
+rules with the time, so a server cannot use the guest's old signature
+afterwards. If your computer's clock is more than 5
 minutes off, a guest pass does not let you in, and the app says "This
 invite link did not check out: it does not say what the channel's
 server has for it, or this device's clock is more than 5 minutes off.
@@ -762,18 +825,19 @@ There are two ways to become one:
 - Someone joins an invite-only channel with a listen-only link, which
   is one made with **Whoever joins only listens** checked.
 
-A listener hears "You are a listener in Den: you hear and read there,
-and cannot talk, write or react." when it starts, and again whenever
-they press the push-to-talk key there, send a message, react or nudge.
-The channel's line in the list has "you are a listener".
+As a listener, you hear "You are a listener in Den: you hear and read
+there, and cannot talk, write or react." when it starts. You hear it
+again whenever you press the push-to-talk key there, send a message,
+react or nudge. The channel's line in the list has "you are a
+listener".
 [Who can hear](settings.md#who-can-hear) says who listens, as in "Sam
 Jones (sam@example.org), listener, 1 device, not verified", and
 **Channel settings...** lists them: "Listeners: Sam."
 
 **Make a listener a full member...** undoes it. The app says "Sam is a
-full member of Den again: they can talk, write and react there.", and
-they hear "You are a full member of Den again: you can talk, write and
-react there." A channel can have 1000 listeners. Nobody on a channel's
+full member of Den again: they can talk, write and react there." Sam's
+app says "You are a full member of Den again: you can talk, write and
+react there." A channel can have 1,000 listeners. Nobody on a channel's
 staff is a listener: take someone off the staff first.
 
 Who listens is part of the channel's rules, which its Admins and Owners
@@ -812,10 +876,11 @@ server...** and **Close**. Each channel is one line:
 
 - "Lobby: public" is a public channel. **Join** joins it.
 - "General: invite only. For the choir" is an invite-only channel with
-  the description its Owner wrote. **Ask to join** asks its Admins.
+  the description its Owner wrote. **Ask to join** asks its Admins and
+  Owners.
 - "Den: invite only, takes no requests to join" is an invite-only
-  channel whose Admins turned requests off. You need an invitation or
-  an invite link from a member.
+  channel whose Admins or Owners turned requests off. You need an
+  invitation or an invite link from a member.
 
 **Another server...** asks for a domain, such as `example.net`, and
 opens that server's list. This needs both servers to talk to each
@@ -830,15 +895,16 @@ invitation." After **Yes** the app says "Asked to join General. Its
 admins see your address and that you asked. If one of them lets you in,
 you get an invitation to it."
 
-- When an Admin lets you in, an invitation arrives: "Invitation from
-  kim@example.org, who is not a contact, to the invite-only channel
-  General. Join, decline or block it in Invites and requests." Join it
-  in **Conversations > Invites and requests...**. The app does not join
-  it by itself. The invitation reaches you whatever you chose under
-  "Take contact requests and channel invites from", unless you blocked
-  its sender or their server.
-- When an Admin declines, the app says "Your request to join General
-  was declined." It does not say who declined or why.
+- When an Admin or Owner lets you in, an invitation arrives, as in
+  "Invitation from kim@example.org, who is not a contact, to General. A
+  private channel made by kim@example.org. It is not one of
+  example.org's own channels. Join, decline or block it in Invites and
+  requests." Join it in **Conversations > Invites and requests...**.
+  The app does not join it by itself. The invitation reaches you
+  whatever you chose under "Take contact requests and channel invites
+  from", unless you blocked its sender or their server.
+- When an Admin or Owner declines, the app says "Your request to join
+  General was declined." It does not say who declined or why.
 - A request waits for 30 days. While it waits, asking again says "You
   have asked to join General already. Its admins have not answered."
 - After an answer, you can ask again 24 hours later. Before that, and
@@ -926,7 +992,8 @@ taking no requests. "People can ask to join General" allows them again.
 #### When a channel's key changes
 
 A channel's key changes when an Owner makes it invite-only or public,
-and when an Admin bans someone from an invite-only channel. The app
+and when an Admin or Owner bans someone from an invite-only channel.
+The app
 says "Lobby is invite-only now: the channel has a new key, and others
 need an invite.", "Lobby is public now: anyone on the server can find
 and join it by name." or "Lobby changed its key, so anyone shut out
@@ -979,16 +1046,16 @@ Owners. Each role sees what it may do, and what the roles below it may.
 
 | Item | Who | What it does |
 |------|-----|--------------|
-| Reports... | Moderators | What people showed the server's admins, oldest first, each with who reported whom, where, when, what happened, and how many items it holds. What a report holds is what its reporter copied, not proof of what was said. A report that concerns another server says whether it may be passed on, where it went or where it came from. Read shows the whole report. Resolve asks what was made of it: acted on, looked at with nothing done, or false; the reporter is told that it was looked at, never which. Pass on sends it to the admins of the other server it concerns, if the reporter allowed that, after asking. Delete deletes it, after asking. New reports are announced as they arrive. See [reporting](reporting.md#for-server-staff). |
-| Channels... | Moderators | The server's channels: each one's name (invite-only ones have none the server knows), Owners, members (with the channel's own limit, as in "12 members of at most 40", where the server's admins gave it one), who is in it now, who is blocked from it and whether it is suspended. Delete channel deletes one for everyone, after asking, with its history and settings; Suspend channel closes one for everyone until Lift suspension, puts out those in it and deletes nothing (see [suspending a channel](reporting.md#suspending-a-channel)); Block someone removes an account from it and stops it rejoining: type the account's name, or its full address for an account on another server, such as kim@example.net; Unblock someone undoes that. |
+| Reports... | Moderators | What people showed the server's admins, oldest first, each with who reported whom, where, when, what happened, and how many items it holds. What a report holds is what its reporter copied, not proof of what was said. A report that concerns another server says whether it may be passed on, where it went or where it came from. The buttons are these. **Read...** shows the whole report. **Resolve...** asks what was made of it: "Acted on it", "Looked at it, and did nothing" or "It was false: this counts against its reporter". The reporter is told that it was looked at, never which. **Pass on...** sends it to the admins of the other server it concerns, if the reporter allowed that, after asking. **Act on the account...**, for a report about a person, lists what you can do to that account: **Warn...**, **Keep out of public channels...** and **Let back into public channels**. Admins and Owners also get **Suspend...** and **End the suspension**. For a report about a channel the app says "Report 4 is about a channel, not a person." **Delete...** deletes the report and what it holds, after asking. **Done** closes the dialog. New reports are announced as they arrive. See [reporting](reporting.md#for-server-staff). |
+| Channels... | Moderators | The server's channels: each one's name (invite-only ones have none the server knows), Owners, members (with the channel's own limit, as in "12 members of at most 40", where the server's admins gave it one), who is in it now, who is blocked from it and whether it is suspended. **Delete channel...** deletes one for everyone, after asking, with its history and settings. **Suspend channel...** closes one for everyone until **Lift suspension**, puts out those in it and deletes nothing (see [suspending a channel](reporting.md#suspending-a-channel)). **Block someone...** removes an account from it and stops it rejoining: type the account's name, or its full address for an account on another server, such as kim@example.net. **Unblock someone...** undoes that. |
 | Sign-up requests... | Admins | Approve or reject sign-up requests. |
 | Bot requests... | Admins | Lists accounts asking for the bot label, with what each says it does and who runs it; approve or reject one. |
-| Accounts... | Admins | The accounts, each with its role and whether it is a bot, disabled, suspended, kept out of public channels or local to this server. Choose one, then what to do with it: Warn, Suspend or End the suspension, Keep out of public channels or Let back into public channels, Disable or Enable, Make local to this server or Let reach other servers again, and Remove the bot label for a bot. An Owner's account, and your own, are not acted on from here. See [acting on an account](reporting.md#acting-on-an-account). |
+| Accounts... | Admins | The accounts, each with its role and whether it is a bot, disabled, suspended, kept out of public channels or local to this server. Choose one, then what to do with it. The list offers **Warn...**, **Suspend...** or **End the suspension**, and **Keep out of public channels...** or **Let back into public channels**. It also offers **Disable...** or **Enable...**, **Make local to this server...** or **Let reach other servers again**, and **Remove the bot label...** for a bot. An Owner's account, and your own, are not acted on from here. See [acting on an account](reporting.md#acting-on-an-account). |
 | Invite someone to this server... | Admins | Creates an invite link that lets someone sign up, even when sign-ups are closed. The link and the code are shown once, each in a read-only box with a Copy button; unused invites are listed below; select one to revoke it. |
 | Blocked channel names... | Admins | Public channel names nobody may use: Add blocks one, Remove allows it again. A channel that has one already stays until it is deleted. |
 | Send an announcement... | Admins | A message to everyone on the server. |
 | Message of the day... | Admins | A message everyone sees when they next log in, and again only when it changes. |
-| Server settings... | Owners | One dialog: the server's name, shown when people log in and in the title bar; who can sign up (closed, by approval or open; invites still work when closed); the talk time limit for the whole server, from 15 seconds to 10 minutes (channels can set a shorter one); how long the server keeps text and voice, and how much per conversation; whether any member can create invites, how long invites last and how many unused ones each member may have; how long announcements are kept for people who are offline; and the channel rules: who may make public channels and who may make invite-only ones (everyone; the server's staff, which is its Moderators, Admins and owners; the server's admins and owners, not its moderators; or nobody), the most public channels one account can have, the most invite-only channels one account can have (25 on a new server) the most members of a public channel (1,000 on a new server) and the most members of an invite-only channel (100 on a new server) (each 0 for no limit; the server's staff have no limit on channels, and count as members like anyone), and the public channels everyone joins, one a line. That last list is optional and empty by default; each person joins each once, and one they leave stays left. Keeping less history asks first, as older history is then deleted for everyone. The rest, such as the server's domain, addresses and storage, is set in its configuration file. |
+| Server settings... | Owners | One dialog. It sets the server's name, shown when people log in and in the title bar. It sets who can sign up: closed, by approval or open. Invites still work when sign-ups are closed. It sets the talk time limit for the whole server, from 15 seconds to 10 minutes. Channels can set a shorter one. It sets how long the server keeps text and voice, and how much per conversation. It sets whether any member can create invites, how long invites last and how many unused ones each member may have. It sets how long announcements are kept for people who are offline. The channel rules come last. They say who may make public channels and who may make invite-only ones: everyone; the server's staff, which is its Moderators, Admins and Owners; the server's Admins and Owners, not its Moderators; or nobody. They set the most public channels one account can have, and the most invite-only channels one account can have (25 on a new server). They set the most members of a public channel (1,000 on a new server) and the most members of an invite-only channel (100 on a new server). Each of these numbers is 0 for no limit. The server's staff have no limit on channels, and count as members like anyone. The rules end with the public channels everyone joins, one a line. That last list is optional and empty by default. Each person joins each once, and one they leave stays left. Keeping less history asks first, as older history is then deleted for everyone. The rest, such as the server's domain, addresses and storage, is set in its configuration file. |
 | Staff... | Owners | Choose an account, then its role: Moderator, Admin, or none. Owners are made on the server itself, and are not listed. |
 | Schedule a restart... | Owners | Restarts the server later: asks how long (5m, 1h30m, 90s) and, optionally, why. Everyone is warned now, ten minutes, one minute and ten seconds before. Type off to cancel a planned restart. |
 | Pair with another server... | Owners | Makes a pairing ticket. Two servers that have federation on use one to put each other on their allow lists, so that neither operator edits a list. The app asks how many minutes the ticket lasts, from 1 to 1440, and starts at 30. It copies the ticket to the clipboard and says "Copied a pairing ticket. It pairs one server with example.org, once, and ends at 14:30. Give it to that server's operator in a way you trust. They run heimdall-server federation pair use and enter it." The ticket is shown this once: your device makes it, and the server keeps only its hash. It pairs one server, and whoever holds it can use it until it ends, so send it only to that operator. When the other server has used it, the Owners who are logged in are told "example.net used a pairing ticket: it is on this server's allow list. The pairing is complete when example.net has checked this server's answer." Your server is not told whether the other server took its answer. The other server's operator sees "Paired with example.org." when it did. If federation is off on your server, the app says "Federation is off on this server, so it cannot be paired with another server." |
@@ -1057,8 +1124,8 @@ the Account dialog.
 | Category | What is in it |
 |----------|---------------|
 | Talking | Push-to-talk key; the global push-to-talk key (none by default); push-to-talk key mode: hold to talk (double-tap to lock on), or press to start and stop; "Announce who can hear when I talk"; "Always say which server someone on another server is on, as in Kim from example.net" (off by default, see [people on other servers](other-servers.md#addresses)). |
-| Input | Microphone, "The system's default" or one by name, and its volume; "Voice activity: talk when I speak, with no key", off by default, "Voice activity sensitivity" (medium by default) and "Stop talking after silence of" (1 second by default); "Noise suppression": off (the default), low, medium or high; "Echo cancellation" and "Automatic gain", off by default; "If this device is too slow for these effects": turn them off until you stop talking (the default), warn, or nothing; "Voice quality I send": auto (the default: standard, lowered automatically on a poor connection), ultra low, very low, low, medium, standard or high. |
-| Output | Speakers, "The system's default" or one by name, and the volume of everything Heimdall plays; "Deafen"; "Hear others while talking (duplex)": full duplex (the default) or half duplex, which silences every voice and sound while you talk; "Other conversations while you talk": play as usual, play quieter (the default) or silent; "Hear yourself when you talk from another device of your account", off by default; "Sync conversation volumes across your devices", on by default; "Speed of missed voice messages": normal speed (the default), or 1.25 to 2 times as fast; "Play missed voice messages from contacts when you come back", off by default, which belongs to your account and holds on every device, and which you can change only while logged in. See [audio on this computer](settings.md#audio-on-this-computer) and [playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back). The other Input and Output settings hold for every Heimdall app on this computer, and change at once. |
+| Input | **Microphone**, The system's default or one by name, and **Microphone volume**. **Voice activity: talk when I speak, with no key (Ctrl+Shift+H)** is off by default. **Voice activity sensitivity** is medium by default, and **Stop talking after silence of** is 1 second by default. **Noise suppression: removes background noise from your microphone** is off (the default), low, medium or high. **Echo cancellation: stops your speakers being heard through your microphone** and **Automatic gain: evens out how loud your voice is sent** are off by default. **If this device is too slow for these effects** turns them off until you stop talking (the default), warns, or does nothing. **Voice quality I send** is auto (the default: standard, lowered automatically on a poor connection), ultra low, very low, low, medium, standard or high. |
+| Output | **Speakers**, The system's default or one by name, and **Volume of everything Heimdall plays**. **Deafen: hear no one (Ctrl+Shift+D)** is a check box. **Hear others while talking (duplex)** is full duplex (the default) or half duplex, which silences every voice and sound while you talk. **Other conversations while you talk** is play as usual, play quieter (the default) or silent. **Hear yourself when you talk from another device of your account** is off by default. **Sync conversation volumes across your devices** is on by default. **Speed of missed voice messages** is normal speed (the default), or 1.25 to 2 times as fast. **Play missed voice messages from contacts when you come back** is off by default. It belongs to your account and holds on every device, and you can change it only while logged in. See [audio on this computer](settings.md#audio-on-this-computer) and [playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back). The other Input and Output settings hold for every Heimdall app on this computer, and change at once. |
 | Sounds | The sound pack, and each sound to play, turn on or off, or change. See [the Sounds page](#the-sounds-page). |
 | Speech | "Speak announcements through the screen reader"; "Read messages aloud as they arrive". |
 | Notifications | "Show desktop notifications when Heimdall is not in front", on by default. See [messages and nudges](#messages-and-nudges). |

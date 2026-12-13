@@ -99,7 +99,7 @@ sounds of others starting and stopping.
 | `granted` | You can talk |
 | `own_end` | You stop talking |
 | `busy` | You cannot talk: someone else is, or it was refused |
-| `cut_off` | You are cut off: talk time limit, an Admin interrupts, or the conversation closes |
+| `cut_off` | You are cut off: talk time limit, one of the channel's staff interrupts, or the conversation closes |
 | `time_warning` | Five seconds of talk time left |
 | `deafened` | You deafen |
 | `undeafened` | You undeafen |

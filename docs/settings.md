@@ -34,9 +34,9 @@ Settings:
 
 | Category | What is in it |
 |----------|---------------|
-| Talking | The push-to-talk key; a global push-to-talk key that works from any app (none by default); whether you hold it to talk (double-tap to lock talking on) or press it to start and stop; announce who can hear when you start talking (on by default); always say which server someone on another server is on (off by default: it is said the first time in each conversation, and whenever two people there share a name). |
+| Talking | The push-to-talk key. A global push-to-talk key that works from any app (none by default). Whether you hold the key to talk (double-tap to lock talking on) or press it to start and stop. Announce who can hear when you start talking (on by default). Always say which server someone on another server is on (off by default). With that off, the server is said the first time in each conversation, and whenever two people there share a name. |
 | Input | Microphone and its volume, voice activity, noise suppression, echo cancellation, automatic gain, what to do if this device is too slow for these effects, and voice quality. |
-| Output | Speakers and the volume of everything Heimdall plays, deafen (also Ctrl+Shift+D), whether you hear others while you talk (duplex), other conversations while you talk, hearing yourself from your other devices, syncing volumes, how fast missed voice messages play, and playing missed voice messages from contacts when you come back (off by default; your account's, on every device). |
+| Output | Speakers and the volume of everything Heimdall plays, and deafen (also Ctrl+Shift+D). Whether you hear others while you talk (duplex), and other conversations while you talk. Hearing yourself from your other devices, syncing volumes, and how fast missed voice messages play. Playing missed voice messages from contacts when you come back (off by default; your account's, on every device). |
 | Sounds | The sound pack, the sound volume, and each sound to play, turn on or off, or change (see [sounds](sounds.md)). |
 | Speech | Speak announcements (also Ctrl+Shift+S); read messages aloud as they arrive. |
 | History | Most messages and voice messages saved per conversation, and most space in all (10,000, 1,000 and 200 MB unless you change them); clear all history. |
@@ -153,12 +153,13 @@ is in the channel now and
 
 ## Audio on this computer
 
-The microphone, the speakers, deafening, noise suppression, other voices
-while you talk, hearing yourself, syncing volumes, voice quality, the sounds
-volume, which sounds are off, and each conversation's own volume here
-are this computer's, and hold for every Heimdall app on it: the desktop app's
-Settings, Input, Output and Sounds, or the terminal clients' `audio`,
-`sounds` and `settings` commands. They are saved in `audio.json` in the data folder. A device that
+These settings are this computer's, and hold for every Heimdall app on
+it: the microphone, the speakers, deafening, noise suppression, other
+voices while you talk, hearing yourself, syncing volumes, voice
+quality, the sounds volume, which sounds are off, and each
+conversation's own volume here. You set them in the desktop app's
+Settings, under Input, Output and Sounds, or with the terminal clients'
+`audio`, `sounds` and `settings` commands. They are saved in `audio.json` in the data folder. A device that
 is not connected is remembered and used again when it is back; the system's
 default plays meanwhile.
 
@@ -192,12 +193,13 @@ headphones, or a microphone at a steady distance, you need neither.
 
 Echo cancellation, automatic gain and noise suppression take work. On a
 device too slow or too busy for them, they would make your voice arrive
-later and later while you talk. When that happens (Settings, Input, "If
-this device is too slow for these effects", or `settings set
-when-too-slow`), they are turned off until you stop talking, and you are
-told (`turn-off`, the default); or kept on, and you are warned your voice
-may lag (`warn`); or kept on silently, noted only in the log (`nothing`).
-You are told at most once per session.
+later and later while you talk. You choose what happens then in
+**Settings > Input > If this device is too slow for these effects**, or
+with `settings set when-too-slow`. With `turn-off`, the default, they
+are turned off until you stop talking, and you are told. With `warn`,
+they are kept on, and you are warned your voice may lag. With
+`nothing`, they are kept on silently, noted only in the log. You are
+told at most once per session.
 
 While you talk, other conversations' voices play quieter by default, so
 speakers do not carry them into your microphone. They can play as usual
@@ -247,8 +249,9 @@ and the ones after it stay missed. Play them with **Talk > Play missed
 voice messages** (Ctrl+P) or `play NAME`.
 
 The run does not start while you are deafened, while your status is
-busy, or while you are talking. It leaves out a contact whose voice or
-notifications you muted, and every contact but the one you solo. Live
+busy, or while you are talking. It leaves out a contact with **Mute
+voice** or **Mute notifications** on, and every contact but the one you
+solo. Live
 talk comes first: the run waits for it. A voice message that is no
 longer available is left out, and the run goes on with the next one. If
 one cannot be downloaded within 30 seconds, the run ends.
@@ -257,13 +260,13 @@ Voice messages in channels never play by themselves.
 
 ### Voice activity
 
-Voice activity starts talking when you speak and stops when you go
-quiet, with no key: Ctrl+Shift+H in the desktop app (Talk, Voice
+Voice activity starts talking when it hears your voice and stops when
+you go quiet, with no key: Ctrl+Shift+H in the desktop app (Talk, Voice
 activity), F7 in the terminal UI, `audio vox` (or `audio
 voice-activity`), or `settings set vox on`. It is off by default.
 
 While it is on, the microphone listens on this computer all the time, to
-hear when you speak; nothing is sent until you do. The moment before it
+hear when you talk; nothing is sent until you do. The moment before it
 heard you, 0.3 seconds, is sent first, so your first word is whole. That
 is never sent when you start talking with the push-to-talk key, and voice
 activity never stops you then: you stop when you choose.
@@ -273,14 +276,14 @@ speakers cannot set it off and it never interrupts whoever is talking.
 Echo cancellation helps it further on speakers.
 
 - **Voice activity sensitivity** (`vox-sensitivity`): how sure it must be
-  that you are speaking, and for how long, before talking starts. Lowest counts only
-  clear speech that goes on for 0.15 seconds, for a loud room; then very
-  low (0.1 seconds), low, medium (the default), high, and very high, which
-  counts quiet speech after 0.03 seconds, for a quiet room. What you said
-  just before it starts is sent all the same.
-- **Pause before it stops** (`vox-hang`): how long it waits after you
-  stop speaking: 0.5 to 3 seconds, 1 second by default, so a pause for
-  breath does not stop it.
+  that you are talking, and for how long, before talking starts. Lowest
+  counts only clear speech that goes on for 0.15 seconds, for a loud
+  room; then very low (0.1 seconds), low, medium (the default), high,
+  and very high, which counts quiet speech after 0.03 seconds, for a
+  quiet room. What you said just before it starts is sent all the same.
+- **Stop talking after silence of** (`vox-hang`): how long it waits
+  after you stop talking: 0.5 to 3 seconds, 1 second by default, so a
+  pause for breath does not stop it.
 
 ### Voice quality, and weak connections
 
@@ -310,15 +313,15 @@ why the figures are not much smaller than the voice's own bitrates
 suggest.
 
 It is how this computer sends: what you hear is as each talker sends it.
-**Auto**, the default, sends at standard; the next time you talk it goes
-one step lower if your connection could not keep up the last time
+**Auto**, the default, sends at standard. The next time you talk it
+goes one step lower if your connection could not keep up the last time
 (packets lost, a long round trip, or sending falling behind), down to
-ultra low; it comes back up a step after three smooth times, to standard
-at most. High is
-only ever chosen, as it takes the most data. A channel's Admins may set the lowest
-and highest voice quality members may send there (`channel quality`, or
-the desktop app's Channel, Channel settings, Voice quality); your app
-follows it.
+ultra low. It comes back up a step after three smooth times, to
+standard at most. High is
+only ever chosen, as it takes the most data. A channel's Admins and
+Owners may set the lowest and highest voice quality members may send
+there (`channel quality`, or the desktop app's Channel, Channel
+settings, Voice quality); your app follows it.
 
 Each packet carries a copy of the one before (Opus's in-band FEC, or the
 whole Codec2 packet before), so one lost on the way is rebuilt from the
@@ -382,13 +385,13 @@ own menu. In the terminal clients, type `channel disconnect` and
 `channel connect`, with the channel's name after either to act on a
 channel that is not selected.
 
-Disconnecting is not the same as Mute voice. With Mute voice on, the
-channel stays connected: its messages still arrive, its voice is still
-kept as missed voice messages, and you still count among those who can
-hear. Disconnecting stops all of that.
+Disconnecting is not the same as **Mute voice**. With **Mute voice**
+on, the channel stays connected: its messages still arrive, its voice
+is still kept as missed voice messages, and you still count among those
+who can hear. Disconnecting stops all of that.
 
 Solo is for contacts only. To stop hearing a channel, disconnect it or
-mute its voice.
+turn on **Mute voice** for it.
 
 What this reveals: the other members of the channel learn that you
 disconnected it and when you connected it again, from a note only
@@ -466,10 +469,12 @@ You choose a scan list from your channels. All of them stay connected.
   not played: it is kept as a missed voice message.
 - Voice from a channel that is neither on the scan list nor selected is
   kept as missed voice messages. Its messages still arrive.
-- After a voice ends, the push-to-talk key talks to that channel for the
-  hold time, then to the selected conversation again. The hold time is 4
-  seconds to start with, from 0 to 30. The hold time starts again when
-  you stop talking to that channel.
+- While a voice plays, the push-to-talk key talks to the channel that
+  voice is in. After the voice ends, the key stays on that channel for
+  the hold time. Then it talks to the selected conversation again. The
+  hold time is 4 seconds by default, and you can set it from 0 to 30
+  seconds. The hold time starts again when you stop talking to that
+  channel.
 - A voice on another scanned channel during the hold time plays, and
   the push-to-talk key moves with it.
 - One channel can be the priority channel. Its voice cuts in on another
@@ -543,13 +548,14 @@ channels too. A channel's volume is everyone in it, and multiplies with
 each contact's own: a channel at 50% and Kim at 150% plays Kim at 75%
 there. Mute voice does not change the volume setting.
 
-A conversation has one volume. While "Sync conversation volumes across
-your devices" is on (Settings, Output, or `settings set sync-volumes`; on
-by default), it goes to every device of your account, unless this device
-has its own: in the desktop app's Conversation settings, the volume
-"applies to" all your devices or this device only, and in the terminal
-clients `contact volume here` and `channel volume here` set this device's
-own, `here account` follows the account's again. With syncing off, the
+A conversation has one volume. While **Sync conversation volumes
+across your devices** is on, it goes to every device of your account,
+unless this device has its own. The setting is in **Settings >
+Output**, or `settings set sync-volumes`, and is on by default. In the
+desktop app's Conversation settings, the volume "applies to" all your
+devices or this device only. In the terminal clients, `contact volume
+here` and `channel volume here` set this device's own, and `here
+account` follows the account's again. With syncing off, the
 account's volumes do not count on this device, and every volume set here
 stays here. This device's own are saved in its `audio.json`, for each
 account separately.

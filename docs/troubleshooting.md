@@ -47,9 +47,9 @@ A diagnostic report is a zip file to send with a bug report. It holds:
 
 - `report.txt`: the app's version and build (the commit it was made
   from), the system (Windows or Linux, and the processor type), the log
-  level, and this computer's settings (such as
-  speech, sounds, history limits and, in the desktop app, the push-to-talk key
-  and whether it is connected). It does not hold your address, server,
+  level, and this computer's settings. The settings are such as speech,
+  sounds, history limits and, in the desktop app, the push-to-talk key
+  and whether it is connected. It does not hold your address, server,
   display name, status, contacts or channels;
 - the last two log files;
 - the newest crash report, if there is one.
@@ -176,7 +176,7 @@ server, and it holds only for the public channels that server hosts.
 
 An invite link to an invite-only channel lasts for a set time and lets
 a set number of people in. The person who made it chose both. Ask one
-of the channel's Admins, or whoever sent the link, for a new one. The
+of the channel's staff, or whoever sent the link, for a new one. The
 channel is not added to your list.
 
 "This invite link no longer works." means the link was revoked, or the
@@ -197,28 +197,29 @@ one.
 
 You were in this invite-only channel, and have not opened it for 365
 days. The channel stays in your list with its history. Ask one of its
-Admins for a new invite link and join with it: the channel then opens
+staff for a new invite link and join with it: the channel then opens
 again.
 
 ### "Only Den's staff can invite people to it."
 
-The channel's Admins let only its Owners, Admins and Moderators invite
-people. Ask one of them to invite the person.
+An Admin or Owner of the channel lets only its staff invite people:
+its Owners, Admins and Moderators. Ask one of them to invite the
+person.
 
 ### "General is an invite-only channel. Ask to join it, and its admins can let you in."
 
 The name is that of an invite-only channel on the server's public list.
 Its name does not let anyone in. Choose **Conversations > Public
 channels...**, select the channel and choose **Ask to join**, or type
-`channel ask General` in the terminal clients. An Admin of the channel
-then lets you in or declines.
+`channel ask General` in the terminal clients. An Admin or Owner of
+the channel then lets you in or declines.
 
 ### "You cannot ask to join General right now. Try again later."
 
-One of the channel's Admins answered a request of yours in the last 24
-hours, the channel has 100 requests waiting, or you asked to join
-channels too often in a short time. Wait and ask again, or ask a member
-for an invite link.
+One of the channel's Admins or Owners answered a request of yours in
+the last 24 hours, the channel has 100 requests waiting, or you asked
+to join channels too often in a short time. Wait and ask again, or ask
+a member for an invite link.
 
 ### "Only server staff can put a channel on this server's public list."
 
@@ -293,11 +294,12 @@ server only".
 
 ### Two channels in my list have the same name
 
-A row always says what the channel is: public or private, who made a
-private one, and its server or "this server only". A public channel is
-its server's own channel of that name. A private one was made by the
-person the row names. To tell two apart at once, give one a name of
-your own: **Channel > Nickname...**, or `channel nickname TEXT`.
+A row always says what the channel is: "public", or "private" for an
+invite-only one, who made an invite-only one, and its server or "this
+server only". A public channel is its server's own channel of that
+name. An invite-only one comes from the person the row names. To tell
+two apart at once, give one a name of your own: **Channel >
+Nickname...**, or `channel nickname TEXT`.
 
 ## People on other servers
 
@@ -355,8 +357,11 @@ Owners can open the channel to other servers, and then for a new link.
 ### "This server does not talk to other servers, so its channels live on it only."
 
 You created a channel that is open to other servers, or opened one, on
-a server whose operators have not turned federation on. Create the
-channel without **People on other servers too**, or without `open` or
+a server whose operators have not turned federation on. In the desktop
+app's **New channel** dialog, choose **Local** under **Kind of
+channel**. For an invite-only channel, choose **Private** there, and
+**This server only** under **A private channel takes people from**. In
+the terminal clients, create the channel without `open` and without
 the number sign.
 
 ### "There is no channel called General that is open to other servers."

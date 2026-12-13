@@ -113,7 +113,7 @@ reverse. The screen is redrawn only when a key or an event comes.
 | Escape | Stops playback, or closes the help or the settings. |
 | F12, or `help` | Shows or hides the keys and commands in a pane to scroll through. |
 | F8, or `audio deafen` | Deafens you, so you hear no one, or undeafens you. The status line says "deafened" while it is on. |
-| F7, or `audio vox` | Turns voice activity on or off: talking starts when you speak and stops when you go quiet. The status line says "voice activity" while it is on. |
+| F7, or `audio vox` | Turns voice activity on or off: talking starts when the app hears your voice and stops when you go quiet. The status line says "voice activity" while it is on. |
 | F9, or `settings` | Shows or hides the settings in a pane. Enter on one puts `settings set` and its name on the command line, to type the new value. See [settings](settings.md). |
 | F10, Control+Q or Control+C | Quits. |
 

@@ -153,9 +153,9 @@ scan or talk back to the last channel heard.
 | `play stop` | Stops playing. |
 | `missed` | Says which conversations have missed voice messages. |
 | `solo [NAME]` | Hears only that contact; `solo off` hears everyone again. Solo is for contacts: for a channel, use `channel disconnect` or `channel voice off`. |
-| `listen all`, `listen one`, `listen scan` | Chooses how you listen to your channels: all connected channels (the default), only the selected channel live, or the channels of the scan list one voice at a time. `listen` alone says how you listen. See [listening to channels](settings.md#listening-to-channels-all-one-at-a-time-or-scan). |
+| `listen all`, `listen one`, `listen scan` | Chooses how you listen to your channels: all connected channels (the default), only the selected channel live, or the channels of the scan list one voice at a time. `listen` alone says how you listen. `listening` works in place of `listen`. See [listening to channels](settings.md#listening-to-channels-all-one-at-a-time-or-scan). |
 | `listen talkback on`, `listen talkback off` | Talk back to the last channel heard, off by default: while you listen to all channels, the push-to-talk key talks to the channel a voice came from for the hold time. |
-| `scan add [CHANNEL]`, `scan remove [CHANNEL]` | Puts a channel on the scan list, or takes it off. |
+| `scan add [CHANNEL]`, `scan remove [CHANNEL]` | Puts a channel on the scan list, or takes it off. Without a name they act on the selected channel. `scan rm` is short for `scan remove`. |
 | `scan priority CHANNEL`, `scan priority off` | Sets the channel whose voice cuts in while you scan, or none. |
 | `scan hold SECONDS` | Sets the hold time, 0 to 30. It is 4 to start with. |
 | `scan announce speech`, `sound` or `off` | Chooses how a move of the push-to-talk key to another channel is announced: its name said (the default), a short sound, or nothing. |
@@ -199,7 +199,7 @@ The server keeps text and voice messages for members who were offline, as
 long as its own limits, the conversation's setting and your own allow;
 see [stored history](../protocol/docs/encryption.md#messages-nudges-and-stored-history).
 For a contact, the shorter of your two settings counts. For a channel,
-its Admins set it with `channel keep`.
+its Admins and Owners set it with `channel keep`.
 
 Missed voice messages are fetched from the server when you are back,
 counted (`missed` says where they are), and played by hand with `play`.
@@ -226,10 +226,10 @@ unless you name one. Type the group's name alone for a hint.
 | `channel create open NAME`, `channel create private open NAME` | Creates a channel that is open to other servers. `channel create #NAME` does the same, and `channel create &NAME` creates one on your server only. See [channels on your server only](other-servers.md#channels-on-your-server-only). |
 | `channel limits` | Says how many channels of each kind you have created on your server and still have, and how many you can have: "Private channels: 2 of 25 used." and "Public channels: 1 used, with no limit." Private channels are the invite-only ones. Where you cannot create a kind, it says "Public channels: you cannot create them on this server." At the limit it says "Private channels: 25 of 25 used. That is the most this server allows one account. Deleting one frees a slot." Channels you joined, and channels on other servers, are not counted. |
 | `channel join NAME` or `channel join LINK` | Joins a channel by name or link. A link is asked about first, with what the channel is and who made it: "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels. Type yes to go ahead." Run as one command, `heimdall-cli --yes channel join LINK` answers yes. A channel on another server is typed by its address, as in `channel join #Lobby@example.org`. On your own server, `channel join Lobby` finds a channel of either kind, `channel join &Lobby` only one that is on your server only, and `channel join #Lobby` only one that is open to other servers. Where a command takes a channel in your lists, type its name, its number in `list`, or its address; the start of the name is enough. |
-| `channel browse`, `channel browse DOMAIN` | Lists the channels on your server's public list, or on another server's: its public channels, and the invite-only channels their Owners put there. A line reads "Lobby: public", "General: invite only. For the choir" or "Den: invite only, takes no requests to join". See [the public list](#the-public-list-and-asking-to-join). |
-| `channel ask NAME` | Asks the Admins of an invite-only channel on the public list to let you in. For one on another server, type its address, as in `channel ask #General@example.net`. The Admins see your address and that you asked. |
+| `channel browse`, `channel browse DOMAIN` | Lists the channels on your server's public list, or on another server's: its public channels, and the invite-only channels their Owners put there. A line reads "Lobby: public", "General: invite only. For the choir" or "Den: invite only, takes no requests to join". `channel public-list` does the same as `channel browse`. See [the public list](#the-public-list-and-asking-to-join). |
+| `channel ask NAME` | Asks the Admins and Owners of an invite-only channel on the public list to let you in. For one on another server, type its address, as in `channel ask #General@example.net`. They see your address and that you asked. |
 | `channel leave [CHANNEL]` | Leaves it, and tells its server that you are no longer a member, so your place is free for someone else. Leaving an invite-only channel asks first: rejoining needs a new invite. |
-| `channel nickname TEXT`, `channel nickname off` | Gives the selected channel a name of your own, or takes it away. The nickname is said and shown before the channel's real name, as in "Friends (test, private, made by Kim, this server only)", and `go` and the other commands take it. It is kept with your account's encrypted settings: your other devices get it, and no server and no other member learns it. A channel has no nickname by default. |
+| `channel nickname TEXT`, `channel nickname off` | Gives the selected channel a name of your own, or takes it away. The nickname is said and shown before the channel's real name, as in "Friends (test, private, made by Kim, this server only)", and `go` and the other commands take it. It is kept with your account's encrypted settings: your other devices get it, and no server and no other member learns it. A nickname has at most 32 characters on one line, and a longer one is cut there. A channel has no nickname by default. `channel nick` is short for `channel nickname`. |
 | `channel who` | Who is online in it. |
 | `channel hear` | Who can hear it, from its encrypted group: each with display name, address, devices and whether you verified them. |
 | `channel disconnect [CHANNEL]`, `channel connect [CHANNEL]` | Disconnects the channel on every device of your account, or connects it again. While it is disconnected you stay a member, no voice, messages or notifications come from it, and you do not count among those who can hear. Connecting brings what was said meanwhile from the channel's history. See [connecting and disconnecting channels](settings.md#connecting-and-disconnecting-channels). |
@@ -244,7 +244,7 @@ unless you name one. Type the group's name alone for a hint.
 | `channel info` | Its staff (Owners, Admins and Moderators), rules and welcome message, and the most history the server lets channels keep. |
 | `channel report [in CHANNEL]` | Reports the channel to your server's admins: the selected one, or the one you name. Its welcome message goes with the report if this computer has it. The app shows the report, and sends it only when you type `yes`. To report someone in the channel, use `history report` or `contact report`. See [reporting](reporting.md). |
 | `channel link` (or `channel share`) | Makes a link to the channel and shows it. For an invite-only channel the link lasts 7 days and lets 25 people in. See [invite links](#invite-links-to-an-invite-only-channel). |
-| `channel link create [expires TIME] [uses N] [guest TIME] [listen-only] [label NOTE]` | Makes an invite link with its own limits. `expires` takes `1h`, `1d`, `7d`, any number of minutes, hours or days up to 366 days, or `never`; the default is `7d`. `uses` takes a number from 1 to 100000, or `unlimited`; the default is 25. `guest` makes the link a guest pass, and takes any number of minutes, hours or days up to `30d`; without it whoever joins is a member. `listen-only` makes whoever joins a listener. `label` takes a note of at most 64 characters, which comes last and which the server can read. |
+| `channel link create [expires TIME] [uses N] [guest TIME] [listen-only] [label NOTE]` | Makes an invite link with its own limits. `expires` says how long the link lasts: a time of at most 366 days, as in `45m`, `1h`, `7d` or `2w`, or `never`. The default is `7d`. `lasts` works in place of `expires`. `uses` says how many people the link lets in: a number from 1 to 100,000, or `unlimited`. The default is 25. `guest` makes the link a guest pass, and takes a time up to `30d`. Without it whoever joins is a member. `listen-only` makes whoever joins a listener. `label` takes a note of at most 64 characters on one line. It comes last, and the server can read it. For a time or a number outside these limits the app makes no link and says what the command takes. For a longer label it says "A label has at most 64 characters, on one line." |
 | `channel link list` | Lists the channel's open invite links: yours, or everyone's if you are an Admin or Owner. |
 | `channel link revoke N` | Revokes link N of that list: one you made, or any as an Admin or Owner. |
 | `channel invite NAME` | Invites a contact. |
@@ -252,8 +252,9 @@ unless you name one. Type the group's name alone for a hint.
 
 End a command with `in CHANNEL` for another than the selected one, as in
 `channel who in Lobby`. `who`, `hear`, `info`, `share`, `link`, `mute`,
-`unmute`, `private`, `public` and `delete` (or `close`) also take the
-channel's name straight after.
+`unmute`, `connect`, `disconnect`, `private`, `public`, `open` and
+`delete` (or `close`) also take the channel's name straight after, as
+in `channel disconnect Lobby`.
 
 A channel's staff are its Owners, Admins and Moderators. Each level may
 do what the levels below it may. Nobody kicks or bans someone at their
@@ -283,7 +284,7 @@ Owner out first changes that person's level with `channel staff`.
 | `channel link revoke-all` | Admins | Revokes every invite link to an invite-only channel, after asking. The channel's key does not change, nobody is banned, and the members stay. |
 | `channel member-invites off`, `channel member-invites on` | Admins | In an invite-only channel: `off` lets only the channel's staff invite people, `on` lets any member. Any member can, to start with. |
 | `channel requests` | Admins | Lists who asked to join an invite-only channel that is on the public list, as in "Kim (kim@example.org) asks to join General, 2 hours ago." |
-| `channel requests let-in ADDRESS`, `channel requests decline ADDRESS` | Admins | Answers a request. `let-in` sends that person an invitation with a join ticket for one account. `decline` tells them only that the request was declined. |
+| `channel requests let-in ADDRESS`, `channel requests decline ADDRESS` | Admins | Answers a request. `let-in` sends that person an invitation with a join ticket for one account. `channel requests accept ADDRESS` does the same as `let-in`. `decline` tells them only that the request was declined. |
 | `channel requests off`, `channel requests on` | Admins | Says whether people who see the channel on the public list can ask to join it. They can, to start with. |
 | `channel listed on [DESCRIPTION]` | Owners | Puts an invite-only channel on your server's public list, after asking, with a description of at most 200 characters if you type one. The server and everyone who sees the list learn the channel's name and the description. Typing it again changes the description. |
 | `channel listed off` | Owners | Takes the channel off the public list. Requests to join it that wait are dropped. |
@@ -379,13 +380,14 @@ the invite-only channels their Owners put there. `channel browse` shows
 your server's list, and `channel browse example.net` another server's.
 A list shows at most 500 channels.
 
-`channel ask General` asks the Admins of a listed invite-only channel
-to let you in. The program says "Asked to join General. Its admins see
-your address and that you asked. If one of them lets you in, you get an
-invitation to it." The invitation then shows in `channel invitations`,
-and `join N` joins it. If an Admin declines, the program says "Your
-request to join General was declined." A request waits for 30 days, and
-you can ask again 24 hours after an answer.
+`channel ask General` asks the Admins and Owners of a listed
+invite-only channel to let you in. The program says "Asked to join
+General. Its admins see your address and that you asked. If one of them
+lets you in, you get an invitation to it." The invitation then shows in
+`channel invitations`, and `join N` joins it. If an Admin or Owner
+declines, the program says "Your request to join General was declined."
+A request waits for 30 days, and you can ask again 24 hours after an
+answer.
 
 `channel listed on For the choir` asks "Listing Den shows its name and
 description to the server and to everyone on its public list. Put it on
@@ -410,8 +412,8 @@ guide has
 | `contact words [NAME]` | Shows the safety words. |
 | `contact verify [NAME]`, `contact unverify [NAME]` | Marks the contact verified, or not. |
 | `contact accept [NAME]` | Accepts their new keys. |
-| `contact link` | Makes a contact link and shows it: "Contact link:", the link, and "It lasts 7 days and lets 1 person send you a contact request, whatever requests you take otherwise." Whoever holds the link can send you a contact request, whatever `invites-from` is set to. The link is shown once. See [contact links](other-servers.md#contact-links). |
-| `contact link create [expires TIME] [uses N] [label NOTE]` | Makes a contact link with its own limits. `expires` takes `1h`, `1d`, `7d`, any number of minutes, hours or days up to 366 days, or `never`; the default is `7d`. `uses` takes a number from 1 to 100000, or `unlimited`; the default is `1`. `label` comes last, and the server can read it. |
+| `contact link` | Makes a contact link and shows it: "Contact link:", the link, and "It lasts 7 days and lets 1 person send you a contact request, whatever requests you take otherwise." Whoever holds the link can send you a contact request, whatever `invites-from` is set to. The link is shown once. `contact links` works in place of `contact link` in each of these commands, so `contact links` alone also makes a link. See [contact links](other-servers.md#contact-links). |
+| `contact link create [expires TIME] [uses N] [label NOTE]` | Makes a contact link with its own limits. `expires` says how long the link lasts: a time of at most 366 days, as in `45m`, `1h`, `7d` or `2w`, or `never`. The default is `7d`. `lasts` works in place of `expires`. `uses` says how many people the link lets send you a request: a number from 1 to 100,000, or `unlimited`. The default is `1`. `label` takes a note of at most 64 characters on one line. It comes last, and the server can read it. The app refuses what is outside these limits as `channel link create` does. `guest` and `listen-only` are for invite links to channels: with either the app makes no link and says "A contact link makes nobody a guest or a listener: those are for invite links to channels." |
 | `contact link list` | Lists your open contact links, never a link itself. |
 | `contact link revoke N`, `contact link revoke all` | Revokes link N of that list, or every link after you type `yes`. The contacts you have stay. |
 | `contact requests` | Lists contact requests. `accept N` accepts one, so you can talk; `decline N` declines it without telling them. |
@@ -497,7 +499,7 @@ do what the roles below it may; `help` lists what yours allows.
 | `server announce TEXT` | Admins | Tells everyone. |
 | `server motd TEXT`, `server motd off` | Admins | Sets or clears the message of the day. |
 | `server block NAME`, `server unblock NAME` | Admins | Stops anyone making a public channel by that name, or allows it again. A channel that has it already stays until deleted. |
-| `server set NAME VALUE` | Owners | Changes one of the server's settings: `name` (the server's name, shown when people log in; `off` for none), `signups` (`closed`, `approval` or `open`), `turn` (the talk time limit, up to `10m`), `text-days`, `text-count`, `voice-hours` and `voice-count` (history the server keeps), `member-invites` (`on` or `off`), `invite-days`, `invites-per-member`, `announcement-days` (how long announcements are kept for people who are offline), `public-channels` and `private-channels` (who may make them: `everyone`, `staff` for the server's Moderators, Admins and Owners, `admins` for its Admins and Owners only, or `nobody`), `channels-per-account` (the most public channels one account can have), `private-channels-per-account` (the most invite-only channels one account can have, 25 on a new server) `public-members-per-channel` (the most members of a public channel, 1,000 on a new server) and `private-members-per-channel` (the most members of an invite-only channel, 100 on a new server) (each 0 for no limit), and `auto-join` (public channels everyone joins once, separated by commas, or `none`; none by default). |
+| `server set NAME VALUE` | Owners | Changes one of the server's settings. `name` is the server's name, shown when people log in; `off` for none. `signups` is `closed`, `approval` or `open`. `turn` is the talk time limit, up to `10m`. `text-days`, `text-count`, `voice-hours` and `voice-count` set the history the server keeps. `member-invites` is `on` or `off`, and `invite-days` and `invites-per-member` go with it. `announcement-days` says how long announcements are kept for people who are offline. `public-channels` and `private-channels` say who may make them: `everyone`, `staff` for the server's Moderators, Admins and Owners, `admins` for its Admins and Owners only, or `nobody`. `channels-per-account` is the most public channels one account can have. `private-channels-per-account` is the most invite-only channels one account can have, 25 on a new server. `public-members-per-channel` is the most members of a public channel, 1,000 on a new server. `private-members-per-channel` is the most members of an invite-only channel, 100 on a new server. Each of these four is 0 for no limit. `auto-join` is the public channels everyone joins once, separated by commas, or `none`; none by default. |
 | `server restart 5m [REASON]` | Owners | Restarts the server in five minutes (or `1h30m`, `90s`; a bare number is minutes), warning everyone now, ten minutes, one minute and ten seconds before. The reason is optional. |
 | `server restart off` | Owners | Cancels the planned restart; everyone is told that too. |
 | `server pair [MINUTES]` | Owners | Makes a pairing ticket and prints it, this once, on a line that starts "Pairing ticket:". Two servers that have federation on use one to put each other on their allow lists. The ticket lasts 30 minutes, or the number of minutes you give, from 1 to 1440. Give it to the other server's operator in a way you trust: they run `heimdall-server federation pair use` there and enter it. It pairs one server. Your device makes the ticket, and the server keeps only its hash. |
@@ -528,7 +530,7 @@ starts. See [troubleshooting](troubleshooting.md#logs).
 | `audio devices` | Lists the microphones and speakers there are, numbered. |
 | `audio microphone N`, `audio speakers N` | Uses that one, by number, by part of its name, or `default`. They change at once. |
 | `audio deafen` | Deafens you, so you hear no one, or undeafens you. `audio deafen on` and `off` go one way only. Who is talking is still announced. |
-| `audio vox` (or `audio voice-activity`, `audio hands-free`) | Turns voice activity on or off: talking starts when you speak and stops when you go quiet. `audio vox on` and `off` go one way only. See [voice activity](settings.md#voice-activity). |
+| `audio vox` (or `audio voice-activity`, `audio hands-free`) | Turns voice activity on or off: talking starts when the app hears your voice and stops when you go quiet. `audio vox on` and `off` go one way only. See [voice activity](settings.md#voice-activity). |
 
 These hold for every Heimdall app on this computer, and deafening stays
 on when Heimdall starts again. See [settings](settings.md#audio-on-this-computer).
@@ -538,10 +540,11 @@ on when Heimdall starts again. See [settings](settings.md#audio-on-this-computer
 `sounds` lists the sound packs; `sounds NAME` uses one; `sounds built-in`
 goes back to the built-in sounds; `sounds new NAME` makes a pack from the
 built-in sounds; `sounds play` plays them all. `sounds show` lists each
-sound, numbered, on or off; `sounds play N` plays one; `sounds off N` and
-`sounds on N` turn one off and on; `sounds set N FILE` gives it your own
-file; `sounds reset N` puts the built-in one back; `sounds volume PERCENT` sets
-how loud sounds play, 0 to 100 (50 by default), and plays one. See
+sound, numbered, on or off. `sounds play N` plays one, and `sounds off
+N` and `sounds on N` turn one off and on. `sounds set N FILE` gives it
+your own file, and `sounds reset N` puts the built-in one back.
+`sounds volume PERCENT` sets how loud sounds play, 0 to 100 (50 by
+default), and plays one. See
 [sounds](sounds.md).
 
 ## Links on the input line
@@ -637,19 +640,21 @@ heimdall-cli daemon
 ```
 
 The daemon runs Heimdall with no terminal or desktop. It logs in with the
-saved login (log in once with `heimdall-cli login` first; with a terminal
-it asks for the password if there is none), serves the control socket,
-prints what happens, and keeps trying for as long as it runs: when the
-server cannot be reached as it starts (the network may not be up yet),
-when the connection drops, when the server restarts, and when the server
-refuses it for now (too many attempts, a server error). It waits 1
-second, then 2, 4 and so on up to every 30 seconds.
+saved login, so log in once with `heimdall-cli login` first. With a
+terminal it asks for the password if there is no saved login. It
+serves the control socket and prints what happens. It keeps trying for
+as long as it runs. It tries again when the server cannot be reached as
+it starts (the network may not be up yet), when the connection drops,
+when the server restarts, and when the server refuses it for now (too
+many attempts, a server error). It waits 1 second, then 2, 4 and so on
+up to every 30 seconds.
 Control+C or SIGTERM stops it.
 
-It ends with exit status 3, and tells the program that started it why,
-when starting it again would not help: it has no login, the login is no
-longer valid (it is then forgotten), the server refused the account
-(disabled, or waiting for approval), or another Heimdall already runs.
+It ends with exit status 3 when starting it again would not help, and
+tells the program that started it why. That is when it has no login,
+the login is no longer valid (it is then forgotten), the server refused
+the account (disabled, or waiting for approval), or another Heimdall
+already runs.
 
 ### As a systemd user service
 

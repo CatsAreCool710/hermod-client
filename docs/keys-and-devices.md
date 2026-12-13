@@ -29,8 +29,9 @@ SQLCipher. The key that opens them is kept in the system's credential
 store, so the files alone, in a backup or on a disk taken out of the
 computer, cannot be read. Where there is no credential store (a computer
 without a desktop), and in a portable copy, that key is in a file beside
-the key files that only your user can read: that keeps other users of the
-computer out, but someone who can read all your files can read it too.
+the key files that only your user can read. That keeps other users of
+the computer out, but someone who can read all your files can read it
+too.
 
 Logging out deletes this computer's keys and history for the
 account.

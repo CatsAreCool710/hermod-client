@@ -65,10 +65,18 @@ Channel links start with `heimdall://channel/`, or with
 `heimdall://local-channel/` for a channel that is on one server only.
 They have neither sign in them.
 
-The app never says a sign aloud and never shows one in the
-conversations list. A channel on your server only reads "General, this
-server only". A channel that is open to other servers reads "General on
-example.org", on your own server as on any other.
+The conversations list never shows a sign. A channel's row names its
+kind and where it is. A channel on your server only reads "General,
+public, this server only". A channel that is open to other servers
+reads "General on example.org, public", on your own server as on any
+other. An invite-only channel reads "private" in place of "public", and
+who made it.
+
+What the app says names a channel on another server as "Lobby on
+example.org". Some messages give a channel's whole address, with its
+sign, as in "General is open to other servers now, as
+#General@example.org. Links to it that were made before no longer
+work."
 
 Someone on another server is always shown with their server. The contact
 list shows the whole address. Where the app uses a short name, it adds
@@ -153,10 +161,9 @@ servers.
 - Nothing of it is sent to another server.
 
 To create a channel that is open to other servers, choose **Public**
-under **Kind of channel** in the **New channel** dialog. For a private
-channel, choose **Other servers too** under **A private channel takes
-people from**. In
-the terminal clients, type `channel create open NAME`, or `channel
+under **Kind of channel** in the **New channel** dialog. For an
+invite-only channel, choose **Other servers too** under **A private
+channel takes people from**. In the terminal clients, type `channel create open NAME`, or `channel
 create private open NAME` for an invite-only one. Typing the number
 sign does the same, as in `channel create #General`. The app says
 "Created General on example.org, a public channel that is open to other
@@ -281,14 +288,16 @@ any server that talks to yours.
   then **Another server...**, and type the domain. In the terminal
   clients, type `channel browse example.org`.
 - **Join** joins a public channel there. **Ask to join**, or `channel
-  ask #General@example.org`, asks the Admins of an invite-only channel
-  to let you in. The app says "Asked to join General on example.org."
-  and the rest as for a channel on your own server.
+  ask #General@example.org`, asks the Admins and Owners of an
+  invite-only channel to let you in. The app says "Asked to join
+  General on example.org." and the rest as for a channel on your own
+  server.
 - Your server passes the request to the channel's server, which keeps
-  your address and the time for the channel's Admins. Your own server
-  learns that you asked to join that channel.
-- The answer comes from an Admin's app to yours: an invitation, or
-  "Your request to join General on example.org was declined."
+  your address and the time for the channel's Admins and Owners. Your
+  own server learns that you asked to join that channel.
+- The answer comes from an Admin's or Owner's app to yours: an
+  invitation, or "Your request to join General on example.org was
+  declined."
 - When the servers do not talk, the app says "Your server does not talk
   to example.org, so its public list cannot be shown." or "example.org
   does not talk to your server, so its public list cannot be shown."
@@ -668,7 +677,7 @@ What a block of a server does not do:
 
 - It does not hide you. In a channel you share, they still hear and read
   what you send, and they see you there. To keep them out of a channel,
-  ask the channel's Admins.
+  ask the channel's Admins or Owners, who can ban them.
 - It does not remove them from the lists. They still show in a channel's
   **Who can hear**, and a contact on that server stays in your contacts.
   You can still write and talk to them; you do not get what they answer.
@@ -696,7 +705,8 @@ at most 500 servers; at the limit the app says "You block 500 servers
 already. Unblock one first."
 
 Blocking a person does not hide what that person sends in a channel. To
-keep someone out of a channel, ask the channel's Admins.
+keep someone out of a channel, ask the channel's Admins or Owners, who
+can ban them.
 
 In the desktop app, **Conversations > Blocked people and servers...**
 lists whom you block. The same button is in **File > Account > Invites**.
@@ -828,7 +838,7 @@ Each link has three limits, which you choose when you make it.
 | Limit | Choices | Default |
 |-------|---------|---------|
 | How long it lasts | 1 hour, 1 day, 7 days, or it does not end. The terminal clients also take any number of minutes, hours or days up to 366 days. | 7 days |
-| How many people it lets send you a request | 1, 5, 25, or any number. The terminal clients take any number from 1 to 100000. | 1 person |
+| How many people it lets send you a request | 1, 5, 25, or any number. The terminal clients take any number from 1 to 100,000. | 1 person |
 | Label | A note for your own list of links. The server can read it. | None |
 
 - In the desktop app, make one with **Conversations > Share a contact
@@ -862,18 +872,29 @@ What happens to a link:
 
 - The ticket travels inside the contact request, which is encrypted to
   you. No server on the way sees it.
-- Your app asks your own server whether the ticket holds. Your server
-  keeps a fingerprint of each ticket, its label, when it ends and how
-  many times it was used. It learns the address of each person whose
-  request came with one of your tickets.
-- A link counts one use for each person, however often they send a
-  request with it.
-- A request with a ticket that ended, was used up or was revoked is
+- Your app checks the ticket only when it would drop the request
+  otherwise. That is when the sender's requests do not reach you by
+  your choice above. With **My contacts**, it is a request from anyone
+  you have not added. With **People on my server**, it is a request
+  from another server.
+- To check a ticket, your app asks your own server whether it holds.
+  Your server keeps a fingerprint of each ticket, its label, when it
+  ends and how many times it was used. It learns the address of each
+  person whose ticket your app asks about.
+- When the sender's requests reach you by your choice, your app takes
+  a request with a ticket as it takes any other request. With
+  **Anyone**, which is the default, that is every request. Your app
+  does not check the ticket, and the link counts no use for it. A link
+  that ended, is used up or is revoked stops nobody then.
+- A link counts one use for each person whose ticket is checked,
+  however often they send a request with it.
+- A checked request whose ticket ended, is used up or is revoked is
   dropped as any other, and its sender is not told.
 - A link does not get a request past a block. Someone you blocked, or
   someone on a server you blocked, stays blocked.
-- Revoking a link stops new requests with it. The contacts you have
-  stay.
+- Revoking a link stops new requests with it from people whose requests
+  do not reach you otherwise. It stops nobody whose requests reach you
+  by your choice above. The contacts you have stay.
 - Anyone who has the link can use it until it ends or is used up. Send
   it only to the people you mean it for.
 
@@ -951,7 +972,7 @@ Making an account local does not take back what other servers learned
 before. A server that hosted a conversation with you still has its
 record of it, and people there keep what you sent them.
 
-For server staff: an Admin or Owner makes an account local with
+For server staff: as an Admin or Owner, you make an account local with
 **Admin > Accounts...**, then **Make local to this server...**, which
 asks first, or with `server local NAME`. **Let reach other servers
 again**, or `server federated NAME`, ends it. The list of accounts says

@@ -89,10 +89,13 @@ invite. Each app asks for the address you want, the password twice
 (checked before anything is sent), an invite code or link if you have
 one, and a note for the server's admins.
 
-Then one of three things happens: you are logged in; the account waits
-for an Admin to approve it, and the app says so (log in once it is
-approved); or the server says why not, such as sign-ups closed, the name
-taken, or the invite used up.
+Then one of three things happens:
+
+- You are logged in.
+- The account waits for an Admin to approve it, and the app says so.
+  Log in once it is approved.
+- The server says why not, such as sign-ups closed, the name taken, or
+  the invite used up.
 
 ```sh
 heimdall-cli account signup kim@example.org

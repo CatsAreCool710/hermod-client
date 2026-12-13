@@ -100,8 +100,10 @@ example.org is your server. It has, in order:
   person. When it is checked, sending the report also blocks them: their
   contact requests and channel invites no longer reach you, and they
   are not told. The review ends with a line that says so. The block is
-  made when you choose **Send**, whether or not your server takes the
-  report. To undo it, see [blocking](other-servers.md#blocking).
+  made when the app sends the report, whether or not your server takes
+  it. When the app cannot make the report, it blocks nobody, and the
+  draft keeps this choice. To undo a block, see
+  [blocking](other-servers.md#blocking).
 - **Review...**, the default button, and **Cancel**.
 
 When this computer keeps a draft of a report about the same person or
@@ -220,9 +222,12 @@ its report is sent, and when another report about the same person or
 channel is sent. Nothing else deletes a draft: it stays until you send
 it or delete it.
 
-What goes besides the report goes once. If the report was to block the
-person, or to go to a channel's admins too, that was done when you
-chose to send it, and the draft no longer asks for it.
+What goes besides the report goes once. When the app makes the report
+and sends it, it also blocks the person and sends the copy to the
+channel's admins, if you chose those. The draft of that report then no
+longer asks for either. When the app cannot make the report, for
+example because a recording is too large, it blocks nobody and sends
+no copy. The draft then keeps both choices as you made them.
 
 To send a draft in the desktop app, do one of these:
 
@@ -318,7 +323,7 @@ buttons are:
 
 - **Read...**: the whole report in a read-only text field.
 - **Delete...**: deletes it from this device, after asking. Whoever
-  sent it is not told, and the other admins keep their copies.
+  sent it is not told, and the others on the staff keep their copies.
 - **Close**.
 
 A report reads like this:
@@ -338,15 +343,16 @@ This is what its reporter copied. It is not signed, so it is not proof of what w
 With a name, the second line is "From: someone who gives the address
 sam@example.org". The name is a claim like the rest.
 
-In the terminal clients:
+In the terminal clients, where Staff means the channel's Owners, Admins
+and Moderators:
 
 | Command | Who | What it does |
 |---------|-----|--------------|
-| `channel reports [in CHANNEL]` | Moderators | Lists the reports this device keeps for the channel's staff. |
-| `channel reports N [in CHANNEL]` | Moderators | Reads report N. |
-| `channel reports delete N [in CHANNEL]` | Moderators | Deletes report N from this device, after asking. |
-| `channel reports off [in CHANNEL]` | Admins | The channel takes no reports to its admins. Members' apps stop offering it. |
-| `channel reports on [in CHANNEL]` | Admins | The channel takes them again. This is the default. |
+| `channel reports [in CHANNEL]` | Staff | Lists the reports this device keeps for the channel's staff. |
+| `channel reports N [in CHANNEL]` | Staff | Reads report N. |
+| `channel reports delete N [in CHANNEL]` | Staff | Deletes report N from this device, after asking. |
+| `channel reports off [in CHANNEL]` | Admins and Owners | The channel takes no reports to its admins. Members' apps stop offering it. |
+| `channel reports on [in CHANNEL]` | Admins and Owners | The channel takes them again. This is the default. |
 
 In the desktop app, **Channel settings... > Reports to the admins...**
 sets the same, for Admins and Owners. **Channel > Channel info** says
@@ -492,8 +498,8 @@ recorded.
 
 ### Acting on an account
 
-The staff have three ways to act on an account, short of disabling it.
-None of them shows you anything the person said. Each is recorded on
+As one of the server's staff, you have three ways to act on an account,
+short of disabling it. None of them shows you anything the person said. Each is recorded on
 the server with your address.
 
 - **A warning.** You write it, at most 1,000 characters. The person's
@@ -524,12 +530,12 @@ In the desktop app, **Admin > Accounts...** lists the accounts, for
 Admins and Owners. Each row says what holds for the account, as in
 "sam, suspended until 19 December 14:00, kept out of public channels".
 Choose an account, then what to do with it. The list offers what fits:
-**Warn...**, **Suspend...** or **End the suspension**, **Keep out of
-public channels...** or **Let back into public channels**,
-**Disable...** or **Enable...**, **Make local to this server...** or
-**Let reach other servers again** (see
-[an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server)),
-and **Remove the bot label...** for a bot.
+**Warn...**, **Suspend...** or **End the suspension**, and **Keep out
+of public channels...** or **Let back into public channels**. It also
+offers **Disable...** or **Enable...**, and **Remove the bot label...**
+for a bot. It offers **Make local to this server...** or **Let reach
+other servers again**: see
+[an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server).
 
 - **Warn...** asks for the warning.
 - **Suspend...** asks how long: **1 hour**, **1 day**, **3 days**, **7
@@ -544,15 +550,16 @@ and **Remove the bot label...** for a bot.
 Moderators have no **Accounts...** item. They act from a report with
 **Act on the account...**, or with the commands.
 
-In the terminal clients, and in the command box of the terminal UI:
+In the terminal clients, and in the command box of the terminal UI,
+where Staff means the server's Moderators, Admins and Owners:
 
 | Command | Who | What it does |
 |---------|-----|--------------|
-| `server warn NAME TEXT` | Moderators | Sends the account a warning. |
-| `server suspend NAME TIME [REASON]` | Admins | Suspends the account, after asking. `TIME` is a length such as `30m`, `12h`, `7d` or `2w`. A day is 24 hours. The person is told the reason. |
-| `server unsuspend NAME` | Admins | Ends the suspension early. |
-| `server restrict NAME [REASON]` | Moderators | Keeps the account out of public channels, after asking. The reason is for the record. |
-| `server unrestrict NAME` | Moderators | Lets it back in. |
+| `server warn NAME TEXT` | Staff | Sends the account a warning. |
+| `server suspend NAME TIME [REASON]` | Admins and Owners | Suspends the account, after asking. `TIME` is a length such as `30m`, `12h`, `7d` or `2w`. A day is 24 hours. The person is told the reason. |
+| `server unsuspend NAME` | Admins and Owners | Ends the suspension early. |
+| `server restrict NAME [REASON]` | Staff | Keeps the account out of public channels, after asking. The reason is for the record. |
+| `server unrestrict NAME` | Staff | Lets it back in. |
 
 In place of `NAME`, `#N` means whoever report N is about, as in
 `server warn #4 Stop sending links.` The server's record then names
@@ -564,15 +571,16 @@ if they are logged in, and at their next login otherwise." or
 "Suspended Sam until 19 December 2026, 14:00 UTC. The suspension ends
 by itself." The server gives its times in UTC.
 
-There is no appeal inside the apps. Someone who disagrees writes to
-the staff some other way.
+There is no appeal inside the apps. If you disagree with what the
+staff did to your account, write to them some other way.
 
 ### Suspending a channel
 
-When a channel itself is the problem, your server's staff can suspend
-it. A suspended channel opens for nobody until a staff member lifts the
-suspension. Moderators, Admins and Owners can do this, for any channel
-your server hosts, public or invite-only.
+When a channel itself is the problem, you can suspend it as one of
+your server's staff. A suspended channel opens for nobody until you or
+another staff member lifts the suspension. Moderators, Admins and
+Owners can do this, for any channel your server hosts, public or
+invite-only.
 
 - Everyone who has the channel open is put out and told "An admin of
   example.org suspended General. Nobody can open it until the suspension
@@ -598,12 +606,13 @@ if you like:". You can leave the reason empty. **Cancel** suspends
 nothing. A suspended channel's row ends with "suspended". To lift it,
 select the channel and choose **Lift suspension**.
 
-In the terminal clients, and in the command box of the terminal UI:
+In the terminal clients, and in the command box of the terminal UI,
+where Staff means the server's Moderators, Admins and Owners:
 
 | Command | Who | What it does |
 |---------|-----|--------------|
-| `server channel-suspend CHANNEL` | Moderators | Suspends the channel, after asking. To give a reason for the record, add `because` and the reason, as in `server channel-suspend Lobby because spam`. |
-| `server channel-unsuspend CHANNEL` | Moderators | Lifts the suspension. |
+| `server channel-suspend CHANNEL` | Staff | Suspends the channel, after asking. To give a reason for the record, add `because` and the reason, as in `server channel-suspend Lobby because spam`. |
+| `server channel-unsuspend CHANNEL` | Staff | Lifts the suspension. |
 
 `CHANNEL` is a public channel's name. An invite-only channel has no
 name your server knows, so give its ID from `server channels`.
