@@ -3560,6 +3560,70 @@ fn is_resumed(e: &Event) -> bool {
     matches!(e, Event::Connected { resumed: true, .. })
 }
 
+/// As server staff, a report's number stays its own while the app
+/// runs, when the connection is lost and made again too: `server
+/// suspend #2` or `server resolve 2`, typed after a pause, acts on the
+/// report that was number 2 when it was read out, and on no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reports_number_stays_its_own_when_the_connection_comes_back() {
+    use heimdall_core::engine::{ReportAct, ReportRequest, ReportWho};
+    let mut server = start_server_with("example.org", false, false).await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let _bo = Client::logged_in(&server, "Bo").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut root = Client::start(&server, "Root", PASSWORD);
+    root.wait(|e| matches!(e, Event::Admin { .. })).await;
+    // One report each: a new account may send few in a row.
+    for (from, who) in [(&mut sam, "Kim"), (&mut kim, "Bo")] {
+        from.send(Command::Report(ReportRequest {
+            note: format!("About {who}."),
+            ..ReportRequest::about(ReportWho::Person(who.into()), None)
+        }));
+        from.wait_say("Report sent to").await;
+    }
+    // What Root's app is told: the open reports by id, each with the
+    // number this device gave it.
+    async fn open(root: &mut Client, count: usize) -> Vec<(String, u32)> {
+        let Event::Admin {
+            reports,
+            report_numbers,
+            ..
+        } = root
+            .wait(|e| matches!(e, Event::Admin { reports, .. } if reports.len() == count))
+            .await
+        else {
+            unreachable!()
+        };
+        reports
+            .into_iter()
+            .map(|r| r.id)
+            .zip(report_numbers)
+            .collect()
+    }
+    let both = open(&mut root, 2).await;
+    assert_eq!([both[0].1, both[1].1], [1, 2]);
+    let second = both[1].clone();
+    // The first is deleted: the second keeps its number.
+    root.send(Command::StaffReport {
+        number: 1,
+        act: ReportAct::Delete,
+    });
+    assert_eq!(open(&mut root, 1).await, [second.clone()]);
+
+    // The connection is lost and comes back. The report that is left is
+    // still number 2, and number 1 is no report.
+    server.kill();
+    root.wait(|e| *e == Event::Reconnecting).await;
+    server.start_again().await;
+    root.wait(is_resumed).await;
+    assert_eq!(open(&mut root, 1).await, [second]);
+    root.send(Command::StaffReport {
+        number: 1,
+        act: ReportAct::Delete,
+    });
+    root.wait_say("There is no report 1 waiting.").await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_carries_on_when_the_server_comes_back() {
     // Over the WebSocket, where a server that is gone shows at once: QUIC

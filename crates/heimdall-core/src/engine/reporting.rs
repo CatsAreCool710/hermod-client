@@ -1441,11 +1441,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let numbers = reports
             .iter()
             .map(|r| {
-                let at = match self.report_numbers.iter().position(|id| *id == r.id) {
+                let at = match self.kept.report_numbers.iter().position(|id| *id == r.id) {
                     Some(at) => at,
                     None => {
-                        self.report_numbers.push(r.id.clone());
-                        self.report_numbers.len() - 1
+                        self.kept.report_numbers.push(r.id.clone());
+                        self.kept.report_numbers.len() - 1
                     }
                 };
                 at as u32 + 1
@@ -1459,7 +1459,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// number this device gave it: the server names a report by its id,
     /// which is long and says nothing when read out.
     pub(super) fn with_report_numbers(&self, said: String) -> String {
-        self.report_numbers
+        self.kept
+            .report_numbers
             .iter()
             .enumerate()
             .fold(said, |said, (at, id)| {
@@ -1476,7 +1477,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     pub(super) fn staff_report(&mut self, number: u32, act: ReportAct) -> Vec<Out> {
         let id = (number as usize)
             .checked_sub(1)
-            .and_then(|n| self.report_numbers.get(n))
+            .and_then(|n| self.kept.report_numbers.get(n))
             .cloned();
         let report = id.and_then(|id| self.staff_reports.iter().find(|r| r.id == id).cloned());
         let Some(report) = report else {
@@ -1514,7 +1515,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .parse::<usize>()
                     .ok()
                     .and_then(|n| n.checked_sub(1))
-                    .and_then(|n| self.report_numbers.get(n))
+                    .and_then(|n| self.kept.report_numbers.get(n))
                     .and_then(|id| self.staff_reports.iter().find(|r| &r.id == id));
                 let Some(report) = report else {
                     self.say(format!(

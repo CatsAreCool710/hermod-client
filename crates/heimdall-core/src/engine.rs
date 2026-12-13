@@ -2678,10 +2678,6 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The reports this account sent, by id, in the order last listed
     /// ([`Command::WithdrawReport`] names one by its place).
     sent_reports: Vec<String>,
-    /// As server staff: the ids of the reports seen while the app runs.
-    /// A report's number is its place here, so it stays the same when
-    /// others are resolved.
-    report_numbers: Vec<String>,
     /// As server staff: the reports last sent by the server.
     staff_reports: Vec<heimdall_proto::Report>,
     /// The reports on their way to the server, by id: whom or what each
@@ -3106,6 +3102,12 @@ struct Kept {
     /// Asked to log out for good while not connected: this device's keys
     /// and history are deleted when the engine stops.
     wipe: bool,
+    /// As server staff: the ids of the reports seen while the app runs.
+    /// A report's number is its place here, so it stays the same when
+    /// others are resolved, and when the connection is lost and made
+    /// again: `server suspend #2` names the report that was number 2
+    /// when it was read out.
+    report_numbers: Vec<String>,
 }
 
 impl Kept {
@@ -3124,6 +3126,7 @@ impl Kept {
             settings: Vec::new(),
             told: None,
             wipe: false,
+            report_numbers: Vec::new(),
         }
     }
 
@@ -3942,7 +3945,6 @@ async fn session<M: Mic, S: Speaker>(
         challenge: None,
         signed_at: std::cell::Cell::new(0),
         sent_reports: Vec::new(),
-        report_numbers: Vec::new(),
         staff_reports: Vec::new(),
         reports_out: HashMap::new(),
         restricted_said: HashMap::new(),

@@ -431,7 +431,8 @@ is announced as "A new report is waiting for the server's admins:
 see Admin, Reports." in the desktop app, and as
 "New report 4: sam@example.org reported kim@example.net. Type server
 report 4 to read it." in the terminal clients. The number is this
-device's own, and it stays the same while the app runs.
+device's own, and it stays the same while the app runs, also when the
+connection is lost and made again.
 
 What a report holds is what its reporter copied. It is not proof of
 what was said, and the server never saw the conversation. Staff see the
