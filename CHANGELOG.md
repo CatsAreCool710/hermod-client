@@ -158,6 +158,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 ### Security
 
 - A contact request that comes with a contact link's ticket: the app asks your own server whether the ticket holds before it asks the sender's server for the sender's keys. Before, every such request made your app ask the sender's server, which so learned that your account exists and that a device of it is online. With requests taken from your contacts only, a request from someone who is no contact and shows no ticket is dropped without asking any server.
+- A channel's server can make a device change the channel's key, by saying that a guest left, at most once in 5 minutes for one channel. A change that is due sooner waits. A device that could not complete a change does not try again against a room that has moved.
 - The question the app asks before it follows a contact link shows the address cleaned of control and format characters.
 - A server now lets an account make 20 invite links and contact links at once, and 60 an hour after that. Past that it says "You are making links too fast. Wait a few minutes."
 - Names, messages and everything else that other people and servers wrote are cleaned of every control and format character before the app shows or says them. The app's own list missed the marks U+061C, U+200E and U+200F and the characters that take no room, so a name could be made to read another way, or to look like someone else's. An emoji that is made of several joined together is now shown and said as those several.

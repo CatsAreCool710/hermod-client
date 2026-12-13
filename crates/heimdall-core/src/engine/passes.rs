@@ -45,6 +45,12 @@ const ENDED_FOR: Duration = Duration::from_secs(300);
 /// channel at the same moment.
 const MOVE_WITHIN_MS: u64 = 10_000;
 
+/// The shortest time between two changes of a channel's key that this
+/// device makes because the channel's server said a guest left. The
+/// server's word alone asks for these, so a server could otherwise
+/// keep a channel changing keys. A change that is due sooner waits.
+pub(super) const KEY_MOVE_EVERY: Duration = Duration::from_secs(300);
+
 /// Most guests, Listeners or ended passes taken from one message of the
 /// server's.
 const MOST_NAMED: usize = 5000;
@@ -491,15 +497,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         {
             return;
         }
-        let wait = u64::from(u32::from_be_bytes(
-            heimdall_e2ee::RoomKey::random().to_bytes()[..4]
-                .try_into()
-                .expect("four bytes"),
-        )) % MOVE_WITHIN_MS;
-        self.key_moves.insert(
-            id.to_string(),
-            tokio::time::Instant::now() + Duration::from_millis(wait),
-        );
+        let wait = Duration::from_millis(rand::random_range(0..MOVE_WITHIN_MS));
+        // Not sooner after this device's last such change than
+        // KEY_MOVE_EVERY: the server's word is all that asks for it.
+        let now = tokio::time::Instant::now();
+        let at = self
+            .kept
+            .key_moved
+            .get(&heimdall_proto::channel_key(&name))
+            .map_or(now, |last| (*last + KEY_MOVE_EVERY).max(now));
+        self.key_moves.insert(id.to_string(), at + wait);
         self.key_move_at = self.key_moves.values().min().copied();
     }
 
@@ -534,6 +541,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 "A guest pass for {} ended. The channel's key changes, so the guests who left cannot rejoin with the old key.",
                 channel_words(&name)
             ));
+            self.kept
+                .key_moved
+                .insert(heimdall_proto::channel_key(&name), now);
             out.extend(self.start_move(&id, &name, false));
         }
         self.key_move_at = self.key_moves.values().min().copied();

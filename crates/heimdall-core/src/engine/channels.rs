@@ -940,6 +940,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             "move_channel" => {
                 let m = self.moves.get_mut(id).filter(|m| m.sent)?;
                 m.sent = false;
+                // Another of the channel's admins moved it first. Their
+                // move is followed once it checks out, and takes this
+                // one's place: nothing is tried against the room the
+                // channel left.
+                if self.rooms.get(id).is_some_and(|r| r.moved.is_some()) {
+                    tracing::info!("a channel move was refused: the channel moved already");
+                    return Some(Vec::new());
+                }
+                let m = self.moves.get_mut(id)?;
                 m.tries += 1;
                 if m.tries < MOVE_TRIES {
                     tracing::info!("a channel move was refused, trying again: {message}");
@@ -1209,7 +1218,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 },
             );
         }
-        if self.moves[id].sent || !self.rooms.get(id).is_some_and(|r| r.secured) {
+        // Not into a room the channel has left already: that move is
+        // followed first.
+        if self.moves[id].sent
+            || !self
+                .rooms
+                .get(id)
+                .is_some_and(|r| r.secured && r.moved.is_none())
+        {
             return Vec::new();
         }
         // The channel's state must have come, to know who its admins are.

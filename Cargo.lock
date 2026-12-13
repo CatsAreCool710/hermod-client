@@ -2647,6 +2647,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "percent-encoding",
  "quinn",
+ "rand 0.10.5",
  "reqwest",
  "rubato",
  "rustix",

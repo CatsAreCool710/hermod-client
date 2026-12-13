@@ -3193,6 +3193,13 @@ struct Kept {
     /// was going, when the connection ended. The next connection starts
     /// it again with what is still missed, though nothing new is.
     auto_play_owed: bool,
+    /// When this device last changed a channel's key because the
+    /// channel's server said a guest left, by the channel's name as
+    /// names are compared. The next such change waits
+    /// ([`passes::KEY_MOVE_EVERY`]): the server's word alone starts
+    /// these, and a server must not be able to keep a channel changing
+    /// keys. Kept across connections, which the server can end.
+    key_moved: HashMap<String, tokio::time::Instant>,
 }
 
 impl Kept {
@@ -3213,6 +3220,7 @@ impl Kept {
             wipe: false,
             report_numbers: Vec::new(),
             auto_play_owed: false,
+            key_moved: HashMap::new(),
         }
     }
 
@@ -4090,13 +4098,7 @@ async fn session<M: Mic, S: Speaker>(
         renewed_unsaved: HashSet::new(),
         sent_since: HashMap::new(),
         renew_at: tokio::time::Instant::now() + Duration::from_secs(60),
-        renew_spread: Duration::from_secs(
-            u64::from(u32::from_be_bytes(
-                RoomKey::random().to_bytes()[..4]
-                    .try_into()
-                    .expect("four bytes"),
-            )) % (24 * 3600),
-        ),
+        renew_spread: Duration::from_secs(rand::random_range(0..24 * 3600)),
         moves: HashMap::new(),
         pending_rules: HashMap::new(),
         solo: None,

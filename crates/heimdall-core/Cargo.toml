@@ -58,6 +58,7 @@ dirs = "7.0.0"
 gethostname = "1.1.0"
 tempfile = "3.27.0"
 jiff = "1.1.1"
+rand = "0.10.5"
 hmac = "0.13.0"
 interprocess = { version = "2.4.11", features = ["tokio"] }
 tiny_http = "0.12.0"
