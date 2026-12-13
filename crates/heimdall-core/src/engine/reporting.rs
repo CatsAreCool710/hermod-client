@@ -274,7 +274,7 @@ pub(super) struct StaffCopy {
 }
 
 /// Most reports to channel staff that wait for their channel's state
-/// at once. Past it, new ones are dropped.
+/// at once. Past it, new ones stay in the inbox.
 const HELD_REPORTS: usize = 200;
 
 /// How long nothing more is said about new reports for one channel's
@@ -945,8 +945,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return Vec::new();
             }
             if self.held_reports.len() >= HELD_REPORTS {
-                tracing::debug!("too many reports to channel staff waiting: one dropped");
-                return taken;
+                // Left in the inbox, which gives it again after the
+                // next login: none is lost for being one too many.
+                tracing::debug!("too many reports to channel staff waiting: one left in the inbox");
+                return Vec::new();
             }
             self.held_reports.push((item, report));
             return Vec::new();
