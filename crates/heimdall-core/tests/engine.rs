@@ -6412,6 +6412,89 @@ async fn a_guest_pass_ends_and_the_channel_gets_a_new_key() {
     );
 }
 
+/// A device takes nothing new from a Listener, whatever the server
+/// does. Here the server is one that does not keep to the rules
+/// ([`RogueHub`]): it gives Sam the floor itself and passes his voice
+/// on, and it keeps the rules that make Sam a Listener from Sam's own
+/// device, which so goes on as a member would. While Sam is a member,
+/// Bo's device plays him, which shows that the hub's doing works. Once
+/// Kim's rules list Sam as a Listener, Bo's device says nothing of his
+/// talking, plays none of it and keeps none of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_drops_a_listeners_talk_that_the_server_lets_through() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    bo.send(Command::AddChannel("lobby".into()));
+    bo.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    for client in [&mut kim, &mut sam, &mut bo] {
+        client.wait_online("Lobby", 2).await;
+    }
+    hub.gives_floor_to("Sam");
+    let sam_talks = |e: &Event| matches!(e, Event::Say(t) if t.starts_with("Sam talking in"));
+    async fn talks(sam: &mut Client, lobby: &Target) {
+        sam.send(Command::TalkStart(lobby.clone()));
+        sam.wait(|e| *e == talking(true, lobby)).await;
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        sam.send(Command::TalkStop);
+        sam.wait(|e| *e == talking(false, lobby)).await;
+    }
+
+    // Sam is a member: the hub gives him the floor, and Bo hears him.
+    talks(&mut sam, &lobby).await;
+    bo.wait(sam_talks).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let heard = frames_played(&bo);
+    assert!(heard > 0, "{:?}", bo.played());
+
+    // Kim makes Sam a Listener. Sam's device is not told.
+    hub.keeps_rules_from("Sam");
+    kim.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::Listener("Sam".into(), true),
+    });
+    let listed = async {
+        loop {
+            let hearers = hearers_of(&mut bo, &lobby).await;
+            if hearers
+                .iter()
+                .any(|h| h.address == "sam@example.org" && h.listener)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), listed)
+        .await
+        .expect("Bo's device did not get the rules that list Sam");
+
+    // Sam's device talks as before, and the hub lets it. Bo's device
+    // says nothing, plays nothing and keeps nothing.
+    talks(&mut sam, &lobby).await;
+    let mut said = Vec::new();
+    while let Ok(Some(e)) =
+        tokio::time::timeout(Duration::from_millis(1500), bo.events.recv()).await
+    {
+        match e {
+            Event::Say(text) => said.push(text),
+            Event::Missed(counts) => {
+                assert!(counts.is_empty(), "a Listener's talk was kept: {counts:?}");
+            }
+            Event::Item { .. } => panic!("a Listener's talk was kept as an item"),
+            _ => {}
+        }
+    }
+    assert!(
+        !said.iter().any(|t| t.contains("Sam talking")),
+        "a Listener was heard: {said:?}"
+    );
+    assert_eq!(frames_played(&bo), heard, "{:?}", bo.played());
+}
+
 /// A Listener hears and reads, and does not talk, write, react or
 /// nudge. A listen-only link makes one from the moment of joining, and
 /// the channel's admins and owners make a member one, or a full member
@@ -6906,6 +6989,78 @@ async fn a_voice_message_that_is_gone_does_not_end_the_run() {
     ])
     .await;
     assert_eq!(frames_played(&sam), 6, "{:?}", sam.played());
+}
+
+/// A voice message that is deleted for everyone while it plays in a
+/// run stops there, and the run goes on with the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_message_deleted_while_it_plays_does_not_end_the_run() {
+    use heimdall_core::history::ItemKind;
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    befriend(&mut kim, &mut sam).await;
+    let to_sam = Target::Contact("Sam".into());
+    let to_kim = Target::Contact("Kim".into());
+    sam.send(Command::SetPlayMissed(true));
+    sam.wait(|e| *e == Event::PlayMissed(true)).await;
+    close(&mut sam).await;
+
+    // Two wait for Sam. The first takes about four seconds to play:
+    // 33 packets. The second is 3.
+    leave_long_voice(&mut kim, &to_sam).await;
+    leave_voice(&mut kim, &to_sam).await;
+    kim.send(Command::History(to_sam.clone()));
+    let Event::History { items, .. } = kim.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let first = items
+        .iter()
+        .filter(|i| i.own && i.seq > 0 && matches!(i.kind, ItemKind::Voice { .. }))
+        .min_by_key(|i| i.seq)
+        .expect("Kim's first voice message, numbered by the server")
+        .id;
+
+    // Back, the run starts with the first. Kim deletes it while it
+    // plays.
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.wait(|e| plays_from(e, "kim")).await;
+    // Until the speaker has its start.
+    while frames_played(&sam) == 0 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    kim.send(Command::DeleteItem {
+        conversation: to_sam.clone(),
+        id: first,
+        everywhere: true,
+    });
+    sam.wait(|e| matches!(e, Event::ItemRemoved { conversation, .. } if *conversation == to_kim))
+        .await;
+    // It stopped where it was: not all of it went to the speaker.
+    let of_first = frames_played(&sam);
+    assert!((1..33).contains(&of_first), "{:?}", sam.played());
+    // The run goes on with the second, all of it, and says it is over.
+    sam.wait_all(&[
+        &|e| plays_from(e, "kim"),
+        &|e| matches!(e, Event::Say(t) if t == "No more missed voice messages."),
+        &|e| *e == Event::Missed(Vec::new()),
+    ])
+    .await;
+    assert_eq!(frames_played(&sam), of_first + 3, "{:?}", sam.played());
+    // The first is gone from Sam's device.
+    sam.send(Command::History(to_kim.clone()));
+    let Event::History { items, .. } = sam.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let voice = items
+        .iter()
+        .filter(|i| matches!(i.kind, ItemKind::Voice { .. }))
+        .count();
+    assert_eq!(voice, 1, "{items:?}");
 }
 
 /// A move to a new key is an admin's as well as an owner's. With only

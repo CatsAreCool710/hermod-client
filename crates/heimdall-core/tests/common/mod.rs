@@ -487,6 +487,8 @@ pub struct Client {
     /// The start of every event that earlier waits took, for the message
     /// of a wait that fails: what led up to it is often the reason.
     earlier: Vec<String>,
+    /// What the microphone hands the engine.
+    mic: UnboundedSender<Vec<u8>>,
 }
 
 impl Client {
@@ -513,6 +515,7 @@ impl Client {
         let (packets_tx, packets_rx) = unbounded_channel();
         let played = FakeSpeaker::default();
         let mut speaker = played.clone();
+        let mic = packets_tx.clone();
         tokio::spawn(async move {
             let mic = FaultyMic {
                 mic: FakeMic(packets_tx),
@@ -537,6 +540,18 @@ impl Client {
             played,
             lists: None,
             earlier: Vec::new(),
+            mic,
+        }
+    }
+
+    /// Hands the engine `frames` more packets from the microphone,
+    /// while this account talks. Each is as long as a packet gets, 120
+    /// milliseconds by its first byte, so that what is said takes a
+    /// while to play.
+    pub fn say_longer(&self, frames: usize) {
+        for _ in 0..frames {
+            // Opus: 60 millisecond frames, two in the packet.
+            let _ = self.mic.send(vec![25; 10]);
         }
     }
 
@@ -786,6 +801,18 @@ pub async fn leave_voice(from: &mut Client, to: &Target) {
     tokio::time::sleep(Duration::from_millis(500)).await;
 }
 
+/// As [`leave_voice`], with a voice message that takes about four
+/// seconds to play.
+pub async fn leave_long_voice(from: &mut Client, to: &Target) {
+    from.send(Command::TalkStart(to.clone()));
+    from.wait(|e| *e == talking(true, to)).await;
+    from.say_longer(30);
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    from.send(Command::TalkStop);
+    from.wait(|e| *e == talking(false, to)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+}
+
 /// Closes an app, so that its account is away.
 pub async fn close(client: &mut Client) {
     // What it changed last is saved first.
@@ -806,4 +833,210 @@ pub fn frames_played(client: &Client) -> usize {
         .iter()
         .filter(|p| p.starts_with("frame"))
         .count()
+}
+
+/// A server that does not keep to a channel's rules, for the tests of
+/// what a device does by itself. It stands between the devices that log
+/// in through it and a real server, and passes on everything both ways,
+/// but for two things a server should not do. It keeps a channel's new
+/// rules from one account's devices ([`RogueHub::keeps_rules_from`]).
+/// And it gives that account the floor itself, whatever the rules say
+/// ([`RogueHub::gives_floor_to`]): the real server is never asked, and
+/// the account's voice goes to the other devices behind the hub.
+pub struct RogueHub {
+    /// Where devices log in to be behind it: `127.0.0.1:port`.
+    pub addr: String,
+    state: Arc<Mutex<Rogue>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct Rogue {
+    /// The account it gives the floor, in lower case.
+    floor_to: Option<String>,
+    /// The account it keeps new rules from, in lower case.
+    no_rules_to: Option<String>,
+    /// The way to each device behind it, with its account in lower case.
+    devices: Vec<(
+        String,
+        UnboundedSender<tokio_tungstenite::tungstenite::Message>,
+    )>,
+    /// The stream it gives the next talk.
+    streams: u32,
+}
+
+impl Drop for RogueHub {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl RogueHub {
+    /// Starts one in front of the server at `server`.
+    pub async fn before(server: &str) -> RogueHub {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let state = Arc::new(Mutex::new(Rogue {
+            streams: 4_000_000,
+            ..Rogue::default()
+        }));
+        let upstream = format!("ws://{server}/ws");
+        let task = tokio::spawn({
+            let state = state.clone();
+            async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(rogue_connection(stream, upstream.clone(), state.clone()));
+                }
+            }
+        });
+        RogueHub { addr, state, task }
+    }
+
+    /// From here on the hub itself gives `account` the floor.
+    pub fn gives_floor_to(&self, account: &str) {
+        self.state.lock().unwrap().floor_to = Some(account.to_lowercase());
+    }
+
+    /// From here on `account`'s devices are not told of new rules.
+    pub fn keeps_rules_from(&self, account: &str) {
+        self.state.lock().unwrap().no_rules_to = Some(account.to_lowercase());
+    }
+}
+
+/// One device's connection through a [`RogueHub`].
+async fn rogue_connection(
+    stream: tokio::net::TcpStream,
+    upstream: String,
+    state: Arc<Mutex<Rogue>>,
+) {
+    use futures_util::{SinkExt, StreamExt};
+    use heimdall_proto::{
+        AudioDown, AudioUp, ClientMessage, RoomEvent, RoomRequest, ServerMessage,
+    };
+    use tokio_tungstenite::tungstenite::Message;
+    // Anything that is no WebSocket, such as the question where QUIC
+    // is, gets no answer: the device then uses the WebSocket alone.
+    let Ok(device) = tokio_tungstenite::accept_async(stream).await else {
+        return;
+    };
+    let Ok((server, _)) = tokio_tungstenite::connect_async(&upstream).await else {
+        return;
+    };
+    let (mut to_device, mut from_device) = device.split();
+    let (mut to_server, mut from_server) = server.split();
+    let (inject, mut injected) = unbounded_channel::<Message>();
+    let event = |event: RoomEvent| Message::text(ServerMessage::Room { event }.to_json());
+    let mut account = String::new();
+    // The room and stream of the talk the hub itself let this device
+    // start.
+    let mut talk: Option<(String, u32)> = None;
+    loop {
+        tokio::select! {
+            sent = from_device.next() => {
+                let Some(Ok(message)) = sent else { break };
+                let favored = state.lock().unwrap().floor_to.as_deref() == Some(account.as_str());
+                // To the devices of the other accounts behind the hub.
+                let talker = account.clone();
+                let others = |message: Message| {
+                    for (name, device) in &state.lock().unwrap().devices {
+                        if *name != talker {
+                            let _ = device.send(message.clone());
+                        }
+                    }
+                };
+                match &message {
+                    Message::Text(text) => match ClientMessage::from_json(text.as_str()) {
+                        Ok(ClientMessage::LoginStart { username, .. }) => {
+                            account = username.to_lowercase();
+                            state
+                                .lock()
+                                .unwrap()
+                                .devices
+                                .push((account.clone(), inject.clone()));
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::TalkStart { room, note, .. },
+                        }) if favored => {
+                            let stream = {
+                                let mut state = state.lock().unwrap();
+                                state.streams += 1;
+                                state.streams
+                            };
+                            others(event(RoomEvent::TalkStarted {
+                                room: room.clone(),
+                                stream,
+                                from: 0,
+                                note,
+                            }));
+                            let granted = event(RoomEvent::TalkGranted {
+                                room: room.clone(),
+                                stream,
+                            });
+                            talk = Some((room, stream));
+                            if to_device.send(granted).await.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::TalkEnd,
+                        }) if talk.is_some() => {
+                            if let Some((room, stream)) = talk.take() {
+                                others(event(RoomEvent::TalkEnded {
+                                    room,
+                                    stream,
+                                    reason: None,
+                                }));
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    },
+                    Message::Binary(bytes) => {
+                        if let (Some((_, stream)), Ok(up)) = (&talk, AudioUp::decode(bytes)) {
+                            let frame = AudioDown {
+                                stream: *stream,
+                                seq: up.seq,
+                                payload: up.payload,
+                            };
+                            others(Message::binary(frame.encode()));
+                            continue;
+                        }
+                    }
+                    Message::Close(_) => break,
+                    _ => {}
+                }
+                if to_server.send(message).await.is_err() {
+                    break;
+                }
+            }
+            sent = from_server.next() => {
+                let Some(Ok(message)) = sent else { break };
+                if let Message::Text(text) = &message
+                    && state.lock().unwrap().no_rules_to.as_deref() == Some(account.as_str())
+                    && matches!(
+                        ServerMessage::from_json(text.as_str()),
+                        Ok(ServerMessage::Room {
+                            event: RoomEvent::ChannelChanged { .. }
+                        })
+                    )
+                {
+                    continue;
+                }
+                if to_device.send(message).await.is_err() {
+                    break;
+                }
+            }
+            Some(message) = injected.recv() => {
+                if to_device.send(message).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    state
+        .lock()
+        .unwrap()
+        .devices
+        .retain(|(_, device)| !device.same_channel(&inject));
 }
