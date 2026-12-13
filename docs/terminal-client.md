@@ -207,8 +207,8 @@ Live talk always plays before missed voice messages.
 
 With `settings set play-missed on`, the voice messages from contacts
 that you missed play by themselves when the app connects, oldest first.
-It is off by default, and it belongs to your account. Talking or
-`play stop` ends that, and the rest stay missed. Voice messages in
+It is off by default, and it belongs to your account. Talking,
+deafening or `play stop` ends that, and the rest stay missed. Voice messages in
 channels never play by themselves. See
 [playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back).
 

@@ -717,3 +717,59 @@ pub async fn befriend(kim: &mut Client, sam: &mut Client) {
     sam.wait(|e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Kim" && c.mutual && c.online)))
         .await;
 }
+
+/// Makes Bo and Sam each other's contacts, with their conversation's
+/// encryption set up, as [`befriend`] does for Kim and Sam.
+pub async fn befriend_bo(bo: &mut Client, sam: &mut Client) {
+    bo.send(Command::AddContact("Sam@example.org".into()));
+    sam.wait_say("bo@example.org wants to add you as a contact")
+        .await;
+    sam.send(Command::AddContact("Bo".into()));
+    bo.wait_lists(|_, contacts| {
+        contacts
+            .iter()
+            .any(|c| c.name == "Sam" && c.mutual && c.online)
+    })
+    .await;
+    sam.wait_lists(|_, contacts| {
+        contacts
+            .iter()
+            .any(|c| c.name == "Bo" && c.mutual && c.online)
+    })
+    .await;
+}
+
+/// Talks for a moment in a conversation whose other member is away, so
+/// that the server keeps it for them as a voice message.
+pub async fn leave_voice(from: &mut Client, to: &Target) {
+    from.send(Command::TalkStart(to.clone()));
+    from.wait(|e| *e == talking(true, to)).await;
+    // Longer than the shortest talking the server keeps.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    from.send(Command::TalkStop);
+    from.wait(|e| *e == talking(false, to)).await;
+    // Until the server has stored it.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+}
+
+/// Closes an app, so that its account is away.
+pub async fn close(client: &mut Client) {
+    // What it changed last is saved first.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    client.send(Command::Quit);
+    client.wait(|e| matches!(e, Event::Closed(_))).await;
+}
+
+/// Whether the app says that a stored voice message of `name`'s plays.
+pub fn plays_from(e: &Event, name: &str) -> bool {
+    matches!(e, Event::Say(t) if t.to_lowercase().starts_with(&format!("{name}, ")))
+}
+
+/// How many frames of voice the app played.
+pub fn frames_played(client: &Client) -> usize {
+    client
+        .played()
+        .iter()
+        .filter(|p| p.starts_with("frame"))
+        .count()
+}

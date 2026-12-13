@@ -6534,62 +6534,6 @@ async fn a_listener_hears_and_reads_and_does_not_talk_or_write() {
     bo.send(Command::TalkStop);
 }
 
-/// Makes Bo and Sam each other's contacts, with their conversation's
-/// encryption set up, as [`befriend`] does for Kim and Sam.
-async fn befriend_bo(bo: &mut Client, sam: &mut Client) {
-    bo.send(Command::AddContact("Sam@example.org".into()));
-    sam.wait_say("bo@example.org wants to add you as a contact")
-        .await;
-    sam.send(Command::AddContact("Bo".into()));
-    bo.wait_lists(|_, contacts| {
-        contacts
-            .iter()
-            .any(|c| c.name == "Sam" && c.mutual && c.online)
-    })
-    .await;
-    sam.wait_lists(|_, contacts| {
-        contacts
-            .iter()
-            .any(|c| c.name == "Bo" && c.mutual && c.online)
-    })
-    .await;
-}
-
-/// Talks for a moment in a conversation whose other member is away, so
-/// that the server keeps it for them as a voice message.
-async fn leave_voice(from: &mut Client, to: &Target) {
-    from.send(Command::TalkStart(to.clone()));
-    from.wait(|e| *e == talking(true, to)).await;
-    // Longer than the shortest talking the server keeps.
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-    from.send(Command::TalkStop);
-    from.wait(|e| *e == talking(false, to)).await;
-    // Until the server has stored it.
-    tokio::time::sleep(Duration::from_millis(500)).await;
-}
-
-/// Closes an app, so that its account is away.
-async fn close(client: &mut Client) {
-    // What it changed last is saved first.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    client.send(Command::Quit);
-    client.wait(|e| matches!(e, Event::Closed(_))).await;
-}
-
-/// Whether the app says that a stored voice message of `name`'s plays.
-fn plays_from(e: &Event, name: &str) -> bool {
-    matches!(e, Event::Say(t) if t.to_lowercase().starts_with(&format!("{name}, ")))
-}
-
-/// How many frames of voice the app played.
-fn frames_played(client: &Client) -> usize {
-    client
-        .played()
-        .iter()
-        .filter(|p| p.starts_with("frame"))
-        .count()
-}
-
 /// With the account's setting on, the voice messages from contacts that
 /// were missed play when the app connects again, the oldest first, and
 /// are heard then. A channel's wait, as all of them do with the setting
@@ -6780,4 +6724,146 @@ async fn talking_or_stop_playing_ends_the_run_of_missed_voice_messages() {
         })
         .count();
     assert!(waiting >= 2, "{items:?}");
+}
+
+/// A run of contacts' missed voice messages leaves out whom the
+/// account does not want to hear now: nobody while it is busy, and not
+/// a contact whose notifications or voice are muted, or one that Solo
+/// keeps quiet. Those wait, as they do with the setting off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_of_missed_voice_messages_leaves_out_whom_you_do_not_want_to_hear() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    befriend(&mut kim, &mut sam).await;
+    befriend_bo(&mut bo, &mut sam).await;
+    let to_sam = Target::Contact("Sam".into());
+    let to_kim = Target::Contact("Kim".into());
+    let to_bo = Target::Contact("Bo".into());
+    sam.send(Command::SetPlayMissed(true));
+    sam.wait(|e| *e == Event::PlayMissed(true)).await;
+    // Kim's wait, however many, and nothing else does.
+    let only_kims = |n: u32| {
+        let of = to_kim.clone();
+        move |e: &Event| matches!(e, Event::Missed(counts) if *counts == vec![(of.clone(), n)])
+    };
+    let run_over = |e: &Event| matches!(e, Event::Say(t) if t == "No more missed voice messages.");
+
+    // Busy: nothing plays by itself.
+    sam.send(Command::SetStatus(Status {
+        availability: Availability::Busy,
+        message: String::new(),
+    }));
+    close(&mut sam).await;
+    leave_voice(&mut kim, &to_sam).await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.wait(only_kims(1)).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(frames_played(&sam), 0, "{:?}", sam.played());
+
+    // Not busy, with Kim's notifications muted: Bo's plays, Kim's waits.
+    sam.send(Command::SetStatus(Status::default()));
+    sam.send(Command::SetMuted(to_kim.clone(), true));
+    close(&mut sam).await;
+    leave_voice(&mut bo, &to_sam).await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.wait(|e| {
+        assert!(!plays_from(e, "kim"), "Kim's played: {e:?}");
+        plays_from(e, "bo")
+    })
+    .await;
+    sam.wait_all(&[&run_over, &only_kims(1)]).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(frames_played(&sam), 3, "{:?}", sam.played());
+
+    // Kim's voice muted: the same.
+    sam.send(Command::SetMuted(to_kim.clone(), false));
+    sam.send(Command::SetVoiceMuted(to_kim.clone(), true));
+    close(&mut sam).await;
+    leave_voice(&mut bo, &to_sam).await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.wait_all(&[&run_over, &only_kims(1)]).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(frames_played(&sam), 3, "{:?}", sam.played());
+
+    // Solo for Bo, turned on before the run starts: the same.
+    sam.send(Command::SetVoiceMuted(to_kim.clone(), false));
+    close(&mut sam).await;
+    leave_voice(&mut bo, &to_sam).await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.send(Command::Solo(Some(to_bo.clone())));
+    sam.wait_all(&[&run_over, &only_kims(1)]).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(frames_played(&sam), 3, "{:?}", sam.played());
+
+    // With none of that, Kim's play when he next comes back to more:
+    // the one that waited all along, then the new one.
+    close(&mut sam).await;
+    leave_voice(&mut kim, &to_sam).await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.wait_all(&[&run_over, &|e| *e == Event::Missed(Vec::new())])
+        .await;
+    assert_eq!(frames_played(&sam), 6, "{:?}", sam.played());
+}
+
+/// A voice message that is no longer there does not end the run: it is
+/// left out, and the ones after it play.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_message_that_is_gone_does_not_end_the_run() {
+    use heimdall_core::history::ItemKind;
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    befriend(&mut kim, &mut sam).await;
+    let to_sam = Target::Contact("Sam".into());
+    let to_kim = Target::Contact("Kim".into());
+    let missed = |n: u32| {
+        let of = to_kim.clone();
+        move |e: &Event| matches!(e, Event::Missed(counts) if *counts == vec![(of.clone(), n)])
+    };
+
+    // With the setting off, two wait for Sam: his device knows them and
+    // has downloaded neither.
+    close(&mut sam).await;
+    leave_voice(&mut kim, &to_sam).await;
+    leave_voice(&mut kim, &to_sam).await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.wait(missed(2)).await;
+    sam.send(Command::SetPlayMissed(true));
+    sam.wait(|e| *e == Event::PlayMissed(true)).await;
+    close(&mut sam).await;
+
+    // While he is away, Kim deletes the first for everyone and leaves a
+    // third.
+    kim.send(Command::History(to_sam.clone()));
+    let Event::History { items, .. } = kim.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let first = items
+        .iter()
+        .filter(|i| i.own && i.seq > 0 && matches!(i.kind, ItemKind::Voice { .. }))
+        .min_by_key(|i| i.seq)
+        .expect("Kim's first voice message, numbered by the server");
+    kim.send(Command::DeleteItem {
+        conversation: to_sam.clone(),
+        id: first.id,
+        everywhere: true,
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    leave_voice(&mut kim, &to_sam).await;
+
+    // Back, the two that are left play, and the run says it is over.
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.wait_all(&[
+        &|e| matches!(e, Event::Say(t) if t == "No more missed voice messages."),
+        &|e| *e == Event::Missed(Vec::new()),
+    ])
+    .await;
+    assert_eq!(frames_played(&sam), 6, "{:?}", sam.played());
 }

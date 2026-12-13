@@ -7202,6 +7202,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if on {
             // Voices playing now stop too, not only the next turns.
             self.cut_streams(|_| true);
+            // So does a run of contacts' missed voice messages that
+            // started by itself: what it did not play to the end stays
+            // missed, for when this device hears again.
+            self.end_auto_play();
         }
         if let Err(e) = crate::audio_settings::update(|s| s.deafened = on) {
             tracing::warn!("keeping deafened: {e:#}");

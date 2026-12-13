@@ -240,8 +240,9 @@ from a contact that are new to this device:
 - It marks each one heard when it has played to the end.
 - After the last one it says "No more missed voice messages."
 
-Talking ends the run. So does **Talk > Stop playing** (Ctrl+Shift+X),
-or `play stop` in the terminal apps. The voice message that was playing
+Talking ends the run. So does deafening this device, and so does
+**Talk > Stop playing** (Ctrl+Shift+X), or `play stop` in the terminal
+apps. The voice message that was playing
 and the ones after it stay missed. Play them with **Talk > Play missed
 voice messages** (Ctrl+P) or `play NAME`.
 
@@ -249,8 +250,8 @@ The run does not start while you are deafened, while your status is
 busy, or while you are talking. It leaves out a contact whose voice or
 notifications you muted, and every contact but the one you solo. Live
 talk comes first: the run waits for it. A voice message that is no
-longer available is left out and stays missed. If one cannot be
-downloaded within 30 seconds, the run ends.
+longer available is left out, and the run goes on with the next one. If
+one cannot be downloaded within 30 seconds, the run ends.
 
 Voice messages in channels never play by themselves.
 

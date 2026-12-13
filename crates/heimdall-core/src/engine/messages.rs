@@ -443,7 +443,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// the keys kept to read what the server stored of it.
     pub(super) fn forget_history(&mut self, id: &str) {
         if self.replay.as_ref().is_some_and(|r| r.room == id) {
-            self.stop_replay();
+            self.replay_gone();
         }
         if let Err(e) = self.history.drop_room(id) {
             tracing::warn!("deleting a conversation's history: {e:#}");
@@ -830,7 +830,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         let _ = self.history.remove(item.id);
         if self.replay.as_ref().is_some_and(|r| r.item == item.id) {
-            self.stop_replay();
+            self.replay_gone();
         }
         if let Some(conversation) = self.conversation_of(id) {
             self.emit(Event::ItemRemoved {
@@ -890,6 +890,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // settings may not be here yet.
             if matches!(self.conversation_of(&id), Some(Target::Contact(_))) {
                 self.auto_play_at = Some(Instant::now() + AUTO_PLAY_WAIT);
+                // A new run tries again what an earlier one could not
+                // play.
+                self.auto_skipped.clear();
             }
         }
         match (more, last) {
@@ -1039,7 +1042,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let _ = self.history.remove(item.id);
         if self.replay.as_ref().is_some_and(|r| r.item == item.id) {
-            self.stop_replay();
+            self.replay_gone();
         }
         if let Some(conversation) = self.conversation_of(&id) {
             self.emit(Event::ItemRemoved {
@@ -1664,6 +1667,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.downloading = None;
     }
 
+    /// The voice message that plays, or is being downloaded to play,
+    /// is gone from this device: it was deleted, or its conversation
+    /// was. A run of contacts' missed voice messages goes on with the
+    /// next one as soon as the engine is next due, if it still may.
+    fn replay_gone(&mut self) {
+        let run = self
+            .replay
+            .as_ref()
+            .is_some_and(|r| r.then == Then::Contacts);
+        self.stop_replay();
+        if run {
+            self.auto_play_at = Some(Instant::now());
+        }
+    }
+
     /// The stored turn asked for cannot be played. A run of contacts'
     /// missed voice messages leaves it out and goes on to the next.
     fn replay_failed(&mut self) -> Vec<Out> {
@@ -1720,7 +1738,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !self.vault.play_missed || self.deafened || self.talk != super::Talk::Idle {
             return Vec::new();
         }
-        self.auto_skipped.clear();
         self.auto_play_next(false)
     }
 
