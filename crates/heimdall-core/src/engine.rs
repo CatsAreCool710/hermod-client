@@ -2710,6 +2710,14 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The reports on their way to the server, by id: whom or what each
     /// is about, as said.
     reports_out: HashMap<String, String>,
+    /// What goes besides a report once the server says that it has
+    /// it, by the report's id: the copy for a channel's staff, and
+    /// whom to block.
+    reports_after: HashMap<String, reporting::After>,
+    /// The report the person last read in review, with the request it
+    /// was made from. Sending that request sends this report, and not
+    /// one made again from what the device holds by then.
+    reviewed: Option<(reporting::ReportRequest, reporting::Made)>,
     /// The servers whose staff keep this account out of public
     /// channels, and when that was last said: it is said once for the
     /// channels closed together, not once for each.
@@ -4041,6 +4049,8 @@ async fn session<M: Mic, S: Speaker>(
         sent_reports: Vec::new(),
         staff_reports: Vec::new(),
         reports_out: HashMap::new(),
+        reports_after: HashMap::new(),
+        reviewed: None,
         restricted_said: HashMap::new(),
         suspended_said: HashSet::new(),
         full_said: HashSet::new(),
@@ -9661,7 +9671,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.emit(Event::AdminChanged { role });
             }
             ServerMessage::ReportSent { id, added_to } => {
-                self.report_sent(&id, added_to.is_some());
+                out.extend(self.report_sent(&id, added_to.is_some()));
             }
             ServerMessage::ReportRefused { id, reason } => self.report_refused(&id, &reason),
             ServerMessage::ReportWithdrawn { .. } => self.report_withdrawn(),

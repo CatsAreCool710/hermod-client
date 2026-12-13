@@ -266,6 +266,13 @@ pub(super) struct StaffNote {
     pub key: Vec<u8>,
 }
 
+/// What goes besides a report, once the server says that it has the
+/// report: the copy for a channel's staff, and whom to block.
+pub(super) struct After {
+    pub staff: Option<StaffCopy>,
+    pub block: Option<String>,
+}
+
 /// The copy of a report that goes to a channel's staff, and to whom.
 pub(super) struct StaffCopy {
     pub channel: String,
@@ -740,9 +747,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             report.forward_note,
         ));
         if let Some(copy) = &staff {
+            // Each of them by address: the staff list comes from the
+            // channel's server, and the person sees whom it names.
+            let to: Vec<String> = copy
+                .to
+                .iter()
+                .map(|a| self.full_address(&a.address))
+                .collect();
             review.push(staff_copy_words(
                 &copy.channel,
-                copy.to.len(),
+                &to,
                 copy.report.from.is_some(),
             ));
         }
@@ -771,6 +785,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .into(),
             );
         };
+        // By the channel's staff list and rules as they stand now. What
+        // this device saved of them may be old: a channel that takes no
+        // reports now, or staff who are staff no longer.
+        if !self.rooms.get(room).is_some_and(|r| r.channel.is_some()) {
+            return Err(format!(
+                "{channel}'s staff list and rules have not arrived on this device yet, so the report cannot go to its admins now. Try again when the channel is connected, or send the report without that."
+            ));
+        }
         if self
             .channel_rules(room)
             .is_some_and(|rules| rules.no_reports)
@@ -796,7 +818,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let copy = ChannelReport {
             kind: CHANNEL_REPORT.into(),
-            id: report.id.clone(),
+            // An id of its own. With the report's id, someone on the
+            // channel's staff who also reads reports for a server
+            // could match this copy to the report that server has, and
+            // learn from the one what the reporter left out of the
+            // other, such as their name.
+            id: new_report_id(),
             room: room.clone(),
             about: address.clone(),
             category: report.category,
@@ -1102,21 +1129,40 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// [`Command::ReportReview`]: the report in words, to read before it
     /// is sent.
+    ///
+    /// The report is kept as it was made. Sending the same request
+    /// sends it, and not one made again: a recording that has finished
+    /// downloading since, or an item that changed, is not in it, since
+    /// the person did not read it there.
     pub(super) fn review_report(&mut self, request: ReportRequest) {
-        // The id is made when the report is sent: this one only stands
-        // in, so that the report is checked whole.
-        match self.make_report(&request, new_report_id()) {
-            Ok(made) => self.emit(Event::ReportReview {
-                request,
-                text: made.review,
-            }),
-            Err(problem) => self.say(problem),
+        let id = self.report_id(&request);
+        match self.make_report(&request, id) {
+            Ok(made) => {
+                let text = made.review.clone();
+                self.reviewed = Some((request.clone(), made));
+                self.emit(Event::ReportReview { request, text });
+            }
+            Err(problem) => {
+                self.reviewed = None;
+                self.say(problem);
+            }
         }
+    }
+
+    /// The id a report made from `request` goes with. A draft sent
+    /// again as it was keeps its id, so a server that did take it the
+    /// first time keeps it once. One that changed is a new report.
+    fn report_id(&mut self, request: &ReportRequest) -> String {
+        self.drafts()
+            .into_iter()
+            .find(|(_, draft)| draft.request == *request)
+            .map(|(kept, _)| kept.uid)
+            .unwrap_or_else(new_report_id)
     }
 
     /// [`Command::Report`]: sends the report. It is kept as a draft
     /// until the server says that it has it.
-    pub(super) fn send_report(&mut self, mut request: ReportRequest) -> Vec<Out> {
+    pub(super) fn send_report(&mut self, request: ReportRequest) -> Vec<Out> {
         // What it is about, to keep one draft for each. A request that
         // names nobody is not kept.
         let (subject, about) = match self.report_about(&request) {
@@ -1126,32 +1172,36 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return Vec::new();
             }
         };
-        // A draft sent again as it was keeps its id, so a server that
-        // did take it the first time keeps it once. One that changed
-        // is a new report.
-        let id = self
-            .drafts()
-            .into_iter()
-            .find(|(_, draft)| draft.request == request)
-            .map(|(kept, _)| kept.uid)
-            .unwrap_or_else(new_report_id);
-        match self.make_report(&request, id.clone()) {
+        let mut id = self.report_id(&request);
+        // The report as the person read it, if they read this one.
+        let made = match self.reviewed.take() {
+            Some((reviewed, made)) if reviewed == request => {
+                id = made.report.id.clone();
+                Ok(made)
+            }
+            _ => self.make_report(&request, id.clone()),
+        };
+        match made {
             Ok(made) => {
-                let mut out = vec![account(ClientMessage::Report {
+                let out = vec![account(ClientMessage::Report {
                     report: made.report,
                 })];
-                // What goes besides the report goes once: a draft of
-                // this report does not do it again.
-                if let Some(copy) = made.staff {
-                    out.extend(self.send_staff_copy(copy));
-                    request.channel_staff = false;
-                    request.channel_staff_named = false;
-                }
-                if request.block {
-                    if let ReportWho::Person(who) = &request.about {
-                        out.extend(self.block(super::BlockTarget::Person(who.clone()), true));
-                    }
-                    request.block = false;
+                // What goes besides the report waits until the server
+                // says that it has the report: nobody is blocked, and
+                // no copy goes to a channel's staff, for a report that
+                // was refused. The draft keeps both choices until then.
+                let block = match &request.about {
+                    ReportWho::Person(who) if request.block => Some(who.clone()),
+                    _ => None,
+                };
+                if made.staff.is_some() || block.is_some() {
+                    self.reports_after.insert(
+                        id.clone(),
+                        After {
+                            staff: made.staff,
+                            block,
+                        },
+                    );
                 }
                 self.keep_draft(
                     &id,
@@ -1187,7 +1237,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// `added` to the open report this account sent about the same
     /// person or channel within the last day. Its draft goes, and so
     /// does an older draft about the same person or channel.
-    pub(super) fn report_sent(&mut self, id: &str, added: bool) {
+    /// What the person chose besides the report is done now: the copy
+    /// for the channel's staff goes, and the person is blocked.
+    pub(super) fn report_sent(&mut self, id: &str, added: bool) -> Vec<Out> {
         let about = self.reports_out.remove(id);
         let own = self.domain.clone();
         self.say(report_sent_words(&own, about.as_deref(), added));
@@ -1205,6 +1257,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if gone {
             self.drafts_changed(false);
         }
+        let mut out = Vec::new();
+        if let Some(after) = self.reports_after.remove(id) {
+            if let Some(copy) = after.staff {
+                out.extend(self.send_staff_copy(copy));
+            }
+            if let Some(who) = after.block {
+                out.extend(self.block(super::BlockTarget::Person(who), true));
+            }
+        }
+        out
     }
 
     /// The server did not take a report this device sent: it stays as
@@ -1212,6 +1274,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// draft of says nothing.
     pub(super) fn report_refused(&mut self, id: &str, reason: &str) {
         let waited = self.reports_out.remove(id);
+        // Nobody is blocked and no copy goes for a report that was
+        // not taken.
+        self.reports_after.remove(id);
         let Some((_, mut draft)) = self.drafts().into_iter().find(|(kept, _)| kept.uid == id)
         else {
             if waited.is_some() {
@@ -1272,6 +1337,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             if kept.uid != id && other.subject == draft.subject {
                 let _ = self.history.remove_report_draft(&kept.uid);
                 self.reports_out.remove(&kept.uid);
+                self.reports_after.remove(&kept.uid);
             }
         }
         let kept = serde_json::to_vec(&draft)
@@ -1332,6 +1398,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     return;
                 }
                 self.reports_out.remove(&kept.uid);
+                self.reports_after.remove(&kept.uid);
                 self.say(format!("Deleted draft {number}."));
                 self.drafts_changed(false);
             }
@@ -1571,13 +1638,20 @@ fn report_sent_words(own: &str, about: Option<&str>, added: bool) -> String {
 
 /// An id for a new report: a UUID of version 7, as the server asks.
 /// What a report's review says about the copy for a channel's staff.
-fn staff_copy_words(channel: &str, people: usize, named: bool) -> String {
+fn staff_copy_words(channel: &str, to: &[String], named: bool) -> String {
+    /// Most of them named: the rest are counted.
+    const MOST_NAMED: usize = 10;
+    let mut names = to
+        .iter()
+        .take(MOST_NAMED)
+        .map(|address| one_line(address, 320))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if to.len() > MOST_NAMED {
+        names.push_str(&format!(" and {} more", to.len() - MOST_NAMED));
+    }
     format!(
-        "Also to {channel}'s admins, {}, {} your name: the words, and no recordings.",
-        match people {
-            1 => "1 person".to_string(),
-            n => format!("{n} people"),
-        },
+        "Also to {channel}'s admins, {names}, {} your name: the words, and no recordings.",
         if named { "with" } else { "without" },
     )
 }
@@ -1801,8 +1875,8 @@ mod tests {
         assert!(text.contains("\nFrom: someone who gives the address sam@example.org\n"));
         assert!(text.ends_with(&format!("No items.\n{CHANNEL_REPORT_CAUTION}")));
         assert_eq!(
-            staff_copy_words("Lobby", 1, true),
-            "Also to Lobby's admins, 1 person, with your name: the words, and no recordings."
+            staff_copy_words("Lobby", &["kim@example.org".to_string()], true),
+            "Also to Lobby's admins, kim@example.org, with your name: the words, and no recordings."
         );
     }
 

@@ -100,9 +100,9 @@ example.org is your server. It has, in order:
   person. When it is checked, sending the report also blocks them: their
   contact requests and channel invites no longer reach you, and they
   are not told. The review ends with a line that says so. The block is
-  made when the app sends the report, whether or not your server takes
-  it. When the app cannot make the report, it blocks nobody, and the
-  draft keeps this choice. To undo a block, see
+  made when your server says that it has the report. When your server
+  refuses the report, or the app cannot make it, nobody is blocked, and
+  the draft keeps this choice. To undo a block, see
   [blocking](other-servers.md#blocking).
 - **Review...**, the default button, and **Cancel**.
 
@@ -222,12 +222,13 @@ its report is sent, and when another report about the same person or
 channel is sent. Nothing else deletes a draft: it stays until you send
 it or delete it.
 
-What goes besides the report goes once. When the app makes the report
-and sends it, it also blocks the person and sends the copy to the
-channel's admins, if you chose those. The draft of that report then no
-longer asks for either. When the app cannot make the report, for
-example because a recording is too large, it blocks nobody and sends
-no copy. The draft then keeps both choices as you made them.
+What goes besides the report goes when your server says that it has
+the report. The app then blocks the person and sends the copy to the
+channel's admins, if you chose those. When your server refuses the
+report, when the connection ends before it answers, or when the app
+cannot make the report, for example because a recording is too large,
+the app blocks nobody and sends no copy. The draft then keeps both
+choices as you made them.
 
 To send a draft in the desktop app, do one of these:
 
@@ -274,8 +275,18 @@ This is off unless you choose it for a report. When you choose it:
 
 - Your app sends a copy of the report to each person on the channel's
   staff list, except you and the person you report. The review ends
-  with a line that says so, as in "Also to General's admins, 2 people,
-  without your name: the words, and no recordings."
+  with a line that names each of them, as in "Also to General's admins,
+  kim@example.org, ana@example.net, without your name: the words, and
+  no recordings." Past 10 people it names 10 and counts the rest, as
+  in "and 3 more". The staff list comes from the channel's server, so
+  read whom it names before you send.
+- Your app sends the copy only when the channel is connected and its
+  staff list and rules have arrived. Otherwise the review says
+  "General's staff list and rules have not arrived on this device yet,
+  so the report cannot go to its admins now. Try again when the channel
+  is connected, or send the report without that."
+- The copy has an id of its own. Nothing in it matches the report that
+  your server keeps.
 - The copy holds what happened, the items you ticked as plain words,
   and your note. It holds no recording: a voice message goes as its
   sender, its time and its length. It holds your address only if you
@@ -291,9 +302,10 @@ This is off unless you choose it for a report. When you choose it:
   nothing is sent. Leave some items out, shorten the note, or uncheck
   the box.
 - The copies do not go through your server's report queue. They are
-  held to the limits for contact requests and channel invites instead.
-  So they go even when your server refuses the report itself, for
-  example with "You have sent many reports recently. Try again later."
+  held to the limits for contact requests and channel invites. They go
+  only after your server has taken the report itself. When it refuses
+  the report, for example with "You have sent many reports recently.
+  Try again later.", no copy goes, and the draft keeps the choice.
 - You are not told what the channel's admins did.
 
 A channel can refuse these reports. Then the desktop app leaves the

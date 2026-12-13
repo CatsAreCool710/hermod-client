@@ -928,10 +928,16 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     else {
         unreachable!()
     };
+    // Each of them is named, so that he sees whom the channel's staff
+    // list sends it to.
+    let last = text.lines().last().unwrap_or_default();
     assert!(
-        text.ends_with(
-            "Also to Lobby's admins, 2 people, without your name: the words, and no recordings."
-        ),
+        last.starts_with("Also to Lobby's admins, ")
+            && last.ends_with(", without your name: the words, and no recordings.")
+            && last.contains("Kim@example.org")
+            && last.contains("Root@example.org")
+            && !last.contains("Bo@")
+            && !last.contains("Sam@"),
         "{text}"
     );
 
@@ -1004,13 +1010,32 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
         root.earlier()
     );
 
-    // With his name, if he chooses that. It is a second report to the
-    // staff, and it says who claims to have sent it. His server takes
-    // one report a day from an account this new; the copy for the
-    // channel's staff does not go through his server's report queue,
-    // and is held to the limits for notes instead.
+    // His server takes one report a day from an account this new, and
+    // refuses his second. No copy of a report that his server did not
+    // take goes to the channel's staff.
     sam.send(Command::Report(request(true)));
     sam.wait_say("You have sent many reports recently.").await;
+    // With the reporter's name, if the reporter chooses that. Root,
+    // who is a member still, sends one. It is a second report to the
+    // staff, and it says who claims to have sent it.
+    root.send(Command::History(lobby.clone()));
+    let Event::History { items, .. } = root.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let roots = items
+        .iter()
+        .find(|i| matches!(&i.kind, ItemKind::Text { text } if text == "get lost"))
+        .expect("what Bo wrote is in Root's history")
+        .id;
+    root.send(Command::Report(ReportRequest {
+        items: vec![ReportPick {
+            item: roots,
+            audio: true,
+        }],
+        ..request(true)
+    }));
+    root.wait_say("Report sent to").await;
     kim.wait(|e| matches!(e, Event::ChannelReportArrived { channel } if channel == "Lobby"))
         .await;
     let kept = listed(&mut kim, 2).await;
@@ -1018,9 +1043,13 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
         kept[1]
             .text
             .to_lowercase()
-            .contains("from: someone who gives the address sam@example.org"),
+            .contains("from: someone who gives the address root@example.org"),
         "{}",
         kept[1].text
+    );
+    assert!(
+        !kept.iter().any(|k| k.text.to_lowercase().contains("sam@")),
+        "{kept:?}"
     );
     // Kim deletes the first from this device.
     kim.send(reports(ChannelReportAct::Delete(kept[0].number)));
@@ -1227,6 +1256,92 @@ async fn drafts_of(client: &mut Client) -> Vec<heimdall_core::engine::ReportDraf
     }
 }
 
+/// A report goes as its sender read it in review. What the device
+/// holds by the time it is sent does not change it: here the person
+/// reported deletes what they wrote in between.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_goes_as_it_was_read_in_review() {
+    use heimdall_core::engine::{ReportPick, ReportRequest, ReportWho};
+    use heimdall_core::history::ItemKind;
+    use heimdall_proto::report::ReportedKind;
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut root = Client::start(&server, "Root", PASSWORD);
+    root.wait(|e| matches!(e, Event::Admin { .. })).await;
+    befriend(&mut kim, &mut sam).await;
+    let (to_sam, to_kim) = (Target::Contact("Sam".into()), Target::Contact("Kim".into()));
+    kim.send(Command::SendMessage {
+        to: to_sam.clone(),
+        text: "get lost".into(),
+        reply_to: None,
+    });
+    sam.wait(|e| matches!(e, Event::Item { live: true, item, .. } if !item.own))
+        .await;
+    sam.send(Command::History(to_kim.clone()));
+    let Event::History { items, .. } = sam.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let item = items
+        .iter()
+        .find(|i| matches!(&i.kind, ItemKind::Text { text } if text == "get lost"))
+        .expect("what Kim wrote is in the history")
+        .id;
+    let request = ReportRequest {
+        items: vec![ReportPick { item, audio: true }],
+        ..ReportRequest::about(ReportWho::Person("Kim".into()), Some(to_kim.clone()))
+    };
+    sam.send(Command::ReportReview(request.clone()));
+    let Event::ReportReview { text, .. } =
+        sam.wait(|e| matches!(e, Event::ReportReview { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(text.contains(": get lost"), "{text}");
+
+    // Kim deletes it for everyone, and it is gone from Sam's device.
+    kim.send(Command::History(to_sam.clone()));
+    let Event::History { items, .. } = kim.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let mine = items
+        .iter()
+        .find(|i| i.own && i.seq > 0 && i.line().ends_with("get lost"))
+        .expect("Kim's own, numbered by the server");
+    kim.send(Command::DeleteItem {
+        conversation: to_sam,
+        id: mine.id,
+        everywhere: true,
+    });
+    sam.wait(|e| matches!(e, Event::ItemRemoved { conversation, .. } if *conversation == to_kim))
+        .await;
+
+    // The report Sam read goes, with what Kim wrote in it.
+    sam.send(Command::Report(request.clone()));
+    sam.wait_say("Report sent to").await;
+    let Event::Admin { reports, .. } = root
+        .wait(|e| matches!(e, Event::Admin { reports, .. } if reports.len() == 1))
+        .await
+    else {
+        unreachable!()
+    };
+    assert!(
+        matches!(
+            reports[0].items.as_slice(),
+            [item] if matches!(&item.kind, ReportedKind::Text { text } if text == "get lost")
+        ),
+        "{:?}",
+        reports[0].items
+    );
+    // A report that was not read in review is made from what the
+    // device holds, and the item is no longer there.
+    sam.send(Command::Report(request));
+    sam.wait_say("An item you chose is no longer in this device's history.")
+        .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
     use heimdall_core::engine::{ReportDraftAct, ReportRequest, ReportWho};
@@ -1257,7 +1372,12 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
     // kept, and said when Sam is next logged in.
     let mut sam = login();
     assert!(drafts_of(&mut sam).await.is_empty());
-    let first = about("Kim", "a private note");
+    // He chose to block Kim with it. Nobody is blocked for a report
+    // that the server has not said it has.
+    let first = ReportRequest {
+        block: true,
+        ..about("Kim", "a private note")
+    };
     sam.send(Command::Report(first.clone()));
     quit(sam).await;
     let mut sam = login();
@@ -1298,9 +1418,22 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
     };
     assert_eq!(request, first);
     assert!(text.contains("Your note: a private note"), "{text}");
+    assert!(
+        !sam.earlier().iter().any(|e| e.contains("Blocked kim")),
+        "{:?}",
+        sam.earlier()
+    );
     sam.send(Command::Report(request));
-    sam.wait_say("Report sent to example.org").await;
-    assert!(drafts_of(&mut sam).await.is_empty());
+    // Kim is blocked once the server says that it has the report.
+    sam.wait_all(&[
+        &|e| matches!(e, Event::Say(said) if said.starts_with("Report sent to example.org")),
+        &|e| matches!(e, Event::Say(said) if said.starts_with("Blocked kim@example.org.")),
+        &|e| matches!(e, Event::Blocked { people, .. } if people == &["kim@example.org".to_string()]),
+    ])
+    .await;
+    sam.send(Command::ReportDrafts(ReportDraftAct::List));
+    sam.wait(|e| matches!(e, Event::ReportDrafts { drafts, asked: true } if drafts.is_empty()))
+        .await;
     sam.send(Command::SentReports);
     let Event::SentReports { reports, .. } =
         sam.wait(|e| matches!(e, Event::SentReports { .. })).await
@@ -1342,8 +1475,9 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
     assert_eq!(drafts[0].number, number);
 
     // Blocking goes with a report only when asked, the review says so,
-    // and it is done once: the draft of a report that was not taken
-    // does not block again. One draft is kept for each person.
+    // and it is done when the server has the report: a report that was
+    // not taken blocks nobody, and its draft keeps the choice. One
+    // draft is kept for each person.
     let third = ReportRequest {
         block: true,
         ..about("Bo", "about Bo, again")
@@ -1362,12 +1496,12 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
     );
     assert!(!sam.earlier().iter().any(|e| e.contains("Blocked bo")));
     sam.send(Command::Report(third));
-    sam.wait_all(&[
-        &|e| matches!(e, Event::Say(said) if said.starts_with("Blocked bo@example.org.")),
-        &|e| matches!(e, Event::Blocked { people, .. } if people == &["bo@example.org".to_string()]),
-        &|e| matches!(e, Event::Say(said) if said.contains("The report about bo was not sent")),
-    ])
-    .await;
+    sam.wait_say("The report about bo was not sent").await;
+    assert!(
+        !sam.earlier().iter().any(|e| e.contains("Blocked bo")),
+        "{:?}",
+        sam.earlier()
+    );
     sam.send(Command::ReportDrafts(ReportDraftAct::List));
     let Event::ReportDrafts { drafts, .. } = sam
         .wait(|e| matches!(e, Event::ReportDrafts { asked: true, .. }))
@@ -1377,7 +1511,7 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
     };
     assert_eq!(drafts[0].request.note, "about Bo, again");
     assert_eq!(drafts.len(), 1);
-    assert!(!drafts[0].request.block);
+    assert!(drafts[0].request.block);
     assert_ne!(drafts[0].number, number);
 
     // A channel is not blocked, and a draft that is not there is not
