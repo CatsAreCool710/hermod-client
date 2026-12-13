@@ -638,18 +638,9 @@ impl Capture {
         })
     }
 
-    /// With VOX on, `heard` is told when you start speaking and when you
-    /// stop: the engine starts and ends a turn on it.
-    pub fn on_voice(&self, heard: impl Fn(bool) + Send + 'static) {
-        self.on_news(move |news| {
-            if let MicNews::Speaking(on) = news {
-                heard(on);
-            }
-        });
-    }
-
-    /// Everything the microphone has to tell: what [`Capture::on_voice`]
-    /// is told, and that this device could not keep up.
+    /// Everything the microphone has to tell: with voice activity on,
+    /// when you start speaking and when you stop, and that this device
+    /// could not keep up.
     pub fn on_news(&self, news: impl Fn(MicNews) + Send + 'static) {
         *self.voice.lock() = Some(Box::new(news));
     }
