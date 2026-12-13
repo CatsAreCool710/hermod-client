@@ -29,7 +29,7 @@ use heimdall_proto::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Command, Event, MAX_SERVER_TEXT, Mic, Out, ReportForward, Session, Speaker, account, domain_of,
+    Event, MAX_SERVER_TEXT, Mic, Out, ReportForward, Session, Speaker, account, domain_of,
     one_line, room, target_name,
 };
 use crate::audio::Codec;
