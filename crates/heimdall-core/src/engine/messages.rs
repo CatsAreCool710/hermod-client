@@ -53,6 +53,10 @@ const MOST_TEXT_DAYS: u32 = 90;
 const MOST_VOICE_HOURS: u32 = 7 * 24;
 /// How long to wait for a turn being downloaded.
 const DOWNLOAD_WAIT: Duration = Duration::from_secs(30);
+/// How long after a contact's missed voice messages are listed the run
+/// that plays them starts: by then the other contacts' are listed too,
+/// and the oldest of them all is first.
+const AUTO_PLAY_WAIT: Duration = Duration::from_secs(2);
 
 /// A stored turn being played.
 pub(super) struct Replay {
@@ -68,10 +72,22 @@ pub(super) struct Replay {
     next: Instant,
     /// Not started yet: waiting for the pause before it, or for its audio.
     started: bool,
-    /// Go on to the next missed turn of the room afterwards.
-    chain: bool,
+    /// What plays after it.
+    then: Then,
     /// While its audio is being downloaded: when it was asked for.
     asked: Option<Instant>,
+}
+
+/// What plays when a stored turn is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Then {
+    /// Nothing.
+    Stop,
+    /// The next missed turn of the same conversation.
+    Room,
+    /// The oldest missed turn of any contact: a run that started by
+    /// itself when the app connected ([`Session::set_play_missed`]).
+    Contacts,
 }
 
 /// What a stored or live note said, once checked.
@@ -868,6 +884,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 });
             }
             self.missed_changed();
+            // With the account's setting on, a contact's play by
+            // themselves, once every conversation has had the time to
+            // list its own. The setting is read then: the account's
+            // settings may not be here yet.
+            if matches!(self.conversation_of(&id), Some(Target::Contact(_))) {
+                self.auto_play_at = Some(Instant::now() + AUTO_PLAY_WAIT);
+            }
         }
         match (more, last) {
             (true, Some(after)) => vec![room(RoomRequest::Missed { room: id, after })],
@@ -1464,7 +1487,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         };
         match self.history.next_missed(&id, 0) {
-            Ok(Some(item)) => self.play(id, item, true, false),
+            Ok(Some(item)) => self.play(id, item, Then::Room, false),
             _ => {
                 self.say(format!(
                     "No missed voice messages in {}.",
@@ -1480,7 +1503,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         };
         match self.history.item(item) {
-            Ok(Some(found)) if found.room == id => self.play(id, found, false, false),
+            Ok(Some(found)) if found.room == id => self.play(id, found, Then::Stop, false),
             _ => Vec::new(),
         }
     }
@@ -1491,14 +1514,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         };
         match self.history.item(item) {
-            Ok(Some(found)) => self.play(id, found, false, false),
+            Ok(Some(found)) => self.play(id, found, Then::Stop, false),
             _ => Vec::new(),
         }
     }
 
     /// Plays a stored turn, downloading it first if need be.
-    fn play(&mut self, id: String, item: HistoryItem, chain: bool, paused: bool) -> Vec<Out> {
-        self.play_frames(id, item, chain, paused, None)
+    fn play(&mut self, id: String, item: HistoryItem, then: Then, paused: bool) -> Vec<Out> {
+        self.play_frames(id, item, then, paused, None)
     }
 
     /// Plays a stored turn: `frames` if given (just downloaded), else those
@@ -1507,7 +1530,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         &mut self,
         id: String,
         item: HistoryItem,
-        chain: bool,
+        then: Then,
         paused: bool,
         fetched: Option<Vec<Vec<u8>>>,
     ) -> Vec<Out> {
@@ -1534,7 +1557,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     pushed: 0,
                     next: Instant::now(),
                     started: false,
-                    chain,
+                    then,
                     asked: Some(Instant::now()),
                 });
                 self.downloading = Some((id.clone(), item.seq));
@@ -1542,6 +1565,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     room: id,
                     seq: item.seq,
                 })];
+            }
+            // A run of contacts' missed voice messages leaves it out
+            // without a word, and goes on to the next.
+            _ if then == Then::Contacts => {
+                self.auto_skipped.push(item.id);
+                return self.auto_play_next(paused);
             }
             _ => {
                 self.say("That voice message is no longer available.");
@@ -1565,7 +1594,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             pushed: 0,
             next: Instant::now() + wait + LEAD,
             started: false,
-            chain,
+            then,
             asked: None,
         });
         Vec::new()
@@ -1585,8 +1614,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         self.downloading = None;
         let Ok(Some(item)) = self.history.by_seq(&id, seq) else {
-            self.stop_replay();
-            return Vec::new();
+            return self.replay_failed();
         };
         // It must be the turn asked for: the same id and talker as the one
         // listed, not another the server swapped in.
@@ -1595,8 +1623,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .filter(|(m, (t, _), _)| to_b64(t) == item.uid && m.address == item.from)
         else {
             self.say("That voice message could not be opened.");
-            self.stop_replay();
-            return Vec::new();
+            return self.replay_failed();
         };
         let mut opened: Vec<(u64, Vec<u8>)> = frames
             .iter()
@@ -1615,16 +1642,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let frames: Vec<Vec<u8>> = opened.into_iter().map(|(_, f)| f).collect();
         if frames.is_empty() {
             self.say("That voice message could not be opened.");
-            self.stop_replay();
-            return Vec::new();
+            return self.replay_failed();
         }
         if let Err(e) = self.history.set_frames(item.id, &frames) {
             tracing::warn!("could not keep a downloaded turn: {e:#}");
         }
-        let chain = self.replay.as_ref().is_some_and(|r| r.chain);
+        let then = self.replay.as_ref().map_or(Then::Stop, |r| r.then);
         if self.replay.as_ref().is_some_and(|r| r.item == item.id) {
             let item = self.history.item(item.id).ok().flatten().unwrap_or(item);
-            return self.play_frames(id, item, chain, false, Some(frames));
+            return self.play_frames(id, item, then, false, Some(frames));
         }
         Vec::new()
     }
@@ -1638,9 +1664,105 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.downloading = None;
     }
 
+    /// The stored turn asked for cannot be played. A run of contacts'
+    /// missed voice messages leaves it out and goes on to the next.
+    fn replay_failed(&mut self) -> Vec<Out> {
+        let run = self
+            .replay
+            .as_ref()
+            .filter(|r| r.then == Then::Contacts)
+            .map(|r| r.item);
+        self.stop_replay();
+        match run {
+            Some(item) => {
+                self.auto_skipped.push(item);
+                self.auto_play_next(true)
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// Missed voice messages from contacts play by themselves when the
+    /// app connects again, or wait to be played: the account's setting,
+    /// on every device.
+    pub(super) fn set_play_missed(&mut self, on: bool) -> Vec<Out> {
+        self.say(if on {
+            "Missed voice messages from contacts now play when you come back."
+        } else {
+            "Missed voice messages from contacts now wait for you to play them."
+        });
+        if !on {
+            self.end_auto_play();
+        }
+        self.edit(move |v| v.play_missed = on)
+    }
+
+    /// Ends a run of contacts' missed voice messages, and one about to
+    /// start. What was not played to its end stays missed.
+    pub(super) fn end_auto_play(&mut self) {
+        self.auto_play_at = None;
+        if self
+            .replay
+            .as_ref()
+            .is_some_and(|r| r.then == Then::Contacts)
+        {
+            self.stop_replay();
+        }
+    }
+
+    /// Starts the run of contacts' missed voice messages when it is due.
+    fn auto_play_due(&mut self) -> Vec<Out> {
+        if self.auto_play_at.is_none_or(|at| at > Instant::now()) {
+            return Vec::new();
+        }
+        self.auto_play_at = None;
+        // Not over our own talking, and not for someone who hears no one.
+        if !self.vault.play_missed || self.deafened || self.talk != super::Talk::Idle {
+            return Vec::new();
+        }
+        self.auto_skipped.clear();
+        self.auto_play_next(false)
+    }
+
+    /// Plays the oldest missed voice message of any contact, if there is
+    /// one, and the ones after it.
+    fn auto_play_next(&mut self, paused: bool) -> Vec<Out> {
+        match self.next_missed_contact() {
+            Some((id, item)) => self.play(id, item, Then::Contacts, paused),
+            None => Vec::new(),
+        }
+    }
+
+    /// The oldest voice message not heard yet from a contact, among the
+    /// contacts whose voice and alerts are wanted now, leaving out what
+    /// this run could not play. Never a channel's.
+    fn next_missed_contact(&mut self) -> Option<(String, HistoryItem)> {
+        let rooms: Vec<String> = self
+            .rooms
+            .iter()
+            .filter(|(id, r)| {
+                matches!(r.conversation, Target::Contact(_))
+                    && !self.prefs(&r.conversation).voice_muted
+                    && self.wants_alerts(id)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        rooms
+            .into_iter()
+            .filter_map(|id| {
+                let item = self.history.oldest_missed(&id, &self.auto_skipped).ok()??;
+                Some((id, item))
+            })
+            .min_by_key(|(_, item)| (item.at, item.id))
+    }
+
     /// When the replay next needs the engine.
     pub(super) fn replay_due(&self) -> Option<Instant> {
-        let r = self.replay.as_ref()?;
+        let Some(r) = self.replay.as_ref() else {
+            // Nothing plays: a run of contacts' missed voice messages
+            // may be about to.
+            return self.auto_play_at;
+        };
         if let Some(asked) = r.asked {
             // Waiting for its download, but not for ever.
             return Some(asked + DOWNLOAD_WAIT);
@@ -1657,7 +1779,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // Live talk comes first: the turn waits until it is over.
         let live = self.streams.values().any(|i| !i.ignored);
         let Some(r) = self.replay.as_mut() else {
-            return Vec::new();
+            return self.auto_play_due();
         };
         let now = Instant::now();
         if let Some(asked) = r.asked {
@@ -1713,10 +1835,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             });
         }
         self.missed_changed();
-        if done.chain {
-            match self.history.next_missed(&done.room, done.item) {
-                Ok(Some(next)) => return self.play(done.room, next, true, true),
+        match done.then {
+            Then::Stop => {}
+            Then::Room => match self.history.next_missed(&done.room, done.item) {
+                Ok(Some(next)) => return self.play(done.room, next, Then::Room, true),
                 _ => self.say("No more missed voice messages."),
+            },
+            Then::Contacts => {
+                // Played once in this run, even if marking it heard
+                // failed.
+                self.auto_skipped.push(done.item);
+                match self.next_missed_contact() {
+                    Some((id, next)) => return self.play(id, next, Then::Contacts, true),
+                    None => self.say("No more missed voice messages."),
+                }
             }
         }
         Vec::new()

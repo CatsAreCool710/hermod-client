@@ -415,6 +415,12 @@ list.
   for it.
 - **Ctrl+Shift+P** (Talk, Play again) replays the last one played, and **Ctrl+Shift+X**
   stops playing.
+- With **File > Settings > Output > Play missed voice messages from
+  contacts when you come back** on, the voice messages from contacts
+  that you missed play by themselves when Heimdall connects, oldest
+  first. It is off by default. Talking or **Ctrl+Shift+X** ends that,
+  and the rest stay missed. Voice messages in channels never play by
+  themselves. See [playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back).
 
 ## The menus
 
@@ -1001,7 +1007,7 @@ the Account dialog.
 |----------|---------------|
 | Talking | Push-to-talk key; the global push-to-talk key (none by default); push-to-talk key mode: hold to talk (double-tap to lock on), or press to start and stop; "Announce who can hear when I talk"; "Always say which server someone on another server is on, as in Kim from example.net" (off by default, see [people on other servers](other-servers.md#addresses)). |
 | Input | Microphone, "The system's default" or one by name, and its volume; "Voice activity: talk when I speak, with no key", off by default, "Voice activity sensitivity" (medium by default) and "Stop talking after silence of" (1 second by default); "Noise suppression": off (the default), low, medium or high; "Echo cancellation" and "Automatic gain", off by default; "If this device is too slow for these effects": turn them off until you stop talking (the default), warn, or nothing; "Voice quality I send": auto (the default: standard, lowered automatically on a poor connection), ultra low, very low, low, medium, standard or high. |
-| Output | Speakers, "The system's default" or one by name, and the volume of everything Heimdall plays; "Deafen"; "Hear others while talking (duplex)": full duplex (the default) or half duplex, which silences every voice and sound while you talk; "Other conversations while you talk": play as usual, play quieter (the default) or silent; "Hear yourself when you talk from another device of your account", off by default; "Sync conversation volumes across your devices", on by default; "Speed of missed voice messages": normal speed (the default), or 1.25 to 2 times as fast. See [audio on this computer](settings.md#audio-on-this-computer). Input and Output hold for every Heimdall app on this computer, and change at once. |
+| Output | Speakers, "The system's default" or one by name, and the volume of everything Heimdall plays; "Deafen"; "Hear others while talking (duplex)": full duplex (the default) or half duplex, which silences every voice and sound while you talk; "Other conversations while you talk": play as usual, play quieter (the default) or silent; "Hear yourself when you talk from another device of your account", off by default; "Sync conversation volumes across your devices", on by default; "Speed of missed voice messages": normal speed (the default), or 1.25 to 2 times as fast; "Play missed voice messages from contacts when you come back", off by default, which belongs to your account and holds on every device, and which you can change only while logged in. See [audio on this computer](settings.md#audio-on-this-computer) and [playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back). The other Input and Output settings hold for every Heimdall app on this computer, and change at once. |
 | Sounds | The sound pack, and each sound to play, turn on or off, or change. See [the Sounds page](#the-sounds-page). |
 | Speech | "Speak announcements through the screen reader"; "Read messages aloud as they arrive". |
 | Notifications | "Show desktop notifications when Heimdall is not in front", on by default. See [messages and nudges](#messages-and-nudges). |

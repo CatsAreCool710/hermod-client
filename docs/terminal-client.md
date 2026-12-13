@@ -205,6 +205,13 @@ Missed voice messages are fetched from the server when you are back,
 counted (`missed` says where they are), and played by hand with `play`.
 Live talk always plays before missed voice messages.
 
+With `settings set play-missed on`, the voice messages from contacts
+that you missed play by themselves when the app connects, oldest first.
+It is off by default, and it belongs to your account. Talking or
+`play stop` ends that, and the rest stay missed. Voice messages in
+channels never play by themselves. See
+[playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back).
+
 ## Command groups
 
 The other commands come in groups, each acting on the selected conversation

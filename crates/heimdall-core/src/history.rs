@@ -1166,6 +1166,28 @@ impl History {
         Ok(row.and_then(|r| self.row_item(&r)))
     }
 
+    /// The oldest turn not heard yet in a room, leaving out the items
+    /// `but`.
+    pub fn oldest_missed(
+        &mut self,
+        room: &str,
+        but: &[i64],
+    ) -> anyhow::Result<Option<HistoryItem>> {
+        // Numbers of this device's own, so they go into the query as
+        // they are.
+        let but = but.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let row = block(
+            sqlx::query(&format!(
+                "SELECT {} FROM items WHERE room = ? AND kind = 1 AND heard = 0
+                 AND id NOT IN ({but}) ORDER BY at, id LIMIT 1",
+                Self::COLUMNS
+            ))
+            .bind(room)
+            .fetch_optional(&mut self.conn),
+        )?;
+        Ok(row.and_then(|r| self.row_item(&r)))
+    }
+
     /// When the latest message or turn was sent, per room.
     pub fn latest(&mut self) -> anyhow::Result<Vec<(String, i64)>> {
         Ok(block(

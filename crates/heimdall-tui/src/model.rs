@@ -1850,6 +1850,7 @@ impl Model {
             | Event::ServerLists { .. } => {}
             // What `settings` shows; the engine says a change.
             Event::LocalAccount { on, .. } => self.settings.local_account = on,
+            Event::PlayMissed(on) => self.settings.play_missed = on,
             // The connection is down; the engine has said so, and gets it
             // back by itself. The status line shows it meanwhile.
             Event::Reconnecting => {

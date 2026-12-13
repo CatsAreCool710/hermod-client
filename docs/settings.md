@@ -4,7 +4,8 @@ Heimdall keeps two kinds of settings:
 
 - **Your account's**, which go to every device you use through your
   encrypted account storage: your display name, status and status
-  message, auto-joining invites, and each conversation's pin, Mute
+  message, auto-joining invites, playing missed voice messages from
+  contacts when you come back, and each conversation's pin, Mute
   notifications, Mute voice, volume and read-aloud settings. The server
   stores it but cannot open it.
 - **This computer's**: the push-to-talk key, speech, sounds, how much history this
@@ -35,7 +36,7 @@ Settings:
 |----------|---------------|
 | Talking | The push-to-talk key; a global push-to-talk key that works from any app (none by default); whether you hold it to talk (double-tap to lock talking on) or press it to start and stop; announce who can hear when you start talking (on by default); always say which server someone on another server is on (off by default: it is said the first time in each conversation, and whenever two people there share a name). |
 | Input | Microphone and its volume, voice activity, noise suppression, echo cancellation, automatic gain, what to do if this device is too slow for these effects, and voice quality. |
-| Output | Speakers and the volume of everything Heimdall plays, deafen (also Ctrl+Shift+D), whether you hear others while you talk (duplex), other conversations while you talk, hearing yourself from your other devices, syncing volumes, and how fast missed voice messages play. |
+| Output | Speakers and the volume of everything Heimdall plays, deafen (also Ctrl+Shift+D), whether you hear others while you talk (duplex), other conversations while you talk, hearing yourself from your other devices, syncing volumes, how fast missed voice messages play, and playing missed voice messages from contacts when you come back (off by default; your account's, on every device). |
 | Sounds | The sound pack, the sound volume, and each sound to play, turn on or off, or change (see [sounds](sounds.md)). |
 | Speech | Speak announcements (also Ctrl+Shift+S); read messages aloud as they arrive. |
 | History | Most messages and voice messages saved per conversation, and most space in all (10,000, 1,000 and 200 MB unless you change them); clear all history. |
@@ -61,6 +62,7 @@ Enter on one puts `settings set NAME ` on the command line.
 | `status` | account | `available`, `away`, `busy` or `invisible` |
 | `status-message` | account | up to 100 characters, or `none` |
 | `auto-join` | account | `on` or `off` |
+| `play-missed` | account | `on` or `off`: play the voice messages from contacts that you missed when the app connects again. `off` by default. See [playing what you missed when you come back](#playing-what-you-missed-when-you-come-back). |
 | `invites-from` | account | `anyone`, `server` or `contacts`: whose contact requests and channel invites reach you. `anyone` by default. See [people on other servers](other-servers.md#whose-requests-and-invites-reach-you). |
 | `local-account` | account | `on` or `off`: make the account local to your server. `off` by default, unless the server starts new accounts as local. The app asks before it leaves channels. If the server's admins set it, only they can change it. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
 | `sort` | account | `added`, `name`, `online` or `recent` |
@@ -218,6 +220,39 @@ When you talk from another device of your account, this one says so, as
 in "You are talking in Lobby from another device.", and does not play your
 voice. Turn on "Hear yourself" (the desktop app's Settings, Output, or
 `settings set hear-yourself on`) to hear it here too.
+
+### Playing what you missed when you come back
+
+Heimdall can play the voice messages from contacts that you missed, by
+itself, when you come back. Turn on **File > Settings > Output > Play
+missed voice messages from contacts when you come back**, or run
+`settings set play-missed on`. It is off by default. The setting belongs
+to your account, so it holds on every device you use.
+
+With it on, this happens when Heimdall connects and finds voice messages
+from a contact that are new to this device:
+
+- Two seconds later, it plays every missed voice message from your
+  contacts, one after another, oldest first. A voice message that you
+  left unplayed earlier is one of them.
+- It announces each one as it does when you play it yourself, such as
+  "Kim, 5 minutes ago, 9 seconds."
+- It marks each one heard when it has played to the end.
+- After the last one it says "No more missed voice messages."
+
+Talking ends the run. So does **Talk > Stop playing** (Ctrl+Shift+X),
+or `play stop` in the terminal apps. The voice message that was playing
+and the ones after it stay missed. Play them with **Talk > Play missed
+voice messages** (Ctrl+P) or `play NAME`.
+
+The run does not start while you are deafened, while your status is
+busy, or while you are talking. It leaves out a contact whose voice or
+notifications you muted, and every contact but the one you solo. Live
+talk comes first: the run waits for it. A voice message that is no
+longer available is left out and stays missed. If one cannot be
+downloaded within 30 seconds, the run ends.
+
+Voice messages in channels never play by themselves.
 
 ### Voice activity
 

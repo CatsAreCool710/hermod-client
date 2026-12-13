@@ -484,6 +484,13 @@ pub enum Command {
     /// Join invitations from verified contacts at once, or have every
     /// invitation wait.
     SetAutoJoin(bool),
+    /// Play the voice messages from contacts that were missed, oldest
+    /// first, when the app connects again; or have them wait. Kept with
+    /// the account, off to start with. Talking or
+    /// [`Command::StopPlaying`] ends such a run, and what it did not
+    /// play to the end stays missed. A channel's voice messages never
+    /// play by themselves. Answered with [`Event::PlayMissed`].
+    SetPlayMissed(bool),
     /// Turn down someone who added you as a contact (by name or address,
     /// from [`Event::ContactRequests`]). They are not told. To accept,
     /// add them back: [`Command::AddContact`].
@@ -1387,6 +1394,10 @@ pub enum Event {
         locked: bool,
         domain: String,
     },
+    /// Whether missed voice messages from contacts play by themselves
+    /// when the app connects again ([`Command::SetPlayMissed`]): sent
+    /// after login, and when it changes on any device of the account.
+    PlayMissed(bool),
     /// The engine did not do what a command asked, and asks first:
     /// `question` is put to the user, and `command` is sent if they say
     /// yes. Nothing is sent otherwise. An invite-only channel whose name
@@ -2226,6 +2237,10 @@ struct Vault {
     /// Invitations from verified contacts join at once.
     #[serde(default)]
     auto_join: bool,
+    /// Missed voice messages from contacts play by themselves when the
+    /// app connects again.
+    #[serde(default)]
+    play_missed: bool,
     /// Whose contact requests and channel invites are taken.
     #[serde(default)]
     invites_from: InvitesFrom,
@@ -2928,6 +2943,12 @@ struct Session<'a, M: Mic, S: Speaker> {
     nudges: HashMap<String, Instant>,
     /// A stored turn playing, or waiting to.
     replay: Option<messages::Replay>,
+    /// When a run of contacts' missed voice messages starts by itself.
+    auto_play_at: Option<tokio::time::Instant>,
+    /// The items such a run could not play, which it leaves out.
+    auto_skipped: Vec<i64>,
+    /// What [`Event::PlayMissed`] last said.
+    said_play_missed: Option<bool>,
     /// A stored turn being downloaded: room and number.
     downloading: Option<(String, u64)>,
     last_played: Option<(String, i64)>,
@@ -4035,6 +4056,9 @@ async fn session<M: Mic, S: Speaker>(
         server_channels: Vec::new(),
         nudges: HashMap::new(),
         replay: None,
+        auto_play_at: None,
+        auto_skipped: Vec::new(),
+        said_play_missed: None,
         downloading: None,
         last_played: None,
         own_frames: Vec::new(),
@@ -4858,6 +4882,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             auto_join: self.vault.auto_join,
             from: self.vault.invites_from,
         });
+        if self.said_play_missed != Some(self.vault.play_missed) {
+            self.said_play_missed = Some(self.vault.play_missed);
+            self.emit(Event::PlayMissed(self.vault.play_missed));
+        }
         let requests = self.contact_requests();
         self.emit(Event::ContactRequests { waiting: requests });
     }
@@ -7283,6 +7311,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn talk_start(&mut self, to: Target, scripted: bool) -> Vec<Out> {
         // A turn of the talk key's; VOX marks its own after.
         self.vox_turn = false;
+        // Talking ends a run of contacts' missed voice messages that
+        // started by itself: what it did not play to the end stays
+        // missed.
+        self.end_auto_play();
         // Not talking after all: says so, for the press that asked.
         let refuse = |s: &mut Self, why: String| {
             s.speaker.tone(Tone::Busy);
@@ -8531,6 +8563,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Command::DeclineInvitation(id) => self.answer_invitation(&id, false),
             Command::SetAutoJoin(on) => self.set_auto_join(on),
+            Command::SetPlayMissed(on) => self.set_play_missed(on),
             Command::AddContactLink(text) => self.follow_contact_link(&text, false),
             Command::ContactLink(act) => self.contact_link(act),
             // A contact link given where a channel's is taken.
@@ -8645,6 +8678,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Vec::new()
             }
             Command::StopPlaying => {
+                // And a run of contacts' missed voice messages that was
+                // about to start.
+                self.auto_play_at = None;
                 self.stop_replay();
                 Vec::new()
             }

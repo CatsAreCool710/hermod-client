@@ -525,6 +525,23 @@ pub(crate) fn settings_dialog(app: &Shared) {
     );
 
     let audio = audio_page(&paged, 1, 2);
+    // The account's, on every device: it changes only while logged in.
+    let (logged_in, play_missed_now) = {
+        let a = app.borrow();
+        (a.logged_in(), a.play_missed)
+    };
+    let play_missed = paged.check(
+        2,
+        "Play &missed voice messages from contacts when you come back",
+        play_missed_now,
+    );
+    if !logged_in {
+        play_missed.enable(false);
+    }
+    paged.text(
+        2,
+        "Playing missed voice messages from contacts is kept with your account, for every device you use. When Heimdall connects, the voice messages from contacts that you missed play one after another, oldest first. Talking or Stop playing ends that, and the rest stay missed. Voice messages in channels never play by themselves.",
+    );
     sounds_page(&paged, 3, app);
 
     paged.text(
@@ -621,6 +638,9 @@ pub(crate) fn settings_dialog(app: &Shared) {
         apply_audio(&app, &audio);
         sort_here.apply(&app);
         let mut a = app.borrow_mut();
+        if a.logged_in() && play_missed.get_value() != a.play_missed {
+            a.send(Command::SetPlayMissed(play_missed.get_value()));
+        }
         #[cfg(any(windows, target_os = "linux"))]
         {
             let wanted = crate::TraySettings {

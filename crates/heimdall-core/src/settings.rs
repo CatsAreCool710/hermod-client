@@ -53,6 +53,12 @@ pub const SETTINGS: &[Setting] = &[
         account: true,
     },
     Setting {
+        name: "play-missed",
+        about: "Play the voice messages from contacts that you missed, oldest first, when this app connects again. Talking or stopping playback ends it, and the rest stay missed. Voice messages in channels never play by themselves.",
+        values: "on or off",
+        account: true,
+    },
+    Setting {
         name: "invites-from",
         about: "Whose contact requests and channel invites reach you: anyone, only people on your server, or only your contacts. Others are dropped, and their senders are not told.",
         values: "anyone, server or contacts",
@@ -228,6 +234,7 @@ pub struct Values {
     pub display_name: String,
     pub status: Status,
     pub auto_join: bool,
+    pub play_missed: bool,
     pub invites_from: InvitesFrom,
     /// Whether the account is local to its server, as the server last
     /// said: asking to change it does not change this.
@@ -247,6 +254,7 @@ impl Default for Values {
             display_name: String::new(),
             status: Status::default(),
             auto_join: false,
+            play_missed: false,
             invites_from: InvitesFrom::default(),
             local_account: false,
             sort: SortOrder::default(),
@@ -371,6 +379,7 @@ impl Values {
             "status" => self.status.availability.label().to_string(),
             "status-message" => none(&self.status.message),
             "auto-join" => shown(self.auto_join).into(),
+            "play-missed" => shown(self.play_missed).into(),
             "invites-from" => self.invites_from.name().into(),
             "local-account" => shown(self.local_account).into(),
             "sort" => self.sort.name().into(),
@@ -470,6 +479,10 @@ impl Values {
             "auto-join" => {
                 self.auto_join = on_off(value).ok_or_else(bad)?;
                 Change::Engine(Command::SetAutoJoin(self.auto_join))
+            }
+            "play-missed" => {
+                self.play_missed = on_off(value).ok_or_else(bad)?;
+                Change::Engine(Command::SetPlayMissed(self.play_missed))
             }
             "invites-from" => {
                 self.invites_from = InvitesFrom::named(value).ok_or_else(bad)?;
@@ -692,6 +705,14 @@ mod tests {
             Change::Local(Some(Command::SayListeners(false)))
         );
         assert_eq!(v.get("say-listeners").unwrap(), "off");
+        // Off until asked for, and the account's.
+        assert_eq!(v.get("play-missed").unwrap(), "off");
+        assert_eq!(
+            v.set("play-missed", "on").unwrap(),
+            Change::Engine(Command::SetPlayMissed(true))
+        );
+        assert_eq!(v.get("play-missed").unwrap(), "on");
+        assert!(v.set("play-missed", "sometimes").is_err());
         assert_eq!(v.get("say-servers").unwrap(), "off");
         assert_eq!(
             v.set("say-servers", "on").unwrap(),

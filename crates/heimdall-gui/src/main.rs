@@ -461,6 +461,9 @@ struct App {
     /// admins set that, and the server's domain, as the engine last said.
     local_account: (bool, bool),
     local_domain: String,
+    /// Missed voice messages from contacts play by themselves when the
+    /// app connects again, as the engine last said.
+    play_missed: bool,
     /// In a talk turn, as far as the UI knows: set at once on a press,
     /// before the engine answers.
     talking: bool,
@@ -1850,6 +1853,8 @@ impl App {
                 self.server_local = local;
                 self.refresh_sidebar();
             }
+            // Shown in File, Settings, Output; the engine says a change.
+            Event::PlayMissed(on) => self.play_missed = on,
             // Shown in File, Account, Privacy; the engine says a change.
             Event::LocalAccount { on, locked, domain } => {
                 self.local_account = (on, locked);
@@ -2065,6 +2070,7 @@ impl App {
         self.requests.clear();
         self.server_local = false;
         self.local_account = (false, false);
+        self.play_missed = false;
         self.refresh_sidebar();
         self.status = Status::default();
         self.display_name.clear();
@@ -5869,6 +5875,7 @@ fn main() {
             server_local: false,
             local_account: (false, false),
             local_domain: String::new(),
+            play_missed: false,
             talking: false,
             engine_talking: false,
             talk_scripted: false,

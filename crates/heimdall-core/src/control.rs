@@ -98,6 +98,7 @@ pub fn allowed(command: &Command) -> bool {
             | Command::SetDeafened(_)
             | Command::UseDevices { .. }
             | Command::SetAutoJoin(_)
+            | Command::SetPlayMissed(_)
             | Command::JoinLink(_)
             | Command::AskJoinLink(_)
             | Command::AddContactLink(_)
@@ -409,6 +410,7 @@ impl State {
             Event::Invitations { .. } => "4 invitations",
             Event::Blocked { .. } => "4 blocked",
             Event::LocalAccount { .. } => "4 local account",
+            Event::PlayMissed(_) => "4 play missed",
             Event::Missed(_) => "5 missed",
             Event::Talking { .. } => "6 talking",
             Event::TalkTargets { .. } => "6 targets",
