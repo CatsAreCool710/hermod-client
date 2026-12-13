@@ -41,8 +41,10 @@ const IDLE: Duration = Duration::from_secs(20);
 /// for this long, and it is gone, though nothing said so. Without it a
 /// dead server was only noticed when something was sent.
 const WS_SILENCE: Duration = Duration::from_secs(60);
-/// A stream message waits this long after the last datagram, so the end of
-/// a turn cannot overtake the turn's last audio.
+/// A stream message waits until this long after the last datagram, so
+/// the end of a turn cannot overtake the turn's last audio. It waits at
+/// most half of it from when it was written: nothing else is sent
+/// meanwhile, the talk's own audio included.
 const AFTER_AUDIO: Duration = Duration::from_millis(60);
 
 /// A message either way.
@@ -115,7 +117,9 @@ pub(crate) async fn connect(websocket: &str, quic: Option<&QuicDoc>) -> anyhow::
     #[cfg(not(target_os = "android"))]
     let connector = None;
     let (ws, _) =
-        tokio_tungstenite::connect_async_tls_with_config(websocket, Some(config), false, connector)
+        // Nagle's algorithm off: a message leaves as it is written. It
+        // could wait up to 40 ms for more to fill a packet.
+        tokio_tungstenite::connect_async_tls_with_config(websocket, Some(config), true, connector)
             .await
             .with_context(|| format!("Could not connect to {websocket}"))?;
     tracing::info!("connected over the WebSocket");
@@ -344,7 +348,8 @@ impl Link {
             } => match f {
                 Frame::Text(t) => {
                     if let Some(at) = last_audio.take() {
-                        tokio::time::sleep_until(at + AFTER_AUDIO).await;
+                        let latest = tokio::time::Instant::now() + AFTER_AUDIO / 2;
+                        tokio::time::sleep_until((at + AFTER_AUDIO).min(latest)).await;
                     }
                     out.send(frame(FRAME_TEXT, t.as_bytes())).await?
                 }
