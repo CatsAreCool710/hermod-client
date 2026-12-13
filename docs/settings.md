@@ -87,6 +87,7 @@ Enter on one puts `settings set NAME ` on the command line.
 | `hear-yourself` | this computer | `on` or `off` |
 | `sync-volumes` | this computer | `on` or `off` |
 | `quality` | this computer | `auto`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high` |
+| `voice-packets` | this computer | `10` or `20` |
 | `sounds` | this computer | a pack's name, or `built-in` |
 | `history-messages` | this computer | a number |
 | `history-turns` | this computer | a number |
@@ -298,17 +299,18 @@ the default, or one of:
 
 - **Ultra low**: Codec2 at 1,600 bit/s, a packet every 120 ms, about
   10 kbit/s with what each packet carries besides. Robotic, but clear
-  enough, for the worst connections. Others hear you 100 ms later.
+  enough, for the worst connections. Others hear you 110 ms later than
+  at standard.
 - **Very low**: Opus at 8 kbit/s, to the telephone's band, a packet every
-  60 ms, about 22 kbit/s in all. Others hear you 40 ms later.
+  60 ms, about 22 kbit/s in all. Others hear you 50 ms later.
 - **Low**: Opus at 12 kbit/s, a packet every 60 ms, about 26 kbit/s in
   all, a little less clear than standard.
 - **Medium**: Opus at 16 kbit/s, a packet every 40 ms, about 37 kbit/s in
   all.
-- **Standard**: Opus at 24 kbit/s, a packet every 20 ms, about
-  67 kbit/s in all.
-- **High**: Opus at 48 kbit/s, a packet every 20 ms, about
-  91 kbit/s in all. It needs a microphone that records at 44.1 or 48 kHz;
+- **Standard**: Opus at 24 kbit/s, a packet every 10 ms, about
+  110 kbit/s in all.
+- **High**: Opus at 48 kbit/s, a packet every 10 ms, about
+  134 kbit/s in all. It needs a microphone that records at 44.1 or 48 kHz;
   from a slower one your voice goes at standard.
 
 Each packet carries some 107 bytes besides the voice: its encryption (up
@@ -316,6 +318,38 @@ to 44 bytes), its number, and the network's own headers (over QUIC and
 IPv4). That is why the lower qualities send fewer, longer packets, and
 why the figures are not much smaller than the voice's own bitrates
 suggest.
+
+At standard and high quality you choose how much voice goes in each
+packet (**File > Settings > Input > Voice packets at standard and high
+quality**, or `settings set voice-packets`):
+
+- **10 ms: least delay** is the default. Others hear you soonest.
+- **20 ms: less data, about 43 kbit/s less** sends half as many packets.
+  Others hear you 10 ms later. Standard is then about 67 kbit/s in all,
+  and high about 91 kbit/s.
+
+| Quality | Voice | Packet | Packets a second | You send | Each listener receives |
+|---|---|---|---|---|---|
+| Ultra low | 1.6 kbit/s, sent twice | 120 ms | 8 | 10 kbit/s | 11 kbit/s |
+| Very low | 8 kbit/s | 60 ms | 17 | 22 kbit/s | 23 kbit/s |
+| Low | 12 kbit/s | 60 ms | 17 | 26 kbit/s | 27 kbit/s |
+| Medium | 16 kbit/s | 40 ms | 25 | 37 kbit/s | 38 kbit/s |
+| Standard | 24 kbit/s | 20 ms | 50 | 67 kbit/s | 68 kbit/s |
+| Standard | 24 kbit/s | 10 ms | 100 | 110 kbit/s | 113 kbit/s |
+| High | 48 kbit/s | 20 ms | 50 | 91 kbit/s | 92 kbit/s |
+| High | 48 kbit/s | 10 ms | 100 | 134 kbit/s | 137 kbit/s |
+
+The figures are for QUIC over IPv4. IPv6 adds 20 bytes to each packet:
+3 kbit/s at 17 packets a second, 8 kbit/s at 50 and 16 kbit/s at 100.
+A listener's packet carries 4 bytes more than yours, the number of the
+talk. A person who listens can receive short and long packets at once:
+each packet says its own length.
+
+A server's Owners may allow only 20 ms packets (**Admin > Server
+settings... > Shortest voice packets (people choose this or longer)**,
+or `server set voice-packets 20`). Your app then sends 20 ms packets
+there whatever you chose, and says so once: "The shortest voice packets
+on example.org are now 20 ms."
 
 It is how this computer sends: what you hear is as each talker sends it.
 **Auto**, the default, sends at standard. The next time you talk it
@@ -345,8 +379,8 @@ When an Owner changes the limit, your app says so once: "The highest
 voice quality on example.org is now low." Your next talk follows it.
 Where the limit is below high, a channel's information says "Its
 server takes voice up to low quality." The server cannot hear a talk,
-so it holds each talk to the amount of data its limit allows, and
-drops what is over.
+so it holds each talk to the amount of data and the number of packets
+its limits allow, and drops what is over.
 
 Each packet carries a copy of the one before (Opus's in-band FEC, or the
 whole Codec2 packet before), so one lost on the way is rebuilt from the

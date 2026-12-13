@@ -630,6 +630,66 @@ async fn nobody_talks_above_the_servers_highest_voice_quality() {
         .await;
 }
 
+/// Voice at standard quality goes in 10 ms packets unless the person
+/// chose 20 ms ones. A server's Owner may allow only 20 ms: every
+/// device in a conversation there hears, once, and its next talk is in
+/// 20 ms packets whatever the person chose.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
+    use heimdall_core::audio::PacketLength;
+    let server = start_server().await;
+    let mut root = Client::logged_in(&server, "Root").await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let set = |length| {
+        Command::Send(ClientMessage::Admin(AdminRequest::SetSettings {
+            change: heimdall_proto::SettingsChange {
+                voice_packet_ms: Some(length),
+                ..Default::default()
+            },
+        }))
+    };
+    let talk = async |kim: &mut Client, sam: &mut Client| {
+        kim.send(Command::TalkStart(den.clone()));
+        sam.wait_say("Kim talking in Den").await;
+        kim.send(Command::TalkStop);
+        sam.wait_say("Kim done").await;
+        kim.last_talk().unwrap()
+    };
+    // As a server and an app start: 10 ms.
+    assert_eq!(
+        talk(&mut kim, &mut sam).await,
+        (VoiceQuality::Standard, PacketLength::Short)
+    );
+
+    root.send(set(PacketLength::Long));
+    root.wait_say("Shortest voice packets are now 20 ms.").await;
+    for who in [&mut kim, &mut sam] {
+        who.wait_say("The shortest voice packets on example.org are now 20 ms.")
+            .await;
+    }
+    assert_eq!(
+        talk(&mut kim, &mut sam).await,
+        (VoiceQuality::Standard, PacketLength::Long)
+    );
+    // Said once, not once a channel.
+    let told = |said: &&String| said.contains("packets on example.org are now 20 ms");
+    assert_eq!(kim.earlier().iter().filter(told).count(), 1);
+    // A conversation opened now is held to it too.
+    kim.send(Command::TalkStart(lobby.clone()));
+    sam.wait_say("Kim talking in Lobby").await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    assert_eq!(kim.last_talk().unwrap().1, PacketLength::Long);
+
+    root.send(set(PacketLength::Short));
+    kim.wait_say("The shortest voice packets on example.org are now 10 ms.")
+        .await;
+    assert_eq!(talk(&mut kim, &mut sam).await.1, PacketLength::Short);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn admins_get_the_admin_state_and_status_is_echoed() {
     let server = start_server().await;

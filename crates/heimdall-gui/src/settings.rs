@@ -9,7 +9,8 @@
 
 use heimdall_core::audio::Tone;
 use heimdall_core::audio_settings::{
-    Duplex, NoiseSuppression, QualityChoice, VoxSensitivity, WhenTooSlow, WhileTalking,
+    Duplex, NoiseSuppression, PacketLength, QualityChoice, VoxSensitivity, WhenTooSlow,
+    WhileTalking,
 };
 use heimdall_core::engine::{self, Command, Hearer, InvitesFrom};
 use heimdall_core::history::Limits;
@@ -916,6 +917,15 @@ fn audio_page(paged: &Paged, input: usize, output: usize) -> AudioChoices {
             .position(|q| *q == now.quality)
             .unwrap_or(0),
     );
+    let packets = paged.choice(
+        input,
+        "Voice &packets at standard and high quality",
+        &PacketLength::ALL.map(heimdall_core::audio_settings::packet_words),
+        PacketLength::ALL
+            .iter()
+            .position(|l| *l == now.packet_ms)
+            .unwrap_or(0),
+    );
     paged.text(
         output,
         "These apply to every Heimdall app on this computer. A device that is not connected is remembered, and used again when it is back; the default plays meanwhile. Each conversation's own volume and voice mute are in Conversations, Conversation settings.",
@@ -941,6 +951,7 @@ fn audio_page(paged: &Paged, input: usize, output: usize) -> AudioChoices {
         sync_volumes,
         replay_speed,
         quality,
+        packets,
     }
 }
 
@@ -966,6 +977,7 @@ struct AudioChoices {
     sync_volumes: CheckBox,
     replay_speed: Choice,
     quality: Choice,
+    packets: Choice,
 }
 
 /// A sort order as the choices list it.
@@ -1057,6 +1069,11 @@ fn apply_audio(app: &Shared, audio: &AudioChoices) {
     next.hear_yourself = audio.hear_yourself.get_value();
     next.sync_volumes = audio.sync_volumes.get_value();
     next.quality = quality;
+    next.packet_ms = audio
+        .packets
+        .get_selection()
+        .and_then(|n| PacketLength::ALL.get(n as usize).copied())
+        .unwrap_or(now.packet_ms);
     next.replay_speed = audio
         .replay_speed
         .get_selection()
@@ -1106,6 +1123,7 @@ fn apply_audio(app: &Shared, audio: &AudioChoices) {
             s.hear_yourself = next.hear_yourself;
             s.sync_volumes = next.sync_volumes;
             s.quality = next.quality;
+            s.packet_ms = next.packet_ms;
             s.replay_speed = next.replay_speed;
             s.vox_sensitivity = next.vox_sensitivity;
             s.when_too_slow = next.when_too_slow;

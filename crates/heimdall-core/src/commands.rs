@@ -1359,6 +1359,7 @@ pub fn settings_lines(s: &heimdall_proto::ServerSettings) -> Vec<String> {
             "Highest voice quality: {}.",
             s.voice_quality.name().replace('-', " ")
         ),
+        format!("Shortest voice packets: {} ms.", s.voice_packet_ms.ms()),
         format!(
             "History: text kept {} days, up to {} messages per conversation; voice kept {} hours, up to {} voice messages per conversation.",
             h.text_days, h.text_count, h.voice_hours, h.voice_count
@@ -1454,6 +1455,20 @@ fn settings_change(rest: &str) -> Result<heimdall_proto::SettingsChange, String>
                 })?,
             )
         }
+        "voice-packets" | "packets" => {
+            c.voice_packet_ms = Some(
+                value
+                    .trim()
+                    .trim_end_matches("ms")
+                    .trim()
+                    .parse()
+                    .ok()
+                    .and_then(heimdall_proto::moderation::PacketLength::of_ms)
+                    .ok_or_else(|| {
+                        format!("{value} is not a length of voice packets: 10 or 20.")
+                    })?,
+            )
+        }
         "text-days" => c.text_days = Some(number()?),
         "text-count" => c.text_count = Some(number()?),
         "voice-hours" => c.voice_hours = Some(number()?),
@@ -1501,7 +1516,7 @@ fn settings_change(rest: &str) -> Result<heimdall_proto::SettingsChange, String>
     Ok(c)
 }
 
-const SETTING_NAMES: &str = "name, signups, talk-limit, voice-quality, text-days, text-count, voice-hours, voice-count, member-invites, invite-days, invites-per-member, announcement-days, public-channels, private-channels, channels-per-account, private-channels-per-account, public-members-per-channel, private-members-per-channel or auto-join";
+const SETTING_NAMES: &str = "name, signups, talk-limit, voice-quality, voice-packets, text-days, text-count, voice-hours, voice-count, member-invites, invite-days, invites-per-member, announcement-days, public-channels, private-channels, channels-per-account, private-channels-per-account, public-members-per-channel, private-members-per-channel or auto-join";
 
 pub fn accounts_line(accounts: &[heimdall_proto::AccountInfo]) -> String {
     let names: Vec<String> = accounts
@@ -4938,6 +4953,7 @@ mod tests {
         let settings: heimdall_proto::ServerSettings = serde_json::from_value(serde_json::json!({
             "signups": "approval",
             "talk_seconds": 90,
+            "voice_packet_ms": 10,
             "history": {"text_days": 7, "text_count": 500, "voice_hours": 24, "voice_count": 100},
             "invites": {"members": false, "days": 7, "per_member": 0},
             "announcement_days": 7,
@@ -6272,6 +6288,15 @@ mod tests {
             Some(heimdall_proto::moderation::VoiceQuality::Medium)
         );
         assert_eq!(set("server set voice-quality best"), None);
+        assert_eq!(
+            set("server set voice-packets 20").unwrap().voice_packet_ms,
+            Some(heimdall_proto::moderation::PacketLength::Long)
+        );
+        assert_eq!(
+            set("server set packets 10 ms").unwrap().voice_packet_ms,
+            Some(heimdall_proto::moderation::PacketLength::Short)
+        );
+        assert_eq!(set("server set voice-packets 15"), None);
         assert_eq!(
             set("server set voice-hours 48").unwrap().voice_hours,
             Some(48)

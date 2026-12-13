@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use heimdall_core::audio::{Codec, MicEncoder, Pull, Quality, Speakers, Tone};
+use heimdall_core::audio::{Codec, MicEncoder, PacketLength, Pull, Quality, Speakers, Tone};
 use heimdall_core::audio_settings::QualityChoice;
 use heimdall_core::engine::{Command, Event, Login, Mic, Secret, Speaker};
 use heimdall_proto::Target;
@@ -91,14 +91,14 @@ struct SignalMic {
 }
 
 impl Mic for SignalMic {
-    fn begin_turn(&self, quality: Quality) {
+    fn begin_turn(&self, quality: Quality, length: PacketLength) {
         let turn = self.turn.fetch_add(1, Ordering::SeqCst) + 1;
         let (packets, current, bursts) =
             (self.packets.clone(), self.turn.clone(), self.bursts.clone());
         let packed = self.packed.clone();
         let mut unpacked = true;
         std::thread::spawn(move || {
-            let mut encoder = MicEncoder::with_quality(RATE, quality);
+            let mut encoder = MicEncoder::with_quality(RATE, quality, length);
             let start = Instant::now();
             let mut blocks = 0;
             while current.load(Ordering::SeqCst) == turn {
@@ -315,17 +315,22 @@ impl Measured {
 }
 
 /// Kim talks to Sam in a channel `turns` times, about four and a half
-/// seconds each, at `quality`, through the server at `server`.
+/// seconds each, at `quality` in packets of `length`, through the
+/// server at `server`.
 async fn measure(
     server: &str,
     kim: (&str, &str),
     sam: (&str, &str),
     channel: &str,
-    quality: QualityChoice,
+    (quality, length): (QualityChoice, PacketLength),
     turns: usize,
 ) -> Measured {
     heimdall_core::audio_settings::in_memory_only();
-    heimdall_core::audio_settings::update(|s| s.quality = quality).unwrap();
+    heimdall_core::audio_settings::update(|s| {
+        s.quality = quality;
+        s.packet_ms = length;
+    })
+    .unwrap();
     let mut kim = app(server, kim.0, kim.1);
     let mut sam = app(server, sam.0, sam.1);
     for client in [&mut kim.client, &mut sam.client] {
@@ -399,27 +404,50 @@ async fn measure(
     measured
 }
 
-/// On a server on this machine, at the quality the apps start with, a
-/// voice comes out of the listener's speakers soon after it went into
-/// the talker's microphone, and none of it is lost.
+/// The lengths a quality's packets come in: both where there is a
+/// choice, and the one it has otherwise.
+fn lengths(quality: QualityChoice) -> Vec<PacketLength> {
+    let chosen = quality
+        .fixed()
+        .is_none_or(|q| q.packet_ms(PacketLength::Short) != q.packet_ms(PacketLength::Long));
+    if chosen {
+        PacketLength::ALL.to_vec()
+    } else {
+        vec![PacketLength::default()]
+    }
+}
+
+/// On a server on this machine, at the quality and in the packets the
+/// apps start with, a voice comes out of the listener's speakers soon
+/// after it went into the talker's microphone, and none of it is lost.
+/// The same holds in the longer packets a person may choose.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_voice_is_heard_soon_after_it_is_said() {
     let _alone = ONE_AT_A_TIME.lock().await;
-    let server = start_server().await;
-    let measured = measure(
-        &server,
-        ("Kim", PASSWORD),
-        ("Sam", PASSWORD),
-        "Delay",
-        QualityChoice::Standard,
-        3,
-    )
-    .await;
-    println!("{}", measured.line("standard, this machine"));
-    assert_eq!(measured.lost, 0, "{measured:?}");
-    assert_eq!(measured.later.len(), 12, "{measured:?}");
-    let (_, middle, most) = spread(&measured.later);
-    assert!(middle < 160.0 && most < 500.0, "{measured:?}");
+    assert_eq!(PacketLength::default(), PacketLength::Short);
+    for length in PacketLength::ALL {
+        let server = start_server().await;
+        let measured = measure(
+            &server,
+            ("Kim", PASSWORD),
+            ("Sam", PASSWORD),
+            "Delay",
+            (QualityChoice::Standard, length),
+            3,
+        )
+        .await;
+        println!(
+            "{}",
+            measured.line(&format!(
+                "standard, {} ms packets, this machine",
+                length.ms()
+            ))
+        );
+        assert_eq!(measured.lost, 0, "{measured:?}");
+        assert_eq!(measured.later.len(), 12, "{measured:?}");
+        let (_, middle, most) = spread(&measured.later);
+        assert!(middle < 160.0 && most < 500.0, "{measured:?}");
+    }
 }
 
 /// Every quality, on a server on this machine: the numbers, for whoever
@@ -432,17 +460,23 @@ async fn the_delay_at_every_quality() {
         if quality == QualityChoice::Auto {
             continue;
         }
-        let server = start_server().await;
-        let measured = measure(
-            &server,
-            ("Kim", PASSWORD),
-            ("Sam", PASSWORD),
-            "Delay",
-            quality,
-            4,
-        )
-        .await;
-        println!("{}", measured.line(&format!("{quality:?}, this machine")));
+        for length in lengths(quality) {
+            let server = start_server().await;
+            let measured = measure(
+                &server,
+                ("Kim", PASSWORD),
+                ("Sam", PASSWORD),
+                "Delay",
+                (quality, length),
+                4,
+            )
+            .await;
+            let ms = quality.fixed().map_or(0, |q| q.packet_ms(length));
+            println!(
+                "{}",
+                measured.line(&format!("{quality:?}, {ms} ms packets, this machine"))
+            );
+        }
     }
 }
 
@@ -483,9 +517,23 @@ async fn the_delay_through_a_server_elsewhere() {
         if !chosen || quality == QualityChoice::Auto {
             continue;
         }
-        // A channel of this run's own.
-        let channel = format!("Delay{}", rand::random::<u32>() % 1_000_000);
-        let measured = measure(server, ("kim", &kim), ("sam", &sam), &channel, quality, 4).await;
-        println!("{}", measured.line(&format!("{name}, test server")));
+        for length in lengths(quality) {
+            // A channel of this run's own.
+            let channel = format!("Delay{}", rand::random::<u32>() % 1_000_000);
+            let measured = measure(
+                server,
+                ("kim", &kim),
+                ("sam", &sam),
+                &channel,
+                (quality, length),
+                4,
+            )
+            .await;
+            let ms = quality.fixed().map_or(0, |q| q.packet_ms(length));
+            println!(
+                "{}",
+                measured.line(&format!("{name}, {ms} ms packets, test server"))
+            );
+        }
     }
 }

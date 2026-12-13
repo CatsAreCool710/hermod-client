@@ -36,17 +36,17 @@ use crate::history::{
 
 /// The stream number stored turns play on: apart from rooms' and Echo's.
 pub(super) const REPLAY_STREAM: u32 = u32::MAX - 1;
-/// The shortest Opus packets the apps send: 20 ms.
-const FRAME: Duration = Duration::from_millis(20);
+/// The shortest Opus packets the apps send: 10 ms.
+const FRAME: Duration = Duration::from_millis(heimdall_proto::FRAME_MS as u64);
 /// How far ahead of playback frames go to the speakers.
 const LEAD: Duration = Duration::from_millis(300);
 /// The pause between one missed turn and the next.
 const NEXT_PAUSE: Duration = Duration::from_secs(1);
 /// A second nudge from the same person within this is ignored.
 const NUDGE_QUIET: Duration = Duration::from_secs(15);
-/// The most frames of one turn recorded here: 8 MiB of 60-byte frames is
-/// far more than any turn limit.
-pub(super) const MAX_RECORDED: usize = 60_000;
+/// The most frames of one turn recorded here: twice the longest talk
+/// there is, ten minutes, in the shortest packets.
+pub(super) const MAX_RECORDED: usize = 120_000;
 /// The longest past epochs' keys are kept for reading stored history,
 /// whatever the server says: text, then voice.
 const MOST_TEXT_DAYS: u32 = 90;

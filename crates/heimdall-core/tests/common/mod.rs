@@ -370,12 +370,27 @@ async fn start_server_on(
 /// How long a test waits for a login.
 pub const LOGIN_WAIT: Duration = Duration::from_secs(30);
 
+/// What each talk was started at: its quality and its packets' length.
+pub type Talks = Arc<
+    Mutex<
+        Vec<(
+            heimdall_core::audio::Quality,
+            heimdall_core::audio::PacketLength,
+        )>,
+    >,
+>;
+
 /// Sends three frames when a turn starts and the end marker when it stops,
-/// like the real encoder.
-pub struct FakeMic(pub UnboundedSender<Vec<u8>>);
+/// like the real encoder, and keeps what each turn was started at.
+pub struct FakeMic(pub UnboundedSender<Vec<u8>>, pub Talks);
 
 impl Mic for FakeMic {
-    fn begin_turn(&self, _quality: heimdall_core::audio::Quality) {
+    fn begin_turn(
+        &self,
+        quality: heimdall_core::audio::Quality,
+        length: heimdall_core::audio::PacketLength,
+    ) {
+        self.1.lock().unwrap().push((quality, length));
         for i in 1..=3u8 {
             let _ = self.0.send(vec![i; 10]);
         }
@@ -393,11 +408,15 @@ pub struct FaultyMic {
 }
 
 impl Mic for FaultyMic {
-    fn begin_turn(&self, quality: heimdall_core::audio::Quality) {
+    fn begin_turn(
+        &self,
+        quality: heimdall_core::audio::Quality,
+        length: heimdall_core::audio::PacketLength,
+    ) {
         if !self.faulted.swap(true, std::sync::atomic::Ordering::SeqCst) {
             panic!("a deliberate fault in the engine, for the test");
         }
-        self.mic.begin_turn(quality);
+        self.mic.begin_turn(quality, length);
     }
     fn end_turn(&self) {
         self.mic.end_turn();
@@ -489,6 +508,8 @@ pub struct Client {
     earlier: Vec<String>,
     /// What the microphone hands the engine.
     mic: UnboundedSender<Vec<u8>>,
+    /// What the engine started each talk of ours at.
+    talks: Talks,
 }
 
 impl Client {
@@ -539,6 +560,7 @@ impl Client {
             lists: None,
             earlier: Vec::new(),
             mic: packets_tx,
+            talks: Talks::default(),
         }
     }
 
@@ -551,9 +573,11 @@ impl Client {
         let played = FakeSpeaker::default();
         let mut speaker = played.clone();
         let mic = packets_tx.clone();
+        let talks = Talks::default();
+        let started = talks.clone();
         tokio::spawn(async move {
             let mic = FaultyMic {
-                mic: FakeMic(packets_tx),
+                mic: FakeMic(packets_tx, started),
                 faulted: std::sync::atomic::AtomicBool::new(!faulty),
             };
             let mut notify = move |e: Event| {
@@ -576,6 +600,7 @@ impl Client {
             lists: None,
             earlier: Vec::new(),
             mic,
+            talks,
         }
     }
 
@@ -714,6 +739,17 @@ impl Client {
 
     pub fn played(&self) -> Vec<String> {
         self.played.0.lock().unwrap().clone()
+    }
+
+    /// The quality and the packet length the engine started our last
+    /// talk at.
+    pub fn last_talk(
+        &self,
+    ) -> Option<(
+        heimdall_core::audio::Quality,
+        heimdall_core::audio::PacketLength,
+    )> {
+        self.talks.lock().unwrap().last().copied()
     }
 }
 
@@ -1259,6 +1295,7 @@ async fn rogue_connection(
                             others,
                             talk_limit,
                             quality,
+                            packet_ms,
                             channel,
                             retention,
                             last,
@@ -1272,6 +1309,7 @@ async fn rogue_connection(
                                 others,
                                 talk_limit,
                                 quality,
+                                packet_ms,
                                 channel,
                                 retention,
                                 last,
@@ -1329,6 +1367,7 @@ async fn rogue_connection(
                                 others,
                                 talk_limit,
                                 quality,
+                                packet_ms,
                                 channel,
                                 retention,
                                 last,
@@ -1347,6 +1386,7 @@ async fn rogue_connection(
                                 others,
                                 talk_limit,
                                 quality,
+                                packet_ms,
                                 channel,
                                 retention,
                                 last,
@@ -1372,6 +1412,7 @@ async fn rogue_connection(
                             others,
                             talk_limit,
                             quality,
+                            packet_ms,
                             channel: Some(mut channel),
                             retention,
                             last,
@@ -1386,6 +1427,7 @@ async fn rogue_connection(
                                 others,
                                 talk_limit,
                                 quality,
+                                packet_ms,
                                 channel: Some(channel),
                                 retention,
                                 last,

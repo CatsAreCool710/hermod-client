@@ -192,8 +192,14 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: "quality",
-        about: "How clearly your voice is sent, and so how much data it takes: ultra low is about 10 kbit/s and robotic, very low 22, low 26, medium 37, standard 67, high 91. Auto is standard, lowered automatically on a poor connection.",
+        about: "How clearly your voice is sent, and so how much data it takes: ultra low is about 10 kbit/s and robotic, very low 22, low 26, medium 37, standard 110, high 134. Standard is 67 and high 91 when voice-packets is 20. Auto is standard, lowered automatically on a poor connection.",
         values: "auto, ultra-low, very-low, low, medium, standard or high",
+        account: false,
+    },
+    Setting {
+        name: "voice-packets",
+        about: "How much of your voice goes in each packet at standard and high quality, in ms. 10 is heard soonest. 20 is heard 10 ms later and takes about 43 kbit/s less, for you and for each person listening. A server may allow only 20.",
+        values: "10 or 20",
         account: false,
     },
     Setting {
@@ -391,6 +397,7 @@ impl Values {
             "while-talking" => crate::audio_settings::get().while_talking.name().into(),
             "sync-volumes" => shown(crate::audio_settings::get().sync_volumes).into(),
             "quality" => crate::audio_settings::get().quality.name().into(),
+            "voice-packets" => crate::audio_settings::get().packet_ms.ms().to_string(),
             "duplex" => crate::audio_settings::get().duplex.name().into(),
             "replay-speed" => crate::audio_settings::get().replay_speed.to_string(),
             "mic-volume" => crate::audio_settings::get().mic_volume.to_string(),
@@ -535,6 +542,17 @@ impl Values {
             "quality" => {
                 let quality = crate::audio_settings::QualityChoice::named(value).ok_or_else(bad)?;
                 crate::audio_settings::update(|s| s.quality = quality)
+                    .map_err(|e| e.to_string())?;
+                Change::Local(None)
+            }
+            "voice-packets" => {
+                let length = value
+                    .trim()
+                    .parse()
+                    .ok()
+                    .and_then(crate::audio_settings::PacketLength::of_ms)
+                    .ok_or_else(bad)?;
+                crate::audio_settings::update(|s| s.packet_ms = length)
                     .map_err(|e| e.to_string())?;
                 Change::Local(None)
             }

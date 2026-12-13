@@ -146,6 +146,28 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
                 .build()
         },
     );
+    let lengths = heimdall_proto::moderation::PacketLength::ALL;
+    let packets = labelled(
+        &dialog,
+        &sizer,
+        "Shortest voice &packets (people choose this or longer)",
+        |d| {
+            Choice::builder(d)
+                .with_choices(
+                    lengths
+                        .iter()
+                        .map(|l| heimdall_core::audio_settings::packet_words(*l).to_string())
+                        .collect(),
+                )
+                .with_selection(
+                    lengths
+                        .iter()
+                        .position(|l| *l == now.voice_packet_ms)
+                        .map(|i| i as u32),
+                )
+                .build()
+        },
+    );
     let h = now.history;
     let text_days = number(
         &dialog,
@@ -303,6 +325,10 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
                 .get(at(&quality))
                 .copied()
                 .filter(|q| *q != now.voice_quality),
+            voice_packet_ms: lengths
+                .get(at(&packets))
+                .copied()
+                .filter(|l| *l != now.voice_packet_ms),
             text_days: changed(h.text_days, spun(&text_days)),
             text_count: changed(h.text_count, spun(&text_count)),
             voice_hours: changed(h.voice_hours, spun(&voice_hours)),

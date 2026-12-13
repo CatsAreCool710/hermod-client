@@ -1761,8 +1761,9 @@ pub fn refusal(message: &str) -> Refusal {
 
 /// The microphone side.
 pub trait Mic {
-    /// Start sending encoded frames to the packet channel, at `quality`.
-    fn begin_turn(&self, quality: crate::audio::Quality);
+    /// Start sending encoded frames to the packet channel, at `quality`,
+    /// in packets of `length` where the quality has a choice of them.
+    fn begin_turn(&self, quality: crate::audio::Quality, length: crate::audio::PacketLength);
     /// Stop; the packet channel then gets one empty packet once the last
     /// frame is out.
     fn end_turn(&self);
@@ -2484,6 +2485,9 @@ struct Room {
     talk_limit: u32,
     /// The highest voice quality the server that hosts it allows.
     quality: crate::audio::Quality,
+    /// The shortest packets of standard and high quality voice the
+    /// server that hosts it allows.
+    packet_ms: crate::audio::PacketLength,
     /// For a channel: its admins and rules.
     channel: Option<moderation::ChannelInfo>,
     /// How long the server keeps its history, and its newest number there.
@@ -2559,8 +2563,9 @@ const MAX_TICKET_REMOVALS: u32 = 5;
 /// out is looked at as for any member ([`MAX_REMOVALS`]).
 const TICKET_JOIN_WINDOW: Duration = Duration::from_secs(600);
 
-/// Frames held while waiting for the floor: two seconds.
-const MAX_HELD: usize = 100;
+/// How much of a turn is held while waiting for the floor: two seconds,
+/// in ms. The server lets that much through at once.
+const MAX_HELD_MS: u32 = 2000;
 
 /// Least time between two directory lookups of one account, unless asked.
 const LOOKUP_EVERY: Duration = Duration::from_secs(30);
@@ -3051,12 +3056,16 @@ struct Session<'a, M: Mic, S: Speaker> {
     own_frames: Vec<(u64, Vec<u8>)>,
     /// What our turn is encoded with.
     own_codec: crate::audio::Codec,
+    /// How much voice each packet of the turn being sent carries, in ms.
+    own_packet_ms: u32,
     /// Where automatic quality has brought our turns, from how the
     /// connection kept up.
     auto_quality: crate::audio::Quality,
     /// The server whose changed highest voice quality was last said,
     /// and that quality ([`Session::limits_changed`]).
     quality_told: Option<(String, crate::audio::Quality)>,
+    /// The same for its shortest voice packets.
+    packets_told: Option<(String, crate::audio::PacketLength)>,
     /// Half duplex hushed the speakers for our turn.
     hushed: bool,
     /// Our turn began: how it goes out is tallied from now.
@@ -3742,8 +3751,8 @@ const LOGIN_CANCELLED: &str = "Login canceled.";
 const SERVER_CLOSED: &str = "The server closed the connection.";
 /// How long audio may wait for its turn's start message.
 const EARLY_KEEP: Duration = Duration::from_secs(1);
-/// At most a second of it.
-const MAX_EARLY: usize = 50;
+/// At most a second of it, in the shortest packets.
+const MAX_EARLY: usize = 100;
 /// Most incoming turns followed at once; more are not heard.
 const MAX_INCOMING: usize = 16;
 
@@ -4224,8 +4233,10 @@ async fn session<M: Mic, S: Speaker>(
         last_played: None,
         own_frames: Vec::new(),
         own_codec: crate::audio::Codec::Opus,
+        own_packet_ms: heimdall_proto::FRAME_MS,
         auto_quality: crate::audio_settings::QualityChoice::AUTO_START,
         quality_told: None,
+        packets_told: None,
         hushed: false,
         link_begin: false,
         link_judge: false,
@@ -5359,6 +5370,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     clean: false,
                     talk_limit: 0,
                     quality: crate::audio::Quality::High,
+                    packet_ms: crate::audio::PacketLength::default(),
                     channel: None,
                     retention: Retention::NONE,
                     last: 0,
@@ -7805,7 +7817,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.talk_to = Some(source);
         self.turn = turn;
         self.own_codec = crate::audio::codec_of(quality);
-        self.mic.begin_turn(quality);
+        let length = self.turn_packets(&to);
+        self.own_packet_ms = quality.packet_ms(length);
+        self.mic.begin_turn(quality, length);
         self.link_begin = true;
         let settings = crate::audio_settings::get();
         if settings.duplex == crate::audio_settings::Duplex::Half {
@@ -7882,6 +7896,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         quality.min(self.most_quality(&id))
     }
 
+    /// How long the packets of a turn to `to` are, where its quality has
+    /// a choice: the length chosen, and never shorter than the server
+    /// that hosts the conversation allows.
+    fn turn_packets(&self, to: &Target) -> crate::audio::PacketLength {
+        let chosen = crate::audio_settings::get().packet_ms;
+        let least = self
+            .room_of(to)
+            .and_then(|id| self.rooms.get(&id))
+            .map(|r| r.packet_ms)
+            .unwrap_or_default();
+        chosen.max(least)
+    }
+
     /// The highest voice quality the server that hosts a room allows.
     pub(crate) fn most_quality(&self, id: &str) -> crate::audio::Quality {
         self.rooms
@@ -7890,10 +7917,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// The server that hosts a room changed what it allows there: the
-    /// talk time limit and the highest voice quality. Every open room
-    /// of the server says so at once, so a changed quality is said once
-    /// for the server, not once for each conversation.
-    fn limits_changed(&mut self, id: &str, talk_limit: u32, quality: crate::audio::Quality) {
+    /// talk time limit, the highest voice quality and the shortest
+    /// voice packets. Every open room of the server says so at once, so
+    /// a changed quality is said once for the server, not once for each
+    /// conversation.
+    fn limits_changed(
+        &mut self,
+        id: &str,
+        talk_limit: u32,
+        quality: crate::audio::Quality,
+        packet_ms: crate::audio::PacketLength,
+    ) {
         let Some(r) = self.rooms.get_mut(id) else {
             return;
         };
@@ -7902,7 +7936,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             channel.talk_limit = talk_limit;
         }
         let was = std::mem::replace(&mut r.quality, quality);
+        let was_packets = std::mem::replace(&mut r.packet_ms, packet_ms);
         let server = r.hub.clone().unwrap_or_else(|| self.domain.clone());
+        if was_packets != packet_ms {
+            let told = (server.clone(), packet_ms);
+            if self.packets_told.as_ref() != Some(&told) {
+                self.say(format!(
+                    "The shortest voice packets on {} are now {} ms.",
+                    told.0,
+                    packet_ms.ms()
+                ));
+                self.packets_told = Some(told);
+            }
+        }
         if was == quality {
             return;
         }
@@ -7963,7 +8009,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.audio(packet).into_iter().collect()
             }
             Talk::Requesting | Talk::Releasing { granted: false } => {
-                if self.held.len() < MAX_HELD {
+                if self.held.len() < (MAX_HELD_MS / self.own_packet_ms) as usize {
                     self.held.push(packet);
                 }
                 Vec::new()
@@ -10206,6 +10252,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 others,
                 talk_limit,
                 quality,
+                packet_ms,
                 channel,
                 retention,
                 last,
@@ -10252,6 +10299,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     r.subs = others.into_iter().map(|s| (s, None)).collect();
                     r.avail.clear();
                     r.quality = quality;
+                    r.packet_ms = packet_ms;
                     r.retention = retention;
                     r.last = last;
                     r.caught_up = false;
@@ -10311,7 +10359,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 room: id,
                 talk_limit,
                 quality,
-            } => self.limits_changed(&id, talk_limit, quality),
+                packet_ms,
+            } => self.limits_changed(&id, talk_limit, quality, packet_ms),
             RoomEvent::ChannelChanged {
                 room: id,
                 state,
@@ -10839,9 +10888,9 @@ impl OptionalMic {
 }
 
 impl Mic for OptionalMic {
-    fn begin_turn(&self, quality: crate::audio::Quality) {
+    fn begin_turn(&self, quality: crate::audio::Quality, length: crate::audio::PacketLength) {
         if let Some(m) = &*self.mic.borrow() {
-            m.begin_turn(quality);
+            m.begin_turn(quality, length);
         }
     }
     fn reopen(&self) -> Result<String, String> {

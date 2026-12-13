@@ -56,6 +56,16 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
 }
 
+/// For serde: a packet length that is not one of those offered (a file
+/// edited by hand) is the default, as [`AudioSettings::checked`] does
+/// for the other choices. The rest of the file still counts.
+fn packet_length_or_default<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<PacketLength, D::Error> {
+    let ms = u32::deserialize(from)?;
+    Ok(PacketLength::of_ms(ms).unwrap_or_default())
+}
+
 /// For serde: a number is kept only when it is not `N`, its default.
 fn is_u16<const N: u16>(v: &u16) -> bool {
     *v == N
@@ -122,6 +132,18 @@ impl NoiseSuppression {
 /// How your voice is sent: the more data, the clearer. See
 /// [`crate::audio`] for each one's codec and packets.
 pub use heimdall_proto::moderation::VoiceQuality as Quality;
+
+/// How much voice one packet of standard or high quality carries: 10 ms,
+/// which is heard soonest, or 20 ms, which takes less data.
+pub use heimdall_proto::moderation::PacketLength;
+
+/// How a packet length reads in a list of choices.
+pub fn packet_words(length: PacketLength) -> &'static str {
+    match length {
+        PacketLength::Short => "10 ms: least delay",
+        PacketLength::Long => "20 ms: less data, about 43 kbit/s less",
+    }
+}
 
 /// The quality chosen: automatic, or one kept to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,15 +214,16 @@ impl QualityChoice {
 }
 
 /// How a quality reads in a list of choices: about what it sends,
-/// headers and all.
+/// headers and all. Standard and high cost less in 20 ms packets
+/// ([`PacketLength`]).
 pub fn quality_words(quality: Quality) -> &'static str {
     match quality {
         Quality::UltraLow => "Ultra low: about 10 kbit/s, robotic, for the worst connections",
         Quality::VeryLow => "Very low: about 22 kbit/s, telephone sound",
         Quality::Low => "Low: about 26 kbit/s, a little less clear",
         Quality::Medium => "Medium: about 37 kbit/s",
-        Quality::Standard => "Standard: about 67 kbit/s",
-        Quality::High => "High: about 91 kbit/s, clearest",
+        Quality::Standard => "Standard: about 110 kbit/s, or 67 in 20 ms packets",
+        Quality::High => "High: about 134 kbit/s, or 91 in 20 ms packets, clearest",
     }
 }
 
@@ -514,6 +537,13 @@ pub struct AudioSettings {
     /// How clearly your voice is sent: automatic, or one quality.
     #[serde(skip_serializing_if = "is_default")]
     pub quality: QualityChoice,
+    /// How long each packet of standard or high quality voice is: 10 ms,
+    /// or 20 for less data. Kept as the number of ms.
+    #[serde(
+        skip_serializing_if = "is_default",
+        deserialize_with = "packet_length_or_default"
+    )]
+    pub packet_ms: PacketLength,
     /// The built-in sounds' style, by [`SoundStyle::name`]; empty, or one
     /// this version does not know, for the default.
     ///
@@ -547,6 +577,7 @@ impl Default for AudioSettings {
             away_minutes: DEFAULT_AWAY_MINUTES,
             sync_volumes: true,
             quality: QualityChoice::default(),
+            packet_ms: PacketLength::default(),
             sound_style: String::new(),
         }
     }
@@ -742,6 +773,30 @@ mod tests {
             ..AudioSettings::default()
         };
         assert_eq!(fine.clone().checked(), fine);
+    }
+
+    #[test]
+    fn voice_packets_are_short_unless_long_ones_are_chosen() {
+        let start = AudioSettings::default();
+        assert_eq!(start.packet_ms, PacketLength::Short);
+        // The default is not written, and the choice is, as its ms.
+        assert!(!serde_json::to_string(&start).unwrap().contains("packet_ms"));
+        let long = AudioSettings {
+            packet_ms: PacketLength::Long,
+            ..AudioSettings::default()
+        };
+        let text = serde_json::to_string(&long).unwrap();
+        assert!(text.contains(r#""packet_ms":20"#), "{text}");
+        assert_eq!(serde_json::from_str::<AudioSettings>(&text).unwrap(), long);
+        // A length nobody offers is the default, and the rest still
+        // counts.
+        let read: AudioSettings =
+            serde_json::from_str(r#"{"packet_ms":15,"deafened":true}"#).unwrap();
+        assert_eq!(read.packet_ms, PacketLength::Short);
+        assert!(read.deafened);
+        for length in PacketLength::ALL {
+            assert!(packet_words(length).starts_with(&format!("{} ms", length.ms())));
+        }
     }
 
     #[test]

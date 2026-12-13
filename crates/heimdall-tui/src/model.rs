@@ -3171,6 +3171,7 @@ mod tests {
                 signups: heimdall_proto::SignupMode::Closed,
                 talk_seconds: 90,
                 voice_quality: heimdall_proto::moderation::VoiceQuality::High,
+                voice_packet_ms: heimdall_proto::moderation::PacketLength::Short,
                 history: heimdall_proto::Retention::NONE,
                 invites: heimdall_proto::InviteRules {
                     members: false,
