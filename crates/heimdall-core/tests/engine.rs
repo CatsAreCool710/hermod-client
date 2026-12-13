@@ -5782,7 +5782,9 @@ async fn one_channel_at_a_time_plays_the_selected_channel_only() {
         .await;
     kim.send(Command::TalkStart(den.clone()));
     assert_eq!(kim.wait(is_talking).await, talking(true, &den));
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    // Longer than the shortest talking the server keeps, counted from
+    // when it gives the floor.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     kim.send(Command::TalkStop);
     let missed = den.clone();
     sam.wait(|e| {
@@ -6046,13 +6048,17 @@ async fn while_scanning_the_priority_channel_cuts_in() {
     sam.wait_say("Bo talking in Den").await;
     tokio::time::sleep(Duration::from_millis(600)).await;
     kim.send(Command::TalkStop);
+    kim.wait(|e| *e == talking(false, &lobby)).await;
     sam.wait(missed(1)).await;
 
     // While Bo talks, another voice in Lobby is not played either, and
-    // nothing is said of it: it waits as a missed voice message.
+    // nothing is said of it: it waits as a missed voice message. Kim
+    // talks for longer than the shortest talking the server keeps, which
+    // it counts from when it gives her the floor: her app says she is
+    // talking before that.
     kim.send(Command::TalkStart(lobby.clone()));
     assert_eq!(kim.wait(is_talking).await, talking(true, &lobby));
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     kim.send(Command::TalkStop);
     let first = sam
         .wait(|e| {
