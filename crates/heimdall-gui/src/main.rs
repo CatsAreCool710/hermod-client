@@ -190,6 +190,7 @@ const ID_CH_LISTENER: i32 = 1146;
 const ID_CH_UNLISTENER: i32 = 1147;
 const ID_CH_KEEP_GUEST: i32 = 1148;
 const ID_ADMIN_PAIR: i32 = 1149;
+const ID_CH_KICK_KEY: i32 = 1150;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -3496,6 +3497,22 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             "Kick",
         )
         .map(Moderate::Kick),
+        // Asked about before it is done: every member's device changes
+        // keys.
+        ID_CH_KICK_KEY => person(
+            &format!(
+                "Who to kick from {channel} with a change of its key? Their name, or name@server."
+            ),
+            "Kick and change key",
+        )
+        .filter(|who| {
+            confirm(
+                frame,
+                &heimdall_core::commands::kick_key_question(who.trim(), &channel),
+                "Kick and change key",
+            )
+        })
+        .map(Moderate::KickRekey),
         ID_CH_BAN => person(
             &format!(
                 "Who to ban from {channel}? Their name, or name@server. For everyone on a server, an at sign and its domain, like @example.org."

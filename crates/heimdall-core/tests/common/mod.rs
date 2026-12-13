@@ -901,6 +901,15 @@ struct Rogue {
     signs_for: Option<String>,
     /// The account it lets in with nothing to show, in lower case.
     bare: Option<String>,
+    /// The account it hands the ticket of the first room it joined
+    /// for every room after, in lower case, with that room, ticket and
+    /// what the account signed for it, once seen.
+    old_ticket: Option<String>,
+    first_ticket: Option<(
+        String,
+        heimdall_proto::TicketRecord,
+        Option<Box<heimdall_proto::JoinAccept>>,
+    )>,
     /// The way to each device behind it, with its account in lower case.
     devices: Vec<(
         String,
@@ -980,6 +989,18 @@ impl RogueHub {
     /// that is an account the server let in on the key alone.
     pub fn lets_in_bare(&self, account: &str) {
         self.state.lock().unwrap().bare = Some(account.to_lowercase());
+    }
+
+    /// From here on `account` comes into every room after the first it
+    /// joins with a ticket showing the ticket of that first room: the
+    /// hub hands its devices that ticket, and what the account signed
+    /// for it, in place of the real ones. This is an account that a
+    /// channel's server lets into the room a channel moved to with the
+    /// link it joined the old room with. The real server behind the
+    /// hub would not, so the account joins with a real ticket for the
+    /// new room, which its devices never see.
+    pub fn shows_old_ticket(&self, account: &str) {
+        self.state.lock().unwrap().old_ticket = Some(account.to_lowercase());
     }
 }
 
@@ -1215,6 +1236,47 @@ async fn rogue_connection(
                     };
                     if let Some(changed) = changed {
                         message = event(changed);
+                    }
+                }
+                // The account that shows its first room's ticket.
+                if let Message::Text(text) = &message
+                    && state.lock().unwrap().old_ticket.as_deref() == Some(account.as_str())
+                    && let Ok(ServerMessage::Room {
+                        event:
+                            RoomEvent::Opened {
+                                room,
+                                sub,
+                                exists,
+                                others,
+                                talk_limit,
+                                quality,
+                                channel,
+                                retention,
+                                last,
+                                ticket: Some(ticket),
+                                accept,
+                            },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    let mut state = state.lock().unwrap();
+                    match state.first_ticket.clone() {
+                        Some((first, old, signed)) if first != room => {
+                            message = event(RoomEvent::Opened {
+                                room,
+                                sub,
+                                exists,
+                                others,
+                                talk_limit,
+                                quality,
+                                channel,
+                                retention,
+                                last,
+                                ticket: Some(old),
+                                accept: signed,
+                            });
+                        }
+                        Some(_) => {}
+                        None => state.first_ticket = Some((room, ticket, accept)),
                     }
                 }
                 if let Message::Text(text) = &message

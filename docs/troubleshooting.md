@@ -210,6 +210,11 @@ channel opens again when you next connect. In an invite-only channel a
 kick ends your membership. The channel stays in your list, closed,
 with its history. Ask a member for a new invite link and join with it.
 
+If the channel's Admin or Owner used **Kick and change key...**, the
+channel also has a new key, which your app does not get. The invite
+link you joined with does not work for it. A new invite link from a
+member does.
+
 ### "The members' apps did not let this device back into Den"
 
 In an invite-only channel the members' apps let in only an account

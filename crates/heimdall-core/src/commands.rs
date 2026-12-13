@@ -1717,7 +1717,7 @@ History: history [NAME] shows what this device saved, each item with a number. h
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Heimdall link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover WORDS restores keys on an unlinked device. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the admins have not resolved it. account reports drafts lists the reports that were not sent, which this device keeps; account reports draft N reads one again and sends it, and account reports draft delete N deletes it.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys lists passkeys; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
 Channel staff: channel info lists the staff (owners, admins and moderators) and the rules. Moderators: channel kick NAME removes someone; they can rejoin. channel reports lists the reports members sent to the channel's admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
-Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, channel any-server deletes the list, and channel servers shows it with the rest of the rules. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role. channel listener NAME makes someone a listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's admins, and channel reports on allows it again. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
+Channel admins: channel limit SECONDS sets the talk time limit; channel kick-and-change-key NAME (or kick-key NAME), in an invite-only channel, removes someone and changes the channel's key at once, after asking, so that the server that hosts the channel cannot let them back in: use it when you do not trust that server. channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, channel any-server deletes the list, and channel servers shows it with the rest of the rules. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role. channel listener NAME makes someone a listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's admins, and channel reports on allows it again. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
 Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete (or close) deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
@@ -3340,6 +3340,14 @@ pub fn open_question(channel: &str, domain: &str) -> String {
     )
 }
 
+/// What is asked before someone is kicked from an invite-only channel
+/// with a change of its key, in every app.
+pub fn kick_key_question(who: &str, channel: &str) -> String {
+    format!(
+        "Kick {who} from {channel} and change the channel's key? {who} is removed and needs a new invite link to come back. The device of every member changes to the new key, which takes a moment, and the invite links made before stop working. Use this when you do not trust the server that hosts the channel to keep {who} out."
+    )
+}
+
 /// Whether the channel `name` in the list is invite-only.
 fn is_private(name: &str, ctx: &Context) -> bool {
     matches!(find(name, ctx.items), Ok(Item::Channel(c)) if c.private)
@@ -3382,6 +3390,7 @@ fn confirm_moderation(channel: &str, what: &Moderate, ctx: &Context) -> Option<S
         Moderate::Close => format!(
             "Delete {channel} for everyone? Its history and settings are deleted on the server, and this cannot be undone."
         ),
+        Moderate::KickRekey(who) => kick_key_question(who, channel),
         Moderate::RemoveServer(server) => format!(
             "Take {server} off {channel}'s list of servers? People on it are removed and cannot rejoin."
         ),
@@ -3460,6 +3469,7 @@ fn moderate(what: &str, arg: &str) -> Result<Moderate, String> {
                 .into()
         }),
         "kick" => who(Moderate::Kick),
+        "kick-and-change-key" | "kick-key" => who(Moderate::KickRekey),
         "ban" => who(Moderate::Ban),
         "unban" => who(Moderate::Unban),
         "keep-guest" => who(Moderate::KeepGuest),
@@ -5685,6 +5695,21 @@ mod tests {
             Input::Confirm(Command::Moderate { channel, what: Moderate::Ban(a) }, q)
                 if channel == "Lab" && a == "\u{130}\u{130}\u{130}\u{130}" && q.contains("new key")
         ));
+        // Kicking with a change of key is asked about first, in plain
+        // words, and needs an admin.
+        assert!(matches!(
+            run("channel kick-and-change-key sam in lab", Some(&lobby)),
+            Input::Confirm(Command::Moderate { channel, what: Moderate::KickRekey(a) }, q)
+                if channel == "Lab" && a == "sam"
+                    && q.starts_with("Kick sam from Lab and change the channel's key?")
+                    && q.contains("The device of every member changes to the new key")
+        ));
+        assert!(matches!(
+            run("channel kick-key sam", Some(&lobby)),
+            Input::Confirm(Command::Moderate { channel, what: Moderate::KickRekey(a) }, _)
+                if channel == "Lobby" && a == "sam"
+        ));
+        assert_eq!(Moderate::KickRekey("Sam".into()).needs(), Level::Admin);
         assert!(matches!(
             run("channel kick \u{130}\u{130}\u{130}\u{130} IN Lab", Some(&lobby)),
             Input::Engine(Command::Moderate { channel, what: Moderate::Kick(a) })

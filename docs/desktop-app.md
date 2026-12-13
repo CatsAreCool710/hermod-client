@@ -672,6 +672,7 @@ one's level, and these buttons:
 | Button | Who | What it does |
 |--------|-----|--------------|
 | Kick someone... | Moderators | Removes someone from the channel. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link to come back, and the invite links they made stop working. This holds for a member who is not connected too: the app then says "Sam is not in Den right now. If they were a member, they now need a new invite link to come back." |
+| Kick and change key... | Admins | Only in an invite-only channel: removes someone and changes the channel's key at once, after asking. Use it after you decide to kick someone if you do not trust the server that hosts the channel. See [kick and change key](#kick-and-change-key). |
 | Ban someone... | Admins | Removes someone and stops them rejoining. In an invite-only channel this also changes the channel's key, so old invite links stop working. Type an at sign and a domain, as in `@example.net`, to ban everyone on that server. |
 | Unban someone... | Admins | Lets someone rejoin. Type `@example.net` to lift the ban of a server. |
 | Make someone a listener... | Admins | Makes a member a listener: they hear and read, and cannot talk, write or react. See [listeners](#listeners). |
@@ -703,6 +704,67 @@ list](#the-history-list). The staff list follows changes as they come. Staff act
 own account's keys. There is no channel password, someone removed from
 the staff loses all staff rights at once, and a channel always keeps an
 Owner.
+
+#### Kick and change key
+
+**Kick and change key...** is in the channel settings of an invite-only
+channel, for its Admins and Owners. Moderators have **Kick someone...**
+only.
+
+A kick removes someone, and the channel's server then refuses the
+invite link that person joined with. The members' apps cannot see that
+a link was used before. So after a kick alone, the channel's server is
+what keeps that person out. A server whose operator works with that
+person could let them in again.
+
+**Kick and change key...** does not rely on the server. It kicks the
+person, and then changes the channel's key. The new key is encrypted
+for the members who are left, so the kicked person's app never gets
+it. The invite link they joined with belongs to the old key, and the
+members' apps take nobody in with it. The person comes back only if a
+member sends them a new invite link.
+
+Use it when you kick someone and do not trust the server that hosts
+the channel. On a server you trust, **Kick someone...** does the same
+with no change of key.
+
+The app asks who, and then asks: "Kick Sam from Den and change the
+channel's key? Sam is removed and needs a new invite link to come
+back. The device of every member changes to the new key, which takes
+a moment, and the invite links made before stop working. Use this
+when you do not trust the server that hosts the channel to keep Sam
+out." **Yes** does it. **No** is selected first, and changes nothing.
+
+The app then says "Kicked Sam from Den. The channel's key changes:
+every member's device moves to the new key, and Sam cannot come back
+with the old key or an old invite link. They need a new invite link."
+If Sam is not connected to the channel at that moment, it starts "Sam
+is not in Den right now. If they were a member, they are one no
+longer." and goes on with the same words about the key.
+Every member's app says "Den changed its key, so anyone shut out
+cannot rejoin with the old one." What a change of key means for the
+members is under [when a channel's key
+changes](#when-a-channels-key-changes).
+
+The app refuses it in three cases:
+
+- The channel is public. The app says "Lobby is public: anyone can
+  join it by its name, so a new key keeps nobody out. Kick Sam, or ban
+  them to keep them out."
+- The person is on the channel's staff. The app says "Sam is on Den's
+  staff, and the staff come into the channel without an invite link,
+  whatever its key. Take them off the staff first."
+- The person is at your level or above, as for any kick.
+
+If the hosting server later lets the kicked person in anyway, each
+member's app takes them out and says "Sam joined Den with an invite
+link that did not check out: nobody in the channel signed the link.
+This device takes them out of the channel's encrypted group." or "Sam
+came into Den with no invite link to show, and is not on its staff.
+This device takes them out of the channel's encrypted group."
+
+A ban also changes the key of an invite-only channel, and keeps the
+person out until an Admin or Owner lifts it.
 
 #### Invite links to an invite-only channel
 
@@ -1090,7 +1152,8 @@ taking no requests. "People can ask to join General" allows them again.
 #### When a channel's key changes
 
 A channel's key changes when an Owner makes it invite-only or public,
-and when an Admin or Owner bans someone from an invite-only channel.
+and when an Admin or Owner bans someone from an invite-only channel or
+uses **Kick and change key...** there.
 The app
 says "Lobby is invite-only now: the channel has a new key, and others
 need an invite.", "Lobby is public now: anyone on the server can find

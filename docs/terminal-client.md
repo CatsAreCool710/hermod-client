@@ -292,6 +292,7 @@ Owner out first changes that person's level with `channel staff`.
 | Command | Who | What it does |
 |---------|-----|--------------|
 | `channel kick NAME` | Moderators | Removes someone. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link to come back, and the invite links they made stop working. This holds for a member who is not connected too. |
+| `channel kick-and-change-key NAME` (or `channel kick-key NAME`) | Admins | Only in an invite-only channel: removes someone and changes the channel's key at once, after asking. Use it if you do not trust the server that hosts the channel to keep that person out. See [kick and change key](#kick-and-change-key). |
 | `channel limit SECONDS` | Admins | The talk time limit; 0 for the server's. |
 | `channel ban NAME`, `channel unban NAME` | Admins | Bans someone or lets them rejoin. Banning asks first, and in an invite-only channel changes the channel's key. `channel ban @example.net` bans everyone on that server, and `channel unban @example.net` lifts it. |
 | `channel listener NAME`, `channel listener NAME off` | Admins | Makes someone a listener, who hears and reads and cannot talk, write or react. With `off` it makes them a full member again. See [guest passes and listeners](#guest-passes-and-listeners). |
@@ -324,12 +325,40 @@ Staff act under their own account's keys; staff can interrupt someone
 who is talking. A channel always keeps at least
 one Owner.
 
-After `channel private`, `channel public`, or a ban in an invite-only
-channel, the channel has a new key and everyone's app joins it again.
+After `channel private`, `channel public`, or a ban or a
+`channel kick-and-change-key` in an invite-only channel, the channel
+has a new key and everyone's app joins it again.
 A message you write in those seconds waits, for 10 seconds at most,
 and the program says "Waiting to send to Lobby: the channel changed
 its key, and its people are joining again." See
 [when a channel's key changes](desktop-app.md#when-a-channels-key-changes).
+
+#### Kick and change key
+
+`channel kick NAME` removes someone, and the channel's server then
+refuses the invite link that person joined with. The members' programs
+cannot see that a link was used before, so after a kick alone the
+channel's server is what keeps that person out.
+
+`channel kick-and-change-key NAME`, for the Admins and Owners of an
+invite-only channel, does not rely on the server. It kicks the person
+and then changes the channel's key. The new key is encrypted for the
+members who are left. The invite link the person joined with belongs
+to the old key, and the members' programs take nobody in with it. Use
+it when you kick someone and do not trust the server that hosts the
+channel.
+
+The program asks first: "Kick sam from Den and change the channel's
+key? sam is removed and needs a new invite link to come back. The
+device of every member changes to the new key, which takes a moment,
+and the invite links made before stop working. Use this when you do
+not trust the server that hosts the channel to keep sam out." It goes
+when you type `yes`. The name is shown as you typed it.
+
+It is refused in a public channel, for someone on the channel's staff
+(take them off the staff first), and for someone at your level or
+above. The messages are the same as in the desktop app: see
+[kick and change key](desktop-app.md#kick-and-change-key).
 
 #### Invite links to an invite-only channel
 

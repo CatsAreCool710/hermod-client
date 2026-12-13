@@ -1588,6 +1588,13 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
     let row = button_row(&dialog, &sizer);
     actions.push((button(&dialog, &row, "&Kick someone..."), crate::ID_CH_KICK));
     if mine >= Level::Admin {
+        // Only an invite-only channel has a key to change.
+        if c.private {
+            actions.push((
+                button(&dialog, &row, "Kick and change ke&y..."),
+                crate::ID_CH_KICK_KEY,
+            ));
+        }
         actions.push((button(&dialog, &row, "&Ban someone..."), crate::ID_CH_BAN));
         actions.push((
             button(&dialog, &row, "&Unban someone..."),

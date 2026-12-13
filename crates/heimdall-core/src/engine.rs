@@ -2285,6 +2285,14 @@ struct Vault {
     /// other servers.
     #[serde(default)]
     pending_opens: std::collections::BTreeSet<String>,
+    /// The accounts that must be out of a room's encrypted group
+    /// before the move in `pending_moves` is made, by room: whoever
+    /// was kicked with a change of key. The new key is sealed for the
+    /// group as it is at that moment, so it is not made while one of
+    /// their devices is in it, whichever of this account's devices
+    /// makes it.
+    #[serde(default)]
+    move_without: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     /// The channels on this account's own server that other servers can
     /// reach, by name as [`heimdall_proto::channel_key`] folds it.
     /// Every other channel there lives on that server only. A public
@@ -8726,6 +8734,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 channel: self.typed_channel(&channel)?,
                 what: match what {
                     Moderate::Kick(who) => Moderate::Kick(person(who)?),
+                    Moderate::KickRekey(who) => Moderate::KickRekey(person(who)?),
                     Moderate::Ban(who) => Moderate::Ban(person(who)?),
                     Moderate::Unban(who) => Moderate::Unban(person(who)?),
                     Moderate::Listener(who, on) => Moderate::Listener(person(who)?, on),

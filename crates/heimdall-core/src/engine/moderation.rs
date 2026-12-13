@@ -227,6 +227,14 @@ pub enum Moderate {
     TalkLimit(u32),
     /// Put someone out now; they can come back.
     Kick(String),
+    /// Put someone out of an invite-only channel and move the channel
+    /// to a new key at once. The move's ticket is sealed for the
+    /// members who are left, and the tickets of the room the channel
+    /// leaves are for nothing in the new one: so the channel's server
+    /// cannot let them back in, as it could after a kick alone, with
+    /// the ticket they once joined with. They come back only with a
+    /// new invite link.
+    KickRekey(String),
     /// Put someone out and keep them out.
     Ban(String),
     Unban(String),
@@ -293,6 +301,7 @@ impl Moderate {
         match self {
             Moderate::Show | Moderate::Kick(_) => Level::Moderator,
             Moderate::TalkLimit(_)
+            | Moderate::KickRekey(_)
             | Moderate::Ban(_)
             | Moderate::Unban(_)
             | Moderate::History(_)
@@ -990,7 +999,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         // Nobody acts on someone above them, or of their own rank.
-        if let Moderate::Kick(name) | Moderate::Ban(name) = &what {
+        if let Moderate::Kick(name) | Moderate::KickRekey(name) | Moderate::Ban(name) = &what {
             let address = self.contact_address(name);
             let theirs = self.level_of(channel, &address);
             if theirs >= Some(mine) && address != self.address {
@@ -1021,9 +1030,67 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 });
                 self.publish(&id, RuleChange::TalkLimit(seconds))
             }
-            Moderate::Kick(name) | Moderate::Ban(name) if self.contact_address(&name) == me => {
+            Moderate::Kick(name) | Moderate::KickRekey(name) | Moderate::Ban(name)
+                if self.contact_address(&name) == me =>
+            {
                 self.say("You cannot kick yourself.");
                 Vec::new()
+            }
+            Moderate::KickRekey(name) if !self.is_private(channel) => {
+                self.say(format!(
+                    "{channel} is public: anyone can join it by its name, so a new key keeps nobody out. Kick {name}, or ban them to keep them out."
+                ));
+                Vec::new()
+            }
+            Moderate::KickRekey(name)
+                if self
+                    .level_of(channel, &self.contact_address(&name))
+                    .is_some() =>
+            {
+                // The staff need no invite link: the signed staff list
+                // lets them into the new room too.
+                self.say(format!(
+                    "{name} is on {channel}'s staff, and the staff come into the channel without an invite link, whatever its key. Take them off the staff first."
+                ));
+                Vec::new()
+            }
+            Moderate::KickRekey(name) => {
+                let address = self.contact_address(&name);
+                // As for a kick: whether any device of theirs is
+                // connected to the channel or in its encrypted group.
+                let there = self.keys.members(&id).iter().any(|m| m.address == address)
+                    || self.rooms.get(&id).is_some_and(|r| {
+                        r.subs
+                            .values()
+                            .flatten()
+                            .any(|who| heimdall_proto::same_address(who, &address))
+                    });
+                let mut out = self.put_out(&id, &address, &admin, &challenge);
+                // Kept until the move is made: the new key is sealed
+                // for the group, and they must be out of it first.
+                let (room, who) = (id.clone(), address.clone());
+                out.extend(self.edit(move |v| {
+                    v.move_without
+                        .entry(room.clone())
+                        .or_default()
+                        .insert(who.clone());
+                }));
+                // The kick ends a membership whether or not they are
+                // connected, and the key they hold is the old one
+                // either way.
+                let first = if there {
+                    format!("Kicked {name} from {channel}.")
+                } else {
+                    format!(
+                        "{name} is not in {channel} right now. If they were a member, they are one no longer."
+                    )
+                };
+                self.say(format!(
+                    "{first} The channel's key changes: every member's device moves to the new key, and {name} cannot come back with the old key or an old invite link. They need a new invite link."
+                ));
+                out.extend(self.tidy(&id));
+                out.extend(self.start_move(&id, channel, false));
+                out
             }
             Moderate::Kick(name) => {
                 let address = self.contact_address(&name);

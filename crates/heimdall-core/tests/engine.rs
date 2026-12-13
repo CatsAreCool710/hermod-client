@@ -6844,6 +6844,211 @@ async fn the_key_alone_gets_nobody_into_an_invite_only_channel() {
     );
 }
 
+/// A kick with a change of key holds against the channel's server,
+/// which lets the kicked account into the new room with the link it
+/// joined the old one with: the members' devices see a ticket that
+/// nobody signed for this room, and take the account out. After a
+/// kick alone the channel stays in its room, which that link names,
+/// and only the channel's server stands in the account's way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kick_with_a_change_of_key_holds_against_an_old_link() {
+    kicked_with_a_change_of_key(false).await;
+}
+
+/// The same, for a server that lets the kicked account into the new
+/// room with nothing to show at all, as one that was handed the key
+/// alone: the members' devices take the account out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kick_with_a_change_of_key_holds_against_the_key_alone() {
+    kicked_with_a_change_of_key(true).await;
+}
+
+/// A kick with a change of key is refused where a new key keeps nobody
+/// out: in a public channel, whose key comes from its name, and for
+/// someone on the channel's staff, who need no invite link to come
+/// in. A Moderator cannot do it at all. Nobody is kicked by any of
+/// these.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kick_with_a_change_of_key_is_refused_where_it_keeps_nobody_out() {
+    use heimdall_proto::moderation::Level;
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    let kick_key = |channel: &str, who: &str| Command::Moderate {
+        channel: channel.into(),
+        what: Moderate::KickRekey(who.into()),
+    };
+
+    // A public channel.
+    share_channel(&mut kim, &mut sam, "General").await;
+    kim.send(kick_key("General", "Sam"));
+    kim.wait_say("General is public: anyone can join it by its name, so a new key keeps nobody out. Kick Sam, or ban them to keep them out.")
+        .await;
+
+    // An invite-only one, where Sam is a Moderator and Bo a member.
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    for joiner in [&mut sam, &mut bo] {
+        kim.send(Command::ChannelLink("Den".into()));
+        let Event::ChannelLink { link, .. } =
+            kim.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+        else {
+            unreachable!()
+        };
+        joiner.send(Command::JoinLink(link));
+        joiner.wait(|e| *e == Event::Secured(den.clone())).await;
+    }
+    make_staff(&mut kim, "Den", "Sam", Level::Moderator).await;
+    sam.wait_say("You are now a moderator of Den").await;
+    kim.send(kick_key("Den", "Sam"));
+    kim.wait_say("Sam is on Den's staff, and the staff come into the channel without an invite link, whatever its key. Take them off the staff first.")
+        .await;
+    kim.send(kick_key("Den", "Kim"));
+    kim.wait_say("You cannot kick yourself.").await;
+
+    // A Moderator has the plain kick only.
+    sam.send(kick_key("Den", "Bo"));
+    let said = sam.wait(|e| matches!(e, Event::Say(_))).await;
+    let Event::Say(said) = said else {
+        unreachable!()
+    };
+    assert!(said.contains("admin"), "{said}");
+    sam.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::Kick("Bo".into()),
+    });
+    bo.wait_say("You were kicked from Den.").await;
+
+    // Nothing above changed the channel's key or put Sam out.
+    for client in [&kim, &sam] {
+        assert!(
+            !client
+                .earlier()
+                .iter()
+                .any(|said| said.contains("changed its key")),
+        );
+    }
+    let hearers = hearers_of(&mut kim, &den).await;
+    assert!(
+        hearers.iter().any(|h| h.address == "sam@example.org"),
+        "{hearers:?}"
+    );
+}
+
+/// Kim kicks Sam from an invite-only channel and changes its key at
+/// once. Sam's device was out of the encrypted group when the new key
+/// was sealed, so it cannot follow. Then the channel's server
+/// ([`RogueHub`]) works with Sam and lets him into the new room: with
+/// the ticket of the room the channel left, or with none (`bare`).
+/// The members' devices say so and take him out, and he hears and
+/// reads nothing in the new room.
+async fn kicked_with_a_change_of_key(bare: bool) {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
+    // The hub keeps the ticket Sam joins with, for later.
+    if !bare {
+        hub.shows_old_ticket("Sam");
+    }
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    async fn link(client: &mut Client) -> String {
+        client.send(Command::ChannelLink("Den".into()));
+        let Event::ChannelLink { link, .. } = client
+            .wait(|e| matches!(e, Event::ChannelLink { .. }))
+            .await
+        else {
+            unreachable!()
+        };
+        link
+    }
+    let hearing = |others: u32| {
+        move |e: &Event| {
+            matches!(e, Event::Lists { channels, .. }
+                if channels.iter().any(|c| c.name == "Den" && c.can_hear == others))
+        }
+    };
+    for joiner in [&mut sam, &mut bo] {
+        let invite = link(&mut kim).await;
+        joiner.send(Command::JoinLink(invite));
+        joiner.wait(|e| *e == Event::Secured(den.clone())).await;
+    }
+    kim.wait_up_to(Duration::from_secs(30), hearing(2)).await;
+
+    // Kim kicks Sam and changes the key. Bo's device follows; Sam's
+    // is told that he was kicked, and is given no new key.
+    kim.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::KickRekey("Sam".into()),
+    });
+    kim.wait_say("Kicked Sam from Den. The channel's key changes: every member's device moves to the new key, and Sam cannot come back with the old key or an old invite link. They need a new invite link.")
+        .await;
+    sam.wait_say("You were kicked from Den.").await;
+    for member in [&mut kim, &mut bo] {
+        member
+            .wait_up_to(
+                Duration::from_secs(30),
+                |e| matches!(e, Event::Say(t) if t.starts_with("Den changed its key")),
+            )
+            .await;
+    }
+    for member in [&mut kim, &mut bo] {
+        member.wait_up_to(Duration::from_secs(30), hearing(1)).await;
+    }
+
+    // The server lets Sam into the new room. What his device shows
+    // the members is the ticket of the room the channel left, or
+    // nothing. The real server behind the hub lets nobody in so, and
+    // Sam's device needs the new key, so Kim's link stands in for
+    // what the server and Sam would do between them.
+    let expected = if bare {
+        hub.lets_in_bare("Sam");
+        "sam came into den with no invite link to show, and is not on its staff. this device takes them out of the channel's encrypted group."
+    } else {
+        "sam joined den with an invite link that did not check out: nobody in the channel signed the link. this device takes them out of the channel's encrypted group."
+    };
+    let refused = |e: &Event| matches!(e, Event::Say(said) if said.to_lowercase() == expected);
+    let again = link(&mut kim).await;
+    sam.send(Command::JoinLink(again));
+    for member in [&mut kim, &mut bo] {
+        member.wait_up_to(Duration::from_secs(60), refused).await;
+    }
+    // Sam's device tries a few times more, and is taken out each time.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    // Whatever Sam's device tried, it is not among those who can hear,
+    // and it reads nothing that is said in the new room.
+    kim.send(Command::SendMessage {
+        to: den.clone(),
+        text: "for members".into(),
+        reply_to: None,
+    });
+    let got = bo
+        .wait_up_to(
+            Duration::from_secs(30),
+            |e| matches!(e, Event::Item { live: true, item, .. } if !item.own),
+        )
+        .await;
+    assert_eq!(text_of(&got).as_deref(), Some("for members"));
+    for member in [&mut kim, &mut bo] {
+        let hearers = hearers_of(member, &den).await;
+        assert!(
+            !hearers.iter().any(|h| h.address == "sam@example.org"),
+            "{hearers:?}"
+        );
+    }
+    while let Ok(Some(e)) =
+        tokio::time::timeout(Duration::from_millis(1500), sam.events.recv()).await
+    {
+        assert_ne!(text_of(&e).as_deref(), Some("for members"), "{e:?}");
+    }
+}
+
 /// A member who is kicked from an invite-only channel needs a new
 /// invite link to come back. The link Sam joined with has uses left,
 /// and does not let him in again. The channel stays in his list,

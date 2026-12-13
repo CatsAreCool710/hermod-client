@@ -964,6 +964,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     return Some(self.edit(move |v| {
                         v.pending_moves.remove(&room);
                         v.pending_opens.remove(&room);
+                        v.move_without.remove(&room);
                     }));
                 }
                 self.say(format!(
@@ -1022,6 +1023,7 @@ pub(super) fn forget_channel(v: &mut super::Vault, name: &str, room: &str) {
     v.rules_versions.remove(&k);
     v.pending_moves.remove(room);
     v.pending_opens.remove(room);
+    v.move_without.remove(room);
     v.open_channels.remove(&k);
     v.channel_makers.remove(&k);
     v.nicknames.remove(&k);
@@ -1255,6 +1257,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             let room = id.to_string();
             return self.edit(move |v| {
                 v.pending_moves.remove(&room);
+                v.move_without.remove(&room);
             });
         };
         let Some(challenge) = self.challenge.clone() else {
@@ -1271,6 +1274,41 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // everyone left in it must check out, as for audio and text: the
         // new key is sealed for the group as it is.
         let policy = self.policy(id);
+        // So must whoever was kicked with this change of key. Their
+        // devices are taken out here if they are still in, as when the
+        // connection was lost before the kick's own change went, or
+        // when another of this account's devices makes the move.
+        let without = self.vault.move_without.get(id).cloned().unwrap_or_default();
+        if self
+            .keys
+            .members(id)
+            .iter()
+            .any(|m| without.contains(&m.address))
+        {
+            if !self.keys.is_ready(id) || self.keys.is_waiting(id) {
+                return Vec::new();
+            }
+            let Some(key) = self.rooms.get(id).map(|r| r.key.clone()) else {
+                return Vec::new();
+            };
+            let taken = self.keys.tidy(&key, &|m| {
+                !without.contains(&m.address) && policy.belongs(m)
+            });
+            return match taken {
+                Ok(Some(c)) => {
+                    // The move goes once the server has taken the change.
+                    if let Some(r) = self.rooms.get_mut(id) {
+                        r.clean = false;
+                    }
+                    vec![Self::commit_message(id, c)]
+                }
+                Ok(None) => Vec::new(),
+                Err(e) => {
+                    self.group_failed(id, e);
+                    Vec::new()
+                }
+            };
+        }
         if !self.room_clean(id) || self.keys.members(id).iter().any(|m| !policy.trusted(m)) {
             return Vec::new();
         }
@@ -1533,6 +1571,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         key: [u8; 32],
         pass: Option<heimdall_proto::TicketRecord>,
     ) -> Vec<Out> {
+        // Whoever was kicked with a change of key, and was still in the
+        // group this move was sealed for: another admin moved the
+        // channel first, for a reason of their own. The note opened
+        // here, so the group is the one it was sealed for. The change
+        // of key is still owed, in the new room.
+        let owed = self
+            .vault
+            .move_without
+            .get(id)
+            .filter(|without| {
+                self.keys
+                    .members(id)
+                    .iter()
+                    .any(|m| without.contains(&m.address))
+            })
+            .cloned();
         // Our own move that opens it to other servers.
         let opening = self.moves.remove(id).is_some_and(|m| m.open);
         // Those of the group who are connected follow the move too, each
@@ -1598,6 +1652,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.edit(move |v| {
             v.pending_moves.remove(&old);
             v.pending_opens.remove(&old);
+            v.move_without.remove(&old);
+            if let Some(owed) = owed.clone().filter(|_| !public) {
+                v.move_without.insert(new.clone(), owed);
+                v.pending_moves.insert(new.clone(), false);
+            }
             // The ticket for the room the channel left is for nothing
             // now. The one for the new room is kept only for an
             // invite-only room: a public one takes anyone.
