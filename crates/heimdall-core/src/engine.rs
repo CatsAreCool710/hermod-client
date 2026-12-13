@@ -3726,9 +3726,8 @@ const STALE_FLOOR_FOR: Duration = Duration::from_secs(30);
 /// the app says it is waiting for that server.
 const SLOW_FLOOR: Duration = Duration::from_secs(1);
 
-/// What the server says to a message past its budget, which it drops:
-/// older servers say the first, newer ones the second.
-const SLOW_DOWN: [&str; 2] = ["slow down", "You are sending too fast. Slow down."];
+/// What the server says to a message past its budget, which it drops.
+const SLOW_DOWN: &str = "You are sending too fast. Slow down.";
 
 /// How long the encoder has to hand over a turn's last frame after
 /// letting go, before the turn ends without it.
@@ -10040,7 +10039,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 // is about something else, and the turn waits on.
                 if self.talk_to == Some(Source::Echo)
                     && self.awaiting_floor()
-                    && SLOW_DOWN.contains(&message.as_str())
+                    && message == SLOW_DOWN
                 {
                     self.refused(message)
                 } else {
