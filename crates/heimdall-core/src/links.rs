@@ -864,6 +864,26 @@ pub fn holds_secret_link(text: &str) -> bool {
     )
 }
 
+/// Whether text holds a link that carries a ticket or a channel's key:
+/// a contact link, or a link to an invite-only channel, even one too
+/// broken to use. Such a link is made to be shared with the people it
+/// is for, so it is shown and can be sent in a message. It is not taken
+/// on a shell's command line, where the shell's history and other
+/// programs would see the ticket.
+pub fn holds_ticket_link(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.match_indices("heimdall:").any(|(at, scheme)| {
+        let rest = lower[at + scheme.len()..].trim_start_matches(['/', '\\']);
+        let link = rest.split_whitespace().next().unwrap_or_default();
+        ["channel", "local-channel", "contact"]
+            .iter()
+            .any(|kind| link.starts_with(kind))
+            && link
+                .split_once('#')
+                .is_some_and(|(_, carried)| !carried.is_empty())
+    })
+}
+
 /// This computer: localhost, or a loopback address. Narrower than
 /// [`crate::engine::is_local_host`], which also takes the local network
 /// and .test names for a server typed in by hand.
@@ -938,6 +958,16 @@ mod tests {
         };
         assert_eq!(c.name, "Book club");
         assert!(!holds_secret_link(channel));
+        // A link to a public channel carries nothing to keep. One to an
+        // invite-only channel carries its key and a ticket.
+        assert!(!holds_ticket_link(channel));
+        assert!(holds_ticket_link(&format!(
+            "channel join {channel}#AAECAwQFBgcICQoLDA0ODw"
+        )));
+        assert!(holds_ticket_link(
+            "HEIMDALL:local-channel/example.org/Club#broken"
+        ));
+        assert!(!holds_ticket_link("msg Sam: see #General@example.org"));
         assert_eq!(
             found.describe(),
             "a link to the channel Book club on example.org"
@@ -949,6 +979,7 @@ mod tests {
             panic!("{contact}")
         };
         assert_eq!(found.describe(), "a contact link for kim@example.org");
+        assert!(holds_ticket_link(contact) && !holds_secret_link(contact));
         assert!(!format!("{found:?}").contains("AAECAwQF"));
         assert_eq!(parse_link("heimdall://contact/example.org/kim"), None);
         // What a link says of itself never holds its secret.

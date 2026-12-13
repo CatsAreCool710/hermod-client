@@ -120,7 +120,10 @@ the local network are refused.
 
 Login links and invite links are never shown, saved in history or logged,
 and never taken on a shell's command line, where its history and other
-programs would see them. Instead:
+programs would see them. A contact link, and a link to an invite-only
+channel, carries a ticket. It is shown, since it is made to be shared,
+but the terminal clients do not take it on a shell's command line
+either. Instead:
 
 - **Desktop app:** an installed copy opens `heimdall://` links from the
   browser and other programs; if it is already running, the link goes to

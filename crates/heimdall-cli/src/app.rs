@@ -516,6 +516,21 @@ fn send(engine: &Engine, command: Command) {
 
 pub(crate) const LINK_NOT_ON_COMMAND_LINE: &str = "A login link or invite link works like a password, and on the command line the shell's history and other programs can see it. Run heimdall-cli login --link, or heimdall-cli account signup --invite, and paste it when asked, where it is not shown.";
 
+pub(crate) const TICKET_NOT_ON_COMMAND_LINE: &str = "A contact link or a link to an invite-only channel carries a ticket, and on the command line the shell's history and other programs can see it. Start heimdall-cli, type account paste, and paste it when asked, where it is not shown.";
+
+/// Why what was given on the command line is not taken there, if it
+/// holds a link that must not be: one that works like a password, or
+/// one that carries a ticket.
+pub(crate) fn not_on_command_line(text: &str) -> Option<&'static str> {
+    if links::holds_secret_link(text) {
+        Some(LINK_NOT_ON_COMMAND_LINE)
+    } else if links::holds_ticket_link(text) {
+        Some(TICKET_NOT_ON_COMMAND_LINE)
+    } else {
+        None
+    }
+}
+
 /// The input line's helper: a line holding a login link or an invitation
 /// shows as stars, so a link pasted where an address or a command is typed
 /// is neither shown nor read out, nor left on the screen.
@@ -690,12 +705,8 @@ pub fn main() -> ExitCode {
             if who.is_some() {
                 args.address = who;
             }
-            if args
-                .address
-                .as_deref()
-                .is_some_and(links::holds_secret_link)
-            {
-                err!("{LINK_NOT_ON_COMMAND_LINE}");
+            if let Some(why) = args.address.as_deref().and_then(not_on_command_line) {
+                err!("{why}");
                 return ExitCode::FAILURE;
             }
             return crate::background::daemon(&args);
@@ -711,6 +722,10 @@ pub fn main() -> ExitCode {
                 || is_signup(&words) && invite_on_command_line(&words) =>
         {
             err!("{LINK_NOT_ON_COMMAND_LINE}");
+            return ExitCode::FAILURE;
+        }
+        Some(Mode::Command(words)) if words.iter().any(|w| links::holds_ticket_link(w)) => {
+            err!("{TICKET_NOT_ON_COMMAND_LINE}");
             return ExitCode::FAILURE;
         }
         // Signing up is done here, not by the Heimdall already running.
@@ -761,12 +776,8 @@ pub fn main() -> ExitCode {
         },
         None => Start::Usual,
     };
-    if args
-        .address
-        .as_deref()
-        .is_some_and(links::holds_secret_link)
-    {
-        err!("{LINK_NOT_ON_COMMAND_LINE}");
+    if let Some(why) = args.address.as_deref().and_then(not_on_command_line) {
+        err!("{why}");
         return ExitCode::FAILURE;
     }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -2611,6 +2622,22 @@ mod tests {
         assert_eq!(HideLinks.highlight(CHANNEL, 0), CHANNEL);
         assert!(!HideLinks.highlight_char("list", 0, CmdKind::Other));
         assert!(!links::holds_secret_link("msg Sam: see heimdall.test"));
+        // A link that carries a ticket is shown, since it is made to be
+        // shared, and is not taken on the command line either. A link to
+        // a public channel carries none.
+        let invite_only = format!("{CHANNEL}#AAECAwQFBgcICQoLDA0ODw");
+        assert_eq!(HideLinks.highlight(&invite_only, 0), invite_only);
+        assert_eq!(
+            not_on_command_line(&invite_only),
+            Some(TICKET_NOT_ON_COMMAND_LINE)
+        );
+        assert_eq!(
+            not_on_command_line("heimdall://contact/example.org/kim#AAECAwQFBgcICQoLDA0ODw"),
+            Some(TICKET_NOT_ON_COMMAND_LINE)
+        );
+        assert_eq!(not_on_command_line(LOGIN), Some(LINK_NOT_ON_COMMAND_LINE));
+        assert_eq!(not_on_command_line(CHANNEL), None);
+        assert_eq!(not_on_command_line("kim@example.org"), None);
         assert_eq!(recovery("account recover one two three"), (true, false));
         assert_eq!(recovery("account recover"), (false, true));
         assert_eq!(recovery("acct recover  "), (false, true));
