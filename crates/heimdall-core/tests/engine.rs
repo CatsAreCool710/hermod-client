@@ -7000,6 +7000,127 @@ async fn a_device_drops_a_listeners_talk_that_the_server_lets_through() {
     assert_eq!(frames_played(&bo), heard, "{:?}", bo.played());
 }
 
+/// Someone who joined an invite-only channel with a listen-only link
+/// signed that for the room the channel was in then. When the channel
+/// changes its key, the Admin's device puts them on the new room's
+/// signed list of Listeners, so every member's device holds them to
+/// listening there too, whatever the channel's server lets through.
+/// Before, what they signed named the room the channel left, and only
+/// the server held them. Here the server ([`RogueHub`]) keeps the
+/// channel's rules from Sam's device, so that it does not hold itself
+/// to listening in the new room, and gives Sam the floor there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listener_by_link_stays_one_when_the_channel_changes_its_key() {
+    use engine::LinkTerms;
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
+    hub.hides_rules_from("Sam");
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (listen, _) = invite_link(
+        &mut kim,
+        "Den",
+        LinkTerms {
+            uses: Some(1),
+            listener: true,
+            ..LinkTerms::default()
+        },
+    )
+    .await;
+    let (plain, _) = invite_link(&mut kim, "Den", LinkTerms::default()).await;
+    sam.send(Command::JoinLink(listen));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    bo.send(Command::JoinLink(plain));
+    bo.wait(|e| *e == Event::Secured(den.clone())).await;
+    // Bo's device shows Sam as a listener, with `online` of the
+    // channel's two other members there.
+    async fn sam_listens(bo: &mut Client, den: &Target) {
+        let listed = async {
+            loop {
+                let hearers = hearers_of(bo, den).await;
+                if hearers.len() == 2
+                    && hearers
+                        .iter()
+                        .any(|h| h.address == "sam@example.org" && h.listener)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), listed)
+            .await
+            .expect("Bo's device does not show Sam as a listener");
+    }
+    // By what Sam signed for the link, in the room the channel is in.
+    sam_listens(&mut bo, &den).await;
+
+    // The channel changes its key: Kim bans someone who is not there.
+    kim.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::Ban("Root".into()),
+    });
+    for client in [&mut kim, &mut sam, &mut bo] {
+        client
+            .wait_up_to(
+                Duration::from_secs(30),
+                |e| matches!(e, Event::Say(t) if t.starts_with("Den changed its key")),
+            )
+            .await;
+    }
+    // In the new room, once all three are in its group, by the rules
+    // Kim's device signed for it.
+    for client in [&mut kim, &mut sam, &mut bo] {
+        client
+            .wait_up_to(Duration::from_secs(30), |e| {
+                matches!(e, Event::Lists { channels, .. }
+                    if channels.iter().any(|c| c.name == "Den" && c.can_hear == 2))
+            })
+            .await;
+    }
+    sam_listens(&mut bo, &den).await;
+
+    // The hub gives Sam the floor there, and his device, which never
+    // saw the rules, talks. Bo's device says nothing and plays nothing.
+    hub.gives_floor_to("Sam");
+    let heard = frames_played(&bo);
+    // The first press warns him of who joined since he last spoke
+    // there, which is never: he pressed no key in the old room.
+    sam.send(Command::TalkStart(den.clone()));
+    sam.wait(|e| matches!(e, Event::Warning(w) if w.starts_with("Before you talk in Den")))
+        .await;
+    sam.send(Command::TalkStart(den.clone()));
+    sam.wait(|e| *e == talking(true, &den)).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    sam.send(Command::TalkStop);
+    sam.wait(|e| *e == talking(false, &den)).await;
+    let mut said = Vec::new();
+    while let Ok(Some(e)) =
+        tokio::time::timeout(Duration::from_millis(1500), bo.events.recv()).await
+    {
+        match e {
+            Event::Say(text) => said.push(text),
+            Event::Missed(counts) => {
+                assert!(counts.is_empty(), "a Listener's talk was kept: {counts:?}");
+            }
+            Event::Item { .. } => panic!("a Listener's talk was kept as an item"),
+            _ => {}
+        }
+    }
+    assert!(
+        !said
+            .iter()
+            .any(|t| t.to_lowercase().contains("sam talking")),
+        "a Listener was heard: {said:?}"
+    );
+    assert_eq!(frames_played(&bo), heard, "{:?}", bo.played());
+}
+
 /// A Listener hears and reads, and does not talk, write, react or
 /// nudge. A listen-only link makes one from the moment of joining, and
 /// the channel's admins and owners make a member one, or a full member

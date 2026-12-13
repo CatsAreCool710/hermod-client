@@ -25,7 +25,10 @@
 //! account's key, until the channel's signed rules say an admin made
 //! the account a full member since. It keeps what it was handed while
 //! the channel is open: a server that stops naming the account frees
-//! nobody.
+//! nobody. What the account signed names the room. When the channel
+//! moves to a new key, the Admin's device that moves it lists the
+//! account as a Listener in the new room's signed rules
+//! ([`Session::try_move`]), and that is what holds it there.
 
 use std::time::{Duration, Instant};
 
@@ -598,7 +601,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let mut out = Vec::new();
-        if by_ticket {
+        // After a change of key, someone who joined with a listen-only
+        // link is on the rules' list, and what they signed is for the
+        // room the channel left: this device no longer sees the ticket,
+        // and the channel's server still holds them to it. So the
+        // server is told for anyone listed in an invite-only channel,
+        // where such links are made. It changes nothing for a Listener
+        // the staff made.
+        if by_ticket || (listed && self.is_private(channel)) {
             // They joined with a listen-only ticket. The server holds
             // them to it until one of the staff says otherwise, and so
             // does every member's device, by what they signed: the

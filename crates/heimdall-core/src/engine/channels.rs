@@ -1304,6 +1304,36 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Ok((epoch, data)) = self.keys.seal_move(id, &json) else {
             return Vec::new();
         };
+        // Whoever joined with a listen-only link signed that for the
+        // room the channel leaves, and it says nothing of the new one.
+        // So the new room's rules list them as Listeners: the members'
+        // devices then hold them to listening there by the staff's
+        // signature, whatever the channel's server lets through.
+        let held: std::collections::BTreeSet<String> = self
+            .keys
+            .members(id)
+            .into_iter()
+            .map(|m| m.address)
+            .filter(|address| self.is_listener(id, address))
+            .collect();
+        let mut unlisted = 0;
+        for address in &held {
+            let mark = heimdall_proto::moderation::listener_mark(address);
+            if rules.listeners.contains(&mark) {
+                continue;
+            }
+            if rules.listeners.len() >= heimdall_proto::moderation::MAX_LISTENERS {
+                unlisted += 1;
+                continue;
+            }
+            rules.listeners.push(mark);
+        }
+        if unlisted > 0 {
+            self.say(format!(
+                "{name} has {} listeners, which is the most a channel can have. {unlisted} who joined with a listen-only link could not be put on the list as the channel changes its key: only the channel's server holds them to listening from now on.",
+                heimdall_proto::moderation::MAX_LISTENERS
+            ));
+        }
         rules.version += 1;
         rules.room = new_room.clone();
         rules.private = !public;

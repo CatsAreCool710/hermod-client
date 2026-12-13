@@ -895,6 +895,8 @@ struct Rogue {
     floor_to: Option<String>,
     /// The account it keeps new rules from, in lower case.
     no_rules_to: Option<String>,
+    /// The account it never hands a channel's rules, in lower case.
+    hides_rules_from: Option<String>,
     /// The account whose join tickets it signs itself, in lower case.
     signs_for: Option<String>,
     /// The account it lets in with nothing to show, in lower case.
@@ -943,6 +945,16 @@ impl RogueHub {
     /// From here on `account`'s devices are not told of new rules.
     pub fn keeps_rules_from(&self, account: &str) {
         self.state.lock().unwrap().no_rules_to = Some(account.to_lowercase());
+    }
+
+    /// From here on `account`'s devices are handed no channel's
+    /// rules at all: not when they open a channel, and not when the
+    /// rules change. The staff lists still come. A device that never
+    /// saw a channel's rules does not miss them, so it goes on as in a
+    /// channel that has none: what only the rules say, it does not
+    /// hold itself to.
+    pub fn hides_rules_from(&self, account: &str) {
+        self.state.lock().unwrap().hides_rules_from = Some(account.to_lowercase());
     }
 
     /// From here on the hub makes the join tickets of `account` its
@@ -1203,6 +1215,44 @@ async fn rogue_connection(
                     };
                     if let Some(changed) = changed {
                         message = event(changed);
+                    }
+                }
+                if let Message::Text(text) = &message
+                    && state.lock().unwrap().hides_rules_from.as_deref() == Some(account.as_str())
+                    && let Ok(ServerMessage::Room { event: seen }) =
+                        ServerMessage::from_json(text.as_str())
+                {
+                    match seen {
+                        RoomEvent::ChannelChanged { .. } => continue,
+                        RoomEvent::Opened {
+                            room,
+                            sub,
+                            exists,
+                            others,
+                            talk_limit,
+                            quality,
+                            channel: Some(mut channel),
+                            retention,
+                            last,
+                            ticket,
+                            accept,
+                        } => {
+                            channel.policy = None;
+                            message = event(RoomEvent::Opened {
+                                room,
+                                sub,
+                                exists,
+                                others,
+                                talk_limit,
+                                quality,
+                                channel: Some(channel),
+                                retention,
+                                last,
+                                ticket,
+                                accept,
+                            });
+                        }
+                        _ => {}
                     }
                 }
                 if let Message::Text(text) = &message

@@ -945,12 +945,15 @@ voice messages a person sent before they became a listener stay.
 
 When you open a listen-only link, the app says "This link is
 listen-only: you hear and read in Den, and do not talk, write or react
-there." For someone who joined with a listen-only link, the server
-says so until an Admin or Owner makes them a listener in the rules or
-a full member. That is the server's word: the apps show it, and the
-server refuses that person the floor and their messages. No app drops
-anything on it. To have every member's app hold that person to
-listening, make them a listener in **Channel settings...**.
+there." For someone who joined with a listen-only link, every member's
+app holds that person to listening by what their own app signed when
+it joined, and the server refuses them the floor and their messages.
+That lasts until an Admin or Owner makes them a full member. What they
+signed names the channel's key at the time. When the channel changes
+its key, the app of the Admin or Owner who changes it puts everyone
+who joined with a listen-only link on the channel's list of listeners,
+in its signed rules. The members' apps then hold them to listening in
+the same way as before, whatever the channel's server does.
 
 An Admin's, Owner's or Moderator's app signs each invite link it makes,
 over all of it: how long it lasts, how many people it lets in, whether
