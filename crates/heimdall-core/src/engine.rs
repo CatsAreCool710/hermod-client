@@ -1900,21 +1900,12 @@ pub fn is_local_host(host: &str) -> bool {
 
 /// Text from elsewhere (the server, other people) made safe to show and
 /// speak: no control characters, which could move a terminal's cursor or
-/// change its colours, and no marks that reverse the way text reads. Line
-/// breaks are kept (only `\n`: the Unicode line and paragraph separators,
-/// which some terminals and screen readers also break at, go); tabs become
-/// spaces.
-pub fn printable(text: &str) -> String {
-    text.chars()
-        .filter_map(|c| match c {
-            '\n' => Some('\n'),
-            '\t' => Some(' '),
-            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' => None,
-            c if c.is_control() => None,
-            c => Some(c),
-        })
-        .collect()
-}
+/// change its colors, no marks that change the way text reads, and no
+/// characters that take no room. Line breaks are kept (only `\n`: the
+/// Unicode line and paragraph separators, which some terminals and
+/// screen readers also break at, go); tabs become spaces. The servers
+/// clean text the same way, with the same code.
+pub use heimdall_proto::text::printable;
 
 /// As [`printable`], on one line and at most `max` characters long.
 fn one_line(text: &str, max: usize) -> String {
@@ -10786,6 +10777,12 @@ mod tests {
         use super::{one_line, printable};
         assert_eq!(printable("a\x1b[2Jb\r\nc\td\u{202e}e"), "a[2Jb\nc de");
         assert_eq!(printable("a\u{2028}b\u{2029}c\u{85}d"), "abcd");
+        // Marks that turn text around one character at a time, and
+        // characters that take no room, which the app's own list missed.
+        assert_eq!(
+            printable("K\u{200b}i\u{200d}m\u{200e}\u{200f}\u{61c}\u{2060}\u{feff}!"),
+            "Kim!"
+        );
         assert_eq!(one_line(" a\nb ", 2), "a ");
         assert_eq!(
             one_line("kim\nSam asks for an account", 500),
