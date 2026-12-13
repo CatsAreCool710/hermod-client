@@ -32,6 +32,9 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 - From a development build with invite links: after you and your server update, make new invite links and share those. The server revokes every invite link made before, because none has its maker's signature. Members stay members. Guests, and people who joined to listen only with a link, are put out of those channels when the server updates, because their apps signed for nothing: invite them again.
 - From a development build with the public list: if you asked to join a channel before updating and have no answer, ask again. The old request carries no token, so an invitation that answers it is treated as any other invitation, and reaches you only if you take invitations from its sender.
 - While someone is a listener in a channel, your app takes nothing new from them. That includes what they sent before they were made a listener, if your device did not have it yet.
+- Leaving a channel gives up your place in it. If the server that hosts the channel cannot be reached when you leave, your place there stays taken for 30 days. A kick does not give up your place: you can open the channel again.
+- Names and messages are shown and said without any Unicode control or format character. That takes out the zero-width joiner and non-joiner too, so an emoji made of several joined together shows as those several, and some words in Persian and in Indic scripts join differently.
+- Scripts that read the output of `channel link list` in the terminal apps now get times as "2026-12-12 09:30 UTC" where they got "2026-12-12T09:30:00Z".
 - Update the server first, then the apps. Settings and sound packs are kept. Before 1.0, an update may still mean logging in again, linking a device again, or losing the history kept on it.
 
 ### Added
