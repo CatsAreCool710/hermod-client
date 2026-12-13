@@ -519,6 +519,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let (retention, last) = (r.retention, r.last);
+        // A run of contacts' missed voice messages that the end of the
+        // last connection cut short starts again, with what is still
+        // missed, once a contact's conversation is open again. Nothing
+        // is new to this connection, so nothing else would start it.
+        if matches!(r.conversation, Target::Contact(_))
+            && std::mem::take(&mut self.kept.auto_play_owed)
+        {
+            self.auto_play_at = Some(Instant::now() + AUTO_PLAY_WAIT);
+            self.auto_skipped.clear();
+        }
         let (mut text, mut voice) = self.history.cursor(id);
         if last < text.max(voice) {
             // The server's numbers started over: the room was made again.
@@ -875,6 +885,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let Some(last) = last {
             let _ = self.history.advance(&id, 0, last);
         }
+        let contact = matches!(self.conversation_of(&id), Some(Target::Contact(_)));
         if new > 0 {
             if self.wants_alerts(&id) {
                 self.speaker.tone(Tone::Missed);
@@ -891,7 +902,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // themselves, once every conversation has had the time to
             // list its own. The setting is read then: the account's
             // settings may not be here yet.
-            if matches!(self.conversation_of(&id), Some(Target::Contact(_))) {
+            // Not for a contact whose voice is muted or whose alerts
+            // are not wanted now: the run plays nothing of theirs, and
+            // their message is no reason to play the others'.
+            let wanted = self
+                .conversation_of(&id)
+                .is_some_and(|c| !self.prefs(&c).voice_muted)
+                && self.wants_alerts(&id);
+            if contact && wanted {
                 self.auto_play_at = Some(Instant::now() + AUTO_PLAY_WAIT);
                 // A new run tries again what an earlier one could not
                 // play.
@@ -1737,6 +1755,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
+    /// Whether a run of contacts' missed voice messages is about to
+    /// start or is going.
+    pub(super) fn auto_play_running(&self) -> bool {
+        self.auto_play_at.is_some()
+            || self
+                .replay
+                .as_ref()
+                .is_some_and(|r| r.then == Then::Contacts)
+    }
+
     /// Starts the run of contacts' missed voice messages when it is due.
     fn auto_play_due(&mut self) -> Vec<Out> {
         if self.auto_play_at.is_none_or(|at| at > Instant::now()) {
@@ -1810,8 +1838,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let now = Instant::now();
         if let Some(asked) = r.asked {
             if now >= asked + DOWNLOAD_WAIT {
-                self.stop_replay();
                 self.say("The voice message could not be downloaded.");
+                // A run of contacts' missed voice messages leaves it
+                // out and goes on.
+                return self.replay_failed();
             }
             return Vec::new();
         }
@@ -1871,6 +1901,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 // Played once in this run, even if marking it heard
                 // failed.
                 self.auto_skipped.push(done.item);
+                // The setting is read again before each one.
+                if !self.vault.play_missed {
+                    return Vec::new();
+                }
                 match self.next_missed_contact() {
                     Some((id, next)) => return self.play(id, next, Then::Contacts, true),
                     None => self.say("No more missed voice messages."),

@@ -6761,6 +6761,38 @@ async fn missed_voice_messages_from_contacts_play_when_you_come_back() {
     assert_eq!(frames_played(&sam), 0, "{:?}", sam.played());
 }
 
+/// A run of contacts' missed voice messages that the connection's end
+/// cut short, here before it started, starts again when the connection
+/// is back: nothing is new to the new connection, so nothing else
+/// would start it, and the message would wait though the setting is on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_of_missed_voice_messages_starts_again_when_the_connection_comes_back() {
+    let mut server = start_server_with("example.org", false, false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    befriend(&mut kim, &mut sam).await;
+    let to_sam = Target::Contact("Sam".into());
+    sam.send(Command::SetPlayMissed(true));
+    sam.wait(|e| *e == Event::PlayMissed(true)).await;
+    close(&mut sam).await;
+    leave_voice(&mut kim, &to_sam).await;
+
+    // Sam is back, and the connection is lost in the moment before the
+    // run starts.
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.wait_say("1 missed voice message in Kim.").await;
+    server.kill();
+    sam.wait(|e| *e == Event::Reconnecting).await;
+    assert_eq!(frames_played(&sam), 0, "{:?}", sam.played());
+    server.start_again().await;
+    sam.wait(is_resumed).await;
+    sam.wait(|e| plays_from(e, "kim")).await;
+    sam.wait_say("No more missed voice messages.").await;
+    assert_eq!(frames_played(&sam), 3, "{:?}", sam.played());
+}
+
 /// Talking ends a run of contacts' missed voice messages that started by
 /// itself, and so does Stop playing, also before the run has started.
 /// What was not played to the end stays missed.

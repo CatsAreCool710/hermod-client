@@ -3152,6 +3152,10 @@ struct Kept {
     /// again: `server suspend #2` names the report that was number 2
     /// when it was read out.
     report_numbers: Vec<String>,
+    /// A run of contacts' missed voice messages was about to start, or
+    /// was going, when the connection ended. The next connection starts
+    /// it again with what is still missed, though nothing new is.
+    auto_play_owed: bool,
 }
 
 impl Kept {
@@ -3171,6 +3175,7 @@ impl Kept {
             told: None,
             wipe: false,
             report_numbers: Vec::new(),
+            auto_play_owed: false,
         }
     }
 
@@ -4442,6 +4447,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         for stream in streams {
             self.incoming_end(stream, Some("the connection was lost".into()));
         }
+        // A run of contacts' missed voice messages ends with the
+        // session, and what it did not play to the end stays missed.
+        // The next connection takes it up again.
+        if self.auto_play_running() {
+            self.kept.auto_play_owed = true;
+            self.end_auto_play();
+        }
     }
 
     /// The log span for one talk turn, ours or one heard, under its
@@ -4935,6 +4947,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.said_play_missed != Some(self.vault.play_missed) {
             self.said_play_missed = Some(self.vault.play_missed);
             self.emit(Event::PlayMissed(self.vault.play_missed));
+            // Turned off, on this device or another: a run that is
+            // going ends, and one about to start does not.
+            if !self.vault.play_missed {
+                self.end_auto_play();
+            }
         }
         let requests = self.contact_requests();
         self.emit(Event::ContactRequests { waiting: requests });
