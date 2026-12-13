@@ -3118,6 +3118,43 @@ async fn send_on(link: &mut transport::Link, frame: Frame) -> anyhow::Result<()>
         .map_err(|e| anyhow::Error::new(LinkLost(format!("{e:#}"))))
 }
 
+/// What is done with a note that opens as an invitation, before its
+/// sender is looked up ([`sift`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sift {
+    /// The sender is looked up, and the invitation looked at then.
+    Lookup,
+    /// The account's server is asked first whether the contact
+    /// link's ticket that came with it holds.
+    Ticket,
+    /// It is not taken, and nobody is asked anything.
+    Drop,
+}
+
+/// Sorts an invitation by what the account takes (`from`): whether its
+/// sender is on the account's own server (`local`) or a contact the
+/// account added (`contact`), whether it is a contact request with a
+/// contact link's ticket (`ticket`), and whether it answers this
+/// account's request to join a channel (`asked`).
+///
+/// Looking a sender up asks the sender's server, which learns from
+/// the question that this account's device is connected. So nobody is
+/// looked up whose invitation would be dropped anyway.
+fn sift(from: InvitesFrom, local: bool, contact: bool, ticket: bool, asked: bool) -> Sift {
+    let taken = match from {
+        InvitesFrom::Anyone => true,
+        InvitesFrom::Server => local,
+        InvitesFrom::Contacts => contact,
+    };
+    if taken || asked || (ticket && contact) {
+        Sift::Lookup
+    } else if ticket {
+        Sift::Ticket
+    } else {
+        Sift::Drop
+    }
+}
+
 /// What the engine keeps from one connection to the next, so that a lost
 /// connection costs a pause and not a trip back to the login page.
 struct Kept {
@@ -6419,6 +6456,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(cannot_add_text(&address, problem));
         }
         self.staff_notes_failed(&address);
+        self.ticket_passed.remove(&address);
         let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.invites)
             .into_iter()
             .partition(|(_, i)| same_address(&i.from, &address));
@@ -6485,6 +6523,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         for (id, invite) in mine {
             out.extend(self.invitation(id, invite));
         }
+        // A ticket that held got its request this far, and no further.
+        self.ticket_passed.remove(&address);
         out.extend(self.tidy_all());
         out.extend(self.audit_removals());
         out
@@ -6887,22 +6927,27 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             match secret.open_invite(&self.address, &item.data) {
                 // One being looked into already: the server sends the
                 // inbox again after each login.
-                Ok(_) if self.invites.iter().any(|(id, _)| *id == item.id) => {}
-                // An invitation to a channel this account asked to join
-                // is taken from whoever on its staff sends it: one that
-                // carries the token of this account's request.
-                Ok(invite)
-                    if heimdall_proto::split_address(&invite.from).1.is_some()
-                        && !self.is_blocked(&invite.from)
-                        && (self.vault.invites_from != InvitesFrom::Server
-                            || self.elsewhere(&invite.from).is_none()
-                            || (invite.channel.is_none() && invite.ticket.is_some())
-                            || invite.channel.as_ref().is_some_and(|c| {
-                                self.asked_of(c, &invite.hub, invite.request.as_ref())
-                            })) =>
-                {
+                Ok(_)
+                    if self
+                        .invites
+                        .iter()
+                        .chain(&self.ticket_waits)
+                        .any(|(id, _)| *id == item.id) => {}
+                Ok(invite) if self.sift_invite(&invite) == Sift::Lookup => {
                     out.extend(self.lookup(&invite.from, true));
                     self.invites.push((item.id, invite));
+                }
+                // Only a contact link's ticket could get this one taken.
+                // The account's own server is asked about the ticket
+                // before the sender's server is asked about the sender:
+                // a made-up ticket then tells the sender's server
+                // nothing about this account.
+                Ok(invite) if self.sift_invite(&invite) == Sift::Ticket => {
+                    let address = self.contact_address(&invite.from);
+                    match self.ask_contact_ticket(item.id, &address, &invite) {
+                        Some(ask) => out.extend(ask),
+                        None => out.push(account(ClientMessage::InboxAck { id: item.id })),
+                    }
                 }
                 // Not an invitation: a report to a channel's staff,
                 // or nothing this device keeps.
@@ -6919,6 +6964,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
         }
         out
+    }
+
+    /// What to do with a note that opens as an invitation, by what is
+    /// known before its sender is looked up.
+    fn sift_invite(&self, invite: &Invite) -> Sift {
+        if heimdall_proto::split_address(&invite.from).1.is_none() || self.is_blocked(&invite.from)
+        {
+            return Sift::Drop;
+        }
+        sift(
+            self.vault.invites_from,
+            self.elsewhere(&invite.from).is_none(),
+            self.contact(&invite.from).is_some_and(|c| c.added),
+            invite.channel.is_none() && invite.ticket.is_some(),
+            // An invitation to a channel this account asked to join
+            // is taken from whoever on its staff sends it: one that
+            // carries the token of this account's request.
+            invite
+                .channel
+                .as_ref()
+                .is_some_and(|c| self.asked_of(c, &invite.hub, invite.request.as_ref())),
+        )
     }
 
     /// An invitation whose sender the directory has answered about.
@@ -10649,6 +10716,83 @@ mod tests {
         let again: super::Vault = serde_json::from_str(&saved).unwrap();
         assert_eq!(again, vault);
         assert!(again.blocked_servers.contains("example.net"));
+    }
+
+    /// Nobody is looked up whose invitation would be dropped anyway,
+    /// and a contact link's ticket is asked about before its sender
+    /// is: looking a sender up asks the sender's server.
+    #[test]
+    fn an_invitation_is_sorted_before_its_sender_is_looked_up() {
+        use super::{InvitesFrom, Sift, sift};
+        // from, local, contact, ticket, asked
+        for (from, local, contact, ticket, asked, expected) in [
+            (
+                InvitesFrom::Anyone,
+                false,
+                false,
+                false,
+                false,
+                Sift::Lookup,
+            ),
+            (InvitesFrom::Anyone, false, false, true, false, Sift::Lookup),
+            // Own server only: someone elsewhere gets through with a
+            // ticket that holds, or as the answer to a request.
+            (InvitesFrom::Server, true, false, false, false, Sift::Lookup),
+            (InvitesFrom::Server, false, false, false, false, Sift::Drop),
+            (InvitesFrom::Server, false, true, false, false, Sift::Drop),
+            (InvitesFrom::Server, false, false, true, false, Sift::Ticket),
+            (InvitesFrom::Server, false, true, true, false, Sift::Lookup),
+            (InvitesFrom::Server, false, false, false, true, Sift::Lookup),
+            // Contacts only: the same, and being on the same server
+            // is not enough.
+            (
+                InvitesFrom::Contacts,
+                true,
+                true,
+                false,
+                false,
+                Sift::Lookup,
+            ),
+            (InvitesFrom::Contacts, true, false, false, false, Sift::Drop),
+            (
+                InvitesFrom::Contacts,
+                false,
+                false,
+                false,
+                false,
+                Sift::Drop,
+            ),
+            (
+                InvitesFrom::Contacts,
+                true,
+                false,
+                true,
+                false,
+                Sift::Ticket,
+            ),
+            (
+                InvitesFrom::Contacts,
+                false,
+                false,
+                true,
+                false,
+                Sift::Ticket,
+            ),
+            (
+                InvitesFrom::Contacts,
+                false,
+                false,
+                false,
+                true,
+                Sift::Lookup,
+            ),
+        ] {
+            assert_eq!(
+                sift(from, local, contact, ticket, asked),
+                expected,
+                "{from:?} local {local} contact {contact} ticket {ticket} asked {asked}"
+            );
+        }
     }
 
     #[test]

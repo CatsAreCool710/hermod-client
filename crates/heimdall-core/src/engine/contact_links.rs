@@ -179,7 +179,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.ticket_waits = rest;
                 let mut out = Vec::new();
                 for (item, invite) in held {
-                    if refused.is_none() {
+                    if refused.is_none() && !self.directory.contains_key(&from) {
+                        // The ticket holds, and its sender was not
+                        // looked up before that was known. They are
+                        // now, and the request is taken when the
+                        // answer comes.
+                        self.ticket_passed.insert(from.clone());
+                        out.extend(self.lookup(&invite.from, true));
+                        self.invites.push((item, invite));
+                    } else if refused.is_none() {
                         self.ticket_passed.insert(from.clone());
                         out.extend(self.invitation(item, invite));
                         self.ticket_passed.remove(&from);
