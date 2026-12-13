@@ -490,7 +490,7 @@ pub struct Model {
     pub contact_requests: Vec<ContactRequestInfo>,
     /// No voices play on this computer.
     pub deafened: bool,
-    /// Hands-free (VOX) is on.
+    /// Voice activity is on.
     pub vox: bool,
     pub auto_join: bool,
     /// The login was turned down.

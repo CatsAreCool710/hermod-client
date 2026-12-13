@@ -3485,7 +3485,7 @@ async fn offline<S: Speaker>(
 /// Keeps hands-free on or off, and tells the app.
 fn set_vox(on: bool, events: &mut dyn FnMut(Event)) {
     if let Err(e) = crate::audio_settings::update(|s| s.vox = on) {
-        tracing::warn!("keeping hands-free: {e:#}");
+        tracing::warn!("keeping voice activity: {e:#}");
     }
     events(Event::Vox(on));
 }

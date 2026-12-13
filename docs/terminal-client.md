@@ -609,7 +609,7 @@ starts. See [troubleshooting](troubleshooting.md#logs).
 | `audio devices` (or `audio list`) | Lists the microphones and speakers there are, numbered. |
 | `audio microphone N`, `audio speakers N` | Uses that one, by number, by part of its name, or `default` for the system's default. Heimdall uses the system's default until you choose. They change at once. `audio mic` and `audio input` work in place of `audio microphone`, and `audio speaker` and `audio output` in place of `audio speakers`. |
 | `audio deafen` | Deafens you, so you hear no one, or undeafens you. `audio deafen on` and `off` go one way only. Who is talking is still announced. You are not deafened by default. `audio deaf` works in place of `audio deafen`, and `audio undeafen` is `audio deafen off`. |
-| `audio vox` (or `audio voice-activity`, `audio hands-free`) | Turns voice activity on or off: talking starts when the app hears your voice and stops when you go quiet. `audio vox on` and `off` go one way only. See [voice activity](settings.md#voice-activity). |
+| `audio voice-activity` | Turns voice activity on or off: talking starts when the app hears your voice and stops when you go quiet. `audio voice-activity on` and `off` go one way only. See [voice activity](settings.md#voice-activity). |
 
 These hold for every Heimdall app on this computer, and deafening stays
 on when Heimdall starts again. See [settings](settings.md#audio-on-this-computer).

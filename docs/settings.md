@@ -84,9 +84,9 @@ Enter on one puts `settings set NAME ` on the command line.
 | `auto-gain` | this computer | `on` or `off`. `off` by default. |
 | `duplex` | this computer | `full` or `half`. `full` by default. |
 | `when-too-slow` | this computer | `turn-off`, `warn` or `nothing`. `turn-off` by default. |
-| `vox` | this computer | `on` or `off`. `off` by default. |
-| `vox-sensitivity` | this computer | `lowest`, `very-low`, `low`, `medium`, `high` or `very-high`. `medium` by default. |
-| `vox-hang` | this computer | `500`, `1000`, `1500`, `2000` or `3000` (milliseconds; `1000` by default) |
+| `voice-activity` | this computer | `on` or `off`. `off` by default. |
+| `voice-activity-sensitivity` | this computer | `lowest`, `very-low`, `low`, `medium`, `high` or `very-high`. `medium` by default. |
+| `voice-activity-silence` | this computer | `500`, `1000`, `1500`, `2000` or `3000` (milliseconds; `1000` by default) |
 | `mic-volume` | this computer | `0` to `200` (percent; `100` by default) |
 | `output-volume` | this computer | `0` to `100` (percent; `100` by default) |
 | `sound-style` | this computer | `dispatch`, `handheld`, `digital`, `soft` or `classic`, or the start of a style's name as `sounds style` lists them. `dispatch` by default. |
@@ -106,7 +106,7 @@ Enter on one puts `settings set NAME ` on the command line.
 A name may be typed with `_` in place of `-`. Where a setting takes `on`
 or `off`, `yes`, `true` and `1` work in place of `on`, and `no`, `false`
 and `0` in place of `off`. A volume or a speed may end in `%`, and
-`vox-hang` in `ms`. For `status`, `online` and `here` work in place of
+`voice-activity-silence` in `ms`. For `status`, `online` and `here` work in place of
 `available`, `dnd` in place of `busy`, and `hidden` and `offline` in
 place of `invisible`. For `sort` and `sort-here`, `order` and `default`
 work in place of `added`; `names`, `alphabetical` and `abc` in place of
@@ -311,8 +311,8 @@ Voice messages in channels never play by themselves.
 
 Voice activity starts talking when it hears your voice and stops when
 you go quiet, with no key: Ctrl+Shift+H in the desktop app (**Talk >
-Voice activity**), F7 in the terminal UI, `audio vox` (or `audio
-voice-activity`), or `settings set vox on`. It is off by default.
+Voice activity**), F7 in the terminal UI, `audio voice-activity`, or
+`settings set voice-activity on`. It is off by default.
 
 While it is on, the microphone listens on this computer all the time, to
 hear when you talk; nothing is sent until you do. The moment before it
@@ -324,15 +324,16 @@ Voice activity does not start while someone else is heard, so your
 speakers cannot set it off and it never interrupts whoever is talking.
 Echo cancellation helps it further on speakers.
 
-- **Voice activity sensitivity** (`vox-sensitivity`): how sure it must be
-  that you are talking, and for how long, before talking starts. Lowest
-  counts only clear speech that goes on for 0.15 seconds, for a loud
-  room; then very low (0.1 seconds), low, medium (the default), high,
-  and very high, which counts quiet speech after 0.03 seconds, for a
-  quiet room. What you said just before it starts is sent all the same.
-- **Stop talking after silence of** (`vox-hang`): how long it waits
-  after you stop talking: 0.5 to 3 seconds, 1 second by default, so a
-  pause for breath does not stop it.
+- **Voice activity sensitivity** (`voice-activity-sensitivity`): how
+  sure it must be that you are talking, and for how long, before
+  talking starts. Lowest counts only clear speech that goes on for 0.15
+  seconds, for a loud room; then very low (0.1 seconds), low, medium
+  (the default), high, and very high, which counts quiet speech after
+  0.03 seconds, for a quiet room. What you said just before it starts
+  is sent all the same.
+- **Stop talking after silence of** (`voice-activity-silence`): how
+  long it waits after you stop talking: 0.5 to 3 seconds, 1 second by
+  default, so a pause for breath does not stop it.
 
 ### Voice quality, and weak connections
 

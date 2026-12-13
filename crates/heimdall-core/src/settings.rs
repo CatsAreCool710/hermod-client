@@ -125,19 +125,19 @@ pub const SETTINGS: &[Setting] = &[
         account: false,
     },
     Setting {
-        name: "vox",
+        name: "voice-activity",
         about: "Voice activity: talking starts when you speak and stops when you go quiet. While on, the microphone listens on this computer; nothing is sent until you speak.",
         values: "on or off",
         account: false,
     },
     Setting {
-        name: "vox-sensitivity",
+        name: "voice-activity-sensitivity",
         about: "How sure voice activity must be that you are speaking, and for how long, before it talks for you: lowest only for clear, steady speech, in a loud room; very high for quiet speech too.",
         values: "lowest, very-low, low, medium, high or very-high",
         account: false,
     },
     Setting {
-        name: "vox-hang",
+        name: "voice-activity-silence",
         about: "How long voice activity waits after you stop speaking before it stops talking, in milliseconds.",
         values: "500, 1000, 1500, 2000 or 3000",
         account: false,
@@ -404,10 +404,12 @@ impl Values {
             "sound-style" => crate::sound_styles::current().name().into(),
             "sounds-volume" => crate::audio_settings::get().sounds_volume.to_string(),
             "output-volume" => crate::audio_settings::get().output_volume.to_string(),
-            "vox" => shown(crate::audio_settings::get().vox).into(),
+            "voice-activity" => shown(crate::audio_settings::get().vox).into(),
             "when-too-slow" => crate::audio_settings::get().when_too_slow.name().into(),
-            "vox-sensitivity" => crate::audio_settings::get().vox_sensitivity.name().into(),
-            "vox-hang" => crate::audio_settings::get().vox_hang_ms.to_string(),
+            "voice-activity-sensitivity" => {
+                crate::audio_settings::get().vox_sensitivity.name().into()
+            }
+            "voice-activity-silence" => crate::audio_settings::get().vox_hang_ms.to_string(),
             "echo-cancellation" => shown(crate::audio_settings::get().echo_cancellation).into(),
             "auto-gain" => shown(crate::audio_settings::get().auto_gain).into(),
             "sounds" => self.sounds.clone().unwrap_or_else(|| "built-in".into()),
@@ -562,7 +564,7 @@ impl Values {
                 crate::audio_settings::update(|s| s.auto_gain = on).map_err(|e| e.to_string())?;
                 Change::Local(None)
             }
-            "vox" => {
+            "voice-activity" => {
                 let on = on_off(value).ok_or_else(bad)?;
                 Change::Engine(Command::SetVox(on))
             }
@@ -572,13 +574,13 @@ impl Values {
                     .map_err(|e| e.to_string())?;
                 Change::Local(None)
             }
-            "vox-sensitivity" => {
+            "voice-activity-sensitivity" => {
                 let level = crate::audio_settings::VoxSensitivity::named(value).ok_or_else(bad)?;
                 crate::audio_settings::update(|s| s.vox_sensitivity = level)
                     .map_err(|e| e.to_string())?;
                 Change::Local(None)
             }
-            "vox-hang" => {
+            "voice-activity-silence" => {
                 let ms = value
                     .trim()
                     .trim_end_matches("ms")
