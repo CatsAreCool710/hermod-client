@@ -120,18 +120,19 @@ for what to include.
 
 ## License
 
-The desktop app, terminal client and terminal UI are free software under
-the GNU Affero General Public License, version 3 only
-([LICENSE](LICENSE)). You may use, change and share them. If you share a
-changed version, or let people use a changed one over a network, you
-must offer them its source code under the same license.
+The desktop app, the terminal client, the terminal UI and the engine
+(`crates/heimdall-core` and `crates/heimdall-mobile`) are free software
+under the GNU General Public License, version 3 or later
+([LICENSE](LICENSE)). You may use, change and share them. If you share
+a changed version, or an app built on the engine, you must offer its
+source code under the same license. They come with no warranty of any
+kind.
 
-The engine, `crates/heimdall-core` and `crates/heimdall-mobile`, and the
-protocol crates are under
-the Apache License, version 2.0
-([crates/heimdall-core/LICENSE](crates/heimdall-core/LICENSE)), so
-anyone may build their own app on them, keeping the copyright and
-license notices.
+The protocol crates are under the MIT license or the Apache License,
+version 2.0, at your choice. Codec2, used for the Ultra low voice
+quality, is under the GNU Lesser General Public License, version 2.1. The
+screen reader libraries shipped for Windows keep their own licenses, in
+the `licenses` folder.
 
 The documentation, in `docs/`, is under the Creative Commons Attribution
 4.0 International license ([docs/LICENSE](docs/LICENSE)): anyone may share and adapt it,

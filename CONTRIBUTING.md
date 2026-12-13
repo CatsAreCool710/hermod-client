@@ -38,10 +38,8 @@ program and copies it in, keeping the data folder.
 ## License
 
 Contributions are under the license of what they change: the Creative
-Commons Attribution 4.0 International license in `docs/`, the Apache
-License, version 2.0, in `crates/heimdall-core` and
-`crates/heimdall-mobile`, and the GNU Affero General Public License,
-version 3 only, everywhere else. See the README.
+Commons Attribution 4.0 International license in `docs/`, and the GNU
+General Public License, version 3 or later, everywhere else. See the README.
 
 ## Branches
 

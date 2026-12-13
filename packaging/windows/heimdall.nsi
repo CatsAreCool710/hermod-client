@@ -186,7 +186,7 @@ Section "${APP} (required)" SecMain
   File "${SOURCE}\SAAPI64.dll"
   ; Their licences: NVDA's controller client is LGPL 2.1, Tolk LGPL 3.
   SetOutPath "$INSTDIR\licenses"
-  ; Heimdall's own licence, AGPL-3.0-only.
+  ; Heimdall's own licence, GPL-3.0-or-later.
   File /oname=LICENSE-Heimdall.txt "${LICENSE}"
   File "${LICENSES}\LICENSE-NVDA.txt"
   File "${LICENSES}\LICENSE-Tolk.txt"

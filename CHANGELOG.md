@@ -39,6 +39,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Changed
 
+- The desktop app, the terminal client, the terminal UI and the engine are under the GNU General Public License, version 3 or later, instead of the GNU Affero General Public License, version 3 only, for the apps and the Apache License for the engine. The protocol crates are under the MIT license or the Apache License, version 2.0, at your choice.
 - Every built-in sound, in every style, plays equally loud.
 - New channels are invite-only to start with: in the desktop app's New channel, Who can join starts at Only people with an invite; in the terminal clients, `channel create NAME` creates an invite-only channel and `channel create public NAME` a public one; and a script's `NewChannel` without `invite_only` is invite-only.
 

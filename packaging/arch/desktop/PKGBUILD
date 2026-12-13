@@ -16,7 +16,7 @@ pkgname=('heimdall-desktop' 'heimdall-cli')
 pkgver=0.1.0
 pkgrel=1
 arch=('x86_64' 'aarch64')
-license=('AGPL-3.0-only')
+license=('GPL-3.0-or-later')
 makedepends=('cargo' 'git' 'clang' 'cmake' 'ninja' 'pkgconf')
 options=('!lto')
 
