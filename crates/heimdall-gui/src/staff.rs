@@ -472,10 +472,10 @@ fn labelled_list(dialog: &Dialog, sizer: &BoxSizer, label: &str, height: i32) ->
     list
 }
 
-/// Puts `rows` in `list`, or `empty` for none, keeping the selection where
-/// it was as far as it can.
+/// Puts `rows` in `list`, or `empty` for none, keeping the selection on
+/// the row it was on as far as it can.
 fn fill(list: &ListBox, rows: &[String], empty: &str) {
-    let keep = list.get_selection();
+    let (index, text) = (list.get_selection(), list.get_string_selection());
     list.clear();
     if rows.is_empty() {
         list.append(empty);
@@ -483,8 +483,28 @@ fn fill(list: &ListBox, rows: &[String], empty: &str) {
     for row in rows {
         list.append(row);
     }
+    list.set_selection(selection_kept(index, text.as_deref(), rows), true);
+}
+
+/// Which of `rows` is selected after a list is filled again: the row
+/// that reads as the selected one did, wherever it is now. A list that
+/// changes while it is open, because a report or a request came in or
+/// went, would otherwise leave the selection on whatever row took the
+/// old one's place, and the next button would act on that one. With no
+/// such row, the selection stays at its place, or on the last row.
+fn selection_kept(index: Option<u32>, text: Option<&str>, rows: &[String]) -> u32 {
     let last = rows.len().max(1) as u32 - 1;
-    list.set_selection(keep.unwrap_or(0).min(last), true);
+    let at = index.unwrap_or(0).min(last);
+    let Some(text) = text else {
+        return at;
+    };
+    // The same text more than once: the one nearest to where it was.
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| row.as_str() == text)
+        .map(|(i, _)| i as u32)
+        .min_by_key(|i| i.abs_diff(at))
+        .unwrap_or(at)
 }
 
 /// The row selected in `list`, if it is one of `rows` (not the line saying
@@ -2554,6 +2574,43 @@ mod tests {
         }
         // Owners are made on the server: never offered.
         assert!(!ROLES_TO_GIVE.contains(&Some(ServerRole::Owner)));
+    }
+
+    #[test]
+    fn a_list_filled_again_keeps_the_selection_on_its_row() {
+        let rows = |texts: &[&str]| texts.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        // A row went from above it, or one came in above it: the
+        // selection follows the row.
+        assert_eq!(
+            selection_kept(Some(1), Some("Report 2"), &rows(&["Report 2", "Report 3"])),
+            0
+        );
+        assert_eq!(
+            selection_kept(
+                Some(0),
+                Some("Report 2"),
+                &rows(&["Report 1", "Report 2", "Report 3"])
+            ),
+            1
+        );
+        // The row itself went: the selection stays at its place, and
+        // on the last row when that place is past the end.
+        assert_eq!(
+            selection_kept(Some(1), Some("Report 2"), &rows(&["Report 1", "Report 3"])),
+            1
+        );
+        assert_eq!(
+            selection_kept(Some(2), Some("Report 3"), &rows(&["Report 1"])),
+            0
+        );
+        // Two rows that read the same: the one nearest to where it was.
+        assert_eq!(
+            selection_kept(Some(2), Some("Kim"), &rows(&["Kim", "Sam", "Bo", "Kim"])),
+            3
+        );
+        // Nothing was selected, or nothing is listed.
+        assert_eq!(selection_kept(None, None, &rows(&["Report 1"])), 0);
+        assert_eq!(selection_kept(Some(4), Some("None."), &[]), 0);
     }
 
     #[test]
