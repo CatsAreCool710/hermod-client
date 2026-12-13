@@ -736,7 +736,7 @@ async fn admins_get_the_admin_state_and_status_is_echoed() {
         name: "Kim".into(),
         role: Some(heimdall_proto::ServerRole::Admin),
     })));
-    kim.wait_say("You are now a server admin").await;
+    kim.wait_say("You are now a server Admin").await;
     kim.wait(|e| {
         matches!(
             e,
@@ -922,7 +922,7 @@ async fn channel_admins_take_over_set_limits_and_ban() {
     sam.send(moderate(Moderate::Show));
     sam.wait_say("Owners: Kim").await;
     sam.send(moderate(Moderate::TalkLimit(5)));
-    sam.wait_say("Only General's owners, admins and moderators")
+    sam.wait_say("Only General's Owners, Admins and Moderators")
         .await;
 
     kim.send(moderate(Moderate::TalkLimit(5)));
@@ -1043,8 +1043,8 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     for name in ["Bo", "Root"] {
         make_staff(&mut kim, "Lobby", name, Level::Moderator).await;
     }
-    bo.wait_say("You are now a moderator of Lobby").await;
-    root.wait_say("You are now a moderator of Lobby").await;
+    bo.wait_say("You are now a Moderator of Lobby").await;
+    root.wait_say("You are now a Moderator of Lobby").await;
     sam.send(moderate(Moderate::Show));
     sam.wait_say("Moderators: Bo, Root").await;
 
@@ -1801,17 +1801,17 @@ async fn channel_admin_rights_are_handed_on_and_taken() {
     let make = |level| Moderate::Staff("Sam".into(), Some(level));
     kim.send(moderate(make(Level::Admin)));
     let said = kim
-        .wait(|e| matches!(e, Event::Say(t) if t.contains("Sam is now an admin") || t.contains("Looking up")))
+        .wait(|e| matches!(e, Event::Say(t) if t.contains("Sam is now an Admin") || t.contains("Looking up")))
         .await;
     if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
         tokio::time::sleep(Duration::from_millis(500)).await;
         kim.send(moderate(make(Level::Admin)));
-        kim.wait_say("Sam is now an admin").await;
+        kim.wait_say("Sam is now an Admin").await;
     }
     // The lists say Sam is an admin now, for the app's admin commands.
     wait_say_and_admin(
         &mut sam,
-        "You are now an admin of General",
+        "You are now an Admin of General",
         "General",
         Some(Level::Admin),
     )
@@ -1830,7 +1830,7 @@ async fn channel_admin_rights_are_handed_on_and_taken() {
     )
     .await;
     sam.send(moderate(Moderate::TalkLimit(9)));
-    sam.wait_say("Only General's owners, admins and moderators")
+    sam.wait_say("Only General's Owners, Admins and Moderators")
         .await;
     // Kim is still one.
     kim.send(moderate(Moderate::TalkLimit(11)));
@@ -1852,7 +1852,7 @@ async fn admins_changing_the_rules_at_once_both_count() {
         Some(heimdall_proto::moderation::Level::Admin),
     )));
     let said = kim
-        .wait(|e| matches!(e, Event::Say(t) if t.contains("Sam is now an admin") || t.contains("Looking up")))
+        .wait(|e| matches!(e, Event::Say(t) if t.contains("Sam is now an Admin") || t.contains("Looking up")))
         .await;
     if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1860,9 +1860,9 @@ async fn admins_changing_the_rules_at_once_both_count() {
             "Sam".into(),
             Some(heimdall_proto::moderation::Level::Admin),
         )));
-        kim.wait_say("Sam is now an admin").await;
+        kim.wait_say("Sam is now an Admin").await;
     }
-    sam.wait_say("You are now an admin of General").await;
+    sam.wait_say("You are now an Admin of General").await;
 
     // Both change the rules at the same moment, from the same version: one
     // of them is refused as outdated, and makes its change again on top.
@@ -1928,21 +1928,21 @@ async fn a_channels_staff_kick_and_ban_only_those_below_them() {
         ))
         .await;
     }
-    make(&mut kim, &mut sam, Level::Admin, "Sam is now an admin").await;
+    make(&mut kim, &mut sam, Level::Admin, "Sam is now an Admin").await;
     // An admin does not kick or ban the owner above him.
     for what in [Moderate::Kick("Kim".into()), Moderate::Ban("Kim".into())] {
         sam.send(moderate(what));
-        sam.wait_say("Kim is an owner of General, above you.").await;
+        sam.wait_say("Kim is an Owner of General, above you.").await;
     }
     // Made an owner too, he is of her rank, and still does not.
-    make(&mut kim, &mut sam, Level::Owner, "Sam is now an owner").await;
+    make(&mut kim, &mut sam, Level::Owner, "Sam is now an Owner").await;
     for what in [Moderate::Kick("Kim".into()), Moderate::Ban("Kim".into())] {
         sam.send(moderate(what));
-        sam.wait_say("Kim is an owner of General, like you. You can act only on those below you.")
+        sam.wait_say("Kim is an Owner of General, like you. You can act only on those below you.")
             .await;
         // Nor does she, of him.
         kim.send(moderate(Moderate::Ban("Sam".into())));
-        kim.wait_say("Sam is an owner of General, like you. You can act only on those below you.")
+        kim.wait_say("Sam is an Owner of General, like you. You can act only on those below you.")
             .await;
     }
     // Nothing came of it: both are still in the channel, and nobody is
@@ -1956,7 +1956,7 @@ async fn a_channels_staff_kick_and_ban_only_those_below_them() {
     };
     assert!(!rules.contains("Banned:"), "{rules}");
     // Made an admin again, he is below her, and she bans him.
-    make(&mut kim, &mut sam, Level::Admin, "Sam is now an admin").await;
+    make(&mut kim, &mut sam, Level::Admin, "Sam is now an Admin").await;
     kim.send(moderate(Moderate::Ban("Sam".into())));
     kim.wait_say("Banned Sam from General.").await;
     sam.wait_say("You are not allowed in General: banned").await;
@@ -5115,7 +5115,7 @@ async fn invite_links_are_listed_and_revoked() {
     sam.wait_say("This channel has no such invite link that you can revoke.")
         .await;
     sam.send(Command::RevokeChannelLinks("Den".into()));
-    sam.wait_say("Only admins and owners of Den can revoke all its invite links.")
+    sam.wait_say("Only Admins and Owners of Den can revoke all its invite links.")
         .await;
     sam.send(Command::RevokeChannelLink {
         channel: "Den".into(),
@@ -5187,7 +5187,7 @@ async fn an_invitation_carries_a_ticket_for_one_and_members_invite_unless_the_ru
         channel: "Den".into(),
         what: Moderate::MemberInvites(false),
     });
-    sam.wait_say("Only Den's owners, admins and moderators can do that.")
+    sam.wait_say("Only Den's Owners, Admins and Moderators can do that.")
         .await;
     kim.send(Command::Moderate {
         channel: "Den".into(),
@@ -5405,10 +5405,10 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     assert_eq!(lines, ["Nobody is waiting to join Den."]);
     // A member sees no requests and lists nothing.
     sam.send(Command::JoinRequests("Den".into()));
-    sam.wait_say("Only admins and owners of Den see and answer requests to join it.")
+    sam.wait_say("Only Admins and Owners of Den see and answer requests to join it.")
         .await;
     sam.send(moderate(Moderate::Unlist));
-    sam.wait_say("Only Den's owners, admins and moderators can do that.")
+    sam.wait_say("Only Den's Owners, Admins and Moderators can do that.")
         .await;
     sam.send(Command::AskToJoin("Den".into()));
     sam.wait_say("Den is already in your channels.").await;
@@ -5440,7 +5440,7 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     // The admins turn requests off: the channel stays on the list.
     kim.send(moderate(Moderate::JoinRequests(false)));
     kim.wait_say(
-        "Den takes no requests to join now. Requests that wait stay until an admin answers them.",
+        "Den takes no requests to join now. Requests that wait stay until an Admin answers them.",
     )
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -6658,7 +6658,7 @@ async fn a_guest_pass_ends_and_the_channel_gets_a_new_key() {
     kim.send(moderate(Moderate::KeepGuest("Sam".into())));
     kim.wait_say("Sam is not a guest in Den.").await;
     bo.send(moderate(Moderate::KeepGuest("Bo".into())));
-    bo.wait_say("Only Den's owners, admins and moderators can do that.")
+    bo.wait_say("Only Den's Owners, Admins and Moderators can do that.")
         .await;
     kim.send(moderate(Moderate::KeepGuest("Bo".into())));
     kim.wait_say("Bo is now a member of Den: their guest pass no longer ends.")
@@ -7094,7 +7094,7 @@ async fn a_kick_with_a_change_of_key_is_refused_where_it_keeps_nobody_out() {
         joiner.wait(|e| *e == Event::Secured(den.clone())).await;
     }
     make_staff(&mut kim, "Den", "Sam", Level::Moderator).await;
-    sam.wait_say("You are now a moderator of Den").await;
+    sam.wait_say("You are now a Moderator of Den").await;
     kim.send(kick_key("Den", "Sam"));
     kim.wait_say("Sam is on Den's staff, and the staff come into the channel without an invite link, whatever its key. Take them off the staff first.")
         .await;
@@ -7107,7 +7107,7 @@ async fn a_kick_with_a_change_of_key_is_refused_where_it_keeps_nobody_out() {
     let Event::Say(said) = said else {
         unreachable!()
     };
-    assert!(said.contains("admin"), "{said}");
+    assert!(said.contains("Admins"), "{said}");
     sam.send(Command::Moderate {
         channel: "Den".into(),
         what: Moderate::Kick("Bo".into()),
@@ -7621,7 +7621,7 @@ async fn a_listener_hears_and_reads_and_does_not_talk_or_write() {
     // Only the channel's admins and owners change who listens, and
     // nobody on its staff is a listener.
     bo.send(moderate(Moderate::Listener("Sam".into(), false)));
-    bo.wait_say("Only Den's owners, admins and moderators can do that.")
+    bo.wait_say("Only Den's Owners, Admins and Moderators can do that.")
         .await;
     kim.send(moderate(Moderate::Listener("Kim".into(), true)));
     kim.wait_say("nobody on the staff is a listener").await;
@@ -8152,7 +8152,7 @@ async fn an_admin_moves_a_channel_to_a_new_key() {
     // Kim's device may still be looking up Bo's keys: it sees him in
     // the channel before the answer comes.
     make_staff(&mut kim, "Den", "Bo", Level::Admin).await;
-    bo.wait_say("You are now an admin of Den").await;
+    bo.wait_say("You are now an Admin of Den").await;
     let guest = LinkTerms {
         guest: Some(6),
         ..once()

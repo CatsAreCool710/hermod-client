@@ -53,13 +53,13 @@ impl Kind {
 /// and local channels are counted together.
 fn kinds(limits: Option<&crate::ChannelLimits>) -> [String; 3] {
     let private = format!(
-        "Private: only people with an invite can join, and the server does not know its name. Up to {PRIVATE_CHANNEL_MEMBERS} members, unless the server's owners set another number"
+        "Private: only people with an invite can join, and the server does not know its name. Up to {PRIVATE_CHANNEL_MEMBERS} members, unless the server's Owners set another number"
     );
     let public = format!(
-        "Public: anyone finds it by its name and joins, people on other servers too. Only the server's staff create these, unless its owners let everyone. Up to {PUBLIC_CHANNEL_MEMBERS} members, unless the owners set another number"
+        "Public: anyone finds it by its name and joins, people on other servers too. Only the server's staff create these, unless its Owners let everyone. Up to {PUBLIC_CHANNEL_MEMBERS} members, unless the Owners set another number"
     );
     let local = format!(
-        "Local: anyone on this server finds it by its name and joins, and it stays on this server. Only the server's staff create these, unless its owners let everyone. Up to {PUBLIC_CHANNEL_MEMBERS} members, unless the owners set another number"
+        "Local: anyone on this server finds it by its name and joins, and it stays on this server. Only the server's staff create these, unless its Owners let everyone. Up to {PUBLIC_CHANNEL_MEMBERS} members, unless the Owners set another number"
     );
     match limits {
         Some(l) => {
@@ -237,7 +237,7 @@ mod tests {
         let plain = kinds(None);
         assert!(plain[0].starts_with("Private: only people with an invite can join"));
         assert!(
-            plain[0].ends_with("Up to 100 members, unless the server's owners set another number.")
+            plain[0].ends_with("Up to 100 members, unless the server's Owners set another number.")
         );
         assert!(plain[1].starts_with(
             "Public: anyone finds it by its name and joins, people on other servers too."

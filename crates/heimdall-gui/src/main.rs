@@ -2451,9 +2451,9 @@ impl App {
 fn staff_greeting(role: ServerRole) -> &'static str {
     match role {
         ServerRole::Owner => "You own this server: see the Admin menu.",
-        ServerRole::Admin => "You are an admin of this server: see the Admin menu.",
+        ServerRole::Admin => "You are an Admin of this server: see the Admin menu.",
         ServerRole::Moderator => {
-            "You are a moderator of this server: see the Admin menu for reports and channels."
+            "You are a Moderator of this server: see the Admin menu for reports and channels."
         }
     }
 }
@@ -2660,7 +2660,7 @@ fn admin_action(app: &Shared, id: i32) {
                 app.borrow_mut().say("You cannot act on your own account.");
             } else if account.role == Some(ServerRole::Owner) {
                 app.borrow_mut().say(&format!(
-                    "{name} is a server owner. Owners are acted on only from the server's command line."
+                    "{name} is a server Owner. Owners are acted on only from the server's command line."
                 ));
             } else {
                 staff::account_actions(app, &frame, &name, &name, Some(account));
@@ -3610,7 +3610,7 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             "Who can invite",
             &[
                 format!("Any member of {channel}"),
-                format!("Only {channel}'s owners, admins and moderators"),
+                format!("Only {channel}'s Owners, Admins and Moderators"),
             ],
             0,
         )
@@ -3618,7 +3618,7 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         ID_CH_ASK_TO_JOIN => choose(
             frame,
             &format!(
-                "Whether people who see {channel} on the public list can ask to join it. Its admins and owners see each request, and let the person in or decline:"
+                "Whether people who see {channel} on the public list can ask to join it. Its Admins and Owners see each request, and let the person in or decline:"
             ),
             "Requests to join",
             &[
@@ -4979,7 +4979,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_item(
             ID_CH_JOIN_REQUESTS,
             "Re&quests to join...",
-            "Who asked to join the selected invite-only channel, for its admins and owners to let in or decline",
+            "Who asked to join the selected invite-only channel, for its Admins and Owners to let in or decline",
         )
         .append_item(
             ID_REPORT_PERSON,
@@ -5266,7 +5266,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
                 .append_item(
                     ID_ADMIN_ADMINS,
                     "S&taff...",
-                    "Make accounts moderators or admins, or remove their role",
+                    "Make accounts Moderators or Admins, or remove their role",
                 )
                 .append_item(
                     ID_ADMIN_RESTART,

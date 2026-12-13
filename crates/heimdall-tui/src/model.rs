@@ -3136,9 +3136,9 @@ mod tests {
         });
         assert_eq!(
             heads(&m),
-            ["Channel staff", "Channel admins", "Server moderators"]
+            ["Channel staff", "Channel Admins", "Server Moderators"]
         );
-        assert!(m.items[0].label().contains("you are an admin"));
+        assert!(m.items[0].label().contains("you are an Admin"));
 
         // Reports asked for are shown, numbered; new ones are news once.
         let report = heimdall_proto::Report {
@@ -3217,7 +3217,7 @@ mod tests {
         assert!(
             m.log
                 .iter()
-                .any(|l| l == "Lobby: owners kim@example.org; 2 members, 1 online now.")
+                .any(|l| l == "Lobby: Owners kim@example.org; 2 members, 1 online now.")
         );
     }
 

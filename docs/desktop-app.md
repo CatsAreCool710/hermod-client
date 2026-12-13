@@ -298,7 +298,7 @@ devices get it, and no server and no other member learns it. Leave the
 box empty to take it away. A channel has no nickname by default.
 
 A channel whose staff you are on says your level, as in `Testers,
-public, this server only: channel, you are a moderator, 4 can hear, 2
+public, this server only: channel, you are a Moderator, 4 can hear, 2
 online`. Rows come
 with `, 2 unread` and `, 1 missed` added for messages not read aloud and
 voice messages not heard, and `, pinned`, `, notifications muted` or
@@ -659,7 +659,7 @@ A channel's staff are its Owners, Admins and Moderators. Each level may
 do what the levels below it may. Nobody kicks or bans someone at their
 own level or above, only someone below them: an Admin cannot kick or
 ban another Admin or an Owner, and an Owner cannot kick or ban another
-Owner. The app says, for example, "Kim is an owner of General, like
+Owner. The app says, for example, "Kim is an Owner of General, like
 you. You can act only on those below you." An Owner who wants another
 Owner out first changes that person's level in the staff list.
 Channel settings shows what your level allows and nothing else. It has
@@ -1143,7 +1143,7 @@ Requests go to the channel's Admins and Owners. When someone asks, the
 app plays the invitation sound and says "Kim asks to join General." The
 channel's line in the conversation list then ends its level with the
 number waiting, as in "General, private, made by you, this server only:
-channel, you are an admin, 1 request to join".
+channel, you are an Admin, 1 request to join".
 
 **Channel > Requests to join...** lists them, one line each: "Kim
 (kim@example.org) asks to join General, 2 hours ago." With none, the
@@ -1168,7 +1168,7 @@ come from any one other server.
 To stop requests, choose **Channel > Channel settings... > Requests to
 join...** and then **General takes no requests to join**. The app
 says "General takes no requests to join now. Requests that wait stay
-until an admin answers them." The channel stays on the list, marked as
+until an Admin answers them." The channel stays on the list, marked as
 taking no requests. **People can ask to join General** allows them
 again.
 

@@ -1131,14 +1131,14 @@ async fn a_channels_staff_on_another_server() {
     let staff = |level| Moderate::Staff(at("Kim", NET), Some(level));
     sam.send(at_home(staff(Level::Admin)));
     let said = sam
-        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an admin") || t.contains("Looking up")))
+        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an Admin") || t.contains("Looking up")))
         .await;
     if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
         tokio::time::sleep(Duration::from_millis(500)).await;
         sam.send(at_home(staff(Level::Admin)));
-        sam.wait_say("is now an admin").await;
+        sam.wait_say("is now an Admin").await;
     }
-    kim.wait_say(&format!("You are now an admin of #Lobby@{ORG}"))
+    kim.wait_say(&format!("You are now an Admin of #Lobby@{ORG}"))
         .await;
 
     // What she changes from there holds on every server.
@@ -1203,7 +1203,7 @@ async fn a_channels_staff_on_another_server() {
     // Made an owner, she makes the channel invite-only and public
     // again. It stays on the server that hosts it, and both follow.
     sam.send(at_home(staff(Level::Owner)));
-    kim.wait_say(&format!("You are now an owner of #Lobby@{ORG}"))
+    kim.wait_say(&format!("You are now an Owner of #Lobby@{ORG}"))
         .await;
     kim.send(from_afar(Moderate::MakePrivate));
     kim.wait_say(&format!("#Lobby@{ORG} is invite-only now"))
@@ -1290,14 +1290,14 @@ async fn staff_delete_an_item_saved_before_the_update_and_are_told_what_stays() 
     };
     sam.send(staff.clone());
     let said = sam
-        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an admin") || t.contains("Looking up")))
+        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an Admin") || t.contains("Looking up")))
         .await;
     if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
         tokio::time::sleep(Duration::from_millis(500)).await;
         sam.send(staff);
-        sam.wait_say("is now an admin").await;
+        sam.wait_say("is now an Admin").await;
     }
-    kim.wait_say(&format!("You are now an admin of #Lobby@{ORG}"))
+    kim.wait_say(&format!("You are now an Admin of #Lobby@{ORG}"))
         .await;
 
     // Bo writes twice. Kim's device keeps both, with what the servers
@@ -1432,14 +1432,14 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     let staff = Moderate::Staff(at("Kim", NET), Some(Level::Admin));
     sam.send(at_home(staff.clone()));
     let said = sam
-        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an admin") || t.contains("Looking up")))
+        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an Admin") || t.contains("Looking up")))
         .await;
     if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
         tokio::time::sleep(Duration::from_millis(500)).await;
         sam.send(at_home(staff));
-        sam.wait_say("is now an admin").await;
+        sam.wait_say("is now an Admin").await;
     }
-    kim.wait_say(&format!("You are now an admin of #Lobby@{ORG}"))
+    kim.wait_say(&format!("You are now an Admin of #Lobby@{ORG}"))
         .await;
     sam.send(at_home(Moderate::AllowServer(format!(
         "@{}",
@@ -2172,7 +2172,7 @@ async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
         what: Moderate::Unlist,
     });
     kim.wait_say(&format!(
-        "Only {there}'s owners, admins and moderators can do that."
+        "Only {there}'s Owners, Admins and Moderators can do that."
     ))
     .await;
 

@@ -175,7 +175,7 @@ it does and who runs it:
 {"AskBot":"A bridge to the weather radio, run by Kim."}
 ```
 
-The request waits for a server admin, who reads that and approves or
+The request waits for a server Admin, who reads that and approves or
 rejects it. Once approved, people see ", bot" after the account's name
 in their lists and in who can hear. `{"AskBot":null}` removes the bot label,
 or withdraws the request. The apps people use offer no way to ask: it is for

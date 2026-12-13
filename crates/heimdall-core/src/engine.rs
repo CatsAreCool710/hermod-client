@@ -10052,8 +10052,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ServerMessage::AdminChanged { role } => {
                 self.say(match role {
                     Some(ServerRole::Owner) => "You now own the server.",
-                    Some(ServerRole::Admin) => "You are now a server admin.",
-                    Some(ServerRole::Moderator) => "You are now a server moderator.",
+                    Some(ServerRole::Admin) => "You are now a server Admin.",
+                    Some(ServerRole::Moderator) => "You are now a server Moderator.",
                     None => "You no longer have a server role.",
                 });
                 self.emit(Event::AdminChanged { role });

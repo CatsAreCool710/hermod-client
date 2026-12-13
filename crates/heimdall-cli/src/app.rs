@@ -1191,7 +1191,7 @@ fn hosted(
                         }
                     });
                     out!(
-                        "Once an admin has approved it, log in with heimdall-cli login {address}."
+                        "Once an Admin has approved it, log in with heimdall-cli login {address}."
                     );
                     return Ok(ExitCode::SUCCESS);
                 }

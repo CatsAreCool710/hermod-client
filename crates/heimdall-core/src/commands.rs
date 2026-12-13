@@ -269,20 +269,20 @@ pub fn staff_greeting(role: ServerRole) -> &'static str {
             "You own this server: type server for its settings, accounts and reports, and help for the staff commands."
         }
         ServerRole::Admin => {
-            "You are a server admin: type server for its accounts, sign-ups and reports, and help for the staff commands."
+            "You are a server Admin: type server for its accounts, sign-ups and reports, and help for the staff commands."
         }
         ServerRole::Moderator => {
-            "You are a server moderator: type server reports for reports, server channels for its channels, and help for the staff commands."
+            "You are a server Moderator: type server reports for reports, server channels for its channels, and help for the staff commands."
         }
     }
 }
 
-/// "an owner", "an admin" or "a moderator", of a channel's staff.
+/// "an Owner", "an Admin" or "a Moderator", of a channel's staff.
 pub fn level_article(level: Level) -> &'static str {
     match level {
-        Level::Owner => "an owner",
-        Level::Admin => "an admin",
-        Level::Moderator => "a moderator",
+        Level::Owner => "an Owner",
+        Level::Admin => "an Admin",
+        Level::Moderator => "a Moderator",
     }
 }
 
@@ -596,7 +596,7 @@ pub fn server_channel_lines(channels: &[heimdall_proto::ServerChannel]) -> Vec<S
     lines
 }
 
-/// One of the server's channels: "Lobby: owners Kim; 12 members, 3 online
+/// One of the server's channels: "Lobby: Owners Kim; 12 members, 3 online
 /// now", or "Invite-only, ID ab12...: ...".
 pub fn server_channel_line(c: &heimdall_proto::ServerChannel) -> String {
     let mut line = match &c.name {
@@ -604,9 +604,9 @@ pub fn server_channel_line(c: &heimdall_proto::ServerChannel) -> String {
         None => format!("Invite-only, ID {}:", c.room),
     };
     if c.owners.is_empty() {
-        line.push_str(" no owners;");
+        line.push_str(" no Owners;");
     } else {
-        line.push_str(&format!(" owners {};", c.owners.join(", ")));
+        line.push_str(&format!(" Owners {};", c.owners.join(", ")));
     }
     line.push_str(&format!(
         " {} member{}{}, {} online now",
@@ -1371,7 +1371,7 @@ pub fn settings_lines(s: &heimdall_proto::ServerSettings) -> Vec<String> {
             )
         } else {
             format!(
-                "Invites: only admins can create them; they last {} days.",
+                "Invites: only Admins can create them; they last {} days.",
                 i.days
             )
         },
@@ -1721,7 +1721,7 @@ Everyday: list (or l) numbers the conversations; go NAME or go NUMBER selects on
 Listening: listen all hears every connected channel; listen one hears only the selected channel live, and keeps the voice of the others as missed voice messages; listen scan hears the channels of the scan list, one voice at a time. listen alone says how you listen. listen talkback on makes the push-to-talk key talk to the channel last heard for the hold time while you listen to all channels; listen talkback off stops that.
   scan add [CHANNEL] and scan remove [CHANNEL] change the scan list. scan priority CHANNEL names the channel whose voice cuts in; scan priority off names none. scan on is listen scan, and scan off is listen all. scan hold SECONDS sets the hold time, 0 to 30, 4 to start. scan announce speech, sound or off chooses how a change of channel is announced. channel connect all and channel disconnect all connect or disconnect every channel.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
-Channels: channel create NAME, or channel create private NAME for an invite-only one. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create private open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK; a link is asked about first, with what the channel is and who made it. channel leave [CHANNEL]. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their owners put there. channel ask NAME asks the admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
+Channels: channel create NAME, or channel create private NAME for an invite-only one. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create private open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK; a link is asked about first, with what the channel is and who made it. channel leave [CHANNEL]. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their Owners put there. channel ask NAME asks the admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
   channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel servers (the servers it takes people from, with the staff and the rules), channel invite NAME. channel link (or share) makes a link to it; for an invite-only channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires and a time such as 45m, 1h, 7d or 2w, at most 366 days, or never; uses and a number from 1 to 100000, or unlimited; label NOTE, as in channel link create expires 1d uses 5 label Choir. guest 1h, 1d, 7d or any time up to 30d makes whoever joins with the link a guest for that long, and listen-only makes them a listener, who hears and reads and cannot talk, write or react; both come before label. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
   channel nickname TEXT gives the selected channel a name of your own, said and shown before its real one, as in Friends (test, private, made by Kim); channel nickname off takes it away. Only your own devices know it, and go and the other commands take it too. The list says each channel's kind: public or private, who made a private one, and this server only or the server it is on.
   channel disconnect [CHANNEL] stops everything from a channel on all your devices while you stay a member: no voice, no messages and no notifications come from it, and you do not count among those who can hear. channel connect [CHANNEL] opens it again, and what was said meanwhile comes from its history.
@@ -1731,14 +1731,14 @@ Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows
 History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history play N plays voice message N of the history last shown, downloading it first if it is not on this device. history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N reports whoever sent item N to your server's admins, with that item and up to 4 earlier ones of theirs; history report N N N sends exactly those items. Words go as plain text and voice messages as plain recordings, never as signed messages. After any report command, add as and what happened (spam, harassment, hate, sexual, impersonation, illegal or other), then note and your own words. A report stays on your server. For someone, or a conversation, on another server, pass-on lets your server's admins pass it on to that server's admins, named lets your name be passed on with it, and with-note your note; no-recordings leaves recordings out. In a channel, admins also sends the words to the channel's admins without your name, and admins-named with it. block also blocks the person when the report is sent. The report is shown first: yes sends it. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. history keep [NAME] DAYS HOURS sets how long the server keeps a conversation's messages and voice; history keep [NAME] off keeps none.
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Heimdall link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover restores keys on an unlinked device with your recovery key's twelve words: heimdall-cli asks for them without showing them, and heimdall-tui takes them after the command. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the admins have not resolved it. account reports drafts lists the reports that were not sent, which this device keeps; account reports draft N reads one again and sends it, and account reports draft delete N deletes it.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys shows the same, passkeys included; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
-Channel staff: channel info lists the staff (owners, admins and moderators) and the rules. Moderators: channel kick NAME removes someone. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link. channel reports lists the reports members sent to the channel's admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
-Channel admins: channel limit SECONDS sets the talk time limit; channel kick-and-change-key NAME (or kick-key NAME), in an invite-only channel, removes someone and changes the channel's key at once, after asking, so that the server that hosts the channel cannot let them back in: use it when you do not trust that server. channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, and channel any-server deletes the list. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role; channel staff NAME moderator or none does the same. channel listener NAME makes someone a listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's admins, and channel reports on allows it again. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
-Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
-Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
+Channel staff: channel info lists the staff (Owners, Admins and Moderators) and the rules. Moderators: channel kick NAME removes someone. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link. channel reports lists the reports members sent to the channel's admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
+Channel Admins: channel limit SECONDS sets the talk time limit; channel kick-and-change-key NAME (or kick-key NAME), in an invite-only channel, removes someone and changes the channel's key at once, after asking, so that the server that hosts the channel cannot let them back in: use it when you do not trust that server. channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, and channel any-server deletes the list. channel mod NAME makes someone a Moderator, channel unstaff NAME removes their role; channel staff NAME moderator or none does the same. channel listener NAME makes someone a listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's admins, and channel reports on allows it again. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
+Channel Owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
+Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; Admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
-Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the admins of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. server channel-suspend CHANNEL suspends a channel: those in it are put out and nobody can open it, with nothing deleted, until server channel-unsuspend CHANNEL; add because and a reason for the record if you like, as in server channel-suspend Lobby because spam. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
-Server admins: server shows the settings, sign-up requests and the accounts too. server approve NAME, reject NAME, disable NAME, enable NAME. server local NAME makes an account local to this server, after asking: other servers are told nothing about it, it reaches no other server, and the person cannot change it back; server federated NAME lets it reach other servers again. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
-Server owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server pair makes a pairing ticket, shown once, that lets one other server pair with this one, so that each is on the other's allow list; it lasts 30 minutes, or as many as you add, as in server pair 60. Give it to the other server's operator, who enters it there with heimdall-server federation pair use. server signups closed, approval or open sets who can sign up. server talk-limit 90s sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, voice-quality (the highest voice quality anyone talks at on the server: ultra-low, very-low, low, medium, standard or high), text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, public-channels and private-channels (everyone, staff, admins for the server's admins and owners only, or nobody), channels-per-account (public channels one account can have), private-channels-per-account (invite-only ones), public-members-per-channel and private-members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; owners are made on the server itself.
+Server Moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the admins of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. server channel-suspend CHANNEL suspends a channel: those in it are put out and nobody can open it, with nothing deleted, until server channel-unsuspend CHANNEL; add because and a reason for the record if you like, as in server channel-suspend Lobby because spam. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
+Server Admins: server shows the settings, sign-up requests and the accounts too. server approve NAME, reject NAME, disable NAME, enable NAME. server local NAME makes an account local to this server, after asking: other servers are told nothing about it, it reaches no other server, and the person cannot change it back; server federated NAME lets it reach other servers again. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
+Server Owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server pair makes a pairing ticket, shown once, that lets one other server pair with this one, so that each is on the other's allow list; it lasts 30 minutes, or as many as you add, as in server pair 60. Give it to the other server's operator, who enters it there with heimdall-server federation pair use. server signups closed, approval or open sets who can sign up. server talk-limit 90s sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, voice-quality (the highest voice quality anyone talks at on the server: ultra-low, very-low, low, medium, standard or high), text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, public-channels and private-channels (everyone, staff, admins for the server's Admins and Owners only, or nobody), channels-per-account (public channels one account can have), private-channels-per-account (invite-only ones), public-members-per-channel and private-members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; Owners are made on the server itself.
 Audio: audio says the microphone and speakers in use, and whether you are deafened. audio devices lists them, numbered; audio microphone N and audio speakers N choose one by number or part of its name, or default. audio deafen stops every voice playing, and again starts them; audio deafen on or off for one way. audio voice-activity turns voice activity on or off: talking starts when you speak and stops when you go quiet. They hold for every Heimdall app on this computer.
 Settings: settings list shows every setting, its value and what it does. settings get NAME; settings set NAME VALUE, as in settings set display-name Sam Jones or settings set say-listeners off.
 Sounds: sounds show lists each sound, numbered, on or off; sounds play N plays one, by its number or its file name, sounds off N and sounds on N turn it off and on, sounds set N FILE gives it your own file, sounds reset N the built-in one. sounds volume PERCENT sets how loud sounds play, 0 to 100, 50 by default. sounds lists the sound packs. sounds NAME uses one; sounds style lists the styles of built-in sounds, and sounds style NAME uses one; sounds built-in goes back to the built-in sounds. sounds new NAME creates a pack from the built-in sounds, to change. sounds play plays them all.
@@ -1754,13 +1754,13 @@ pub fn help(role: Option<ServerRole>, level: Option<Level>) -> String {
         .filter(|l| {
             let needs_level = [
                 ("Channel staff:", Level::Moderator),
-                ("Channel admins:", Level::Admin),
-                ("Channel owners:", Level::Owner),
+                ("Channel Admins:", Level::Admin),
+                ("Channel Owners:", Level::Owner),
             ];
             let needs_role = [
-                ("Server moderators:", ServerRole::Moderator),
-                ("Server admins:", ServerRole::Admin),
-                ("Server owners:", ServerRole::Owner),
+                ("Server Moderators:", ServerRole::Moderator),
+                ("Server Admins:", ServerRole::Admin),
+                ("Server Owners:", ServerRole::Owner),
             ];
             needs_level
                 .iter()
@@ -4319,19 +4319,19 @@ mod tests {
         );
         assert_eq!(
             heads(&help(None, Some(Level::Admin))),
-            ["Channel staff", "Channel admins"]
+            ["Channel staff", "Channel Admins"]
         );
         assert_eq!(
             heads(&help(None, Some(Level::Owner))),
-            ["Channel staff", "Channel admins", "Channel owners"]
+            ["Channel staff", "Channel Admins", "Channel Owners"]
         );
         assert_eq!(
             heads(&help(Some(ServerRole::Moderator), None)),
-            ["Server moderators"]
+            ["Server Moderators"]
         );
         assert_eq!(
             heads(&help(Some(ServerRole::Admin), None)),
-            ["Server moderators", "Server admins"]
+            ["Server Moderators", "Server Admins"]
         );
         let owner = help(Some(ServerRole::Owner), Some(Level::Owner));
         assert_eq!(heads(&owner).len(), 6);
@@ -5265,11 +5265,11 @@ mod tests {
         assert_eq!(lines[0], "2 channels on the server:");
         assert_eq!(
             lines[1],
-            "Lobby: owners kim@example.org; 12 members of at most 40, 3 online now; removed: sam@example.org."
+            "Lobby: Owners kim@example.org; 12 members of at most 40, 3 online now; removed: sam@example.org."
         );
         assert_eq!(
             lines[2],
-            "Invite-only, ID ab12: no owners; 1 member, 0 online now; suspended."
+            "Invite-only, ID ab12: no Owners; 1 member, 0 online now; suspended."
         );
         assert_eq!(server_channel_lines(&[]), ["The server has no channels."]);
     }
@@ -5284,8 +5284,8 @@ mod tests {
             })
             .label()
         };
-        assert!(row(Some(Level::Admin)).starts_with("Lobby, public: channel, you are an admin, "));
-        assert!(row(Some(Level::Owner)).contains("you are an owner"));
+        assert!(row(Some(Level::Admin)).starts_with("Lobby, public: channel, you are an Admin, "));
+        assert!(row(Some(Level::Owner)).contains("you are an Owner"));
         assert!(!row(None).contains("you are"));
     }
 
@@ -6614,7 +6614,7 @@ mod tests {
         assert!(
             items[1]
                 .label()
-                .starts_with("Lab, private: channel, you are an admin, 2 requests to join, "),
+                .starts_with("Lab, private: channel, you are an Admin, 2 requests to join, "),
             "{}",
             items[1].label()
         );

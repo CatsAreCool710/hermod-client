@@ -10,11 +10,11 @@ use crate::account::{button_row, cancel_button, field, finish};
 const SIGNUPS: [(SignupMode, &str); 3] = [
     (
         SignupMode::Closed,
-        "Closed: only admins create accounts (invites still work)",
+        "Closed: only Admins create accounts (invites still work)",
     ),
     (
         SignupMode::Approval,
-        "By approval: anyone can ask, an admin approves",
+        "By approval: anyone can ask, an Admin approves",
     ),
     (SignupMode::Open, "Open: anyone can sign up"),
 ];
@@ -24,11 +24,11 @@ const MAKERS: [(ChannelMakers, &str); 4] = [
     (ChannelMakers::Everyone, "Everyone"),
     (
         ChannelMakers::Staff,
-        "The server's staff: moderators, admins and owners",
+        "The server's staff: Moderators, Admins and Owners",
     ),
     (
         ChannelMakers::Admins,
-        "The server's admins and owners, not its moderators",
+        "The server's Admins and Owners, not its Moderators",
     ),
     (ChannelMakers::Nobody, "Nobody"),
 ];

@@ -291,7 +291,7 @@ A channel's staff are its Owners, Admins and Moderators. Each level may
 do what the levels below it may. Nobody kicks or bans someone at their
 own level or above, only someone below them: an Admin cannot kick or
 ban another Admin or an Owner, and an Owner cannot kick or ban another
-Owner. The client says, for example, "Kim is an owner of General, like
+Owner. The client says, for example, "Kim is an Owner of General, like
 you. You can act only on those below you." An Owner who wants another
 Owner out first changes that person's level with `channel staff`.
 `help` lists what your highest level allows.

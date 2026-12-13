@@ -623,7 +623,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .flatten();
         let Some(signature) = signature else {
             self.say(format!(
-                "Only admins and owners of {} can revoke all its invite links.",
+                "Only Admins and Owners of {} can revoke all its invite links.",
                 super::channel_words(channel)
             ));
             return Vec::new();

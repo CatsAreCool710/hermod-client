@@ -403,7 +403,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if self.my_level(channel) < Some(Level::Admin) {
             self.say(format!(
-                "Only admins and owners of {shown} see and answer requests to join it."
+                "Only Admins and Owners of {shown} see and answer requests to join it."
             ));
             return None;
         }

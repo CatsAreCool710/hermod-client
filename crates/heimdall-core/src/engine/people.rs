@@ -422,7 +422,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(match now {
                 (true, _) => "This account has the bot label: people see that it is a program.",
                 (false, true) => {
-                    "Asked for the bot label. It shows once a server admin approves it."
+                    "Asked for the bot label. It shows once a server Admin approves it."
                 }
                 (false, false) => "This account does not have the bot label.",
             });

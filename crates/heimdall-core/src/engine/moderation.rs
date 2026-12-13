@@ -981,7 +981,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let Some(mine) = self.my_level(channel) else {
             self.say(format!(
-                "Only {channel}'s owners, admins and moderators can do that."
+                "Only {channel}'s Owners, Admins and Moderators can do that."
             ));
             return Vec::new();
         };
@@ -990,8 +990,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(format!(
                 "Only {} of {channel} can do that.",
                 match needs {
-                    Level::Admin => "admins and owners",
-                    _ => "owners",
+                    Level::Admin => "Admins and Owners",
+                    _ => "Owners",
                 }
             ));
             return Vec::new();
@@ -1236,7 +1236,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     )
                 } else {
                     format!(
-                        "{channel} takes no requests to join now. Requests that wait stay until an admin answers them."
+                        "{channel} takes no requests to join now. Requests that wait stay until an Admin answers them."
                     )
                 });
                 self.publish(&id, RuleChange::JoinRequests(taken))
@@ -1265,7 +1265,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .and_then(|r| r.hub.clone())
                     .unwrap_or_default();
                 self.say(format!(
-                    "Only an owner whose account is on {hub} can make {channel} public: the channel is on that server."
+                    "Only an Owner whose account is on {hub} can make {channel} public: the channel is on that server."
                 ));
                 Vec::new()
             }
@@ -1551,7 +1551,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if mine < Level::Owner && (now > Some(Level::Moderator) || level > Some(Level::Moderator)) {
             self.say(format!(
-                "Admins choose moderators; only owners of {channel} choose its admins and owners."
+                "Admins choose Moderators; only Owners of {channel} choose its Admins and Owners."
             ));
             return Vec::new();
         }
@@ -1564,7 +1564,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .count();
         if now == Some(Level::Owner) && level != Some(Level::Owner) && owners_left == 0 {
             self.say(format!(
-                "{channel} needs at least one owner. Make someone else an owner first."
+                "{channel} needs at least one Owner. Make someone else an Owner first."
             ));
             return Vec::new();
         }
@@ -1816,7 +1816,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 }
 
-/// "an owner", "an admin", "a moderator", or "a member".
+/// "an Owner", "an Admin", "a Moderator", or "a member".
 /// What one of a channel's staff at level `mine` is told who tries to
 /// kick, ban or keep out `name`, who is on the staff at `level` and
 /// not below them.
@@ -1833,9 +1833,9 @@ pub(super) fn not_below(name: &str, level: Option<Level>, mine: Level, channel: 
 
 pub(super) fn article(level: Option<Level>) -> &'static str {
     match level {
-        Some(Level::Owner) => "an owner",
-        Some(Level::Admin) => "an admin",
-        Some(Level::Moderator) => "a moderator",
+        Some(Level::Owner) => "an Owner",
+        Some(Level::Admin) => "an Admin",
+        Some(Level::Moderator) => "a Moderator",
         None => "a member",
     }
 }

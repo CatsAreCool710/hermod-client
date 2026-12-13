@@ -454,7 +454,7 @@ pub(crate) fn signup_dialog(
     text(
         &dialog,
         &sizer,
-        "Create a new account on a Heimdall server. Some servers let anyone sign up, some have an admin approve each new account, and some need an invite.",
+        "Create a new account on a Heimdall server. Some servers let anyone sign up, some have an Admin approve each new account, and some need an invite.",
     );
     let address = field(
         &dialog,

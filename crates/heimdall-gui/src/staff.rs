@@ -31,13 +31,13 @@ const LIST_WIDTH: i32 = 520;
 pub(crate) fn level_words(channel: &str, level: Level) -> String {
     match level {
         Level::Moderator => format!(
-            "You are a moderator of {channel}: you can kick people, delete messages and interrupt whoever is talking. Its admins and owners do the rest."
+            "You are a Moderator of {channel}: you can kick people, delete messages and interrupt whoever is talking. Its Admins and Owners do the rest."
         ),
         Level::Admin => format!(
-            "You are an admin of {channel}: you can also ban people, change its settings and choose its moderators. Only its owners choose admins and owners, make it invite-only or public, or delete it."
+            "You are an Admin of {channel}: you can also ban people, change its settings and choose its Moderators. Only its Owners choose Admins and Owners, make it invite-only or public, or delete it."
         ),
         Level::Owner => format!(
-            "You are an owner of {channel}: you can do everything, including choosing its admins and owners, making it invite-only or public, and deleting it."
+            "You are an Owner of {channel}: you can do everything, including choosing its Admins and Owners, making it invite-only or public, and deleting it."
         ),
     }
 }
@@ -66,7 +66,7 @@ pub(crate) fn may_change(mine: Level, theirs: Level) -> bool {
 fn level_choice(level: Option<Level>) -> &'static str {
     match level {
         Some(Level::Owner) => "Owner: everything, including deleting the channel",
-        Some(Level::Admin) => "Admin: bans, settings and moderators",
+        Some(Level::Admin) => "Admin: bans, settings and Moderators",
         Some(Level::Moderator) => "Moderator: kicks people, deletes messages",
         None => "Not on the staff",
     }
@@ -2173,7 +2173,7 @@ pub(crate) fn channels_dialog(app: &Shared) {
     text(
         &dialog,
         &sizer,
-        "Each channel's name (the server does not know the names of invite-only ones), owners, members, who is in it now, who is blocked, and whether it is suspended. What is said in them stays end-to-end encrypted.",
+        "Each channel's name (the server does not know the names of invite-only ones), Owners, members, who is in it now, who is blocked, and whether it is suspended. What is said in them stays end-to-end encrypted.",
     );
     let list = labelled_list(&dialog, &sizer, "&Channels", 180);
     let row = button_row(&dialog, &sizer);
@@ -2404,7 +2404,7 @@ pub(crate) fn staff_dialog(app: &Shared, accounts: &[AccountInfo], me: &str) {
     let rows: Vec<String> = others.iter().map(|a| account_row(a)).collect();
     let Some(i) = choose(
         &frame,
-        "The server's staff: moderators handle reports and channels; admins also handle accounts and announcements. Owners are made on the server itself. Choose an account:",
+        "The server's staff: Moderators handle reports and channels; Admins also handle accounts and announcements. Owners are made on the server itself. Choose an account:",
         "Staff",
         &rows,
         0,
@@ -2464,7 +2464,11 @@ mod tests {
         assert!(!may_change(Level::Moderator, Level::Moderator));
         assert!(may_change(Level::Owner, Level::Owner));
         for level in Level::ALL {
-            assert!(level_words("Lobby", level).contains(level.name()));
+            assert!(
+                level_words("Lobby", level)
+                    .to_lowercase()
+                    .contains(level.name())
+            );
         }
     }
 
