@@ -654,6 +654,16 @@ everyone on another server, on every device of your account. What already
 waits from them is removed. They are not told: to them, the request looks
 delivered.
 
+A block also covers these:
+
+- Their request to join a channel that you are an Admin or Owner of is
+  not said or shown to you. The channel's other Admins and Owners still
+  get it. If you unblock them, the request shows the next time the
+  channel's server sends the list, for example when you reconnect.
+- Missed voice messages from a contact you block do not play by
+  themselves when **Play missed voice messages from contacts when you
+  come back** is on.
+
 You cannot block yourself or your own server. You can block at most 500
 people and servers.
 

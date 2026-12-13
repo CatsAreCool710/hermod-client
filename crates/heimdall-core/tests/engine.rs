@@ -5173,6 +5173,27 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     kim.wait_say("People who see Den on the public list can ask to join it.")
         .await;
 
+    // Kim blocks Root. Root's request is not said or shown to Kim, and
+    // Root is told nothing of that.
+    kim.send(Command::Block(heimdall_proto::BlockTarget::Person(
+        "Root".into(),
+    )));
+    kim.wait_say("Blocked root@example.org.").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (channels, _) = public_channels(&mut root, None).await;
+    assert!(channels[0].requests);
+    root.send(Command::AskToJoin("Den".into()));
+    root.wait_say("Asked to join Den.").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (waiting, lines) = join_requests(&mut kim, "Den").await;
+    assert!(waiting.is_empty(), "{waiting:?}");
+    assert_eq!(lines, ["Nobody is waiting to join Den."]);
+    assert!(
+        !kim.earlier().iter().any(|said| said.contains("Root asks")),
+        "{:?}",
+        kim.earlier()
+    );
+
     // Off the list, it is as it was.
     kim.send(moderate(Moderate::Unlist));
     kim.wait_say(

@@ -1795,7 +1795,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .rooms
             .iter()
             .filter(|(id, r)| {
-                matches!(r.conversation, Target::Contact(_))
+                // Not from a contact, or a server, blocked since the
+                // message was kept.
+                matches!(&r.conversation, Target::Contact(name) if !self.is_blocked(name))
                     && !self.prefs(&r.conversation).voice_muted
                     && self.wants_alerts(id)
             })

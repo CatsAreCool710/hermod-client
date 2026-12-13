@@ -480,6 +480,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let (name, domain) = heimdall_proto::split_address(&request.from);
                 !name.is_empty() && domain.is_some() && !name.contains(char::is_whitespace)
             })
+            // Not from someone this account blocks, or from a server it
+            // blocks: nothing of theirs is said or shown here either.
+            .filter(|request| !self.is_blocked(&request.from))
             .collect();
         let shown = super::channel_words(&channel);
         let mut out = Vec::new();
