@@ -30,9 +30,6 @@ pub use checks::{check_storage, check_tls};
 
 uniffi::setup_scaffolding!();
 
-/// The rate voice is coded at, in Hz.
-pub const SAMPLE_RATE: u32 = heimdall_proto::SAMPLE_RATE;
-
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum MobileError {
     /// A command that is not one, as JSON.
