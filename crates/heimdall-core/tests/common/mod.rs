@@ -739,6 +739,40 @@ pub async fn befriend_bo(bo: &mut Client, sam: &mut Client) {
     .await;
 }
 
+/// Puts `name` on the staff of `channel` at `level`, from the device of
+/// one of its Owners, and waits until that device says so.
+///
+/// A device puts nobody on the staff whose keys it has not looked up,
+/// and a member can be seen in a channel before the answer to that
+/// lookup is there. The device then says "Looking up NAME. Try again in
+/// a moment." and does nothing. This tries again when it is told to,
+/// as the person would, where a test that sends the command once fails
+/// whenever the lookup is the slower of the two.
+pub async fn make_staff(
+    owner: &mut Client,
+    channel: &str,
+    name: &str,
+    level: heimdall_proto::moderation::Level,
+) {
+    let done = format!("{name} is now ");
+    let looking = format!("Looking up {name}.");
+    for _ in 0..100 {
+        owner.send(Command::Moderate {
+            channel: channel.into(),
+            what: engine::Moderate::Staff(name.into(), Some(level)),
+        });
+        let said = owner
+            .wait(|e| matches!(e, Event::Say(t) if t.starts_with(&done) || t.starts_with(&looking)))
+            .await;
+        if matches!(&said, Event::Say(t) if t.starts_with(&done)) {
+            return;
+        }
+        // The answer to the lookup is on its way.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{name}'s keys were never looked up");
+}
+
 /// Talks for a moment in a conversation whose other member is away, so
 /// that the server keeps it for them as a voice message.
 pub async fn leave_voice(from: &mut Client, to: &Target) {

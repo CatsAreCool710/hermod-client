@@ -888,10 +888,7 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     }
     // Kim made the channel and owns it. Bo and Root are moderators.
     for name in ["Bo", "Root"] {
-        kim.send(moderate(Moderate::Staff(
-            name.into(),
-            Some(Level::Moderator),
-        )));
+        make_staff(&mut kim, "Lobby", name, Level::Moderator).await;
     }
     bo.wait_say("You are now a moderator of Lobby").await;
     root.wait_say("You are now a moderator of Lobby").await;
@@ -6941,11 +6938,9 @@ async fn an_admin_moves_a_channel_to_a_new_key() {
     for client in [&mut kim, &mut bo] {
         client.wait_online("Den", 1).await;
     }
-    kim.send(Command::Moderate {
-        channel: "Den".into(),
-        what: Moderate::Staff("Bo".into(), Some(Level::Admin)),
-    });
-    kim.wait_say("Bo is now an admin of Den").await;
+    // Kim's device may still be looking up Bo's keys: it sees him in
+    // the channel before the answer comes.
+    make_staff(&mut kim, "Den", "Bo", Level::Admin).await;
     bo.wait_say("You are now an admin of Den").await;
     let guest = LinkTerms {
         guest: Some(6),
