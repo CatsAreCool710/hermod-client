@@ -311,14 +311,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// The server that hosts channel `id` says a move to a new key is
     /// due: guests left who still hold the key. One of the channel's
-    /// admins or owners moves it. This device does after a short wait of
-    /// its own, unless another has by then.
+    /// owners moves it: the server takes a move from nobody else. This
+    /// device does after a short wait of its own, unless another has by
+    /// then.
     pub(super) fn key_move_due(&mut self, id: &str) {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return;
         };
         if !self.is_private(&name)
-            || self.my_level(&name) < Some(Level::Admin)
+            || self.my_level(&name) < Some(Level::Owner)
             || self.moves.contains_key(id)
             || self.vault.pending_moves.contains_key(id)
             || self.key_moves.contains_key(id)
@@ -360,7 +361,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 || !r.opened
                 || self.moves.contains_key(&id)
                 || !self.is_private(&name)
-                || self.my_level(&name) < Some(Level::Admin)
+                || self.my_level(&name) < Some(Level::Owner)
             {
                 continue;
             }

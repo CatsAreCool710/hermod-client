@@ -690,12 +690,12 @@ unless you choose otherwise in **Whoever joins is**.
   new key, as after a ban, which the guest's devices do not get. The
   server asks for this at most once an hour for one channel, so guests
   whose passes end within the same hour are covered by one change. An
-  admin's or owner's app makes the change when it is connected, and
+  owner's app makes the change when it is connected, and
   says "A guest pass for Den ended. The channel's key changes, so the
   guests who left cannot rejoin with the old key." The other members
   hear what they hear at any change of key. Every open invite link to
-  the channel stops working then. Until an admin's or owner's app is
-  connected, the key stays: the guests are out of the channel and
+  the channel stops working then. Until an owner's app is connected,
+  the key stays: the guests are out of the channel and
   cannot open it.
 - An admin or owner can make a guest a member whose time does not end:
   **Make a guest a member...** in **Channel settings...**. The app

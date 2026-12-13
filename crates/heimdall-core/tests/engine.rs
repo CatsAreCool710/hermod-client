@@ -6239,7 +6239,7 @@ async fn hearers_of(client: &mut Client, channel: &Target) -> Vec<engine::Hearer
 /// A guest pass: whoever joins with it is a member until it ends. The
 /// guest is told when, the channel's members see it, the server puts
 /// the guest out at the end, the members' devices take the guest out of
-/// the group, and an admin's device moves the channel to a new key. An
+/// the group, and an owner's device moves the channel to a new key. An
 /// admin can make a guest a member whose time does not end.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guest_pass_ends_and_the_channel_gets_a_new_key() {
@@ -6866,4 +6866,85 @@ async fn a_voice_message_that_is_gone_does_not_end_the_run() {
     ])
     .await;
     assert_eq!(frames_played(&sam), 6, "{:?}", sam.played());
+}
+
+/// The server takes a move to a new key from a channel's owners only.
+/// So after a guest pass ends, an admin's device is not asked to move
+/// the channel and does not say that its key changes. An owner's device
+/// moves it when one is next connected.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_move_after_a_guest_pass_waits_for_an_owner() {
+    use engine::LinkTerms;
+    use heimdall_proto::moderation::Level;
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let kim_store = dir.path().join("kim.db");
+    let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let once = || LinkTerms {
+        uses: Some(1),
+        ..LinkTerms::default()
+    };
+
+    // Bo is a member, and Kim, who owns the channel, makes him an admin.
+    let (member, _) = invite_link(&mut kim, "Den", once()).await;
+    bo.send(Command::JoinLink(member));
+    bo.wait(|e| *e == Event::Secured(den.clone())).await;
+    for client in [&mut kim, &mut bo] {
+        client.wait_online("Den", 1).await;
+    }
+    kim.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::Staff("Bo".into(), Some(Level::Admin)),
+    });
+    kim.wait_say("Bo is now an admin of Den").await;
+    bo.wait_say("You are now an admin of Den").await;
+    let guest = LinkTerms {
+        guest: Some(6),
+        ..once()
+    };
+    let (short, _) = invite_link(&mut kim, "Den", guest).await;
+
+    // Kim goes. Sam joins for a few seconds, and his pass ends.
+    close(&mut kim).await;
+    sam.send(Command::JoinLink(short));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    sam.wait_up_to(
+        Duration::from_secs(20),
+        |e| matches!(e, Event::Say(t) if t.starts_with("Your guest pass for Den ended.")),
+    )
+    .await;
+
+    // Bo's device says nothing of a new key, and asks the server for
+    // nothing it would refuse.
+    let mut said = Vec::new();
+    let until = tokio::time::Instant::now() + Duration::from_secs(12);
+    while let Ok(Some(e)) = tokio::time::timeout_at(until, bo.events.recv()).await {
+        if let Event::Say(text) = e {
+            said.push(text);
+        }
+    }
+    assert!(
+        !said
+            .iter()
+            .any(|t| t.contains("key changes") || t.contains("owner can do that")),
+        "{said:?}"
+    );
+
+    // Kim comes back, and her device moves the channel. Bo goes along.
+    let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
+    kim.wait_up_to(Duration::from_secs(20), |e| {
+        matches!(e, Event::Say(t) if t.starts_with("A guest pass for Den ended. The channel's key changes"))
+    })
+    .await;
+    bo.wait_up_to(
+        Duration::from_secs(20),
+        |e| matches!(e, Event::Say(t) if t.contains("Den changed its key")),
+    )
+    .await;
 }
