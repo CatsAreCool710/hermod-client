@@ -451,6 +451,10 @@ struct App {
     conversations: Section,
     /// The server's public list has a channel of this server only.
     server_local: bool,
+    /// Whether the account is local to its server, whether the server's
+    /// admins set that, and the server's domain, as the engine last said.
+    local_account: (bool, bool),
+    local_domain: String,
     /// In a talk turn, as far as the UI knows: set at once on a press,
     /// before the engine answers.
     talking: bool,
@@ -813,6 +817,7 @@ impl App {
             .as_ref()
             .map_or(0, |a| a.reports.len() as u32 + a.more_reports);
         shown.server_local = self.server_local;
+        shown.local_account = self.local_account.0;
         shown
     }
 
@@ -1839,6 +1844,12 @@ impl App {
                 self.server_local = local;
                 self.refresh_sidebar();
             }
+            // Shown in File, Account, Privacy; the engine says a change.
+            Event::LocalAccount { on, locked, domain } => {
+                self.local_account = (on, locked);
+                self.local_domain = domain;
+                self.refresh_sidebar();
+            }
             Event::ChannelLink {
                 channel,
                 link,
@@ -2035,6 +2046,7 @@ impl App {
         }
         self.requests.clear();
         self.server_local = false;
+        self.local_account = (false, false);
         self.refresh_sidebar();
         self.status = Status::default();
         self.display_name.clear();
@@ -5769,6 +5781,8 @@ fn main() {
             section: Section::Contacts,
             conversations: Section::Contacts,
             server_local: false,
+            local_account: (false, false),
+            local_domain: String::new(),
             talking: false,
             engine_talking: false,
             talk_scripted: false,

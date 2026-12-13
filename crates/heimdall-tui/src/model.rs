@@ -1836,6 +1836,8 @@ impl Model {
             | Event::TalkTargets { .. }
             | Event::Listening { .. }
             | Event::ServerLists { .. } => {}
+            // What `settings` shows; the engine says a change.
+            Event::LocalAccount { on, .. } => self.settings.local_account = on,
             // The connection is down; the engine has said so, and gets it
             // back by itself. The status line shows it meanwhile.
             Event::Reconnecting => {

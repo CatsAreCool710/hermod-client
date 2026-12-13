@@ -226,6 +226,8 @@ pub(crate) struct State {
     pub(crate) sort: heimdall_proto::SortOrder,
     pub(crate) sort_here: Option<heimdall_proto::SortOrder>,
     pub(crate) auto_join: bool,
+    /// The account is local to its server, as the server last said.
+    pub(crate) local_account: bool,
     /// Whose contact requests and channel invites reach the account.
     pub(crate) invites_from: heimdall_core::engine::InvitesFrom,
     /// The user is leaving, or the program says what to do next itself:
@@ -284,6 +286,7 @@ pub(crate) fn settings(
             status: s.status.clone(),
             auto_join: s.auto_join,
             invites_from: s.invites_from,
+            local_account: s.local_account,
             sort: s.sort,
             sort_here: s.sort_here,
             ..Saved::load().settings()
@@ -2015,6 +2018,8 @@ pub(crate) fn on_event(
     }
     match event {
         Event::TalkTargets { .. } | Event::Listening { .. } | Event::ServerLists { .. } => {}
+        // What `settings` shows; the engine says a change.
+        Event::LocalAccount { on, .. } => state.lock().local_account = on,
         // Kept by the State's tokens.
         Event::DeviceToken(_) | Event::PasswordChanged => {}
         // The connection is down; the engine has said so, and gets it

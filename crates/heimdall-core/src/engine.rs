@@ -47,6 +47,7 @@ mod links;
 pub mod listen;
 mod listening;
 mod listing;
+mod local;
 mod messages;
 mod moderation;
 mod outbox;
@@ -95,6 +96,7 @@ pub struct NewChannel {
 }
 pub use listen::{ListenMode, Listening, SwitchAnnounce};
 pub use listening::{ListenAct, listening_lines};
+pub use local::{local_account_words, local_cannot_reach};
 pub use people::{Hearer, describe_audience};
 
 /// How to log in.
@@ -485,6 +487,19 @@ pub enum Command {
     Unblock(BlockTarget),
     /// Whose contact requests and channel invites reach this account.
     SetInvitesFrom(InvitesFrom),
+    /// Make this account local to its server (`on`), or let it reach
+    /// other servers again. A local account is not found from another
+    /// server and takes nothing from one; it cannot add contacts on
+    /// other servers or be in a channel other servers can reach. If the
+    /// account is in such channels, the engine asks first
+    /// ([`Event::Confirm`]), naming them, and `leave` leaves them
+    /// without asking. Refused, with why, when the server's admins set
+    /// it. Answered with [`Event::LocalAccount`].
+    SetLocalAccount {
+        on: bool,
+        #[serde(default)]
+        leave: bool,
+    },
     /// Say whom this account blocks.
     ListBlocked,
     /// Add a channel from a link someone shared.
@@ -903,6 +918,9 @@ pub fn cannot_add_text(address: &str, problem: heimdall_proto::LookupProblem) ->
         LookupProblem::Unreachable => {
             format!("You can't add {address}: {domain} could not be reached. Try again later.")
         }
+        LookupProblem::LocalAccount => {
+            format!("Your account is local to its server, so it cannot reach {address}.")
+        }
     }
 }
 
@@ -942,6 +960,7 @@ pub fn hub_problem_words(hub: &str, problem: heimdall_proto::LookupProblem) -> S
         LookupProblem::NotFederating => format!("your server does not talk to {hub}"),
         LookupProblem::Refused => format!("{hub} does not talk to your server"),
         LookupProblem::Unreachable => format!("{hub} is not answering"),
+        LookupProblem::LocalAccount => "your account is local to its server".to_string(),
     }
 }
 
@@ -1317,6 +1336,17 @@ pub enum Event {
     /// shows its Local channels section then, though the account is in
     /// none ([`crate::sections::Shown::server_local`]).
     ServerLists { local: bool },
+    /// Whether this account is local to its server, `domain`: other
+    /// servers are told nothing of it, and it reaches none. `locked`
+    /// says the server's admins set it, so [`Command::SetLocalAccount`]
+    /// is refused. Sent after login when the account is local, and when
+    /// it changes; an app that was not sent it has an account that is
+    /// not local. [`local_account_words`] says it.
+    LocalAccount {
+        on: bool,
+        locked: bool,
+        domain: String,
+    },
     /// The engine did not do what a command asked, and asks first:
     /// `question` is put to the user, and `command` is sent if they say
     /// yes. Nothing is sent otherwise. An invite-only channel whose name
@@ -2691,6 +2721,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The servers hosting conversations of ours that were said to be
     /// out of reach, so each is said once.
     down_hubs: HashSet<String>,
+    /// Whether the account is local to its server, and whether the
+    /// server's admins set that, once the server said so.
+    local_account: Option<(bool, bool)>,
     /// Channel lookups: query to whether it was to create the channel.
     channel_asks: HashMap<String, bool>,
     /// What the sign typed in front of a channel's name said of it, by
@@ -3858,6 +3891,7 @@ async fn session<M: Mic, S: Speaker>(
         blocked_people: Vec::new(),
         blocked_domains: Vec::new(),
         down_hubs: HashSet::new(),
+        local_account: None,
         channel_asks: HashMap::new(),
         asked_reach: HashMap::new(),
         creating_open: HashSet::new(),
@@ -4640,7 +4674,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 voice_muted: prefs.voice_muted,
                 pinned: prefs.pinned,
                 local_pinned: self.local_pin(&Target::Channel(name.clone())),
-                unreachable: self.rooms.get(&id).is_some_and(|r| r.unreachable.is_some()),
+                unreachable: self.rooms.get(&id).is_some_and(|r| r.unreachable.is_some())
+                    || self.local_blocks_channel(&name),
                 no_reports: self.channel_rules(&id).is_some_and(|r| r.no_reports),
                 listed: self.listed.get(&id).map(|l| l.name.clone()),
                 asking: self.join_requests.get(&id).map_or(0, |w| w.len() as u32),
@@ -4696,6 +4731,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 pinned: echo_prefs.pinned,
                 local_pinned: self.local_pin(&Target::Contact(ECHO.into())),
                 unreachable: false,
+                local_account: false,
             });
         }
         for c in self.vault.contacts.clone().into_iter().filter(|c| c.added) {
@@ -4729,6 +4765,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 pinned: prefs.pinned,
                 local_pinned: self.local_pin(&Target::Contact(c.name.clone())),
                 unreachable: self.rooms.get(&id).is_some_and(|r| r.unreachable.is_some()),
+                local_account: self.local_blocks_contact(&c.name),
             });
         }
         self.sort_lists(&mut channels, &mut contacts);
@@ -8288,6 +8325,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(Self::closed_words(&channel));
             return Ok(Vec::new());
         }
+        // An account that is local to its server reaches no other: what
+        // would is refused here, with whom it cannot reach.
+        if let Some(problem) = self.local_account_refuses(&command) {
+            self.forget_asked_reach(&command);
+            self.say(problem);
+            return Ok(Vec::new());
+        }
         Ok(match command {
             Command::TalkStart(to) => self.talk_start(to, false),
             Command::Scripted(inner) => match *inner {
@@ -8363,6 +8407,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::Block(who) => self.block(who, true),
             Command::Unblock(who) => self.block(who, false),
             Command::SetInvitesFrom(from) => self.set_invites_from(from),
+            Command::SetLocalAccount { on, leave } => self.set_local_account(on, leave),
             Command::ListBlocked => {
                 let people: Vec<String> = self
                     .blocked_people
@@ -9043,6 +9088,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ServerMessage::Suspended { .. } => {}
             ServerMessage::Motd { motd } => self.motd(motd, false),
             ServerMessage::Keep { keep } => self.emit(Event::Keep(keep)),
+            ServerMessage::LocalAccount { on, locked } => {
+                out.extend(self.local_account_told(on, locked));
+            }
             ServerMessage::BotState { bot, pending } => self.bot_state(bot, pending),
             ServerMessage::IdentityChanged { identity } => {
                 let ours = self.keys.secret().map(AccountSecret::identity_info);
@@ -9550,6 +9598,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
             }
             RoomEvent::Delivered { .. } => {}
+            // Not a server out of reach: the account is local to its
+            // own, and the room is one other servers can reach.
+            RoomEvent::Unreachable {
+                room: id,
+                problem: heimdall_proto::LookupProblem::LocalAccount,
+                ..
+            } => out.extend(self.local_refused(&id)),
             RoomEvent::Unreachable {
                 room: id, problem, ..
             } => self.hub_unreachable(&id, problem),

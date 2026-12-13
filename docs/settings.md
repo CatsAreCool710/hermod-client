@@ -27,6 +27,7 @@ Account:
 | Security | Change password; authenticator app, backup codes and passkeys; your account page. |
 | Keys and devices | Devices; linking a device; creating a new recovery key; changing keys; starting over. |
 | Lists | How the conversation lists are sorted on every device. |
+| Privacy | **Local to this server** (not checked by default): other servers are told nothing about the account, and it reaches no other server. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
 
 Settings:
 
@@ -61,6 +62,7 @@ Enter on one puts `settings set NAME ` on the command line.
 | `status-message` | account | up to 100 characters, or `none` |
 | `auto-join` | account | `on` or `off` |
 | `invites-from` | account | `anyone`, `server` or `contacts`: whose contact requests and channel invites reach you. `anyone` by default. See [people on other servers](other-servers.md#whose-requests-and-invites-reach-you). |
+| `local-account` | account | `on` or `off`: make the account local to your server. `off` by default, unless the server starts new accounts as local. The app asks before it leaves channels. If the server's admins set it, only they can change it. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
 | `sort` | account | `added`, `name`, `online` or `recent` |
 | `sort-here` | this computer | `added`, `name`, `online` or `recent`, or `account` |
 | `say-listeners` | this computer | `on` or `off` |

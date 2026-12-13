@@ -128,6 +128,9 @@ fn cannot_list_text(domain: &str, problem: LookupProblem) -> String {
         LookupProblem::Unreachable => {
             format!("{domain} could not be reached. Try again later.")
         }
+        LookupProblem::LocalAccount => {
+            format!("Your account is local to its server, so it cannot reach {domain}.")
+        }
     }
 }
 
@@ -245,6 +248,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 Some(LookupProblem::Refused) => {
                     format!("You can't ask to join {shown}: {hub} does not talk to your server.")
+                }
+                Some(LookupProblem::LocalAccount) => {
+                    format!("Your account is local to its server, so it cannot reach {hub}.")
                 }
                 _ => format!(
                     "You can't ask to join {shown} right now: {hub} could not be reached. Try again later."

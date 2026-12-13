@@ -1635,6 +1635,8 @@ mod tests {
                 bot: false,
                 suspended_until: None,
                 restricted: false,
+                local: false,
+                local_locked: false,
             }],
             bots: Vec::new(),
             settings: serde_json::from_str(

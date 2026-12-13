@@ -2365,3 +2365,230 @@ async fn a_channel_on_one_server_only_is_out_of_reach_until_its_owner_opens_it()
     kim.wait(|e| *e == Event::Secured(Target::Channel(chan("Den", ORG))))
         .await;
 }
+
+/// An account that is local to its server reaches no other server and
+/// is not found from one, by its own choice or its admins', and comes
+/// back when that ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_local_to_its_server_reaches_no_other_server() {
+    use heimdall_proto::{AdminRequest, ClientMessage};
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("bo.db");
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut bo = Client::with_keys(&servers[0], "Bo", &store).await;
+    let mut root = Client::logged_in(&servers[0], "Root").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut net_bo = Client::logged_in(&servers[1], "Bo").await;
+    let (to_kim, to_sam) = befriend_across(&mut sam, &mut kim).await;
+    sam.send(Command::AddContact("Bo".into()));
+    bo.wait_say("wants to add you as a contact").await;
+    bo.send(Command::AddContact("Sam".into()));
+    sam.wait_lists(|_, contacts| {
+        contacts
+            .iter()
+            .any(|c| c.name == "Bo" && c.mutual && c.online)
+    })
+    .await;
+    bo.wait_lists(|_, contacts| {
+        contacts
+            .iter()
+            .any(|c| c.name == "Sam" && c.mutual && c.online)
+    })
+    .await;
+    let lobby = Target::Channel("Lobby".into());
+    sam.send(Command::CreateChannel("#Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    sam.send(Command::CreateChannel("Den".into()));
+    sam.wait_say("Created Den, a public channel on this server only.")
+        .await;
+    let local = |on| Command::SetLocalAccount { on, leave: false };
+    let told = |on, locked| Event::LocalAccount {
+        on,
+        locked,
+        domain: ORG.into(),
+    };
+    let cannot_reach =
+        |whom: &str| format!("Your account is local to {ORG}, so it cannot reach {whom}.");
+
+    // Sam is in a channel that other servers can reach: the app names
+    // it and asks before it leaves and makes the account local.
+    sam.send(local(true));
+    let Event::Confirm { question, command } =
+        sam.wait(|e| matches!(e, Event::Confirm { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        question,
+        format!(
+            "Making this account local to {ORG} leaves 1 channel: Lobby. Other servers can reach it, and a local account cannot be in it. Your contacts on other servers stay in your list and cannot be reached. Leave and make the account local?"
+        )
+    );
+    sam.send(*command);
+    sam.wait_say("Left Lobby.").await;
+    sam.wait(|e| *e == told(true, false)).await;
+    sam.wait_say(&format!(
+        "This account is local to {ORG}. Your contacts on other servers stay in your list and cannot be reached."
+    ))
+    .await;
+    // Kim stays in the list, as not reachable. The channel on this
+    // server only stays, and the one that was left is gone.
+    let (channels, contacts) = sam
+        .wait_lists(|channels, contacts| {
+            contacts
+                .iter()
+                .any(|c| c.name == at("Kim", NET) && c.local_account)
+                && !channels.iter().any(|c| c.name == "Lobby")
+        })
+        .await;
+    assert!(channels.iter().any(|c| c.name == "Den"), "{channels:?}");
+    let reachable = contacts.iter().find(|c| c.name == "Bo").unwrap();
+    assert!(!reachable.local_account, "{reachable:?}");
+    // To Kim, Sam is not there.
+    kim.wait_lists(|_, contacts| {
+        contacts
+            .iter()
+            .any(|c| c.name == at("Sam", ORG) && !c.online)
+    })
+    .await;
+
+    // What would reach another server, or a channel one can reach, is
+    // refused with whom it cannot reach.
+    sam.send(Command::AddContact(at("Bo", NET)));
+    sam.wait_say(&cannot_reach(&at("bo", NET))).await;
+    write(&sam, &to_kim, "are you there");
+    sam.wait_say(&cannot_reach(&at("Kim", NET))).await;
+    sam.send(Command::TalkStart(to_kim.clone()));
+    sam.wait_say(&cannot_reach(&at("Kim", NET))).await;
+    sam.send(Command::AddChannel(chan("Yard", NET)));
+    sam.wait_say(&cannot_reach(&chan("Yard", NET))).await;
+    sam.send(Command::PublicChannels(Some(NET.into())));
+    sam.wait_say(&cannot_reach(NET)).await;
+    sam.send(Command::AddChannel("#Lobby".into()));
+    sam.wait_say(&format!(
+        "Your account is local to {ORG}, so it cannot join {}: other servers can reach that channel.",
+        chan("Lobby", ORG)
+    ))
+    .await;
+    sam.send(Command::CreateChannel("#Yard".into()));
+    sam.wait_say(&format!(
+        "Your account is local to {ORG}, so it cannot create a channel that other servers can reach."
+    ))
+    .await;
+    sam.send(local(true));
+    sam.wait_say(&format!("This account is local to {ORG} already."))
+        .await;
+
+    // Bo has no such channel: nothing is asked. Contacts on the same
+    // server go on, local accounts both.
+    bo.send(local(true));
+    bo.wait(|e| *e == told(true, false)).await;
+    let to_bo = Target::Contact("Bo".into());
+    write(&sam, &to_bo, "still here");
+    assert_eq!(
+        next_message(&mut bo).await,
+        (
+            Target::Contact("Sam".into()),
+            at("sam", ORG),
+            "still here".into()
+        )
+    );
+    // From another server, Bo is like an account that does not exist.
+    for name in ["Bo", "Nobody"] {
+        net_bo.send(Command::AddContact(at(name, ORG)));
+        net_bo
+            .wait_say(&format!(
+                "There is no account called {}.",
+                at(&name.to_lowercase(), ORG)
+            ))
+            .await;
+    }
+    // At the next login the app knows it, and does not say it again.
+    bo.send(Command::Quit);
+    bo.wait(|e| matches!(e, Event::Closed(_))).await;
+    let mut bo = Client::with_keys(&servers[0], "Bo", &store).await;
+    bo.send(Command::AddContact(at("Kim", NET)));
+    bo.wait_say(&cannot_reach(&at("kim", NET))).await;
+    assert!(
+        !bo.earlier()
+            .iter()
+            .any(|e| e.contains("is local to") && !e.contains("cannot reach")),
+        "{:?}",
+        bo.earlier()
+    );
+
+    // Sam lets the account reach other servers again: Kim can be
+    // reached, and the channel has to be joined again.
+    sam.send(local(false));
+    sam.wait(|e| *e == told(false, false)).await;
+    sam.wait_say(
+        "This account can reach other servers again. Channels you left have to be joined again.",
+    )
+    .await;
+    sam.wait_lists(|channels, contacts| {
+        contacts
+            .iter()
+            .any(|c| c.name == at("Kim", NET) && !c.local_account && c.online)
+            && !channels.iter().any(|c| c.name == "Lobby")
+    })
+    .await;
+    write(&sam, &to_kim, "back again");
+    assert_eq!(
+        next_message(&mut kim).await,
+        (to_sam.clone(), at("sam", ORG), "back again".into())
+    );
+    sam.send(local(false));
+    sam.wait_say("This account can reach other servers already.")
+        .await;
+    sam.send(Command::AddChannel("#Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(lobby.clone())).await;
+
+    // An admin makes the account local. Sam is told who did, the
+    // channel stays in the list as one that cannot be reached, and Sam
+    // cannot change it back.
+    let admin = |local| {
+        Command::Send(ClientMessage::Admin(AdminRequest::SetLocalAccount {
+            name: "Sam".into(),
+            local,
+        }))
+    };
+    root.send(admin(true));
+    root.wait_say(&format!("Sam is local to {ORG} now.")).await;
+    sam.wait(|e| *e == told(true, true)).await;
+    sam.wait_say(&format!(
+        "The admins of {ORG} made this account local to the server. It cannot reach other servers, and your contacts on other servers cannot be reached. Only the admins can change this."
+    ))
+    .await;
+    sam.wait_lists(|channels, contacts| {
+        channels.iter().any(|c| c.name == "Lobby" && c.unreachable)
+            && contacts
+                .iter()
+                .any(|c| c.name == at("Kim", NET) && c.local_account)
+    })
+    .await;
+    sam.send(local(false));
+    sam.wait_say(&format!(
+        "The admins of {ORG} made this account local to the server. Only they can change that."
+    ))
+    .await;
+    write(&sam, &lobby, "anyone");
+    sam.wait_say("Lobby").await;
+
+    // The admin ends it: the channel and the contact open again.
+    root.send(admin(false));
+    root.wait_say("Sam can reach other servers again").await;
+    sam.wait(|e| *e == told(false, false)).await;
+    sam.wait_lists(|channels, contacts| {
+        channels.iter().any(|c| c.name == "Lobby" && !c.unreachable)
+            && contacts
+                .iter()
+                .any(|c| c.name == at("Kim", NET) && !c.local_account && c.online)
+    })
+    .await;
+    write(&sam, &to_kim, "and again");
+    assert_eq!(
+        next_message(&mut kim).await,
+        (to_sam, at("sam", ORG), "and again".into())
+    );
+}

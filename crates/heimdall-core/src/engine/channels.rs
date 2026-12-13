@@ -1652,6 +1652,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .collect()
     }
 
+    /// The address of the channel a waiting invitation is for, if the
+    /// channel is on another server.
+    pub(super) fn invitation_elsewhere(&self, id: &str) -> Option<String> {
+        let invite = self.vault.invitations.iter().find(|i| i.id() == id)?;
+        let hub = invite.hub.as_deref()?;
+        Some(heimdall_proto::channel_address(&invite.channel, hub))
+    }
+
     pub(super) fn answer_invitation(&mut self, id: &str, join: bool) -> Vec<Out> {
         let Some(invite) = self
             .vault

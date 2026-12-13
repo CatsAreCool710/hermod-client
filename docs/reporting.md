@@ -525,8 +525,10 @@ admins and owners. Each row says what holds for the account, as in
 Choose an account, then what to do with it. The list offers what fits:
 **Warn...**, **Suspend...** or **End the suspension**, **Keep out of
 public channels...** or **Let back into public channels**,
-**Disable...** or **Enable...**, and **Remove the bot label...** for a
-bot.
+**Disable...** or **Enable...**, **Make local to this server...** or
+**Let reach other servers again** (see
+[an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server)),
+and **Remove the bot label...** for a bot.
 
 - **Warn...** asks for the warning.
 - **Suspend...** asks how long: **1 hour**, **1 day**, **3 days**, **7

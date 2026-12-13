@@ -228,6 +228,10 @@ pub(crate) fn account_dialog(app: &Shared) {
             a.web,
         )
     };
+    let ((local, local_locked), local_domain) = {
+        let a = app.borrow();
+        (a.local_account, a.local_domain.clone())
+    };
     if !logged_in {
         app.borrow_mut().say("Log in first.");
         return;
@@ -241,6 +245,7 @@ pub(crate) fn account_dialog(app: &Shared) {
             "Security",
             "Keys and devices",
             "Lists",
+            "Privacy",
         ],
     );
     paged.text(
@@ -326,6 +331,17 @@ pub(crate) fn account_dialog(app: &Shared) {
         "Pinned conversations come first, then the rest in this order, on every device of your account. A computer can have its own order, in its Settings, Lists. Pin a conversation with Ctrl+Shift+T.",
     );
 
+    paged.text(
+        5,
+        "A local account is known to your server only. Other servers are told nothing about it, not even that it exists. It cannot add contacts on other servers or be in a channel that other servers can reach. Your contacts on other servers stay in your list and cannot be reached.",
+    );
+    let local_check = paged.check(5, "&Local to this server", local);
+    if local_locked {
+        // Only the server's admins change it back.
+        local_check.enable(false);
+    }
+    paged.text(5, &local_words(&local_domain, local, local_locked));
+
     let app = app.clone();
     paged.run(move || {
         if let Some(order) = sort
@@ -383,8 +399,27 @@ pub(crate) fn account_dialog(app: &Shared) {
             a.invites_from = wanted;
             a.send(Command::SetInvitesFrom(wanted));
         }
+        // The engine names the channels this leaves and asks first, and
+        // the server has the last word: the box follows what it says.
+        let (local, locked) = a.local_account;
+        if !locked && local_check.get_value() != local {
+            a.send(Command::SetLocalAccount {
+                on: local_check.get_value(),
+                leave: false,
+            });
+        }
         true
     });
+}
+
+/// What the Privacy page says under **Local to this server**: how the
+/// account stands, and who set it.
+fn local_words(domain: &str, on: bool, locked: bool) -> String {
+    if domain.is_empty() {
+        // The server has not said otherwise: the account is not local.
+        return "This account can reach other servers.".to_string();
+    }
+    engine::local_account_words(domain, on, locked)
 }
 
 /// How an availability reads in the status choice.

@@ -59,6 +59,12 @@ pub const SETTINGS: &[Setting] = &[
         account: true,
     },
     Setting {
+        name: "local-account",
+        about: "Make this account local to your server. Other servers are told nothing about it, not even that it exists. It cannot add contacts on other servers or be in a channel that other servers can reach; contacts on other servers stay in your list and cannot be reached. Your server's admins can set this for you, and then only they can change it.",
+        values: "on or off",
+        account: true,
+    },
+    Setting {
         name: "sort",
         about: "How the conversation lists are ordered after the pinned ones, on every device.",
         values: "added, name, online or recent",
@@ -223,6 +229,9 @@ pub struct Values {
     pub status: Status,
     pub auto_join: bool,
     pub invites_from: InvitesFrom,
+    /// Whether the account is local to its server, as the server last
+    /// said: asking to change it does not change this.
+    pub local_account: bool,
     pub sort: SortOrder,
     pub sort_here: Option<SortOrder>,
     pub say_listeners: bool,
@@ -239,6 +248,7 @@ impl Default for Values {
             status: Status::default(),
             auto_join: false,
             invites_from: InvitesFrom::default(),
+            local_account: false,
             sort: SortOrder::default(),
             sort_here: None,
             say_listeners: true,
@@ -362,6 +372,7 @@ impl Values {
             "status-message" => none(&self.status.message),
             "auto-join" => shown(self.auto_join).into(),
             "invites-from" => self.invites_from.name().into(),
+            "local-account" => shown(self.local_account).into(),
             "sort" => self.sort.name().into(),
             "sort-here" => self.sort_here.map_or("account", SortOrder::name).into(),
             "say-listeners" => shown(self.say_listeners).into(),
@@ -464,6 +475,12 @@ impl Values {
                 self.invites_from = InvitesFrom::named(value).ok_or_else(bad)?;
                 Change::Engine(Command::SetInvitesFrom(self.invites_from))
             }
+            // The engine may ask first, and the server may refuse: what
+            // is shown changes when the server says it did.
+            "local-account" => Change::Engine(Command::SetLocalAccount {
+                on: on_off(value).ok_or_else(bad)?,
+                leave: false,
+            }),
             "sort" => {
                 self.sort = SortOrder::named(value).ok_or_else(bad)?;
                 Change::Engine(Command::SetSort(self.sort))
@@ -778,6 +795,23 @@ mod tests {
             )))
         );
         assert_eq!(v.get("invites-from").unwrap(), "contacts");
+        // Asking for a local account changes nothing shown until the
+        // server says it is one.
+        assert_eq!(
+            v.set("local-account", "ON"),
+            Ok(Change::Engine(Command::SetLocalAccount {
+                on: true,
+                leave: false
+            }))
+        );
+        assert_eq!(v.get("local-account").unwrap(), "off");
+        v.local_account = true;
+        assert_eq!(v.get("Local_Account").unwrap(), "on");
+        assert!(
+            v.set("local-account", "maybe")
+                .unwrap_err()
+                .contains("on or off")
+        );
         assert!(
             v.set("history-turns", "lots")
                 .unwrap_err()

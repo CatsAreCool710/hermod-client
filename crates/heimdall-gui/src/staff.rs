@@ -122,6 +122,11 @@ pub(crate) fn account_row(a: &AccountInfo) -> String {
     if a.restricted {
         row += ", kept out of public channels";
     }
+    if a.local_locked {
+        row += ", local to this server, set by the admins";
+    } else if a.local {
+        row += ", local to this server";
+    }
     row
 }
 
@@ -135,6 +140,8 @@ pub(crate) enum AccountChoice {
     Unrestrict,
     Disable,
     Enable,
+    MakeLocal,
+    MakeFederated,
     RemoveBot,
 }
 
@@ -149,6 +156,8 @@ impl AccountChoice {
             AccountChoice::Unrestrict => "Let back into public channels",
             AccountChoice::Disable => "Disable...",
             AccountChoice::Enable => "Enable...",
+            AccountChoice::MakeLocal => "Make local to this server...",
+            AccountChoice::MakeFederated => "Let reach other servers again",
             AccountChoice::RemoveBot => "Remove the bot label...",
         }
     }
@@ -157,7 +166,8 @@ impl AccountChoice {
 /// What a staff member with `role` is offered for an account: for one
 /// the server listed, what fits how it stands now; for one it did not
 /// (whoever a report is about), each way round. Suspending is for
-/// admins, and disabling is offered only from the list of accounts.
+/// admins, and disabling and making an account local to the server are
+/// offered only from the list of accounts.
 pub(crate) fn account_choices(
     account: Option<&AccountInfo>,
     role: Option<ServerRole>,
@@ -177,6 +187,14 @@ pub(crate) fn account_choices(
             choices.push(if a.restricted { Unrestrict } else { Restrict });
             if admin {
                 choices.push(if a.disabled { Enable } else { Disable });
+                // One the person made local themself can be set by the
+                // admins too, so that only they change it back.
+                if !a.local_locked {
+                    choices.push(MakeLocal);
+                }
+                if a.local {
+                    choices.push(MakeFederated);
+                }
                 if a.bot {
                     choices.push(RemoveBot);
                 }
@@ -330,6 +348,18 @@ pub(crate) fn act_on_account(
             ) {
                 admin(AdminRequest::Enable { name });
             }
+        }
+        AccountChoice::MakeLocal => {
+            if confirm(
+                parent,
+                &heimdall_core::commands::local_account_question(said),
+                "Make local to this server",
+            ) {
+                admin(AdminRequest::SetLocalAccount { name, local: true });
+            }
+        }
+        AccountChoice::MakeFederated => {
+            admin(AdminRequest::SetLocalAccount { name, local: false });
         }
         AccountChoice::RemoveBot => {
             if confirm(
@@ -2416,6 +2446,8 @@ mod tests {
             bot: false,
             suspended_until: None,
             restricted: false,
+            local: false,
+            local_locked: false,
         };
         assert_eq!(account_row(&account), "ana, admin, disabled");
         let kept_out = AccountInfo {
@@ -2425,8 +2457,25 @@ mod tests {
             bot: false,
             suspended_until: None,
             restricted: true,
+            local: false,
+            local_locked: false,
         };
         assert_eq!(account_row(&kept_out), "sam, kept out of public channels");
+        // Local to the server, and who set it.
+        let local = AccountInfo {
+            restricted: false,
+            local: true,
+            ..kept_out.clone()
+        };
+        assert_eq!(account_row(&local), "sam, local to this server");
+        let locked = AccountInfo {
+            local_locked: true,
+            ..local.clone()
+        };
+        assert_eq!(
+            account_row(&locked),
+            "sam, local to this server, set by the admins"
+        );
         let suspended = AccountInfo {
             suspended_until: Some(4_102_444_800),
             restricted: false,
@@ -2444,15 +2493,15 @@ mod tests {
         );
         assert_eq!(
             account_choices(Some(&kept_out), admin),
-            [Warn, Suspend, Unrestrict, Disable]
+            [Warn, Suspend, Unrestrict, Disable, MakeLocal]
         );
         assert_eq!(
             account_choices(Some(&suspended), admin),
-            [Warn, Unsuspend, Restrict, Disable]
+            [Warn, Unsuspend, Restrict, Disable, MakeLocal]
         );
         assert_eq!(
             account_choices(Some(&account), admin),
-            [Warn, Suspend, Restrict, Enable]
+            [Warn, Suspend, Restrict, Enable, MakeLocal]
         );
         let bot = AccountInfo {
             bot: true,
@@ -2460,8 +2509,19 @@ mod tests {
         };
         assert_eq!(
             account_choices(Some(&bot), Some(ServerRole::Owner)),
-            [Warn, Unsuspend, Restrict, Disable, RemoveBot]
+            [Warn, Unsuspend, Restrict, Disable, MakeLocal, RemoveBot]
         );
+        // Local by the person's own choice: the admins can set it or
+        // end it. Set by the admins: they can end it.
+        assert_eq!(
+            account_choices(Some(&local), admin),
+            [Warn, Suspend, Restrict, Disable, MakeLocal, MakeFederated]
+        );
+        assert_eq!(
+            account_choices(Some(&locked), admin),
+            [Warn, Suspend, Restrict, Disable, MakeFederated]
+        );
+        assert_eq!(account_choices(Some(&locked), moderator), [Warn, Restrict]);
         // Whoever a report is about is not in a list: each way round.
         assert_eq!(
             account_choices(None, moderator),

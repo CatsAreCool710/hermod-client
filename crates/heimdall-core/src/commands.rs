@@ -70,7 +70,9 @@ impl Item {
                 format!("{}: test contact, plays back what you say", c.name)
             }
             Item::Contact(c) => {
-                let state = if c.unreachable {
+                let state = if c.local_account {
+                    "not reachable: your account is local to this server".to_string()
+                } else if c.unreachable {
                     "cannot be reached".to_string()
                 } else if !c.mutual {
                     "request pending".to_string()
@@ -1487,6 +1489,8 @@ pub fn accounts_line(accounts: &[heimdall_proto::AccountInfo]) -> String {
                 (a.bot, " (bot)"),
                 (a.disabled, " (disabled)"),
                 (a.restricted, " (kept out of public channels)"),
+                (a.local && !a.local_locked, " (local to this server)"),
+                (a.local_locked, " (local to this server, set by the admins)"),
             ] {
                 if on {
                     n.push_str(word);
@@ -1692,7 +1696,7 @@ Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
 Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the admins of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL (or close) deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. server channel-suspend CHANNEL closes a channel for everyone and puts out those in it, without deleting anything, until server channel-unsuspend CHANNEL; add because and a reason for the record if you like, as in server channel-suspend Lobby because spam. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
-Server admins: server shows the settings, sign-up requests and the accounts too. server signups closed, approval or open. server approve NAME, reject NAME, disable NAME, enable NAME. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
+Server admins: server shows the settings, sign-up requests and the accounts too. server signups closed, approval or open. server approve NAME, reject NAME, disable NAME, enable NAME. server local NAME makes an account local to this server, after asking: other servers are told nothing about it, it reaches no other server, and the person cannot change it back; server federated NAME lets it reach other servers again. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
 Server owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server talk-limit 90s (or turn 90s) sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, public-channels and private-channels (everyone, staff, admins for the server's admins and owners only, or nobody), channels-per-account (public channels one account can have), private-channels-per-account (invite-only ones), public-members-per-channel and private-members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; owners are made on the server itself.
 Audio: audio says the microphone and speakers in use, and whether you are deafened. audio devices lists them, numbered; audio microphone N and audio speakers N choose one, or default. audio deafen stops every voice playing, and again starts them; audio deafen on or off for one way. audio vox (or audio voice-activity) turns voice activity on or off: talking starts when you speak and stops when you go quiet. They hold for every Heimdall app on this computer.
 Settings: settings list shows every setting, its value and what it does. settings get NAME; settings set NAME VALUE, as in settings set display-name Sam Jones or settings set say-listeners off.
@@ -1842,7 +1846,8 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
             | "announce" | "motd" | "restart" | "turn" | "talk-limit" | "set" | "make-admin"
             | "remove-admin" | "staff" | "channels" | "close" | "delete" | "channel-remove"
             | "channel-allow" | "channel-suspend" | "channel-unsuspend" | "block" | "unblock"
-            | "reports" | "warn" | "suspend" | "unsuspend" | "restrict" | "unrestrict",
+            | "reports" | "warn" | "suspend" | "unsuspend" | "restrict" | "unrestrict" | "local"
+            | "federated",
         ) => sub.as_str(),
         (_, "") => {
             return Input::Say(format!(
@@ -2199,6 +2204,20 @@ fn command(group: &str, word: &str, rest: &str, ctx: &Context) -> Input {
         "approve" | "reject" | "approve-bot" | "reject-bot" | "disable" | "enable" => {
             need("the account's name")
         }
+        "local" | "federated" if group == "server" && rest.is_empty() => {
+            need("the account's name")
+        }
+        "local" if group == "server" => Input::Confirm(
+            Command::Send(ClientMessage::Admin(AdminRequest::SetLocalAccount {
+                name: rest.to_string(),
+                local: true,
+            })),
+            local_account_question(rest),
+        ),
+        "federated" if group == "server" => admin(AdminRequest::SetLocalAccount {
+            name: rest.to_string(),
+            local: false,
+        }),
         "warn" | "suspend" | "unsuspend" | "restrict" | "unrestrict" => {
             staff_account(word, rest).unwrap_or_else(need)
         }
@@ -2426,6 +2445,14 @@ fn staff_account(word: &str, rest: &str) -> Result<Input, &'static str> {
         ),
         _ => Input::Engine(act(AccountAct::Unrestrict)),
     })
+}
+
+/// What a staff member is asked before an account is made local to the
+/// server.
+pub fn local_account_question(name: &str) -> String {
+    format!(
+        "Make {name} local to this server? Other servers get the answer for an account that does not exist. The account can reach no other server, and leaves the channels that other servers can reach. Its contacts on other servers stay in its list and cannot be reached. The person cannot change this back."
+    )
 }
 
 fn admin(request: AdminRequest) -> Input {
@@ -4461,6 +4488,43 @@ mod tests {
                 role: Some(ServerRole::Moderator)
             })
         );
+        // An account is made local to the server after a question, and
+        // let out again without one.
+        match run("server local Sam", None) {
+            Input::Confirm(Command::Send(ClientMessage::Admin(request)), question) => {
+                assert_eq!(
+                    request,
+                    AdminRequest::SetLocalAccount {
+                        name: "Sam".into(),
+                        local: true
+                    }
+                );
+                assert!(
+                    question.starts_with("Make Sam local to this server?"),
+                    "{question}"
+                );
+                assert!(
+                    question.ends_with("The person cannot change this back."),
+                    "{question}"
+                );
+            }
+            _ => panic!("server local should ask first"),
+        }
+        assert_eq!(
+            server("server federated Sam"),
+            Some(AdminRequest::SetLocalAccount {
+                name: "Sam".into(),
+                local: false
+            })
+        );
+        for line in ["server local", "server federated"] {
+            match run(line, None) {
+                Input::Say(said) => {
+                    assert_eq!(said, format!("Type {line} followed by the account's name."))
+                }
+                _ => panic!("{line} should say what is missing"),
+            }
+        }
         assert_eq!(
             server("server staff Sam none"),
             Some(AdminRequest::SetRole {
@@ -6013,6 +6077,22 @@ mod tests {
                 .starts_with("Sam Jones (Sam@example.org): contact, online, away")
         );
         assert!(items[3].label().ends_with(", verified"));
+        // A contact on another server, for an account that is local to
+        // its own: said before whether they are there.
+        let out_of_reach = Item::Contact(ContactInfo {
+            name: "kim@example.net".into(),
+            online: true,
+            mutual: true,
+            local_account: true,
+            ..Default::default()
+        });
+        assert!(
+            out_of_reach.label().starts_with(
+                "kim@example.net: contact, not reachable: your account is local to this server"
+            ),
+            "{}",
+            out_of_reach.label()
+        );
     }
 
     #[test]

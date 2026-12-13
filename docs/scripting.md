@@ -125,7 +125,7 @@ nudges, messages, history and playing
 missed voice messages, stored-history settings, status, display name,
 who can hear, Mute notifications, Mute voice and read aloud, announcing
 who can hear, safety words, channel moderation, server administration,
-server invites,
+server invites, making the account local to its server,
 and listing your devices.
 
 Not taken: linking a device, new keys, recovery, changing the password,

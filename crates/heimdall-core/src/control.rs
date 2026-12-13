@@ -87,6 +87,7 @@ pub fn allowed(command: &Command) -> bool {
             | Command::Block(_)
             | Command::Unblock(_)
             | Command::SetInvitesFrom(_)
+            | Command::SetLocalAccount { .. }
             | Command::ListBlocked
             | Command::SetVoiceMuted(..)
             | Command::SetLocalVolume(..)
@@ -402,6 +403,7 @@ impl State {
             Event::Lists { .. } => "3 lists",
             Event::Invitations { .. } => "4 invitations",
             Event::Blocked { .. } => "4 blocked",
+            Event::LocalAccount { .. } => "4 local account",
             Event::Missed(_) => "5 missed",
             Event::Talking { .. } => "6 talking",
             Event::TalkTargets { .. } => "6 targets",

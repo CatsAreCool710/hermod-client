@@ -193,6 +193,9 @@ pub struct Shown {
     pub reports: u32,
     /// The server's public list has a channel of this server only.
     pub server_local: bool,
+    /// The account is local to its server: it can be in no channel that
+    /// other servers can reach.
+    pub local_account: bool,
 }
 
 impl Shown {
@@ -216,12 +219,14 @@ impl Shown {
 
     /// Whether a section is in the sidebar. One that is always empty for
     /// the account is left out: Reports for all but the server's staff,
-    /// and Local channels while the server lists none and the account is
-    /// in none. The others can always get a row.
+    /// Local channels while the server lists none and the account is in
+    /// none, and Public channels for an account that is local to its
+    /// server and has none left. The others can always get a row.
     pub fn shows(&self, section: Section) -> bool {
         match section {
             Section::Reports => self.role.is_some(),
             Section::Local => self.rows[section.index()] > 0 || self.server_local,
+            Section::Public => self.rows[section.index()] > 0 || !self.local_account,
             _ => true,
         }
     }
@@ -428,6 +433,22 @@ mod tests {
         let rows = split(vec![channel("&Lobby", false, true)], vec![]);
         let member = Shown::count(&rows, &HashMap::new(), &HashMap::new());
         assert!(member.shows(Section::Local));
+
+        // An account that is local to its server joins no public channel
+        // that other servers can reach: the section goes once it is
+        // empty, and stays while a channel is still listed in it.
+        let local = Shown {
+            local_account: true,
+            ..Shown::default()
+        };
+        assert_eq!(
+            local.sections(),
+            [Section::Contacts, Section::Private, Section::Requests]
+        );
+        let rows = split(vec![channel("Lobby", false, false)], vec![]);
+        let mut left = Shown::count(&rows, &HashMap::new(), &HashMap::new());
+        left.local_account = true;
+        assert!(left.shows(Section::Public));
 
         // Reports is for the server's staff, whatever waits.
         for role in [ServerRole::Moderator, ServerRole::Admin, ServerRole::Owner] {

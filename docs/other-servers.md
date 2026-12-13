@@ -815,6 +815,88 @@ In the desktop app, it is **File > Account > Invites > Take contact
 requests and channel invites from**. In the terminal clients, it is
 `settings set invites-from VALUE`.
 
+## An account that is local to your server
+
+An account can be local to its server. Other servers are told nothing
+about a local account, not even that it exists: someone on another
+server who looks it up, sends it a contact request or invites it gets
+the same answer as for an account that does not exist. Accounts are not
+local unless you, your server's admins or your server's settings make
+them so.
+
+A local account:
+
+- cannot add a contact on another server, or accept a contact request
+  or an invite from one;
+- cannot join a channel on another server, or look at another server's
+  public list;
+- cannot be in a channel that other servers can reach, on its own
+  server either. That is every channel written with `#`. It cannot
+  create one or open one to other servers;
+- has its contacts on its own server and its channels on its own server
+  only, written with `&`, as before.
+
+The app refuses these and says why, as in "Your account is local to
+example.org, so it cannot reach kim@example.net."
+
+To make your account local, or to let it reach other servers again:
+
+- In the desktop app: **File > Account > Privacy > Local to this
+  server**, a check box that is not checked by default. Under it the
+  app says how the account stands, as in "This account is local to
+  example.org."
+- In the terminal clients: `settings set local-account on` or `off`.
+
+The setting is the account's, on every device.
+
+When you make the account local:
+
+- Your contacts on other servers stay in your list. Each reads "not
+  reachable: your account is local to this server". You cannot talk or
+  write to them, and they see you as not there. What they send while
+  the account is local does not reach you.
+- If you are in channels that other servers can reach, the app names
+  them and asks first, as in "Making this account local to example.org
+  leaves 2 channels: General and Lobby. Other servers can reach them,
+  and a local account cannot be in them. Your contacts on other servers
+  stay in your list and cannot be reached. Leave and make the account
+  local?" On yes it leaves them, says "Left General and Lobby.", and
+  makes the account local. On no, nothing changes.
+- The app says "This account is local to example.org. Your contacts on
+  other servers stay in your list and cannot be reached."
+- In the desktop app, the **Public channels** section of the sidebar is
+  not shown once it is empty.
+
+When you let the account reach other servers again, the app says "This
+account can reach other servers again. Channels you left have to be
+joined again." Your contacts on other servers can be reached again.
+
+Your server's admins can make your account local. The app then says
+"The admins of example.org made this account local to the server. It
+cannot reach other servers, and your contacts on other servers cannot be
+reached. Only the admins can change this." The check box cannot be
+changed, the text under it reads "This account is local to example.org.
+The admins of example.org set this, and only they can change it.", and
+`settings set local-account off` answers "The admins of example.org made
+this account local to the server. Only they can change that." A channel
+that other servers can reach stays in your list and reads "cannot be
+reached" until the admins end it.
+
+A server can also start every new account as local. You can change that
+for your own account as above, unless an admin set it.
+
+Making an account local does not take back what other servers learned
+before. A server that hosted a conversation with you still has its
+record of it, and people there keep what you sent them.
+
+For server staff: an admin or owner makes an account local with
+**Admin > Accounts...**, then **Make local to this server...**, which
+asks first, or with `server local NAME`. **Let reach other servers
+again**, or `server federated NAME`, ends it. The list of accounts says
+"local to this server" for an account whose owner chose it and "local
+to this server, set by the admins" for one an admin set. You do not
+change your own account this way.
+
 ## What other servers learn
 
 Everything you say and write stays end-to-end encrypted. No server, yours

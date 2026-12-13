@@ -39,11 +39,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// Whether this device follows room `id`: every contact's, and every
-    /// channel the account did not disconnect.
+    /// channel the account did not disconnect. An account that is local
+    /// to its server follows no room that other servers can reach.
     pub(super) fn follows(&self, id: &str) -> bool {
         match self.rooms.get(id).map(|r| &r.conversation) {
-            Some(Target::Channel(name)) => !self.disconnected(name),
-            _ => true,
+            Some(Target::Channel(name)) => {
+                !self.disconnected(name) && !self.local_blocks_channel(name)
+            }
+            Some(Target::Contact(name)) => !self.local_blocks_contact(name),
+            None => true,
         }
     }
 
