@@ -49,7 +49,7 @@ Options go before the command.
 | `--no-remember` | Do not stay logged in on this computer. |
 | `-b`, `--browser` | Log in by approving the app on the server's web page, with a short code, instead of typing your password here. |
 | `-y`, `--yes` | Answer yes to a one-shot command's question, such as removing a contact. |
-| `--audio-driver DRIVER` | The sound system OpenAL uses: `pipewire`, `pulse`, `alsa` or `oss`. Also `HEIMDALL_AUDIO_DRIVER`. |
+| `--audio-driver DRIVER` | The sound system OpenAL uses: `pipewire`, `pulse`, `alsa` or `oss`. Without it, OpenAL uses the first that works. Also `HEIMDALL_AUDIO_DRIVER`. |
 | `-h`, `--help` | Help. |
 | `-V`, `--version` | The version. |
 
@@ -263,7 +263,7 @@ alone lists the sound packs.
 | `channel disconnect [CHANNEL]`, `channel connect [CHANNEL]` | Disconnects the channel on every device of your account, or connects it again. While it is disconnected you stay a member, no voice, messages or notifications come from it, and you do not count among those who can hear. Connecting brings what was said meanwhile from the channel's history. See [connecting and disconnecting channels](settings.md#connecting-and-disconnecting-channels). |
 | `channel connect all`, `channel disconnect all` | Connects or disconnects every channel at once. |
 | `channel mute`, `channel unmute` | Mutes or unmutes notifications: its messages and nudges make no sound and are not printed as they arrive. |
-| `channel read on`, `off` or `default` | Reads its messages aloud as they arrive, or not, whatever the app's setting. |
+| `channel read on`, `off` or `default` | Reads its messages aloud as they arrive, or not, whatever the app's setting. `default` follows the app's setting, and is what a conversation starts with. |
 | `channel pin`, `channel unpin` | Keeps the channel at the top of the lists, or not, on every device of your account. |
 | `channel pin here`, `channel unpin here`, `channel pin here account` | The same on this device only; `account` follows the account's again. |
 | `channel voice off`, `channel voice on` | Mute voice for everyone in the channel, or unmute it. `channel voice mute` and `unmute` work too. |
@@ -297,7 +297,7 @@ Owner out first changes that person's level with `channel staff`.
 |---------|-----|--------------|
 | `channel kick NAME` | Moderators | Removes someone. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link to come back, and the invite links they made stop working. This holds for a member who is not connected too. |
 | `channel kick-and-change-key NAME` (or `channel kick-key NAME`) | Admins | Only in an invite-only channel: removes someone and changes the channel's key at once, after asking. Use it if you do not trust the server that hosts the channel to keep that person out. See [kick and change key](#kick-and-change-key). |
-| `channel limit SECONDS` | Admins | The talk time limit; 0 for the server's. |
+| `channel limit SECONDS` | Admins | The talk time limit; 0 for the server's, which is the default. |
 | `channel ban NAME`, `channel unban NAME` | Admins | Bans someone or lets them rejoin. Banning asks first, and in an invite-only channel changes the channel's key. `channel ban @example.net` bans everyone on that server, and `channel unban @example.net` lifts it. |
 | `channel listener NAME`, `channel listener NAME off` | Admins | Makes someone a listener, who hears and reads and cannot talk, write or react. With `off` it makes them a full member again. See [guest passes and listeners](#guest-passes-and-listeners). |
 | `channel keep-guest NAME` | Admins | Makes a guest of an invite-only channel a member whose time does not end. |
@@ -305,8 +305,8 @@ Owner out first changes that person's level with `channel staff`.
 | `channel remove-server DOMAIN` | Admins | Takes a server off the list, after asking. People on it are removed and cannot rejoin. |
 | `channel any-server` | Admins | Deletes the list: people on any server can join. |
 | `channel servers` | Everyone | Shows the list with the staff and the rules, as `channel info` does. |
-| `channel keep DAYS HOURS`, `channel keep off` | Admins | How long the server keeps the channel's history. |
-| `channel quality LOWEST HIGHEST`, `channel quality ONE`, `channel quality any` | Admins | The voice quality members may send: `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`. A highest quality above the one the server's Owners allow is refused: "The highest voice quality on example.org is low. Choose a highest quality for Lobby that is no higher." |
+| `channel keep DAYS HOURS`, `channel keep off` | Admins | How long the server keeps the channel's history. A channel follows the server's limits by default. |
+| `channel quality LOWEST HIGHEST`, `channel quality ONE`, `channel quality any` | Admins | The voice quality members may send: `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`. `channel quality any` sets no limit, which is the default. A highest quality above the one the server's Owners allow is refused: "The highest voice quality on example.org is low. Choose a highest quality for Lobby that is no higher." |
 | `channel welcome TEXT`, `channel welcome off` | Admins | Sets or clears the selected channel's welcome message. |
 | `channel reports` (or `channel reports list`), `channel reports N`, `channel reports delete N` | Moderators | Lists the reports members sent to the channel's admins, reads report N, or deletes it from this device after asking. This device keeps them. See [reports to a channel's admins](reporting.md#reports-to-a-channels-admins). |
 | `channel reports off`, `channel reports on` | Admins | Says whether the channel takes reports to its admins. It takes them to start with. |
@@ -489,7 +489,7 @@ guide has
 | `contact report [NAME]` | Reports someone to your server's admins: a contact, or anyone by their address. Without a name, the selected contact. No item goes with it: to show what they said, use `history report`. The app shows the report, and sends it only when you type `yes`. See [reporting](reporting.md). |
 | `contact hear [NAME]` | Who can hear your conversation with them: anyone besides the two of you is a warning. |
 | `contact mute [NAME]`, `contact unmute [NAME]` | Mutes or unmutes notifications: their messages and nudges make no sound and are not printed as they arrive. |
-| `contact read on`, `off` or `default` `[NAME]` | Reads their messages aloud as they arrive, or not. |
+| `contact read on`, `off` or `default` `[NAME]` | Reads their messages aloud as they arrive, or not. `default` follows the app's setting, and is what a conversation starts with. |
 | `contact pin [NAME]`, `contact unpin [NAME]` | Keeps them at the top of the lists, or not, on every device of your account. |
 | `contact pin here [NAME]`, `contact unpin here [NAME]`, `contact pin here account [NAME]` | The same on this device only; `account` follows the account's again. |
 | `contact voice off [NAME]`, `contact voice on [NAME]` | Mute voice for them everywhere, channels included, or unmute it. Their talking is not announced while muted. |
@@ -595,8 +595,8 @@ starts. See [troubleshooting](troubleshooting.md#logs).
 |---------|--------------|
 | `audio` | Says the microphone and speakers in use, and whether you are deafened. |
 | `audio devices` | Lists the microphones and speakers there are, numbered. |
-| `audio microphone N`, `audio speakers N` | Uses that one, by number, by part of its name, or `default`. They change at once. |
-| `audio deafen` | Deafens you, so you hear no one, or undeafens you. `audio deafen on` and `off` go one way only. Who is talking is still announced. |
+| `audio microphone N`, `audio speakers N` | Uses that one, by number, by part of its name, or `default` for the system's default. Heimdall uses the system's default until you choose. They change at once. |
+| `audio deafen` | Deafens you, so you hear no one, or undeafens you. `audio deafen on` and `off` go one way only. Who is talking is still announced. You are not deafened by default. |
 | `audio vox` (or `audio voice-activity`, `audio hands-free`) | Turns voice activity on or off: talking starts when the app hears your voice and stops when you go quiet. `audio vox on` and `off` go one way only. See [voice activity](settings.md#voice-activity). |
 
 These hold for every Heimdall app on this computer, and deafening stays

@@ -23,28 +23,28 @@ Account:
 
 | Category | What is in it |
 |----------|---------------|
-| Profile | Display name, status (available, away, busy or invisible) and status message. |
-| Invites | Auto-join channels when a verified contact invites you; the invites waiting; whose contact requests and channel invites reach you (anyone, by default); the people and servers you block. Inviting someone to this server is in **Admin > Invite someone to this server...**. |
+| Profile | Display name (empty by default), status (available, away, busy or invisible; available by default) and status message (empty by default). |
+| Invites | Auto-join channels when a verified contact invites you (off by default); the invites waiting; whose contact requests and channel invites reach you (anyone, by default); the people and servers you block. Inviting someone to this server is in **Admin > Invite someone to this server...**. |
 | Security | Change password; authenticator app, backup codes and passkeys; your account page. |
 | Keys and devices | Devices; linking a device; creating a new recovery key; changing keys; starting over. |
-| Lists | How the conversation lists are sorted on every device. |
+| Lists | How the conversation lists are sorted on every device (in the order added, by default). |
 | Privacy | **Local to this server** (not checked by default): other servers are told nothing about the account, and it reaches no other server. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
 
 Settings:
 
 | Category | What is in it |
 |----------|---------------|
-| Talking | The push-to-talk key. A global push-to-talk key that works from any app (none by default). Whether you hold the key to talk (double-tap to lock talking on) or press it to start and stop. Announce who can hear when you start talking (on by default). Always say which server someone on another server is on (off by default). With that off, the server is said the first time in each conversation, and whenever two people there share a name. |
-| Input | Microphone and its volume, voice activity, noise suppression, echo cancellation, automatic gain, what to do if this device is too slow for these effects, and voice quality. |
-| Output | Speakers and the volume of everything Heimdall plays, and deafen (also Ctrl+Shift+D). Whether you hear others while you talk (duplex), and other conversations while you talk. Hearing yourself from your other devices, syncing volumes, and how fast missed voice messages play. Playing missed voice messages from contacts when you come back (off by default; your account's, on every device). |
-| Sounds | The sound pack, the sound volume, and each sound to play, turn on or off, or change (see [sounds](sounds.md)). |
-| Speech | Speak announcements (also Ctrl+Shift+S); read messages aloud as they arrive. |
+| Talking | The push-to-talk key (the backtick by default). A global push-to-talk key that works from any app (none by default). Whether you hold the key to talk (double-tap to lock talking on), which is the default, or press it to start and stop. Announce who can hear when you start talking (on by default). Always say which server someone on another server is on (off by default). With that off, the server is said the first time in each conversation, and whenever two people there share a name. |
+| Input | Microphone (the system's default, by default) and its volume (100% by default). What to do if this device is too slow for these effects (turn them off, by default). Voice activity (off by default), its sensitivity (medium by default) and the silence that stops talking (1 second by default). Noise suppression, echo cancellation and automatic gain (all off by default). Voice quality (auto by default), and the voice packets at standard and high quality. |
+| Output | Speakers (the system's default, by default), the volume of everything Heimdall plays (100% by default), and deafen (off by default; also Ctrl+Shift+D). Whether you hear others while you talk (full duplex by default), and other conversations while you talk (quieter by default). Hearing yourself from your other devices (off by default), syncing volumes (on by default), and how fast missed voice messages play (normal speed by default). Playing missed voice messages from contacts when you come back (off by default; your account's, on every device). |
+| Sounds | The built-in sound style (Dispatch radio by default), the sound pack (the built-in sounds by default), the sound volume (50% by default), and each sound to play, turn on or off, or change (all on by default; see [sounds](sounds.md)). |
+| Speech | Speak announcements (on by default when a screen reader is running; also Ctrl+Shift+S); read messages aloud as they arrive (on by default). |
 | Notifications | Show desktop notifications when Heimdall is not in front (on by default). |
-| History | Most messages and voice messages saved per conversation, and most space in all (10,000, 1,000 and 200 MB unless you change them); clear all history. |
-| Scripting | Let scripts and other programs control Heimdall (see [scripting](scripting.md)). |
-| Diagnostics | The diagnostic log (off, normal, detailed or everything) and its folder. Everything lasts until Heimdall next starts. |
-| Lists | How the conversation lists are sorted on this computer, or the same as your account. |
-| Window | Whether closing, minimizing or starting puts Heimdall in the notification area (all off by default). |
+| History | Most messages saved per conversation (10,000 by default), most voice messages saved per conversation (1,000 by default), and most space in all (200 MB by default); clear all history. |
+| Scripting | Let scripts and other programs control Heimdall (on by default; see [scripting](scripting.md)). |
+| Diagnostics | The diagnostic log (off, normal, detailed or everything; normal by default) and its folder. Everything lasts until Heimdall next starts. |
+| Lists | How the conversation lists are sorted on this computer, or the same as your account, which is the default. |
+| Window | Whether closing, minimizing or starting puts Heimdall in the notification area, and whether Heimdall starts when you log in to the computer (all off by default). |
 
 The Status menu (Ctrl+Shift+1 to Ctrl+Shift+4, Ctrl+Shift+M) and the Conversations
 menu's Mute notifications (Ctrl+Shift+U), Mute voice, Pin to the top (Ctrl+Shift+T) and Conversation
@@ -59,40 +59,40 @@ Enter on one puts `settings set NAME ` on the command line.
 
 | Name | Whose | Takes |
 |------|-------|-------|
-| `display-name` | account | a name of up to 64 characters, or `none` |
-| `status` | account | `available`, `away`, `busy` or `invisible` |
-| `status-message` | account | up to 100 characters, or `none` |
-| `auto-join` | account | `on` or `off` |
+| `display-name` | account | a name of up to 64 characters, or `none`. `none` by default. |
+| `status` | account | `available`, `away`, `busy` or `invisible`. `available` by default. |
+| `status-message` | account | up to 100 characters, or `none`. `none` by default. |
+| `auto-join` | account | `on` or `off`: join channels automatically when a verified contact invites you. `off` by default. |
 | `play-missed` | account | `on` or `off`: play the voice messages from contacts that you missed when the app connects again. `off` by default. See [playing what you missed when you come back](#playing-what-you-missed-when-you-come-back). |
 | `invites-from` | account | `anyone`, `server` or `contacts`: whose contact requests and channel invites reach you. `anyone` by default. See [people on other servers](other-servers.md#whose-requests-and-invites-reach-you). |
 | `local-account` | account | `on` or `off`: make the account local to your server. `off` by default, unless the server starts new accounts as local. The app asks before it leaves channels. If the server's admins set it, only they can change it. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
-| `sort` | account | `added`, `name`, `online` or `recent` |
-| `sort-here` | this computer | `added`, `name`, `online` or `recent`, or `account` |
-| `say-listeners` | this computer | `on` or `off` |
+| `sort` | account | `added`, `name`, `online` or `recent`. `added` by default. |
+| `sort-here` | this computer | `added`, `name`, `online` or `recent`, or `account`. `account` by default. |
+| `say-listeners` | this computer | `on` or `off`: announce how many can hear when you start talking. `on` by default. |
 | `say-servers` | this computer | `on` or `off`: always say which server someone on another server is on when they talk, write or nudge. `off` by default: it is said the first time in each conversation, and whenever two people there share a name. See [people on other servers](other-servers.md#addresses). |
-| `noise-suppression` | this computer | `off`, `low`, `medium` or `high` |
-| `echo-cancellation` | this computer | `on` or `off` |
-| `auto-gain` | this computer | `on` or `off` |
-| `duplex` | this computer | `full` or `half` |
-| `when-too-slow` | this computer | `turn-off`, `warn` or `nothing` |
-| `vox` | this computer | `on` or `off` |
-| `vox-sensitivity` | this computer | `lowest`, `very-low`, `low`, `medium`, `high` or `very-high` |
-| `vox-hang` | this computer | `500`, `1000`, `1500`, `2000` or `3000` |
+| `noise-suppression` | this computer | `off`, `low`, `medium` or `high`. `off` by default. |
+| `echo-cancellation` | this computer | `on` or `off`. `off` by default. |
+| `auto-gain` | this computer | `on` or `off`. `off` by default. |
+| `duplex` | this computer | `full` or `half`. `full` by default. |
+| `when-too-slow` | this computer | `turn-off`, `warn` or `nothing`. `turn-off` by default. |
+| `vox` | this computer | `on` or `off`. `off` by default. |
+| `vox-sensitivity` | this computer | `lowest`, `very-low`, `low`, `medium`, `high` or `very-high`. `medium` by default. |
+| `vox-hang` | this computer | `500`, `1000`, `1500`, `2000` or `3000` (milliseconds; `1000` by default) |
 | `mic-volume` | this computer | `0` to `200` (percent; `100` by default) |
 | `output-volume` | this computer | `0` to `100` (percent; `100` by default) |
-| `sound-style` | this computer | a style's name, as `sounds style` lists them |
-| `sounds-volume` | this computer | `0` to `100` (percent) |
-| `replay-speed` | this computer | `100`, `125`, `150`, `175` or `200` |
-| `while-talking` | this computer | `play`, `quieter` or `silent` |
-| `hear-yourself` | this computer | `on` or `off` |
-| `sync-volumes` | this computer | `on` or `off` |
-| `quality` | this computer | `auto`, `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high` |
-| `voice-packets` | this computer | `auto`, `10`, `20` or `40` |
-| `sounds` | this computer | a pack's name, or `built-in` |
-| `history-messages` | this computer | a number |
-| `history-turns` | this computer | a number |
-| `history-megabytes` | this computer | a number |
-| `log` | this computer | `off`, `normal`, `detailed` or `everything` |
+| `sound-style` | this computer | `dispatch`, `handheld`, `digital`, `soft` or `classic`, or the start of a style's name as `sounds style` lists them. `dispatch` by default. |
+| `sounds-volume` | this computer | `0` to `100` (percent; `50` by default) |
+| `replay-speed` | this computer | `100`, `125`, `150`, `175` or `200` (percent; `100` by default) |
+| `while-talking` | this computer | `play`, `quieter` or `silent`. `quieter` by default. |
+| `hear-yourself` | this computer | `on` or `off`. `off` by default. |
+| `sync-volumes` | this computer | `on` or `off`. `on` by default. |
+| `quality` | this computer | `auto`, `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`. `auto` by default. |
+| `voice-packets` | this computer | `auto`, `10`, `20` or `40` (milliseconds). `auto` by default. |
+| `sounds` | this computer | a pack's name, or `built-in`. `built-in` by default. |
+| `history-messages` | this computer | a number: the most messages kept per conversation. `10000` by default. |
+| `history-turns` | this computer | a number: the most voice messages kept per conversation. `1000` by default. |
+| `history-megabytes` | this computer | a number: the most space the history takes in all, in megabytes. `200` by default. |
+| `log` | this computer | `off`, `normal`, `detailed` or `everything`. `normal` by default. |
 
 `log everything` lasts until Heimdall next starts; then it is `normal`
 again. `settings report FILE` saves a diagnostic report, a zip file, to
@@ -159,10 +159,13 @@ is in the channel now and
 ## Audio on this computer
 
 These settings are this computer's, and hold for every Heimdall app on
-it: the microphone, the speakers, deafening, noise suppression, other
-voices while you talk, hearing yourself, syncing volumes, voice
-quality, the sounds volume, which sounds are off, and each
-conversation's own volume here. You set them in the desktop app's
+it: the microphone and its volume, the speakers and the output volume,
+deafening, voice activity, noise suppression, echo cancellation,
+automatic gain, what happens when the device is too slow, duplex, other
+voices while you talk, hearing yourself, syncing volumes, the speed of
+missed voice messages, voice quality, the sound style, the sounds
+volume, which sounds are off, each conversation's own volume here, and
+the time before you show as away. You set them in the desktop app's
 Settings, under Input, Output and Sounds, or with the terminal clients'
 `audio`, `sounds` and `settings` commands. They are saved in `audio.json` in the data folder. A device that
 is not connected is remembered and used again when it is back; the system's
@@ -172,7 +175,9 @@ The microphone volume (`mic-volume`) turns the microphone up or down
 before anything else hears it, up to twice as loud for a quiet one;
 voice activity, noise suppression and the rest work on what it gives. The
 output volume (`output-volume`) is for everything Heimdall plays, voices
-and sounds, under the system's own volume.
+and sounds, under the system's own volume. They are **File > Settings >
+Input > Microphone volume** and **File > Settings > Output > Volume of
+everything Heimdall plays**. Both are 100% by default.
 
 The microphone goes through echo cancellation first, then noise
 suppression, then automatic gain, so gain does not lift the noise.
@@ -180,8 +185,8 @@ Voice activity listens after echo cancellation and noise suppression,
 so speakers and room noise set it off less.
 
 Deafen stops every voice playing, and the sounds of others starting and
-stopping, until it is turned off; who is talking is still announced. It stays on when
-Heimdall starts again.
+stopping, until it is turned off; who is talking is still announced. It
+is off by default. It stays on when Heimdall starts again.
 
 Noise suppression removes background noise from your microphone before
 your voice is sent, with a neural network made for speech. It is off by
@@ -189,12 +194,17 @@ default. Low removes some and keeps a little of the room, so
 voices sound natural; Medium removes as much as it can; High does that
 and also silences the gaps between words. It works best on steady noise
 like fans, hum and traffic. Your voice goes out 10 ms later with it on.
+Choose it in **File > Settings > Input > Noise suppression: removes
+background noise from your microphone**, or with `settings set
+noise-suppression`.
 
 Echo cancellation stops your speakers being heard through your
 microphone, for talking without headphones while others' voices play.
 Automatic gain evens out how loud your voice is sent, for a quiet
 microphone or a voice that comes and goes. Both are off by default: with
 headphones, or a microphone at a steady distance, you need neither.
+Turn them on in **File > Settings > Input**, or with `settings set
+echo-cancellation on` and `settings set auto-gain on`.
 
 Echo cancellation, automatic gain and noise suppression take work. On a
 device too slow or too busy for them, they would make your voice arrive
@@ -209,7 +219,8 @@ told at most once per session.
 While you talk, other conversations' voices play quieter by default, so
 speakers do not carry them into your microphone. They can play as usual
 instead, or be silent: then what they say while you talk is not played.
-Sounds are never lowered.
+Choose in **File > Settings > Output > Other conversations while you
+talk**, or with `settings set while-talking`. Sounds are never lowered.
 
 Missed voice messages can play faster (**File > Settings > Output >
 Speed of missed voice messages**, or `settings set replay-speed 150`):
@@ -431,7 +442,8 @@ The choice is how this computer sends: what you hear is as each talker
 sends it. A channel's Admins and
 Owners may set the lowest and highest voice quality members may send
 there (`channel quality`, or **Channel > Channel settings... > Voice
-quality...** in the desktop app); your app follows it.
+quality...** in the desktop app); your app follows it. A channel has
+no limit by default.
 
 Three choices decide the quality of a talk, and the lowest limit wins:
 
@@ -465,8 +477,10 @@ at the start of a talk, the app shortens the pauses in it until it has
 caught up. There is no setting for this. Missed voice messages are
 only downloaded when you play them.
 
-The sound volume is how loud Heimdall's sounds play, from 0% to 100% of
-the sound file; it is 50% by default. It does not change voices.
+The sound volume (**File > Settings > Sounds > Sound volume (not
+voices)**, `settings set sounds-volume` or `sounds volume`) is how loud
+Heimdall's sounds play, from 0% to 100% of the sound file. It is 50% by
+default. It does not change voices.
 
 ## Pinning and sorting
 
@@ -677,7 +691,9 @@ is lost.
 Mute notifications makes a conversation's messages and nudges silent: no
 sound, nothing spoken, though they are still saved in its history. Read aloud can
 be on, off, or follow the app's own setting (**File > Settings > Speech >
-Read messages aloud as they arrive**, on by default). The terminal clients do
+Read messages aloud as they arrive**, on by default). A conversation
+follows the app's setting by default. Mute notifications and Mute voice
+are off by default. The terminal clients do
 not print the messages of a conversation with notifications muted or
 read aloud off as they arrive; `history` shows
 them.
@@ -686,8 +702,8 @@ Mute voice stops anyone in a conversation being heard, and their talking
 is not announced. Muting a contact's voice mutes them everywhere,
 channels included; muting a channel's voice mutes everyone in it.
 
-Volume is how loud a conversation's voices play, from 0% to 200%; 100% is
-unchanged. A contact's volume is their voice wherever you hear it, in
+Volume is how loud a conversation's voices play, from 0% to 200%. It is
+100% by default, which is unchanged. A contact's volume is their voice wherever you hear it, in
 channels too. A channel's volume is everyone in it, and multiplies with
 each contact's own: a channel at 50% and Kim at 150% plays Kim at 75%
 there. Mute voice does not change the volume setting.

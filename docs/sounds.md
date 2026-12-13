@@ -73,7 +73,7 @@ In the terminal clients:
 | `sounds style` | Lists the styles of built-in sounds. |
 | `sounds style NAME` | Uses a style. |
 | `sounds NAME` | Uses a pack. |
-| `sounds built-in` | Goes back to the built-in sounds. |
+| `sounds built-in` | Goes back to the built-in sounds, which are the default. |
 | `sounds new NAME` | Makes a pack from the built-in sounds. |
 | `sounds play` | Plays every sound, one after another. |
 | `sounds show` | Lists each sound, numbered: on or off, the pack's own or built in. |
