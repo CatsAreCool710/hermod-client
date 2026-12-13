@@ -528,7 +528,7 @@ The **Listening** submenu:
 | Item | What it does |
 |------|--------------|
 | All channels | A radio item, selected by default: every connected channel is heard. |
-| One channel at a time | A radio item: only the selected channel is heard live. The other channels stay connected, their messages arrive, and their voice is kept as missed voice messages. |
+| One channel at a time | A radio item: only the selected channel is heard live. The other channels stay connected, their messages arrive, and their voice is kept as missed voice messages where the channel keeps voice messages. |
 | Scan | A radio item: the channels of the scan list are heard, one voice at a time. |
 | Scan list... | A dialog with four controls. **Channels heard while you scan** is a list of check boxes. **Priority channel** is None by default. **Hold time in seconds** takes 0 to 30, and is 4 by default. **When the push-to-talk key moves to another channel** is Say the channel's name (the default), Play a sound, or Do nothing. **Save** keeps them for your account. |
 | Talk back to the last channel heard | A check box, off by default. While you listen to all channels, the push-to-talk key talks to the channel a voice came from for the hold time, then to the selected conversation again. |

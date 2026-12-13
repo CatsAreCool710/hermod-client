@@ -15,7 +15,14 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use super::listen::{ListenMode, MOST_HOLD, SwitchAnnounce, Verdict};
-use super::{Event, Mic, Out, Session, Speaker, Tone, channel_words};
+use super::{Event, Mic, Out, Session, Source, Speaker, Tone, channel_words};
+
+/// How long a voice may go without a frame before another voice may
+/// take its place while scanning. Voice is sent all through talking,
+/// silence included, so a gap this long is a lost ending or a link
+/// that stalled. Without another voice, the wait is the longer one
+/// that every voice has.
+const SCAN_SILENCE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How long after the selection or the settings change this device
 /// tells its channels which of them it plays live: moving through a
@@ -67,7 +74,7 @@ pub fn listening_lines(
 ) -> Vec<String> {
     let mut lines = vec![match mode {
         ListenMode::All => "Listening to all channels: every connected channel is heard.".to_string(),
-        ListenMode::One => "Listening to one channel at a time: only the selected channel is heard live. The other channels stay connected, their messages arrive, and their voice is kept as missed voice messages.".to_string(),
+        ListenMode::One => "Listening to one channel at a time: only the selected channel is heard live. The other channels stay connected, their messages arrive, and their voice is kept as missed voice messages where the channel keeps voice messages.".to_string(),
         ListenMode::Scan => "Scanning: the channels of the scan list are heard, one voice at a time.".to_string(),
     }];
     lines.push(match scan {
@@ -148,20 +155,29 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.key_changed(true);
     }
 
-    /// Stops playing these voices: they are kept as missed voice
-    /// messages. The names of those who were talking.
-    fn stop_voices(&mut self, streams: &[u32]) -> Vec<String> {
+    /// Stops playing these voices. The names of those who were
+    /// talking, and whether what they say is kept as missed voice
+    /// messages: it is where the channel keeps voice messages, since
+    /// the message is the server's copy.
+    fn stop_voices(&mut self, streams: &[u32]) -> (Vec<String>, bool) {
         let mut names = Vec::new();
+        let mut kept = true;
         for stream in streams {
             if let Some(i) = self.streams.get_mut(stream)
                 && !i.ignored
             {
                 i.ignored = true;
                 names.push(i.from.clone());
+                if let Source::Room(id) = &i.source {
+                    kept &= self
+                        .rooms
+                        .get(id)
+                        .is_some_and(|r| r.retention.keeps_voice());
+                }
                 self.speaker.voice_ended(*stream);
             }
         }
-        names
+        (names, kept)
     }
 
     /// A voice starts in room `id`. Whether it is played: a contact's
@@ -172,6 +188,27 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return true;
         };
         self.scanner_sync();
+        // A voice whose end never came, the message lost, would keep
+        // every other scanned channel out until it is given up. It is
+        // over for scanning once nothing came of it for a while and
+        // another voice starts.
+        let now = Instant::now();
+        let stale: Vec<u32> = self
+            .scanner
+            .streams()
+            .into_iter()
+            .filter(|playing| {
+                *playing != stream
+                    && self
+                        .streams
+                        .get(playing)
+                        .is_some_and(|i| i.heard + SCAN_SILENCE <= now)
+            })
+            .collect();
+        for playing in stale {
+            tracing::debug!(stream = playing, "a voice went quiet: scanning goes on");
+            self.incoming_end(playing, None);
+        }
         let key = heimdall_proto::channel_key(&name);
         let selected = self.selected_key();
         let verdict =
@@ -181,12 +218,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Verdict::Play => true,
             Verdict::Keep => false,
             Verdict::CutIn(cut) => {
-                let names = self.stop_voices(&cut);
+                let (names, kept) = self.stop_voices(&cut);
                 if !names.is_empty() {
                     self.say(format!(
-                        "{} cuts in. What {} was saying is kept as a missed voice message.",
+                        "{} cuts in. What {} was saying is {}",
                         channel_words(&name),
-                        names.join(", ")
+                        names.join(", "),
+                        if kept {
+                            "kept as a missed voice message."
+                        } else {
+                            "not kept: that channel keeps no voice messages."
+                        }
                     ));
                 }
                 true
@@ -219,8 +261,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         self.scanner_sync();
         let listening = self.vault.listening.clone();
+        let selected = self.selected_key();
         self.scanner.talked(
             &listening,
+            selected.as_deref(),
             &heimdall_proto::channel_key(name),
             Instant::now(),
         );
@@ -240,9 +284,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// The channel the push-to-talk key talks to in place of the
     /// selected conversation: the one a voice plays from, or the one
     /// held after a voice.
+    ///
+    /// Not a channel where this account is a Listener: it cannot talk
+    /// there, so the key stays on the selected conversation.
     pub(super) fn held_target(&self) -> Option<Target> {
         let key = self.scanner.target(&self.vault.listening, Instant::now())?;
-        self.channel_of_key(key).map(Target::Channel)
+        let to = self.channel_of_key(key).map(Target::Channel)?;
+        let listener = self.room_of(&to).is_some_and(|id| self.listens_only(&id));
+        (!listener).then_some(to)
     }
 
     /// Where the push-to-talk key talks may have changed. The apps are
@@ -286,10 +335,25 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let gone = self
             .scanner
             .no_longer_live(&listening, self.selected_key().as_deref());
-        self.stop_voices(&gone);
+        let _ = self.stop_voices(&gone);
         self.listen_at = self.scanner.deadline();
         self.key_changed(false);
-        self.tell_at = Some(Instant::now() + TELL_AFTER);
+        // A channel this device plays live from now on is told at once:
+        // until it is, its people take this account for one that does
+        // not hear them. One it stopped playing is told a moment later,
+        // so that turning the selection past it tells it nothing.
+        let hears_again = self.rooms.iter().any(|(id, r)| {
+            matches!(r.conversation, Target::Channel(_))
+                && r.announced
+                && self.told_elsewhere.get(id).copied().unwrap_or(false)
+                && self.plays_live(id)
+        });
+        let wait = if hears_again {
+            std::time::Duration::ZERO
+        } else {
+            TELL_AFTER
+        };
+        self.tell_at = Some(Instant::now() + wait);
         if self.listening_told.as_ref() != Some(&listening) {
             self.listening_told = Some(listening);
             self.emit_listening();
@@ -407,7 +471,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 self.say(match mode {
                     ListenMode::All => "Listening to all channels. Every connected channel is heard.".to_string(),
-                    ListenMode::One => "Listening to one channel at a time. Only the selected channel is heard live. The other channels stay connected: their messages arrive, and their voice is kept as missed voice messages.".to_string(),
+                    ListenMode::One => "Listening to one channel at a time. Only the selected channel is heard live. The other channels stay connected: their messages arrive, and their voice is kept as missed voice messages where the channel keeps voice messages.".to_string(),
                     ListenMode::Scan => match l.scan.len() {
                         0 => "Scanning. The scan list is empty, so only the selected channel is heard. Add channels to the scan list.".to_string(),
                         1 => "Scanning 1 channel, one voice at a time.".to_string(),

@@ -6202,7 +6202,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             elsewhere,
         };
         let data = self.seal(id, &note)?;
-        self.told_elsewhere.insert(id.to_string(), elsewhere);
+        // What the whole room was told last. A greeting back to one
+        // connection tells the others nothing.
+        if to.is_none() {
+            self.told_elsewhere.insert(id.to_string(), elsewhere);
+        }
         Some(room(RoomRequest::Post {
             room: id.to_string(),
             to,
@@ -8602,6 +8606,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         self.speaker.tone(Tone::ChannelChanged);
                     }
                     self.selected = chosen;
+                    // The person chose where the key talks: a hold
+                    // time on another channel is over.
+                    self.scanner.release();
                     self.emit_talk_targets();
                     // Which channel is live follows the selection where
                     // the account listens to one at a time or scans.

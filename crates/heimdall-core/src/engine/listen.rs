@@ -203,12 +203,27 @@ impl Scanner {
 
     /// The account stopped talking to `channel`: the push-to-talk key
     /// stays there for the hold time, as after a voice heard there, if
-    /// it follows the voices heard and nothing plays.
-    pub fn talked(&mut self, listening: &Listening, channel: &str, now: Instant) {
-        if listening.follows() && self.playing.is_empty() {
+    /// it follows the voices heard and nothing plays. Only on a channel
+    /// this device plays live: the key follows the voices heard, and
+    /// none is heard from a channel that is not.
+    pub fn talked(
+        &mut self,
+        listening: &Listening,
+        selected: Option<&str>,
+        channel: &str,
+        now: Instant,
+    ) {
+        if listening.follows() && listening.live(channel, selected) && self.playing.is_empty() {
             let until = now + Duration::from_secs(u64::from(listening.hold.min(MOST_HOLD)));
             self.held = Some((channel.to_string(), until));
         }
+    }
+
+    /// The person chose a conversation: the push-to-talk key talks to
+    /// it, and a hold time that runs is over. A voice that plays keeps
+    /// the key until it ends.
+    pub fn release(&mut self) {
+        self.held = None;
     }
 
     /// The voices playing, oldest first.
@@ -545,7 +560,7 @@ mod tests {
         scanner.ended(&listening, 1, now);
         // The answer is given late in the hold time: it starts again.
         let later = now + Duration::from_secs(3);
-        scanner.talked(&listening, "b", later);
+        scanner.talked(&listening, Some("a"), "b", later);
         assert_eq!(
             scanner.target(&listening, now + Duration::from_secs(6)),
             Some("b")
@@ -554,8 +569,41 @@ mod tests {
         // Where the key does not follow the voices heard, it does not.
         let plain = Listening::default();
         let mut scanner = Scanner::default();
-        scanner.talked(&plain, "b", now);
+        scanner.talked(&plain, Some("a"), "b", now);
         assert_eq!(scanner.deadline(), None);
+    }
+
+    /// Talking to a channel that this device does not play live, as a
+    /// command can, holds the key nowhere: no voice is heard from it.
+    #[test]
+    fn talking_to_a_channel_that_is_not_live_holds_nothing() {
+        let listening = scan(&["a", "b"], None);
+        let mut scanner = Scanner::default();
+        let now = Instant::now();
+        scanner.talked(&listening, Some("a"), "c", now);
+        assert_eq!(scanner.target(&listening, now), None);
+        assert_eq!(scanner.deadline(), None);
+        // The selected channel is live, in the list or not.
+        scanner.talked(&listening, Some("c"), "c", now);
+        assert_eq!(scanner.target(&listening, now), Some("c"));
+    }
+
+    /// Choosing a conversation ends a hold time. A voice that plays
+    /// keeps the key until it ends.
+    #[test]
+    fn choosing_a_conversation_ends_the_hold_time() {
+        let listening = scan(&["a", "b"], None);
+        let mut scanner = Scanner::default();
+        let now = Instant::now();
+        scanner.started(&listening, Some("a"), "b", 1);
+        scanner.ended(&listening, 1, now);
+        assert_eq!(scanner.target(&listening, now), Some("b"));
+        scanner.release();
+        assert_eq!(scanner.target(&listening, now), None);
+        assert_eq!(scanner.deadline(), None);
+        scanner.started(&listening, Some("a"), "b", 2);
+        scanner.release();
+        assert_eq!(scanner.target(&listening, now), Some("b"));
     }
 
     #[test]

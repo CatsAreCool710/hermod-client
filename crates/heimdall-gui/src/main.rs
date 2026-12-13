@@ -4869,7 +4869,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_radio_item(
             ID_LISTEN_ONE,
             "&One channel at a time",
-            "Only the selected channel is heard live; the others stay connected, and their voice is kept as missed voice messages",
+            "Only the selected channel is heard live; the others stay connected, and their voice is kept as missed voice messages where the channel keeps voice messages",
         )
         .append_radio_item(
             ID_LISTEN_SCAN,

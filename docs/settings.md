@@ -417,7 +417,12 @@ is how you hear one contact only.
 
 In the desktop app the modes are in **Talk > Listening**. In the
 terminal clients they are `listen all`, `listen one` and `listen scan`.
-`listen` alone says how you listen.
+`listen` alone (or `listen show`, `listen status`) says how you listen.
+
+Voice that a mode does not play is kept as a missed voice message where
+the channel keeps voice messages. A channel that keeps none has nothing
+to play later. The server keeps no talking that is shorter than half a
+second.
 
 ### All channels
 
@@ -479,8 +484,10 @@ You choose a scan list from your channels. All of them stay connected.
   the push-to-talk key moves with it.
 - One channel can be the priority channel. Its voice cuts in on another
   channel's voice. The app says "General cuts in. What Kim was saying is
-  kept as a missed voice message." Nothing cuts in on the priority
-  channel. There is no priority channel to start with.
+  kept as a missed voice message." Where the channel that was cut keeps
+  no voice messages, it says "General cuts in. What Kim was saying is
+  not kept: that channel keeps no voice messages." Nothing cuts in on
+  the priority channel. There is no priority channel to start with.
 - While you scan, the other members' apps count you among those who can
   hear every channel on your scan list and the selected channel.
 

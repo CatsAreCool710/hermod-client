@@ -132,6 +132,12 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Fixed
 
+- Scan: talking to a channel holds the scan on it only when that channel is heard live, and choosing another conversation ends the hold. Before, talking to a channel that was not heard live held the scan on it, and the hold outlasted a change of conversation.
+- A channel that this device starts to play live again is told so at once. Its people saw you as someone who does not hear them for a second after you did.
+- Whether this device hears a channel live is told to everyone in the channel when it changes. Telling one newcomer counted as having told everyone, and the others went on seeing the old state.
+- Talk back does not follow a voice into a channel where you are a listener. You cannot talk there, so the push-to-talk key stays on the selected conversation.
+- When a voice with priority cuts in on a channel that keeps no voice messages, the app says so: "Kim cuts in. What Sam was saying is not kept: that channel keeps no voice messages." It said that the voice was kept as a missed voice message. The texts for listening to one channel at a time say "where the channel keeps voice messages".
+- Scan: a voice whose end never arrived no longer keeps the other scanned channels out for 15 seconds. Once nothing has come of it for 3 seconds, another voice takes its place.
 - A contact link names your account the way addresses are compared, and following a link to someone you had already asked replaces the old request when their name has letters outside ASCII in another letter case.
 - After another server uses a pairing ticket you made, the notice says what your server did: "example.net used a pairing ticket: it is on this server's allow list. The pairing is complete when example.net has checked this server's answer." Before, it said that each server was on the other's allow list, which your server cannot know.
 - `channel link create expires` and `guest` take a time that ends in a letter outside English, such as `7д`, as a time that is not valid. The terminal apps stopped on it.
