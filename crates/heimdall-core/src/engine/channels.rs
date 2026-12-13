@@ -1086,6 +1086,33 @@ pub(super) struct PendingMove {
     /// The ticket for the new room that went with the move, once it
     /// was sent: an invite-only room's members show it.
     pass: Option<heimdall_proto::MovePass>,
+    /// Whoever was kicked with a change of key when the move was
+    /// sealed, and so was out of the group it was sealed for.
+    without: std::collections::BTreeSet<String>,
+}
+
+/// Whom a change of key is still owed once a channel has moved.
+/// `kicked` is whoever this account kicked from the room the channel
+/// left, with a change of key. `sealed_without` is whom this device's
+/// own move was sealed without, when the move that was followed is
+/// that one.
+///
+/// Another admin's move counts for none of them. Its note opened on
+/// this device, but that does not say it was sealed for the group as
+/// this device has it: a device opens a note sealed a few epochs back,
+/// when the kicked account's devices were still in the group and got
+/// the new key with everyone else. So the channel moves once more,
+/// from the new room.
+fn still_owed(
+    kicked: Option<&std::collections::BTreeSet<String>>,
+    sealed_without: Option<&std::collections::BTreeSet<String>>,
+) -> Option<std::collections::BTreeSet<String>> {
+    let owed: std::collections::BTreeSet<String> = kicked?
+        .iter()
+        .filter(|who| !sealed_without.is_some_and(|sealed| sealed.contains(*who)))
+        .cloned()
+        .collect();
+    (!owed.is_empty()).then_some(owed)
 }
 
 /// Where a channel moved, as the server said.
@@ -1187,6 +1214,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 sent: false,
                 tries: 0,
                 pass: None,
+                without: Default::default(),
             },
         );
         let room = id.to_string();
@@ -1224,6 +1252,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     sent: false,
                     tries: 0,
                     pass: None,
+                    without: Default::default(),
                 },
             );
         }
@@ -1388,6 +1417,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let Some(m) = self.moves.get_mut(id) {
             m.sent = true;
             m.pass = pass;
+            m.without = without;
         }
         vec![room(RoomRequest::MoveChannel {
             room: id.to_string(),
@@ -1574,22 +1604,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         key: [u8; 32],
         pass: Option<heimdall_proto::MovePass>,
     ) -> Vec<Out> {
-        // Whoever was kicked with a change of key, and was still in the
-        // group this move was sealed for: another admin moved the
-        // channel first, for a reason of their own. The note opened
-        // here, so the group is the one it was sealed for. The change
-        // of key is still owed, in the new room.
-        let owed = self
-            .vault
-            .move_without
+        // Whoever was kicked with a change of key, when the move was
+        // not this device's own, sealed after they were out: another
+        // admin moved the channel first, for a reason of their own.
+        // The change of key is still owed, in the new room.
+        let sealed_without = self
+            .moves
             .get(id)
-            .filter(|without| {
-                self.keys
-                    .members(id)
-                    .iter()
-                    .any(|m| without.contains(&m.address))
-            })
-            .cloned();
+            .filter(|m| m.sent && m.key.to_bytes() == key)
+            .map(|m| &m.without);
+        let owed = still_owed(self.vault.move_without.get(id), sealed_without);
         // Our own move that opens it to other servers.
         let opening = self.moves.remove(id).is_some_and(|m| m.open);
         // Those of the group who are connected follow the move too, each
@@ -2012,6 +2036,32 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A kick with a change of key is done only by a move that this
+    /// device sealed after the kicked account was out of the group.
+    /// Any other move leaves it owed: before, a move by another admin
+    /// counted whenever the kicked account was out of the group as
+    /// this device had it, though the move's note may have been sealed
+    /// an epoch earlier, for a group that still had them.
+    #[test]
+    fn a_change_of_key_stays_owed_after_another_admins_move() {
+        use std::collections::BTreeSet;
+        let set = |who: &[&str]| who.iter().map(|w| w.to_string()).collect::<BTreeSet<_>>();
+        let kicked = set(&["sam@example.org", "ana@example.net"]);
+        // Nobody was kicked: nothing is owed.
+        assert_eq!(still_owed(None, None), None);
+        assert_eq!(still_owed(None, Some(&kicked)), None);
+        // Another admin's move: all of it is owed.
+        assert_eq!(still_owed(Some(&kicked), None), Some(kicked.clone()));
+        // This device's own move, sealed without both: done.
+        assert_eq!(still_owed(Some(&kicked), Some(&kicked)), None);
+        // Its own move, sealed before Ana was kicked: owed for Ana.
+        assert_eq!(
+            still_owed(Some(&kicked), Some(&set(&["sam@example.org"]))),
+            Some(set(&["ana@example.net"]))
+        );
+        assert_eq!(still_owed(Some(&kicked), Some(&set(&[]))), Some(kicked));
+    }
 
     #[test]
     fn channel_names_fold_one_way() {
