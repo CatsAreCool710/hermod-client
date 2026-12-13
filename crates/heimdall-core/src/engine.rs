@@ -247,8 +247,7 @@ pub struct Discovery {
     #[serde(default)]
     pub quic: Option<QuicDoc>,
     /// Whether its web pages, and with them logging in through the
-    /// browser, are there. Servers that do not say have them.
-    #[serde(default = "crate::yes")]
+    /// browser, are there.
     pub web_login: bool,
 }
 
