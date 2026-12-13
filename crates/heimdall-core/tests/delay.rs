@@ -86,6 +86,8 @@ struct SignalMic {
     turn: Arc<AtomicU64>,
     /// When each burst went in, and whether it was its turn's first.
     bursts: Arc<Mutex<Vec<(bool, Instant)>>>,
+    /// When each turn's first packet left the encoder.
+    packed: Arc<Mutex<Vec<Instant>>>,
 }
 
 impl Mic for SignalMic {
@@ -93,6 +95,8 @@ impl Mic for SignalMic {
         let turn = self.turn.fetch_add(1, Ordering::SeqCst) + 1;
         let (packets, current, bursts) =
             (self.packets.clone(), self.turn.clone(), self.bursts.clone());
+        let packed = self.packed.clone();
+        let mut unpacked = true;
         std::thread::spawn(move || {
             let mut encoder = MicEncoder::with_quality(RATE, quality);
             let start = Instant::now();
@@ -110,6 +114,9 @@ impl Mic for SignalMic {
                 }
                 let block: Vec<f32> = (first..first + BLOCK).map(signal).collect();
                 for packet in encoder.push(&block) {
+                    if std::mem::take(&mut unpacked) {
+                        packed.lock().unwrap().push(Instant::now());
+                    }
                     let _ = packets.send(packet);
                 }
             }
@@ -212,6 +219,7 @@ fn listen(pull: Pull, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<Vec<Inst
 struct App {
     client: Client,
     bursts: Arc<Mutex<Vec<(bool, Instant)>>>,
+    packed: Arc<Mutex<Vec<Instant>>>,
     times: Arc<Mutex<Times>>,
     pull: Pull,
 }
@@ -219,6 +227,7 @@ struct App {
 fn app(server: &str, username: &str, password: &str) -> App {
     let (packets_tx, packets_rx) = unbounded_channel();
     let bursts = Arc::new(Mutex::new(Vec::new()));
+    let packed = Arc::new(Mutex::new(Vec::new()));
     let times = Arc::new(Mutex::new(Times::default()));
     let (speakers, pull) = Speakers::pulled(RATE);
     let client = Client::start_with_sound(
@@ -234,6 +243,7 @@ fn app(server: &str, username: &str, password: &str) -> App {
             packets: packets_tx.clone(),
             turn: Arc::new(AtomicU64::new(0)),
             bursts: bursts.clone(),
+            packed: packed.clone(),
         },
         (packets_tx, packets_rx),
         Heard {
@@ -244,6 +254,7 @@ fn app(server: &str, username: &str, password: &str) -> App {
     App {
         client,
         bursts,
+        packed,
         times,
         pull,
     }
@@ -254,6 +265,9 @@ fn app(server: &str, username: &str, password: &str) -> App {
 struct Measured {
     /// From the talk key to the floor, for each turn.
     floor: Vec<f64>,
+    /// From the talk key to the first packet of sound being ready to
+    /// send, for each turn.
+    packed: Vec<f64>,
     /// From the talk key to the first sound arriving at the listener's
     /// device, for each turn.
     arrives: Vec<f64>,
@@ -288,9 +302,10 @@ impl Measured {
             format!("{middle:.0} ms (from {least:.0} to {most:.0})")
         };
         format!(
-            "{what}: mouth to ear {}; key to floor {}; key to first sound arriving {}; key to first sound heard {}; {} of {} bursts lost",
+            "{what}: mouth to ear {}; key to floor {}; key to first packet ready {}; key to first sound arriving {}; key to first sound heard {}; {} of {} bursts lost",
             show(&self.later),
             show(&self.floor),
+            show(&self.packed),
             show(&self.arrives),
             show(&self.first_heard),
             self.lost,
@@ -336,9 +351,13 @@ async fn measure(
 
     let floor = kim.times.lock().unwrap().granted.clone();
     let arrives = sam.times.lock().unwrap().first_frame.clone();
+    let packed = kim.packed.lock().unwrap().clone();
     for (n, pressed) in pressed.iter().enumerate() {
         if let Some(at) = floor.get(n) {
             measured.floor.push(ms(*pressed, *at));
+        }
+        if let Some(at) = packed.get(n) {
+            measured.packed.push(ms(*pressed, *at));
         }
         if let Some(at) = arrives.get(n) {
             measured.arrives.push(ms(*pressed, *at));
@@ -381,7 +400,7 @@ async fn a_voice_is_heard_soon_after_it_is_said() {
     assert_eq!(measured.lost, 0, "{measured:?}");
     assert_eq!(measured.later.len(), 12, "{measured:?}");
     let (_, middle, most) = spread(&measured.later);
-    assert!(middle < 400.0 && most < 1000.0, "{measured:?}");
+    assert!(middle < 160.0 && most < 500.0, "{measured:?}");
 }
 
 /// Every quality, on a server on this machine: the numbers, for whoever

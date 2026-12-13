@@ -91,15 +91,39 @@ const EXPECTED_LOSS_PERCENT: u8 = 10;
 /// Longest Opus packet, 120 ms: no believable packet decodes to more.
 const MAX_PACKET_SAMPLES: usize = FRAME_SAMPLES * 6;
 
-/// How much incoming audio to collect before starting playback, to ride out
-/// network jitter, at first. It grows when a voice runs dry, up to
-/// [`MOST_PREBUFFER_MS`], and comes back down, to [`LEAST_PREBUFFER_MS`],
-/// over turns that play smoothly.
-const PREBUFFER_MS: u32 = 200;
-const LEAST_PREBUFFER_MS: u32 = 120;
-const MOST_PREBUFFER_MS: u32 = 800;
-/// How much the wait shrinks after a smooth turn.
-const PREBUFFER_STEP_MS: u32 = 20;
+/// How much of a voice is kept waiting to play, to ride out the
+/// network's unevenness: the least and the most. Between them it follows
+/// how unevenly sound has been arriving ([`Playout::margin`]).
+const LEAST_MARGIN_MS: usize = 20;
+const MOST_MARGIN_MS: usize = 800;
+/// Kept waiting on top of what the unevenness asks for.
+const SAFETY_MS: usize = 5;
+/// A voice that ran dry was waiting too little: the unevenness counts as
+/// at least this from then on.
+const DRY_MS: usize = 20;
+/// How far the measured unevenness moves toward a piece that came later
+/// than it allows for: one late piece alone does not make every voice
+/// wait, a connection that keeps being late does within a few pieces.
+const SPREAD_RISE: f32 = 0.25;
+/// Seconds of sound over which the measured unevenness falls by half
+/// when nothing is late.
+const SPREAD_HALVES_S: f32 = 10.0;
+/// How fast the earliest arrival a voice is measured against moves
+/// later, in ms a second, so that two devices' clocks running a little
+/// apart do not look like lateness.
+const DRIFT_MS_PER_S: f64 = 1.0;
+/// Pauses are shortened this much at a time when more of a voice waits
+/// than needs to.
+const SLICE_MS: usize = 5;
+/// How quiet counts as a pause: this much of how loud the voice gets.
+const PAUSE_OF_LOUD: f32 = 0.1;
+/// Quieter than this is a pause whatever the voice.
+const SILENT: f32 = 1e-4;
+/// Slices of a pause that always stay, so that a word's end is whole.
+const PAUSE_KEPT: usize = 2;
+/// Seconds of sound over which how loud a voice gets is forgotten by
+/// half.
+const LOUD_HALVES_S: f32 = 2.0;
 
 /// How long a packet plays: an Opus packet says, 20 to 60 ms; Codec2's
 /// are always 120.
@@ -1853,12 +1877,31 @@ struct VoiceStream {
     samples: VecDeque<f32>,
     /// Holding playback until enough has arrived to ride out jitter.
     buffering: bool,
-    /// It ran dry while playing: the network is slower than the wait.
-    starved: bool,
     /// The turn is over; drop the stream once it has played out.
     ended: bool,
     /// How loud its voice plays: 1.0 as it comes.
     gain: f32,
+    /// How its sound has been arriving.
+    arrival: Arrival,
+}
+
+/// How a voice's sound has been arriving.
+#[derive(Default)]
+struct Arrival {
+    /// When its first piece came.
+    first: Option<std::time::Instant>,
+    /// Samples that have come.
+    media: usize,
+    /// The earliest a piece has come, against when the first did and how
+    /// much sound came before it, in samples: what later pieces are late
+    /// against.
+    earliest: f64,
+    /// Its longest piece, in samples: a packet's worth.
+    piece: usize,
+    /// How loud it gets: a peak that falls slowly.
+    loud: f32,
+    /// Quiet slices in a row up to now.
+    pause: usize,
 }
 
 #[derive(Default)]
@@ -1866,8 +1909,13 @@ struct Playout {
     /// Incoming turns by stream id. Several can play at once (a channel and
     /// a contact talking together); they are mixed.
     voices: HashMap<u32, VoiceStream>,
-    /// Samples to collect before a voice plays; see [`PREBUFFER_MS`].
-    prebuffer: usize,
+    /// How unevenly sound has been arriving, in samples: how much later
+    /// than the earliest a piece is expected to come.
+    spread: f32,
+    /// Samples the device has asked for since its last buffer ended, and
+    /// the most it lately asked for in one buffer.
+    asked: usize,
+    block: usize,
     /// Samples a millisecond, at the speakers' rate.
     per_ms: usize,
     tones: VecDeque<f32>,
@@ -1887,19 +1935,88 @@ impl Playout {
     fn new(rate: u32) -> Self {
         let per_ms = (rate / 1000).max(1) as usize;
         Playout {
-            prebuffer: per_ms * PREBUFFER_MS as usize,
             per_ms,
             output_cut: 1.0 - crate::audio_settings::output_gain(),
             ..Default::default()
         }
     }
 
+    /// How much of a voice is kept waiting when its next piece is due,
+    /// in samples: what the device takes at once, and how much later
+    /// than expected a piece may come, with a little over.
+    fn margin(&self) -> usize {
+        let ms = self.per_ms;
+        (self.block + ms * SAFETY_MS + (self.spread * 1.25) as usize)
+            .clamp(ms * LEAST_MARGIN_MS, ms * MOST_MARGIN_MS)
+    }
+
+    /// Sound of a voice arrived at `now`. How late it is against the
+    /// voice's earlier pieces is measured, for [`Playout::margin`]; and
+    /// when more of the voice waits than the margin, as after the start
+    /// of a talk, whose first sound waited for the floor, its pauses
+    /// are shortened until no more does.
+    fn push(&mut self, stream: u32, samples: &[f32], now: std::time::Instant) {
+        if samples.is_empty() {
+            return;
+        }
+        let (margin, per_ms) = (self.margin(), self.per_ms.max(1));
+        let rate = (per_ms * 1000) as f64;
+        let Some(v) = self.voices.get_mut(&stream) else {
+            return;
+        };
+        let a = &mut v.arrival;
+        let first = *a.first.get_or_insert(now);
+        let begun = a.media > 0;
+        a.media += samples.len();
+        a.piece = a.piece.max(samples.len());
+        // When its last sample came, against when it was said.
+        let late = now.duration_since(first).as_secs_f64() * rate - a.media as f64;
+        let seconds = samples.len() as f64 / rate;
+        a.earliest = if begun {
+            late.min(a.earliest + seconds * DRIFT_MS_PER_S * per_ms as f64)
+        } else {
+            late
+        };
+        let behind = (late - a.earliest) as f32;
+        self.spread *= 0.5f32.powf(seconds as f32 / SPREAD_HALVES_S);
+        if behind > self.spread {
+            self.spread += (behind - self.spread) * SPREAD_RISE;
+        }
+        // How much more waits than needs to: known only while it plays.
+        let mut over = match v.buffering {
+            true => 0,
+            false => v.samples.len().saturating_sub(margin),
+        };
+        let gain = v.gain;
+        let slice = per_ms * SLICE_MS;
+        let forget = 0.5f32.powf(slice as f32 / rate as f32 / LOUD_HALVES_S);
+        for part in samples.chunks(slice) {
+            let loud = (part.iter().map(|s| s * s).sum::<f32>() / part.len() as f32).sqrt();
+            a.loud = (a.loud * forget).max(loud);
+            a.pause = match loud < (a.loud * PAUSE_OF_LOUD).max(SILENT) {
+                true => a.pause + 1,
+                false => 0,
+            };
+            if a.pause > PAUSE_KEPT && over >= part.len() {
+                over -= part.len();
+                continue;
+            }
+            v.samples.extend(part.iter().map(|s| s * gain));
+        }
+        // Cap at a few seconds so a stalled speaker cannot grow without bound.
+        let cap = per_ms * 5000;
+        let past = v.samples.len().saturating_sub(cap);
+        v.samples.drain(..past);
+    }
+
     /// Next output sample: tones plus every playing voice.
     fn next_sample(&mut self) -> f32 {
         let mut voices = 0.0;
         let mut starved = false;
+        let margin = self.margin();
+        self.asked += 1;
         for v in self.voices.values_mut() {
-            if v.buffering && (v.samples.len() >= self.prebuffer || v.ended) {
+            if v.buffering && (v.samples.len() >= v.arrival.piece + margin || v.ended) {
                 v.buffering = false;
             }
             if !v.buffering {
@@ -1908,7 +2025,6 @@ impl Playout {
                     // Ran dry mid-turn: wait for more, and longer from now.
                     None if !v.ended => {
                         v.buffering = true;
-                        v.starved = true;
                         starved = true;
                     }
                     None => {}
@@ -1916,7 +2032,9 @@ impl Playout {
             }
         }
         if starved {
-            self.prebuffer = (self.prebuffer * 3 / 2).min(self.per_ms * MOST_PREBUFFER_MS as usize);
+            self.spread = (self.spread * 1.5)
+                .max((self.per_ms * DRY_MS) as f32)
+                .min((self.per_ms * MOST_MARGIN_MS) as f32);
         }
         let sample = (self.tones.pop_front().unwrap_or(0.0) + voices * self.ducked.unwrap_or(1.0))
             * (1.0 - self.output_cut);
@@ -1950,21 +2068,12 @@ impl Playout {
     /// to echo cancellation.
     fn drop_finished(&mut self) {
         self.hand_over_played();
-        let (least, step) = (
-            self.per_ms * LEAST_PREBUFFER_MS as usize,
-            self.per_ms * PREBUFFER_STEP_MS as usize,
-        );
-        let mut smooth = 0;
-        self.voices.retain(|_, v| {
-            let done = v.ended && v.samples.is_empty();
-            if done && !v.starved {
-                smooth += 1;
-            }
-            !done
-        });
-        for _ in 0..smooth {
-            self.prebuffer = self.prebuffer.saturating_sub(step).max(least);
-        }
+        // What the device takes at once: one large buffer after a stall
+        // is forgotten over the buffers that follow.
+        let asked = std::mem::take(&mut self.asked);
+        self.block = asked.max(self.block - self.block.div_ceil(64));
+        self.voices
+            .retain(|_, v| !(v.ended && v.samples.is_empty()));
     }
 
     /// Whether there is anything to play, or about to be.
@@ -2091,25 +2200,17 @@ impl Playback {
             VoiceStream {
                 samples: VecDeque::new(),
                 buffering: true,
-                starved: false,
                 ended: false,
                 gain: 1.0,
+                arrival: Arrival::default(),
             },
         );
     }
 
     pub fn push_voice(&self, stream: u32, samples: &[f32]) {
-        let mut p = self.shared.lock();
-        let Some(v) = p.voices.get_mut(&stream) else {
-            return;
-        };
-        let gain = v.gain;
-        v.samples.extend(samples.iter().map(|s| s * gain));
-        // Cap at a few seconds so a stalled speaker cannot grow without bound.
-        let cap = self.rate as usize * 5;
-        while v.samples.len() > cap {
-            v.samples.pop_front();
-        }
+        self.shared
+            .lock()
+            .push(stream, samples, std::time::Instant::now());
     }
 
     /// How loud the turn's voice plays from now on; its tones stay as
@@ -2216,12 +2317,11 @@ impl Pull {
         p.drop_finished();
     }
 
-    /// How much sound of incoming voices waits to play, in ms: the
-    /// longest of them.
-    pub fn waiting_ms(&self) -> u32 {
+    /// How much of a voice is kept waiting to play when its next piece
+    /// is due, in ms: what the connection's unevenness asks for now.
+    pub fn margin_ms(&self) -> u32 {
         let p = self.0.lock();
-        let most = p.voices.values().map(|v| v.samples.len()).max();
-        (most.unwrap_or(0) / p.per_ms) as u32
+        (p.margin() / p.per_ms.max(1)) as u32
     }
 }
 
@@ -2763,16 +2863,16 @@ mod tests {
 
     #[test]
     fn streams_buffer_then_mix() {
-        let mut p = Playout {
-            prebuffer: 3,
-            ..Default::default()
-        };
+        let mut p = Playout::default();
         let voice = |samples: &[f32]| VoiceStream {
             samples: samples.iter().copied().collect(),
             buffering: true,
-            starved: false,
             ended: false,
             gain: 1.0,
+            arrival: Arrival {
+                piece: 3,
+                ..Default::default()
+            },
         };
         p.voices.insert(1, voice(&[0.1, 0.1]));
         // Only two of three samples so far: still buffering, silent.
@@ -3069,44 +3169,129 @@ mod tests {
         assert!(rebuilt > whole * 0.3, "rebuilt {rebuilt}, the tone {whole}");
     }
 
-    #[test]
-    fn the_wait_before_a_voice_grows_when_it_runs_dry_and_shrinks_again() {
+    /// A playout at 1,000 samples a second, a sample a millisecond, with
+    /// voice 1 started, and the time its first piece comes.
+    fn playout() -> (Playout, std::time::Instant) {
         let mut p = Playout::new(1000);
-        let at_first = p.prebuffer;
         p.voices.insert(
             1,
             VoiceStream {
-                samples: [0.1].into_iter().collect(),
-                buffering: false,
-                starved: false,
+                samples: VecDeque::new(),
+                buffering: true,
                 ended: false,
                 gain: 1.0,
+                arrival: Arrival::default(),
             },
         );
-        p.next_sample();
-        // Nothing more came in time.
-        p.next_sample();
-        assert!(p.voices[&1].buffering, "waits again");
-        assert_eq!(p.prebuffer, at_first * 3 / 2);
-        // That turn ends; it starved, so the wait stays.
-        p.voices.get_mut(&1).unwrap().ended = true;
-        p.drop_finished();
-        assert_eq!(p.prebuffer, at_first * 3 / 2);
-        // Smooth turns bring it back down, never below the least.
-        for n in 0..100 {
-            p.voices.insert(
-                n + 2,
-                VoiceStream {
-                    samples: VecDeque::new(),
-                    buffering: false,
-                    starved: false,
-                    ended: true,
-                    gain: 1.0,
-                },
-            );
-            p.drop_finished();
+        (p, std::time::Instant::now())
+    }
+
+    fn ms(n: u64) -> std::time::Duration {
+        std::time::Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_voice_plays_once_a_little_more_than_one_piece_of_it_waits() {
+        let (mut p, start) = playout();
+        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+        p.push(1, &[0.5; 20], start);
+        // One piece alone: the next would come just as it ran out.
+        assert_eq!(p.next_sample(), 0.0);
+        assert!(p.voices[&1].buffering);
+        p.push(1, &[0.5; 20], start + ms(20));
+        assert!(p.next_sample() > 0.0);
+    }
+
+    #[test]
+    fn a_voice_that_runs_dry_waits_again_and_for_more() {
+        let (mut p, start) = playout();
+        p.push(1, &[0.5; 20], start);
+        p.push(1, &[0.5; 20], start);
+        for _ in 0..40 {
+            assert!(p.next_sample() > 0.0);
         }
-        assert_eq!(p.prebuffer, LEAST_PREBUFFER_MS as usize);
+        // Nothing more came in time.
+        assert_eq!(p.next_sample(), 0.0);
+        assert!(p.voices[&1].buffering, "waits again");
+        let after = p.margin();
+        assert!(after > LEAST_MARGIN_MS, "{after}");
+        // Sound that comes evenly brings the wait back down, over time.
+        for n in 1..=3000 {
+            p.push(1, &[0.5; 20], start + ms(20 + 20 * n));
+            for _ in 0..20 {
+                p.next_sample();
+            }
+        }
+        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+    }
+
+    #[test]
+    fn a_connection_that_keeps_being_late_makes_voices_wait_for_more() {
+        let (mut p, start) = playout();
+        // Every piece on time but one, 300 ms late: little changes.
+        for n in 0..50u64 {
+            let late = if n == 25 { 300 } else { 0 };
+            p.push(1, &[0.5; 20], start + ms(20 * n + late));
+        }
+        let once = p.margin();
+        assert!(once < 150, "{once}");
+        // Every fifth piece 100 ms late: the wait covers it.
+        for n in 50..150u64 {
+            let late = if n % 5 == 0 { 100 } else { 0 };
+            p.push(1, &[0.5; 20], start + ms(20 * n + late));
+        }
+        let often = p.margin();
+        assert!((100..=160).contains(&often), "{often}");
+        // What a device takes at once waits too.
+        for _ in 0..40 {
+            p.next_sample();
+        }
+        p.drop_finished();
+        assert!(p.margin() >= often + 40);
+    }
+
+    #[test]
+    fn the_start_of_a_talk_that_waited_for_the_floor_is_not_late() {
+        let (mut p, start) = playout();
+        // 200 ms of it at once, as it was held; the rest as it is said.
+        for _ in 0..10 {
+            p.push(1, &[0.5; 20], start);
+        }
+        for n in 1..100 {
+            p.push(1, &[0.5; 20], start + ms(20 * n));
+        }
+        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+    }
+
+    #[test]
+    fn pauses_are_shortened_when_more_of_a_voice_waits_than_needs_to() {
+        let (mut p, start) = playout();
+        // 200 ms at once, then playing.
+        for _ in 0..10 {
+            p.push(1, &[0.5; 20], start);
+        }
+        p.next_sample();
+        let waiting = |p: &Playout| p.voices[&1].samples.len();
+        assert_eq!(waiting(&p), 199);
+        // More of the voice itself: all of it is kept.
+        p.push(1, &[0.5; 20], start + ms(1));
+        assert_eq!(waiting(&p), 219);
+        // A pause: its first slices stay, the rest go, until only the
+        // margin and what was kept wait.
+        p.push(1, &[0.0; 20], start + ms(21));
+        assert_eq!(waiting(&p), 219 + PAUSE_KEPT * SLICE_MS);
+        for n in 2..60 {
+            p.push(1, &[0.0; 20], start + ms(1 + 20 * n));
+            for _ in 0..20 {
+                p.next_sample();
+            }
+        }
+        let left = waiting(&p);
+        assert!(left <= LEAST_MARGIN_MS + SLICE_MS, "{left}");
+        assert!(!p.voices[&1].buffering, "it never ran dry");
+        // With no more waiting than needs to, a pause stays as it is.
+        p.push(1, &[0.0; 20], start + ms(1 + 20 * 60));
+        assert_eq!(waiting(&p), left + 20);
     }
 
     #[test]
@@ -3117,9 +3302,9 @@ mod tests {
             VoiceStream {
                 samples: [0.4, 0.4, 0.4].into_iter().collect(),
                 buffering: false,
-                starved: false,
                 ended: false,
                 gain: 1.0,
+                arrival: Arrival::default(),
             },
         );
         p.tones.extend([0.2, 0.2, 0.2]);
