@@ -110,10 +110,10 @@ async fn nothing_secret_is_logged_even_at_trace() {
     // A second app that opens the key store while this one holds it
     // waits two seconds and is refused. The statement that sets the
     // key was a slow one then, which a log has at its usual level.
-    let err = heimdall_e2ee::Device::open_with_key(Some(&store), Some(&store_key))
-        .await
-        .err()
-        .expect("the store is held");
+    let Err(err) = heimdall_e2ee::Device::open_with_key(Some(&store), Some(&store_key)).await
+    else {
+        panic!("the store is held");
+    };
     assert!(
         err.downcast_ref::<heimdall_e2ee::KeyStoreInUse>().is_some(),
         "{err:#}"
