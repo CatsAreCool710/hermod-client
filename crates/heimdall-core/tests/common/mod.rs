@@ -507,6 +507,41 @@ impl Client {
         Client::start_faulty(login, false)
     }
 
+    /// As [`Client::start_with`], with a microphone and speakers of the
+    /// test's own: `mic` hands its packets to `packets`.
+    pub fn start_with_sound(
+        login: Login,
+        mic: impl Mic + Send + Sync + 'static,
+        packets: (UnboundedSender<Vec<u8>>, UnboundedReceiver<Vec<u8>>),
+        mut speaker: impl Speaker + Send + 'static,
+    ) -> Client {
+        let (commands, commands_rx) = unbounded_channel();
+        let (events_tx, events) = unbounded_channel();
+        let (packets_tx, packets_rx) = packets;
+        tokio::spawn(async move {
+            let mut notify = move |e: Event| {
+                let _ = events_tx.send(e);
+            };
+            engine::run(
+                login,
+                &mic,
+                packets_rx,
+                &mut speaker,
+                commands_rx,
+                &mut notify,
+            )
+            .await;
+        });
+        Client {
+            commands,
+            events,
+            played: FakeSpeaker::default(),
+            lists: None,
+            earlier: Vec::new(),
+            mic: packets_tx,
+        }
+    }
+
     /// As [`Client::start_with`]; with `faulty`, the engine panics the
     /// first time a turn of ours starts.
     pub fn start_faulty(login: Login, faulty: bool) -> Client {

@@ -307,6 +307,8 @@ fn told(tone: Tone) {
 enum Running {
     #[cfg_attr(target_os = "android", allow(dead_code))]
     Cpal(#[allow(dead_code)] cpal::Stream),
+    /// No device: whoever holds the [`Pull`] takes the sound.
+    Pulled,
     #[cfg(target_os = "linux")]
     OpenAl(#[allow(dead_code)] openal::Worker),
     #[cfg(target_os = "android")]
@@ -2063,6 +2065,24 @@ impl Playback {
         })
     }
 
+    /// Speakers with no sound device, at `rate` Hz: whoever holds the
+    /// [`Pull`] takes the sound as a device would, when it asks. For
+    /// measuring how long a voice waits before it plays, and for tests,
+    /// on a machine with no speakers or where nothing should sound.
+    pub fn pulled(rate: u32) -> (Self, Pull) {
+        let shared = Arc::new(Mutex::new(Playout::new(rate)));
+        let pull = Pull(shared.clone());
+        (
+            Playback {
+                _running: Running::Pulled,
+                shared,
+                rate,
+                device_name: "no device".into(),
+            },
+            pull,
+        )
+    }
+
     /// A new incoming talk turn: start buffering it.
     pub fn voice_started(&self, stream: u32) {
         let mut p = self.shared.lock();
@@ -2180,6 +2200,31 @@ fn stretched(stretch: &mut wsola::TimeStretch) -> Vec<f32> {
     out
 }
 
+/// What a sound device does for [`Playback::pulled`]: takes the next
+/// samples to play.
+#[derive(Clone)]
+pub struct Pull(Arc<Mutex<Playout>>);
+
+impl Pull {
+    /// Fills `out` with the next samples, mono, as one callback of a
+    /// sound device does: silence where nothing plays.
+    pub fn fill(&self, out: &mut [f32]) {
+        let mut p = self.0.lock();
+        for sample in out.iter_mut() {
+            *sample = p.next_sample().clamp(-1.0, 1.0);
+        }
+        p.drop_finished();
+    }
+
+    /// How much sound of incoming voices waits to play, in ms: the
+    /// longest of them.
+    pub fn waiting_ms(&self) -> u32 {
+        let p = self.0.lock();
+        let most = p.voices.values().map(|v| v.samples.len()).max();
+        (most.unwrap_or(0) / p.per_ms) as u32
+    }
+}
+
 /// The speakers as the engine sees them: decodes each incoming stream and
 /// plays them mixed.
 pub struct Speakers {
@@ -2208,6 +2253,19 @@ impl Speakers {
             decoders: HashMap::new(),
             stretched: HashMap::new(),
         })
+    }
+
+    /// Speakers with no sound device ([`Playback::pulled`]).
+    pub fn pulled(rate: u32) -> (Self, Pull) {
+        let (playback, pull) = Playback::pulled(rate);
+        (
+            Speakers {
+                playback,
+                decoders: HashMap::new(),
+                stretched: HashMap::new(),
+            },
+            pull,
+        )
     }
 
     pub fn device_name(&self) -> &str {
