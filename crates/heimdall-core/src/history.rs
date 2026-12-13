@@ -626,11 +626,11 @@ impl History {
             // Every step below blocks in place: their futures trip the
             // compiler's check that ours is `Send`.
             let ready = (|conn: &mut SqliteConnection| -> anyhow::Result<()> {
-                // A file that does not open with this key was made by an
-                // older Heimdall, or its key was lost.
+                // A file that does not open with this key: the key was
+                // lost, or a development build made the file.
                 block(sqlx::query("SELECT count(*) FROM sqlite_master").execute(&mut *conn))
                     .context(
-                        "This device's history does not open with its key: it was made by an older Heimdall, or its key was lost. Delete the history file to start a new one",
+                        "This device's history does not open with its key: its key was lost, or a development build of Heimdall made it. Delete the history file to start a new one",
                     )?;
                 // A layout this build did not make is not touched: what
                 // is in the file stays there for the build that reads it.
