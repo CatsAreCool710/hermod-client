@@ -30,9 +30,6 @@ pub use checks::{check_storage, check_tls};
 
 uniffi::setup_scaffolding!();
 
-/// Samples in one Opus frame (20 ms at 48 kHz).
-pub const FRAME_SAMPLES: u32 = heimdall_proto::FRAME_SAMPLES as u32;
-
 /// The rate voice is coded at, in Hz.
 pub const SAMPLE_RATE: u32 = heimdall_proto::SAMPLE_RATE;
 
