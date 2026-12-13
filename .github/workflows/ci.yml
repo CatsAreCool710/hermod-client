@@ -229,7 +229,7 @@ jobs:
             echo "$tag is out already."
             exit 0
           fi
-          # As Heidrun's: each commit since the dev build before, then the
+          # Each commit since the dev build before, then the
           # changelog's notes not released yet, and a link to every commit
           # since the latest stable release.
           stable=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)

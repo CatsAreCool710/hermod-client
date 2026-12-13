@@ -77,7 +77,7 @@ cannot open that copy.
 The desktop app shows them once, numbered, in a box you can read word by
 word. "Copy to clipboard" copies the 12 words, one space apart, as
 restoring takes them, to paste into a password manager. Copy something
-else over them afterwards: clipboard history may keep a copy.
+else over them afterward: clipboard history may keep a copy.
 
 - `account recovery` creates a new recovery key, after asking. The old one
   stops working. The words are shown once, in the program running
@@ -129,7 +129,7 @@ account changekeys
 After asking, this makes new keys, re-encrypts your lists with them, logs
 out every other device and browser, and creates a new recovery key, shown
 once. Your lists are kept. Your contacts are told your keys changed. Link
-your other devices again afterwards.
+your other devices again afterward.
 
 ## Starting over
 

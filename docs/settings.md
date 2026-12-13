@@ -293,7 +293,7 @@ from a contact that are new to this device:
 
 Talking ends the run. So does deafening this device, and so does
 **Talk > Stop playing** (Ctrl+Shift+X), or `play stop` in the terminal
-apps. The voice message that was playing
+clients. The voice message that was playing
 and the ones after it stay missed. Play them with **Talk > Play missed
 voice messages** (Ctrl+P) or `play NAME`.
 

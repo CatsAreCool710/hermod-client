@@ -34,7 +34,7 @@ check() {
     cargo test --frozen --release -p heimdall-core --lib
 }
 
-_cli_pkgdesc="Heimdall push-to-talk for Linux terminals and consoles: a line client, a terminal UI and a background service"
+_cli_pkgdesc="Heimdall push-to-talk for Linux terminals and consoles: the terminal client, the terminal UI and a background service"
 _cli_depends=('openssl' 'alsa-lib' 'zlib' 'brotli' 'zstd' 'gcc-libs' 'glibc')
 _cli_optdepends=('openal: sound through PipeWire or PulseAudio, also in a text console'
                  'gnome-keyring: keep the login in a keyring rather than a private file')

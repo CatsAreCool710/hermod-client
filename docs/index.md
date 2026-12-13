@@ -7,13 +7,13 @@ documentation for the apps:
 
 - `heimdall`, the desktop app for Windows and Linux, made with native
   controls so screen readers work with it;
-- `heimdall-cli`, the line-by-line terminal client for Linux;
-- `heimdall-tui`, the full-screen terminal app for Linux.
+- `heimdall-cli`, the terminal client for Linux, which prints plain
+  lines;
+- `heimdall-tui`, the terminal UI for Linux, a full-screen app.
 
-Heimdall is very experimental. It has not been released, its encryption
-and login code have not had an independent security audit, and updates
-can still mean logging in again, linking devices again and losing local
-history. Read the "Very experimental" section of the
+Heimdall is very experimental. Its encryption and login code have not
+had an independent security audit. Read the "Very experimental" section
+of the
 [README](../README.md#very-experimental) before relying on it.
 
 ## Guides
@@ -47,7 +47,7 @@ history. Read the "Very experimental" section of the
   from scripts and other programs.
 - [Settings, profiles and who can hear](settings.md): the Account and
   Settings dialogs and the `settings` commands, display names, being
-  invisible, who can hear a conversation, mute notifications, mute voice,
+  invisible, who can hear a conversation, Mute notifications, Mute voice,
   volume and read aloud.
 - [Sounds and sound packs](sounds.md).
 - [Making a sound pack](making-sound-packs.md).

@@ -983,7 +983,7 @@ out of the channel's encrypted group only if all of this holds:
 The server's word alone removes nobody from the encrypted group. When
 you make a guest a member, your app writes that into the channel's
 rules with the time, so a server cannot use the guest's old signature
-afterwards. If your computer's clock is more than 5
+afterward. If your computer's clock is more than 5
 minutes off, a guest pass does not let you in, and the app says "This
 invite link did not check out: it does not say what the channel's
 server has for it, or this device's clock is more than 5 minutes off.

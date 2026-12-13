@@ -6,13 +6,10 @@ can host yourself that cannot hear what is said.
 
 ## Very experimental
 
-Heimdall is very experimental. It has not been released, its encryption
-and login code have not had an independent security audit, and its
-protocol, database and saved files still change in ways that break what
-came before: an update can mean setting passwords again, linking devices
-again and losing local history. Don't rely on it yet to keep anything
-private or to reach anyone when it matters. It's written with AI help; see
-[How Heimdall is made](#how-heimdall-is-made).
+Heimdall is very experimental. Its encryption and login code have not
+had an independent security audit. Do not rely on it yet to keep
+anything private or to reach anyone when it matters. It is written with
+AI help; see [How Heimdall is made](#how-heimdall-is-made).
 
 ## Layout
 
@@ -23,7 +20,7 @@ private or to reach anyone when it matters. It's written with AI help; see
   native controls (wxWidgets through wxDragon) so screen readers work with
   it out of the box. The program is called `heimdall`.
 - `crates/heimdall-cli`: the terminal client for Linux, `heimdall-cli`.
-- `crates/heimdall-tui`: the full-screen terminal app for Linux,
+- `crates/heimdall-tui`: the terminal UI for Linux, a full-screen app,
   `heimdall-tui`.
 - `crates/heimdall-mobile`: the engine for the Android app
   (heimdall-android), made callable from Kotlin with UniFFI.
@@ -52,12 +49,14 @@ tools Windows builds need.
 ## Using it
 
 Log in with your address (`kim@example.org`) and password; the app finds
-the server from the address. The window then lists your conversations on
-the left, channels first and then contacts, with the history of the
-selected one beside it, a row of buttons, and an activity log of
-everything the app announced. Echo, a test contact, is in your list by default: talk
-to it and it plays back what you said. Remove it when you're done with it;
-adding a contact named echo brings it back.
+the server from the address. The window then has the sections on the
+left: Contacts, Private channels, Public channels, Local channels,
+Requests and Reports. Beside them are the list of the section shown, the
+history of the selected conversation, a row of buttons, and an activity
+log of everything the app announced. Echo, a test contact, is in your
+contacts by default: talk to it and it plays back what you said. Remove
+it when you are done with it; adding a contact named echo brings it
+back.
 
 - Hold the backtick key (`` ` ``, left of 1) to talk to the selected
   conversation and let go to stop, or press Ctrl+T to start and again to
@@ -65,8 +64,8 @@ adding a contact named echo brings it back.
 - Ctrl+M writes a message. Enter on a message in the history list replies
   to it, and Enter on a voice message plays it.
 - Ctrl+N creates a channel, Ctrl+Shift+A joins one, Ctrl+K adds a contact.
-- File, Account holds what goes with your account to every device; File,
-  Settings (Ctrl+comma) holds what this computer does.
+- **File > Account** holds what goes with your account to every device.
+  **File > Settings** (Ctrl+,) holds what this computer does.
 - F1 lists the keys.
 
 [The desktop app's guide](docs/desktop-app.md) describes the window, every
@@ -99,17 +98,17 @@ Much of Heimdall's code and documentation is written with AI coding tools,
 directed by its maintainer, a programmer who uses a screen reader every
 day. The maintainer reviews the AI's changes before they go in,
 and changes are formatted, linted and tested on Windows and Linux before
-they're committed. Security-sensitive parts are built on established
+they are committed. Security-sensitive parts are built on established
 libraries (OpenMLS, SFrame, OPAQUE, WebAuthn, SQLCipher and others) rather
 than written from scratch, and AI reviews of the design and code are run
 along the way, but none of that replaces an independent audit.
 
-AI can get things wrong in ways that aren't obvious, including in security
-code. If something looks wrong, reads oddly or doesn't work with your screen
+AI can get things wrong in ways that are not obvious, including in security
+code. If something looks wrong, reads oddly or does not work with your screen
 reader, please report it.
 
-If software made with AI isn't for you, that's completely fine, and no hard
-feelings.
+If software made with AI is not for you, that is completely fine, and no
+hard feelings.
 
 ## License
 

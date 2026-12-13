@@ -14,7 +14,7 @@ scripts\build-windows.ps1 -Debug
 scripts\build-windows.ps1 -Run
 #>
 param(
-    # Build without optimisations (faster to build, slower to run).
+    # Build without optimizations (faster to build, slower to run).
     [switch]$Debug,
     # Start the app once it is built.
     [switch]$Run

@@ -1,8 +1,8 @@
 # The terminal UI
 
-`heimdall-tui` is a full-screen terminal app for Linux, for a console, a
-terminal, a small single-board computer or a remote shell; it needs no
-desktop. It shows your conversations, the selected one's history and an activity log, and takes the
+`heimdall-tui` is the terminal UI, a full-screen app for Linux, for a
+console, a terminal, a small single-board computer or a remote shell. It
+needs no desktop. It shows your conversations, the selected one's history and an activity log, and takes the
 same commands as `heimdall-cli` on its command line.
 
 ## Starting it

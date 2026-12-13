@@ -4,7 +4,7 @@
 #
 #   scripts/dev.sh gui NAME        the desktop app as NAME
 #   scripts/dev.sh tui NAME        the terminal UI as NAME (Linux)
-#   scripts/dev.sh cli NAME [ARGS] the line client as NAME (Linux)
+#   scripts/dev.sh cli NAME [ARGS] the terminal client as NAME (Linux)
 #   scripts/dev.sh list            the test people made so far
 #   scripts/dev.sh reset NAME --yes  forget NAME's keys and history
 #   scripts/dev.sh reset --all --yes forget everyone's
@@ -66,7 +66,7 @@ prepare() {
 
 linux_only() {
     if windows || [ "$(uname -s)" != Linux ]; then
-        echo "The terminal apps are for Linux. On Windows, use: scripts/dev.sh gui NAME" >&2
+        echo "The terminal clients are for Linux. On Windows, use: scripts/dev.sh gui NAME" >&2
         exit 1
     fi
 }

@@ -12,7 +12,7 @@ For a menu entry, copy heimdall.desktop to ~/.local/share/applications
 and put heimdall on your PATH (the entry runs "heimdall").
 
 To start it when you log in, put it where it will stay, then turn on
-File, Settings, Window, "Start Heimdall when I log in". That writes
+File > Settings > Window > Start Heimdall when I log in. That writes
 ~/.config/autostart/Heimdall.desktop, which GNOME, KDE, Xfce and most
 desktops run; with a bare window manager such as i3 or sway, add
 "exec heimdall" to its configuration instead.

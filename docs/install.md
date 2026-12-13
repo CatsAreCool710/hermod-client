@@ -210,7 +210,7 @@ scripts\build-windows.ps1
 The script finds the Visual Studio tools, CMake, Ninja and libclang, says
 which are missing with the `winget` command that installs each, fetches
 the protocol submodule if needed, and builds `target\release\heimdall.exe`.
-`-Debug` builds faster but runs slower; `-Run` starts the app afterwards.
+`-Debug` builds faster but runs slower; `-Run` starts the app afterward.
 The first build compiles wxWidgets and takes a while. Keep
 `nvdaControllerClient64.dll` and `SAAPI64.dll` next to the program for
 screen reader speech; the build puts them there.

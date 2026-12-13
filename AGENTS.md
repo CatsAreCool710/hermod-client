@@ -10,8 +10,8 @@ end-to-end encrypted push-to-talk system, and very experimental.
   and SFrame, audio, history (SQLCipher), the control socket, links.
 - `crates/heimdall-gui`: the desktop app (`heimdall`, wxDragon), for
   Windows and Linux.
-- `crates/heimdall-cli` and `crates/heimdall-tui`: the line client and
-  the full-screen terminal UI, Linux only.
+- `crates/heimdall-cli` and `crates/heimdall-tui`: the terminal client
+  and the terminal UI, Linux only.
 - `crates/heimdall-mobile`: the engine for heimdall-android through
   UniFFI (Apache-2.0). Commands and events cross as the control socket's
   JSON; voice as Opus frames through Kotlin's Mic and Speaker. Built with
@@ -45,13 +45,13 @@ line or kept in shell history.
 ## Rules that hold for every change
 
 - **Privacy.** The server must never be able to hear or read what people
-  say, or see their lists or keys. It knows who talks to whom and when,
-  like a Matrix server; content stays end-to-end encrypted (MLS for
-  groups, SFrame for audio). Admins cannot snoop, by design. Never log
-  conversation content, keys, passwords, tokens or login links.
-- **Deniability as in other MLS apps.** Voice is deniable; text and notes
-  are signed. Add nothing that proves who said what to a third party, and
-  never put signatures in abuse reports.
+  say, or see their lists or keys. It knows who talks to whom and when;
+  content stays end-to-end encrypted (MLS for groups, SFrame for audio).
+  Admins cannot snoop, by design. Never log conversation content, keys,
+  passwords, tokens or login links.
+- **Deniability.** Voice is deniable; text and notes are signed. Add
+  nothing that proves who said what to a third party, and never put
+  signatures in abuse reports.
 - **Accessibility, both ways.** Everything works with a screen reader
   (native controls with labels, announcements spoken) and looks right to
   sighted people (clear layout, visible focus, visible text for anything
@@ -60,12 +60,13 @@ line or kept in shell history.
   above all for cryptography, formats and protocols. Write code by hand
   only where no library fits, and say why in the commit. sqlx stays on
   0.8.
-- **Unreleased.** The protocol version stays 1 and there are no
-  compatibility shims: change the format and the code together.
+- **No compatibility shims.** The protocol version stays 1: change the
+  format and the code together.
 - **Names in examples and tests.** Only `example.org`, `example.net`,
   `*.example`, `heimdall.test` and other reserved names, and test people
   such as Kim, Sam and Ana. Never real domains, real people, personal
-  details or local paths. Do not name other push-to-talk products.
+  details or local paths. Do not name other push-to-talk, voice or chat
+  products, and do not compare Heimdall with them.
 - **Never commit local data.** `dev/`, databases, `.env` files, keys and
   passwords stay out; the pre-commit hook refuses them.
 

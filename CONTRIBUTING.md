@@ -27,7 +27,7 @@ history:
 scripts/dev.sh gui kim     # the desktop app as Kim
 scripts/dev.sh gui sam     # a second window, as Sam
 scripts/dev.sh tui ana     # the terminal UI as Ana (Linux)
-scripts/dev.sh cli ana     # the line client as Ana (Linux)
+scripts/dev.sh cli ana     # the terminal client as Ana (Linux)
 scripts/dev.sh reset kim --yes
 ```
 
@@ -35,9 +35,9 @@ Log in as `kim@heimdall.test` with the password from
 `../heimdall-server/scripts/dev.sh accounts`. Each run rebuilds the
 program and copies it in, keeping the data folder.
 
-## Licence
+## License
 
-Contributions are under the licence of what they change: the Apache
+Contributions are under the license of what they change: the Apache
 License, version 2.0, in `crates/heimdall-core` and
 `crates/heimdall-mobile`, and the GNU Affero
 General Public License, version 3 only, everywhere else. See the README.
@@ -55,7 +55,7 @@ General Public License, version 3 only, everywhere else. See the README.
 
 Commit messages are [Conventional Commits](https://www.conventionalcommits.org):
 `TYPE(SCOPE): what changed`, such as `feat(rooms): let channel admins take
-the floor` or `fix: keep the talk key working after reconnecting`. Types:
+the floor` or `fix: keep the push-to-talk key working after reconnecting`. Types:
 `feat` `fix` `perf` `refactor` `docs` `test` `build` `ci` `chore` `style`
 `revert`. A `!` after the type marks a breaking change. Dev builds' notes
 list these, so the commit-msg hook and CI check them.
@@ -96,7 +96,7 @@ number of commits, and X.Y.Z is the version in `Cargo.toml`, or the next
 patch version once that one is released. Only `HEIMDALL_RELEASE=1` makes a
 release build, named `X.Y.Z`. Every build also records its commit, that
 commit's date, whether files had changes on top, and the protocol commit:
-`heimdall --version` and Help, About Heimdall show them, and crash
+`heimdall --version` and **Help > About Heimdall** show them, and crash
 reports, the log and diagnostic reports include them.
 
 `protocol/` is the heimdall-protocol repository, pinned to one commit.
@@ -106,7 +106,7 @@ Pushing refuses a pin to a protocol commit that is not pushed yet.
 
 ## Changelog and releases
 
-Two channels, from two branches, as Heidrun has them: `main` holds only
+Two channels, from two branches: `main` holds only
 released versions; everything else happens on `dev`.
 
 | Channel | Branch | How it is published |
@@ -176,10 +176,10 @@ Heimdall itself is written with a lot of help from AI coding tools; see the
 welcome too, on the same terms as any other:
 
 - Say in the pull request that you used one, and which.
-- You're responsible for the change: read all of it, build it, test it, and
+- You are responsible for the change: read all of it, build it, test it, and
   be ready to explain it.
 - Changes to encryption, login or what the server can see need a clear
-  explanation of why they're safe, whoever or whatever wrote them.
+  explanation of why they are safe, whoever or whatever wrote them.
 - Coding agents: see [AGENTS.md](AGENTS.md) for the layout, commands and
   rules they most often need.
 

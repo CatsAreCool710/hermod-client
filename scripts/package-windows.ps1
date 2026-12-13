@@ -50,7 +50,7 @@ $build = if ($Matches[3]) { $Matches[3] }
     elseif ($env:HEIMDALL_BUILD_NUMBER) { $env:HEIMDALL_BUILD_NUMBER }
     else { (git -C $root rev-list --count HEAD).Trim() }
 $number = "$($Matches[1]).$build"
-# The licences of the screen reader DLLs, shipped with them.
+# The licenses of the screen reader DLLs, shipped with them.
 $licenses = Join-Path $root 'crates\heimdall-gui\windows'
 $licenseFiles = 'LICENSE-NVDA.txt', 'LICENSE-Tolk.txt'
 foreach ($f in $licenseFiles) {
