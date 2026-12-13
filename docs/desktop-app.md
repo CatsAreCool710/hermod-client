@@ -82,7 +82,19 @@ that keeps running does
 not have the link on its command line, where other programs on the
 computer could read it. For the short time the first copy runs, the
 link is on its command line, because that is how the desktop hands a
-link over.
+link over: Windows and the Linux desktops start the program that is
+registered for `heimdall://` links with the link as its argument.
+Nothing the app does changes that. While that copy runs:
+
+- Other programs that run as you can read its command line.
+- On Linux, programs of the other users of the computer can read it
+  too, unless the system hides other users' processes from them.
+- On Windows, a computer that is set to record the command line of
+  every program that starts keeps the link in its security log, which
+  its administrators can read.
+
+To keep a link off every command line, copy it and use **File > Paste
+a link**.
 
 A link to a public channel holds no secret. When the app is not
 running, the copy that starts with such a link keeps running as the
