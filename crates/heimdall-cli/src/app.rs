@@ -2106,6 +2106,7 @@ pub(crate) fn on_event(
         | Event::ChannelLink { .. }
         | Event::ChannelLinks { .. }
         | Event::ContactLink { .. }
+        | Event::PairTicket { .. }
         | Event::ContactLinks { .. }
         | Event::PublicChannels { .. }
         | Event::JoinRequests { .. }

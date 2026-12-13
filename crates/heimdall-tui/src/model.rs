@@ -1910,6 +1910,7 @@ impl Model {
             | Event::ChannelLink { .. }
             | Event::ChannelLinks { .. }
             | Event::ContactLink { .. }
+            | Event::PairTicket { .. }
             | Event::ContactLinks { .. }
             | Event::PublicChannels { .. }
             | Event::JoinRequests { .. }

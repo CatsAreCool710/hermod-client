@@ -2922,3 +2922,66 @@ async fn a_guest_and_a_listener_on_another_server() {
     )
     .await;
 }
+
+/// An owner makes a pairing ticket in their app, the other server's
+/// operator enters it on that server's command line, and the two
+/// servers' people reach each other.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_pairs_their_server_with_another() {
+    // Each server talks only to the servers on its allow list.
+    let servers = start_federated(&[ORG, NET], |_| "mode = \"allowlist\"".into()).await;
+    let mut root = Client::logged_in(&servers[0], "Root").await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    sam.send(Command::AddContact(at("Bo", NET)));
+    sam.wait_say(&format!(
+        "You can't add bo@{NET}: your server does not talk to {NET}."
+    ))
+    .await;
+
+    // Someone with no role on the server makes no ticket, and an owner
+    // makes only one that lasts up to a day.
+    let said = |text: &'static str| move |e: &Event| matches!(e, Event::Say(t) | Event::Warning(t) if t.contains(text));
+    sam.send(Command::PairTicket { minutes: None });
+    sam.wait(said("Only server staff can do that.")).await;
+    for minutes in [0, 1441] {
+        root.send(Command::PairTicket {
+            minutes: Some(minutes),
+        });
+        root.wait(said(
+            "A pairing ticket lasts from 1 minute to 1440 minutes, which is 24 hours.",
+        ))
+        .await;
+    }
+    root.send(Command::PairTicket { minutes: Some(10) });
+    let made = root.wait(|e| matches!(e, Event::PairTicket { .. })).await;
+    let Event::PairTicket { ticket, about } = made else {
+        unreachable!()
+    };
+    assert!(
+        ticket.starts_with(&format!("heimdall-pair:{ORG}#")),
+        "{about}"
+    );
+    assert!(
+        about.starts_with(&format!(
+            "It pairs one server with {ORG}, once, and ends at "
+        )),
+        "{about}"
+    );
+    assert!(
+        about.ends_with("They run heimdall-server federation pair use and enter it."),
+        "{about}"
+    );
+    // Nothing the app said before that event holds the ticket.
+    let secret = ticket.split_once('#').unwrap().1;
+    let (_, before) = root.earlier().split_last().unwrap();
+    assert!(before.iter().all(|line| !line.contains(secret)));
+
+    // The other server's operator enters it, and the owner is told.
+    servers[1].run(&["federation", "pair", "use"], &format!("{ticket}\n"));
+    root.wait(said(&*format!("This server is paired with {NET}").leak()))
+        .await;
+    // The running server there reads its lists within seconds.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    befriend_across(&mut sam, &mut kim).await;
+}

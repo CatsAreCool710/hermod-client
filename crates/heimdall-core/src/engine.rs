@@ -52,6 +52,7 @@ mod local;
 mod messages;
 mod moderation;
 mod outbox;
+mod pairing;
 mod passes;
 mod people;
 mod reporting;
@@ -102,6 +103,7 @@ pub use contact_links::{
 pub use listen::{ListenMode, Listening, SwitchAnnounce};
 pub use listening::{ListenAct, listening_lines};
 pub use local::{local_account_words, local_cannot_reach};
+pub use pairing::pair_ticket_words;
 pub use passes::{guest_pass_words, guest_words, listener_words};
 pub use people::{Hearer, describe_audience};
 
@@ -505,6 +507,15 @@ pub enum Command {
         on: bool,
         #[serde(default)]
         leave: bool,
+    },
+    /// As one of the server's owners: make a pairing ticket, which lets
+    /// one other server pair with this one, so that each is on the
+    /// other's allow list. It lasts `minutes`, from 1 to 1440, or 30
+    /// if none. Answered with [`Event::PairTicket`], or the server says
+    /// why not.
+    PairTicket {
+        #[serde(default)]
+        minutes: Option<u32>,
     },
     /// Say whom this account blocks.
     ListBlocked,
@@ -1337,6 +1348,11 @@ pub enum Event {
     /// this account a contact request. `about` says how long it lasts
     /// and how many people it lets do that.
     ContactLink { link: String, about: String },
+    /// A new pairing ticket of this account's server, to copy or show,
+    /// this once: whoever holds it can pair one server with this one
+    /// ([`Command::PairTicket`]). `about` says when it ends and what to
+    /// do with it.
+    PairTicket { ticket: String, about: String },
     /// This account's open contact links, with `lines` to say or show.
     /// Never a link itself.
     ContactLinks {
@@ -2864,6 +2880,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     key_moves: HashMap<String, tokio::time::Instant>,
     /// The soonest of those.
     key_move_at: Option<tokio::time::Instant>,
+    /// The pairing tickets this device made that the server has not
+    /// answered for yet.
+    pair_tickets: Vec<heimdall_proto::JoinTicket>,
     /// Where the push-to-talk key talked when that was last looked at.
     key_now: Option<Target>,
     /// The held channel the apps were last told.
@@ -3990,6 +4009,7 @@ async fn session<M: Mic, S: Speaker>(
         passes: HashMap::new(),
         key_moves: HashMap::new(),
         key_move_at: None,
+        pair_tickets: Vec::new(),
         key_now: None,
         held_said: None,
         listening_told: None,
@@ -8494,6 +8514,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::Unblock(who) => self.block(who, false),
             Command::SetInvitesFrom(from) => self.set_invites_from(from),
             Command::SetLocalAccount { on, leave } => self.set_local_account(on, leave),
+            Command::PairTicket { minutes } => self.pair_ticket(minutes),
             Command::ListBlocked => {
                 let people: Vec<String> = self
                     .blocked_people
@@ -9379,6 +9400,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             ServerMessage::RestartCancelled => {
                 self.say("The planned server restart is canceled.");
+            }
+            ServerMessage::PairTicketCreated { hash, expires_at } => {
+                self.pair_ticket_created(&hash, expires_at);
             }
             ServerMessage::Restarting { seconds } => {
                 // The server closes the connection next; the session is

@@ -189,6 +189,7 @@ const ID_CONTACT_LINKS: i32 = 1145;
 const ID_CH_LISTENER: i32 = 1146;
 const ID_CH_UNLISTENER: i32 = 1147;
 const ID_CH_KEEP_GUEST: i32 = 1148;
+const ID_ADMIN_PAIR: i32 = 1149;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -1872,6 +1873,12 @@ impl App {
                 Clipboard::get().set_text(&link);
                 self.say(&format!("Copied a contact link. {about}"));
             }
+            // Copied, and not read out: the ticket is letters and
+            // digits that mean nothing spoken.
+            Event::PairTicket { ticket, about } => {
+                Clipboard::get().set_text(&ticket);
+                self.say(&format!("Copied a pairing ticket. {about}"));
+            }
             // The list of invite links opens on the main window.
             event @ Event::ChannelLinks { .. } => return Some(event),
             // So does the list of contact links.
@@ -3384,6 +3391,23 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
             ) {
                 app.borrow()
                     .send_msg(ClientMessage::Admin(AdminRequest::Announce { text }));
+            }
+        }
+        ID_ADMIN_PAIR => {
+            let question = "A pairing ticket lets one other server pair with this one: each \
+                goes on the other's allow list. How many minutes should the ticket last, \
+                from 1 to 1440?";
+            let Some(typed) = ask_with(&frame, question, "Pair with another server", "30") else {
+                return;
+            };
+            match typed.trim().parse::<u32>() {
+                Ok(minutes) => app.borrow().send(Command::PairTicket {
+                    minutes: Some(minutes),
+                }),
+                Err(_) => app.borrow_mut().say(&format!(
+                    "{} is not a number of minutes. Nothing changed.",
+                    typed.trim()
+                )),
             }
         }
         ID_ADMIN_RESTART => {
@@ -5202,6 +5226,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
                     ID_ADMIN_RESTART,
                     "Schedule a r&estart...",
                     "Restart the server later, warning everyone now and as it gets closer",
+                )
+                .append_item(
+                    ID_ADMIN_PAIR,
+                    "Pair &with another server...",
+                    "Make a ticket that puts this server and one other on each other's allow lists",
                 );
         }
         let admin_menu = admin_menu

@@ -193,6 +193,9 @@ pub fn event_lines(event: &Event, attached: bool) -> Vec<String> {
         }],
         Event::ChannelLinks { lines, .. } => lines.clone(),
         Event::ContactLink { link, about } => vec![format!("Contact link: {link} {about}")],
+        Event::PairTicket { ticket, about } => {
+            vec![format!("Pairing ticket: {ticket}"), about.clone()]
+        }
         Event::ContactLinks { lines, .. } => lines.clone(),
         Event::PublicChannels { lines, .. } => lines.clone(),
         // Each program asks it its own way.
@@ -1707,7 +1710,7 @@ Invites: server invite create creates a code that lets one person sign up, even 
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
 Server moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the admins of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL (or close) deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. server channel-suspend CHANNEL closes a channel for everyone and puts out those in it, without deleting anything, until server channel-unsuspend CHANNEL; add because and a reason for the record if you like, as in server channel-suspend Lobby because spam. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
 Server admins: server shows the settings, sign-up requests and the accounts too. server signups closed, approval or open. server approve NAME, reject NAME, disable NAME, enable NAME. server local NAME makes an account local to this server, after asking: other servers are told nothing about it, it reaches no other server, and the person cannot change it back; server federated NAME lets it reach other servers again. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
-Server owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server talk-limit 90s (or turn 90s) sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, public-channels and private-channels (everyone, staff, admins for the server's admins and owners only, or nobody), channels-per-account (public channels one account can have), private-channels-per-account (invite-only ones), public-members-per-channel and private-members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; owners are made on the server itself.
+Server owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server pair makes a pairing ticket, shown once, that lets one other server pair with this one, so that each is on the other's allow list; it lasts 30 minutes, or as many as you add, as in server pair 60. Give it to the other server's operator, who enters it there with heimdall-server federation pair use. server talk-limit 90s (or turn 90s) sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, public-channels and private-channels (everyone, staff, admins for the server's admins and owners only, or nobody), channels-per-account (public channels one account can have), private-channels-per-account (invite-only ones), public-members-per-channel and private-members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; owners are made on the server itself.
 Audio: audio says the microphone and speakers in use, and whether you are deafened. audio devices lists them, numbered; audio microphone N and audio speakers N choose one, or default. audio deafen stops every voice playing, and again starts them; audio deafen on or off for one way. audio vox (or audio voice-activity) turns voice activity on or off: talking starts when you speak and stops when you go quiet. They hold for every Heimdall app on this computer.
 Settings: settings list shows every setting, its value and what it does. settings get NAME; settings set NAME VALUE, as in settings set display-name Sam Jones or settings set say-listeners off.
 Sounds: sounds show lists each sound, numbered, on or off; sounds play N plays one, sounds off N and sounds on N turn it off and on, sounds set N FILE gives it your own file, sounds reset N the built-in one. sounds volume PERCENT sets how loud sounds play, 0 to 100, 50 by default. sounds lists the sound packs. sounds NAME uses one; sounds built-in goes back to the built-in sounds. sounds new NAME creates a pack from the built-in sounds, to change. sounds play plays them all.
@@ -1858,7 +1861,7 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
             | "remove-admin" | "staff" | "channels" | "close" | "delete" | "channel-remove"
             | "channel-allow" | "channel-suspend" | "channel-unsuspend" | "block" | "unblock"
             | "reports" | "warn" | "suspend" | "unsuspend" | "restrict" | "unrestrict" | "local"
-            | "federated",
+            | "federated" | "pair",
         ) => sub.as_str(),
         (_, "") => {
             return Input::Say(format!(
@@ -2070,6 +2073,18 @@ fn command(group: &str, word: &str, rest: &str, ctx: &Context) -> Input {
             text: rest.to_string(),
         }),
         "announce" => need("the announcement"),
+        "pair" => match rest {
+            "" => Input::Engine(Command::PairTicket { minutes: None }),
+            minutes => match minutes.parse::<u32>() {
+                Ok(minutes) => Input::Engine(Command::PairTicket {
+                    minutes: Some(minutes),
+                }),
+                Err(_) => Input::Say(
+                    "Type server pair, or server pair and how many minutes the pairing ticket lasts, from 1 to 1440."
+                        .into(),
+                ),
+            },
+        },
         "restart" => {
             let (wait, reason) = match rest.split_once(char::is_whitespace) {
                 Some((w, r)) => (w, r.trim()),
@@ -6288,6 +6303,28 @@ mod tests {
             })))
         ));
         assert!(matches!(run("server restart", None), Input::Say(_)));
+        assert!(matches!(
+            run("server pair", None),
+            Input::Engine(Command::PairTicket { minutes: None })
+        ));
+        assert!(matches!(
+            run("server pair 60", None),
+            Input::Engine(Command::PairTicket { minutes: Some(60) })
+        ));
+        assert!(matches!(run("server pair soon", None), Input::Say(_)));
+        // The ticket on a line of its own, then what to do with it.
+        let made = Event::PairTicket {
+            ticket: "heimdall-pair:example.org#AAECAwQFBgcICQoLDA0ODw".into(),
+            about: "It pairs one server with example.org, once.".into(),
+        };
+        let lines = event_lines(&made, false);
+        assert_eq!(
+            lines,
+            [
+                "Pairing ticket: heimdall-pair:example.org#AAECAwQFBgcICQoLDA0ODw",
+                "It pairs one server with example.org, once."
+            ]
+        );
     }
 
     #[test]

@@ -53,7 +53,7 @@ pub(super) struct Passes {
 
 /// "at 18:00" for a time today, "on Mon 18:00" or "on 3 Mar 18:00" for
 /// a later one, in the user's time zone.
-fn ends_words(until: u64) -> String {
+pub(super) fn ends_words(until: u64) -> String {
     let when = crate::history::when(i64::try_from(until).unwrap_or(i64::MAX));
     if when.contains(' ') {
         format!("on {when}")

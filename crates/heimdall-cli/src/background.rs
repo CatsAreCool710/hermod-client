@@ -145,6 +145,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
                         | Event::ChannelLink { .. }
                         | Event::ChannelLinks { .. }
                         | Event::ContactLink { .. }
+                        | Event::PairTicket { .. }
                         | Event::ContactLinks { .. }
                         | Event::PublicChannels { .. }
                         | Event::JoinRequests { asked: true, .. }

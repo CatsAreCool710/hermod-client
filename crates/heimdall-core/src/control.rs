@@ -104,6 +104,9 @@ pub fn allowed(command: &Command) -> bool {
             | Command::ContactLink(_)
             | Command::SetNickname { .. }
             | Command::ChannelLink(_)
+            // A pairing ticket is an admin request with a ticket made here,
+            // which the socket carries anyway.
+            | Command::PairTicket { .. }
             | Command::AddContact(_)
             | Command::Remove(_)
             | Command::Who(_)
@@ -1169,6 +1172,8 @@ mod tests {
         )));
         assert!(got_rx.try_recv().is_err());
         assert!(other_rx.try_recv().is_err());
+        // So does making a pairing ticket, as a channel's invite link does.
+        assert!(allowed(&Command::PairTicket { minutes: None }));
         asker.finish();
         drop(hub);
     }
