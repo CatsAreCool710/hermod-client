@@ -75,9 +75,12 @@ pub fn check_storage() -> Result<String, MobileError> {
         );
         let wrong_key_refused = open([1; 32]).await.is_err();
 
-        let _ = history::destroy(&store);
+        // Nothing of the check is left behind, and a file that will
+        // not go is said.
+        let deleted = history::destroy(&store);
         links::forget_store_key(&store);
         let _ = std::fs::remove_file(&store);
+        deleted.map_err(|e| failed("deleting", e))?;
 
         match (read, wrong_key_refused) {
             (true, true) => Ok(

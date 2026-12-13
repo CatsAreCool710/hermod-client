@@ -458,14 +458,28 @@ pub fn destroy(key_store: &Path) -> anyhow::Result<()> {
     for end in ["", "-wal", "-shm"] {
         let mut file = path.clone().into_os_string();
         file.push(end);
-        match std::fs::remove_file(&file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(e).with_context(|| format!("deleting {}", file.display()));
-            }
-            _ => {}
-        }
+        remove(Path::new(&file)).with_context(|| format!("deleting {}", file.display()))?;
     }
     Ok(())
+}
+
+/// Deletes a file; one that is not there is as good as deleted. On
+/// Windows a file closed a moment ago can still be held, by the thread
+/// that closed it or by a scanner, and is refused as in use (error
+/// 32): tried again for up to a second.
+fn remove(file: &Path) -> std::io::Result<()> {
+    const IN_USE: i32 = 32;
+    let mut tries = 0;
+    loop {
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if cfg!(windows) && e.raw_os_error() == Some(IN_USE) && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            done => return done,
+        }
+    }
 }
 
 fn unix_now() -> i64 {
