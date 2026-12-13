@@ -259,7 +259,7 @@ an item is no longer there, the review does not list it.
 
 ## Reports to a channel's admins
 
-A channel's admins are its staff: its owners, admins and moderators.
+A channel's admins are its staff: its Owners, Admins and Moderators.
 They are members of the channel who run it. They are not your server's
 staff, and they can act in the channel: kick, ban, or delete an item
 for everyone. So a report about what someone did in a channel can go
@@ -349,7 +349,7 @@ In the terminal clients:
 | `channel reports on [in CHANNEL]` | Admins | The channel takes them again. This is the default. |
 
 In the desktop app, **Channel settings... > Reports to the admins...**
-sets the same, for admins and owners. **Channel > Channel info** says
+sets the same, for Admins and Owners. **Channel > Channel info** says
 "Takes no reports to its admins." for a channel that takes none.
 
 Act on a report with what the channel gives you. You have no powers
@@ -426,7 +426,7 @@ The conversation is named only to the server that hosts it.
 
 ## For server staff
 
-Moderators, admins and owners of a server read its reports. A new one
+Moderators, Admins and Owners of a server read its reports. A new one
 is announced as "A new report is waiting for the server's admins:
 see Admin, Reports." in the desktop app, and as
 "New report 4: sam@example.org reported kim@example.net. Type server
@@ -462,7 +462,7 @@ where it came from. The buttons are:
 - **Act on the account...**: for a report about a person, lists what
   you can do to that account: **Warn...**, **Suspend...**, **End the
   suspension**, **Keep out of public channels...** and **Let back into
-  public channels**. Suspending is for admins and owners. The server's
+  public channels**. Suspending is for Admins and Owners. The server's
   record then names this report with what you did. The report stays
   open until you resolve it. See
   [acting on an account](#acting-on-an-account).
@@ -501,27 +501,27 @@ the server with your address.
   and your text. It reaches them now if one of their apps is logged in,
   and at their next login otherwise. Do not quote a report in it: the
   reporter showed those items to the staff, not to the person reported.
-  Moderators, admins and owners can warn.
+  Moderators, Admins and Owners can warn.
 - **A suspension.** The account cannot log in for a time, from one
   minute to five years, and it ends by itself. The person is logged out
   on every device at once and is told until when, and the reason if
-  you give one, at most 500 characters. Admins and owners can suspend,
+  you give one, at most 500 characters. Admins and Owners can suspend,
   and end a suspension early.
 - **Keeping the account out of public channels.** The account opens no
   public channel and creates no public channel, until a staff member
   lets it back in. Its contacts and invite-only channels are not touched. The
   person is told that an admin did this, not why: a reason you give is
-  for the server's record only. Moderators, admins and owners can do
+  for the server's record only. Moderators, Admins and Owners can do
   this. With a full address on another server, such as
   `sam@example.net`, it keeps that account out of the public channels
   your server hosts.
 
 You act on nobody at your own role or above, and not on your own
-account. An owner is acted on only with the operator commands on the
+account. An Owner is acted on only with the operator commands on the
 server. Only an account on your own server can be warned or suspended.
 
 In the desktop app, **Admin > Accounts...** lists the accounts, for
-admins and owners. Each row says what holds for the account, as in
+Admins and Owners. Each row says what holds for the account, as in
 "sam, suspended until 19 December 14:00, kept out of public channels".
 Choose an account, then what to do with it. The list offers what fits:
 **Warn...**, **Suspend...** or **End the suspension**, **Keep out of
@@ -571,13 +571,13 @@ the staff some other way.
 
 When a channel itself is the problem, your server's staff can suspend
 it. A suspended channel opens for nobody until a staff member lifts the
-suspension. Moderators, admins and owners can do this, for any channel
+suspension. Moderators, Admins and Owners can do this, for any channel
 your server hosts, public or invite-only.
 
 - Everyone who has the channel open is put out and told "An admin of
   example.org suspended General. Nobody can open it until the suspension
   is lifted. It stays in your channels, with its history."
-- Nobody can open it while it lasts: not its members, not its owners,
+- Nobody can open it while it lasts: not its members, not its Owners,
   and not the staff. People on other servers are put out and refused in
   the same way.
 - Nothing is deleted. The channel keeps its history, its members, its

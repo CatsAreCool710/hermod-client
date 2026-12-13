@@ -176,7 +176,7 @@ server, and it holds only for the public channels that server hosts.
 
 An invite link to an invite-only channel lasts for a set time and lets
 a set number of people in. The person who made it chose both. Ask one
-of the channel's admins, or whoever sent the link, for a new one. The
+of the channel's Admins, or whoever sent the link, for a new one. The
 channel is not added to your list.
 
 "This invite link no longer works." means the link was revoked, or the
@@ -197,12 +197,12 @@ one.
 
 You were in this invite-only channel, and have not opened it for 365
 days. The channel stays in your list with its history. Ask one of its
-admins for a new invite link and join with it: the channel then opens
+Admins for a new invite link and join with it: the channel then opens
 again.
 
 ### "Only Den's staff can invite people to it."
 
-The channel's admins let only its owners, admins and moderators invite
+The channel's Admins let only its Owners, Admins and Moderators invite
 people. Ask one of them to invite the person.
 
 ### "General is an invite-only channel. Ask to join it, and its admins can let you in."
@@ -210,12 +210,12 @@ people. Ask one of them to invite the person.
 The name is that of an invite-only channel on the server's public list.
 Its name does not let anyone in. Choose **Conversations > Public
 channels...**, select the channel and choose **Ask to join**, or type
-`channel ask General` in the terminal clients. An admin of the channel
+`channel ask General` in the terminal clients. An Admin of the channel
 then lets you in or declines.
 
 ### "You cannot ask to join General right now. Try again later."
 
-One of the channel's admins answered a request of yours in the last 24
+One of the channel's Admins answered a request of yours in the last 24
 hours, the channel has 100 requests waiting, or you asked to join
 channels too often in a short time. Wait and ask again, or ask a member
 for an invite link.
@@ -232,8 +232,8 @@ instead.
 The channel has as many members as its server allows one channel, and
 you are not one of them. The members counted are the accounts that
 opened it in the last 30 days. A new server allows 100 in an invite-only
-channel and 1,000 in a public one; its owners can change both, and its
-admins can give one channel its own number. For a channel on another
+channel and 1,000 in a public one; its Owners can change both, and its
+Admins can give one channel its own number. For a channel on another
 server the message names that server, as in "Lobby on example.net is
 full: it has 1000 members, the most example.net allows.": the server
 that hosts a channel sets its limit.
@@ -264,7 +264,7 @@ for a higher number.
 
 The staff of the server that hosts the channel suspended the channel
 itself. This is not about your account: nobody can open the channel,
-its owners included. The channel stays in your list, closed, with the
+its Owners included. The channel stays in your list, closed, with the
 history you have. Nothing in it is deleted on the server. You are not
 told why. The app says this once for each channel. When the staff lift
 the suspension, the channel opens the next time you connect.
@@ -340,7 +340,7 @@ between the two servers.
 
 You invited someone on another server, put someone on another server
 on the staff, or changed the list of servers, in a channel that is on
-your server only. One of the channel's owners can open it: **Channel >
+your server only. One of the channel's Owners can open it: **Channel >
 Channel settings... > Open to other servers...**, or `channel open`.
 The channel then moves to a new address and its old links stop working.
 See [channels on your server
@@ -350,7 +350,7 @@ only](other-servers.md#channels-on-your-server-only).
 
 The link starts with `heimdall://local-channel/`, and your account is
 on another server. Ask whoever sent it whether one of the channel's
-owners can open the channel to other servers, and then for a new link.
+Owners can open the channel to other servers, and then for a new link.
 
 ### "This server does not talk to other servers, so its channels live on it only."
 
@@ -372,7 +372,7 @@ none.
 Either example.org has no channel of that name, or the channel is on
 example.org only. The two get the same answer, so that nobody on
 another server can tell which channels a server keeps to itself. After
-an owner opens a channel, another server can take up to 5 minutes to
+an Owner opens a channel, another server can take up to 5 minutes to
 find it.
 
 ### A channel link from before an update no longer works

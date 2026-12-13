@@ -84,13 +84,13 @@ filled in; type the password, or Enter to use the saved login. See
 ## Creating an account
 
 Whether you can create an account depends on the server: sign-ups may be
-open, need an admin's approval, or be closed, in which case you need an
+open, need an Admin's approval, or be closed, in which case you need an
 invite. Each app asks for the address you want, the password twice
 (checked before anything is sent), an invite code or link if you have
 one, and a note for the server's admins.
 
 Then one of three things happens: you are logged in; the account waits
-for an admin to approve it, and the app says so (log in once it is
+for an Admin to approve it, and the app says so (log in once it is
 approved); or the server says why not, such as sign-ups closed, the name
 taken, or the invite used up.
 

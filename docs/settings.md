@@ -315,7 +315,7 @@ one step lower if your connection could not keep up the last time
 (packets lost, a long round trip, or sending falling behind), down to
 ultra low; it comes back up a step after three smooth times, to standard
 at most. High is
-only ever chosen, as it takes the most data. A channel's admins may set the lowest
+only ever chosen, as it takes the most data. A channel's Admins may set the lowest
 and highest voice quality members may send there (`channel quality`, or
 the desktop app's Channel, Channel settings, Voice quality); your app
 follows it.

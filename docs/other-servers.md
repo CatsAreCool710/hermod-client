@@ -163,7 +163,7 @@ sign does the same, as in `channel create #General`. The app says
 servers. Your server can see who is in it, and so can the server of
 anyone in it."
 
-An owner can open a channel to other servers later: **Channel > Channel
+An Owner can open a channel to other servers later: **Channel > Channel
 settings... > Open to other servers...**, or `channel open` in the
 terminal clients. The app asks first: "Opening General to other servers
 moves it to #General@example.org. Old links stop working." Then:
@@ -198,7 +198,7 @@ server. If `&General` is in your channels, leave it before you join a
 A server has one public channel of a name. The name counts once for
 channels on that server only and channels open to other servers
 together: where `&General` exists, nobody can create
-`#General@example.org`, and an owner cannot open another channel under
+`#General@example.org`, and an Owner cannot open another channel under
 that name.
 
 A public channel, and an invite-only channel on the public list, cannot
@@ -274,20 +274,20 @@ each person is on.
 ### The public list of another server
 
 A server has a public list of channels: its public channels, and the
-invite-only channels their owners put there. You can read the list of
+invite-only channels their Owners put there. You can read the list of
 any server that talks to yours.
 
 - In the desktop app, choose **Conversations > Public channels...** and
   then **Another server...**, and type the domain. In the terminal
   clients, type `channel browse example.org`.
 - **Join** joins a public channel there. **Ask to join**, or `channel
-  ask #General@example.org`, asks the admins of an invite-only channel
+  ask #General@example.org`, asks the Admins of an invite-only channel
   to let you in. The app says "Asked to join General on example.org."
   and the rest as for a channel on your own server.
 - Your server passes the request to the channel's server, which keeps
-  your address and the time for the channel's admins. Your own server
+  your address and the time for the channel's Admins. Your own server
   learns that you asked to join that channel.
-- The answer comes from an admin's app to yours: an invitation, or
+- The answer comes from an Admin's app to yours: an invitation, or
   "Your request to join General on example.org was declined."
 - When the servers do not talk, the app says "Your server does not talk
   to example.org, so its public list cannot be shown." or "example.org
@@ -306,9 +306,9 @@ invite-only channels. Federation is off by default.
 
 ## Channel staff on other servers
 
-The staff of a channel can be on any server. An owner of `Lobby` on
-`example.org` can make `kim@example.net` a moderator, an admin or an
-owner, and Kim then does from her own server everything that role
+The staff of a channel can be on any server. An Owner of `Lobby` on
+`example.org` can make `kim@example.net` a Moderator, an Admin or an
+Owner, and Kim then does from her own server everything that role
 allows:
 
 - kick and ban people, and lift a ban;
@@ -316,10 +316,10 @@ allows:
   history, the voice quality and the welcome message;
 - take over from whoever is talking, nudge the whole channel and delete
   someone else's message or voice message for everyone;
-- as an owner, choose the staff, make the channel invite-only or public,
+- as an Owner, choose the staff, make the channel invite-only or public,
   and delete it.
 
-The channel stays on the server that hosts it. When an owner on another
+The channel stays on the server that hosts it. When an Owner on another
 server makes it invite-only or public again, it gets its new key there.
 The apps of people on every server then join it again, and a message
 written in those seconds waits for them: see
@@ -360,7 +360,7 @@ there. It was taken off your channels."
 ## Which servers a channel takes people from
 
 A channel takes people from every server that its own server talks to.
-An owner or admin of the channel can make a list of servers instead.
+An Owner or Admin of the channel can make a list of servers instead.
 The channel then takes people only from the servers on its list. A
 channel has no list to start with.
 
@@ -371,8 +371,8 @@ channel, cannot find it by its name from their server, and is removed
 from it when the list changes. A list has at most 64 servers.
 
 In the desktop app, select the channel, choose **Channel > Channel
-settings...** and use these buttons. They are there for admins
-and owners.
+settings...** and use these buttons. They are there for Admins
+and Owners.
 
 - **Allow a server...** asks "Which server may people in Lobby be on?"
   Type the server's domain, such as `example.net`. The first server
@@ -668,7 +668,7 @@ What a block of a server does not do:
 
 - It does not hide you. In a channel you share, they still hear and read
   what you send, and they see you there. To keep them out of a channel,
-  ask the channel's admins.
+  ask the channel's Admins.
 - It does not remove them from the lists. They still show in a channel's
   **Who can hear**, and a contact on that server stays in your contacts.
   You can still write and talk to them; you do not get what they answer.
@@ -696,7 +696,7 @@ at most 500 servers; at the limit the app says "You block 500 servers
 already. Unblock one first."
 
 Blocking a person does not hide what that person sends in a channel. To
-keep someone out of a channel, ask the channel's admins.
+keep someone out of a channel, ask the channel's Admins.
 
 In the desktop app, **Conversations > Blocked people and servers...**
 lists whom you block. The same button is in **File > Account > Invites**.
@@ -942,18 +942,18 @@ that other servers can reach stays in your list and reads "cannot be
 reached" until the admins end it.
 
 A server can also start every new account as local. You can change that
-for your own account as above, unless an admin set it.
+for your own account as above, unless an Admin set it.
 
 Making an account local does not take back what other servers learned
 before. A server that hosted a conversation with you still has its
 record of it, and people there keep what you sent them.
 
-For server staff: an admin or owner makes an account local with
+For server staff: an Admin or Owner makes an account local with
 **Admin > Accounts...**, then **Make local to this server...**, which
 asks first, or with `server local NAME`. **Let reach other servers
 again**, or `server federated NAME`, ends it. The list of accounts says
 "local to this server" for an account whose owner chose it and "local
-to this server, set by the admins" for one an admin set. You do not
+to this server, set by the admins" for one an Admin set. You do not
 change your own account this way.
 
 ## What other servers learn

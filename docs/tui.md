@@ -61,7 +61,7 @@ there is one; Enter on the password logs in with the password typed.
 - **Signing up (F2).** The address (a bare name will do with an invite
   link), the password twice, an invite code or link if you have one, and
   a note for the server's admins. Enter goes on line by line and signs up
-  on the last. The passwords and the invite code show as stars. If the account must wait for an admin's approval, it says so and
+  on the last. The passwords and the invite code show as stars. If the account must wait for an Admin's approval, it says so and
   goes back to logging in.
 - **The browser (F3),** for the address typed: it shows a web address and
   a short code. Open the address on this or any other device (with a
