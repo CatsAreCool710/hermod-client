@@ -107,6 +107,17 @@ async fn nothing_secret_is_logged_even_at_trace() {
     // The keys of the encrypted files on this device.
     let store_key = heimdall_core::links::store_key(&store).unwrap();
     secrets.push(("the key store's key".into(), hex::encode(*store_key)));
+    // A second app that opens the key store while this one holds it
+    // waits two seconds and is refused. The statement that sets the
+    // key was a slow one then, which a log has at its usual level.
+    let err = heimdall_e2ee::Device::open_with_key(Some(&store), Some(&store_key))
+        .await
+        .err()
+        .expect("the store is held");
+    assert!(
+        err.downcast_ref::<heimdall_e2ee::KeyStoreInUse>().is_some(),
+        "{err:#}"
+    );
 
     // A session that keeps its login in memory only, over the WebSocket.
     let mut sam = Client::with_keys(&server, "Sam", &dir.path().join("sam.db")).await;
