@@ -2,7 +2,7 @@
 //! link allows, and the open links with a way to revoke them.
 
 use heimdall_core::engine::{
-    Command, ContactLinkAct, LINK_LASTS, LINK_USES, LinkTerms, contact_link_terms,
+    Command, ContactLinkAct, LINK_GUEST, LINK_LASTS, LINK_USES, LinkTerms, contact_link_terms,
 };
 use heimdall_proto::TicketInfo;
 use wxdragon::prelude::*;
@@ -29,6 +29,7 @@ pub fn ask_terms(parent: &Frame, channel: &str) -> Option<LinkTerms> {
         LinkTerms::default(),
         "The link lets &in",
         "La&bel, shown in the list of invite links (optional; the server can read it)",
+        true,
     )
 }
 
@@ -41,17 +42,36 @@ pub fn ask_contact_terms(parent: &Frame) -> Option<LinkTerms> {
         contact_link_terms(),
         "The link lets this many send you a contact &request",
         "La&bel, shown in the list of contact links (optional; the server can read it)",
+        false,
     )
 }
 
+/// The last choice of how long whoever joins stays: a number of days.
+const GUEST_DAYS: &str = "A guest for a number of days";
+
+/// Most days a guest pass lasts.
+const MOST_GUEST_DAYS: u32 = heimdall_proto::MOST_GUEST_SECONDS / 86_400;
+
+/// The guest pass chosen: `at` is the choice, and `days` the number of
+/// days for the last one.
+fn guest_chosen(at: usize, days: u32) -> Option<u32> {
+    match LINK_GUEST.get(at) {
+        Some((guest, _)) => *guest,
+        None => Some(days.clamp(1, MOST_GUEST_DAYS) * 86_400),
+    }
+}
+
 /// The dialog both kinds of link ask their terms with: `lets` and
-/// `note` label the number of people and the label.
+/// `note` label the number of people and the label. `channel`: the
+/// link is to a channel, and can make whoever joins a guest or a
+/// listener.
 fn terms_dialog(
     parent: &Frame,
     title: &str,
     usual: LinkTerms,
     lets: &str,
     note: &str,
+    channel: bool,
 ) -> Option<LinkTerms> {
     let dialog = Dialog::builder(parent, title).build();
     let gap = dialog.from_dip_int(crate::GAP);
@@ -62,6 +82,34 @@ fn terms_dialog(
     let (labels, at) = offered(&LINK_USES, usual.uses);
     let uses = choice(&dialog, &sizer, lets, &labels);
     uses.set_selection(at);
+    // For a channel: whether whoever joins is a guest, and for how
+    // long, and whether they only listen.
+    let pass = channel.then(|| {
+        let mut labels: Vec<&str> = LINK_GUEST.iter().map(|(_, label)| *label).collect();
+        labels.push(GUEST_DAYS);
+        let guest = choice(&dialog, &sizer, "Whoever &joins is", &labels);
+        let text = StaticText::builder(&dialog)
+            .with_label("Number of &days as a guest, 1 to 30, for the last choice above")
+            .build();
+        sizer.add(
+            &text,
+            0,
+            SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+            gap,
+        );
+        let days = SpinCtrl::builder(&dialog)
+            .with_range(1, MOST_GUEST_DAYS as i32)
+            .with_initial_value(MOST_GUEST_DAYS as i32)
+            .build();
+        sizer.add(&days, 0, SizerFlag::All, gap);
+        let listener = CheckBox::builder(&dialog)
+            .with_label(
+                "Whoever joins &only listens: they hear and read, and cannot talk, write or react",
+            )
+            .build();
+        sizer.add(&listener, 0, SizerFlag::All, gap);
+        (guest, days, listener)
+    });
     let label = field(&dialog, &sizer, note, TextCtrlStyle::empty());
     let row = button_row(&dialog, &sizer);
     let copy = Button::builder(&dialog)
@@ -76,10 +124,19 @@ fn terms_dialog(
     let terms = (dialog.show_modal() == ID_OK).then(|| {
         let at = |c: &Choice| c.get_selection().map_or(0, |i| i as usize);
         let label = label.get_value().trim().to_string();
+        let (guest, listener) = match &pass {
+            Some((guest, days, listener)) => (
+                guest_chosen(at(guest), u32::try_from(days.value()).unwrap_or(1)),
+                listener.get_value(),
+            ),
+            None => (None, false),
+        };
         LinkTerms {
             expires_in: LINK_LASTS.get(at(&lasts)).and_then(|(s, _)| *s),
             uses: LINK_USES.get(at(&uses)).and_then(|(n, _)| *n),
             label: (!label.is_empty()).then_some(label),
+            guest,
+            listener,
         }
     });
     dialog.destroy();

@@ -602,6 +602,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 if self.server_blocked(&checked.member.address) {
                     return None;
                 }
+                // A Listener does not react. What the server kept from
+                // before they were one stays.
+                if live && self.is_listener(id, &checked.member.address) {
+                    return None;
+                }
                 let live = live && checked.at.abs_diff(unix_now()) <= NOTE_FRESH_SECONDS;
                 self.reaction(id, &uid, &emoji, on, &checked.member, live);
                 return None;
@@ -623,6 +628,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // Nor is someone on a server this account blocks: what they
         // write is not shown or kept, wherever the room is hosted.
         if self.server_blocked(&checked.member.address) {
+            return None;
+        }
+        // Nor is a Listener, whom the server let write all the same.
+        // What the server kept from before they were one stays.
+        if live && self.is_listener(id, &checked.member.address) {
+            tracing::warn!("not shown: a listener's message came through");
             return None;
         }
         // Sent again long after: kept, but not as news.
@@ -754,6 +765,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say("Type an emoji or a short word to react with.");
             return Vec::new();
         };
+        if let Some(why) = self.listener_why(&of) {
+            self.say(why);
+            return Vec::new();
+        }
         let note = Note::React {
             id: found.uid.clone(),
             emoji: emoji.clone(),
@@ -1095,6 +1110,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
             return Vec::new();
         }
+        if let Some(why) = self.listener_why(&to) {
+            self.say(why);
+            return Vec::new();
+        }
         // The server that hosts the conversation does not answer: the
         // message waits on this device until it does. So does one for a
         // channel that just changed its key, until its people arrive.
@@ -1186,6 +1205,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     pub(super) fn nudge(&mut self, to: Target) -> Vec<Out> {
+        if let Some(why) = self.listener_why(&to) {
+            self.say(why);
+            return Vec::new();
+        }
         let name = super::target_name(&to).to_string();
         let id = match self.ready_room(&to) {
             Ok(id) => id,
@@ -1227,7 +1250,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some((Note::Nudge, member)) = self.open_note(&id, &data) else {
             return;
         };
-        if member.address == self.address || self.server_blocked(&member.address) {
+        if member.address == self.address
+            || self.server_blocked(&member.address)
+            || self.is_listener(&id, &member.address)
+        {
             return;
         }
         let now = std::time::Instant::now();

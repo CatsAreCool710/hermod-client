@@ -20,18 +20,39 @@ pub struct LinkTerms {
     /// Accounts it lets in; none for any number.
     pub uses: Option<u32>,
     pub label: Option<String>,
+    /// A guest pass: whoever joins with the link is a member for this
+    /// many seconds from joining, 30 days at most. None for a member
+    /// whose time does not end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<u32>,
+    /// Listen-only: whoever joins with the link is a Listener, who
+    /// hears and reads and does not talk, write or react.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listener: bool,
 }
 
 impl Default for LinkTerms {
-    /// 7 days, 25 people, no label.
+    /// 7 days, 25 people, no label, full members.
     fn default() -> Self {
         LinkTerms {
             expires_in: Some(7 * 86_400),
             uses: Some(25),
             label: None,
+            guest: None,
+            listener: false,
         }
     }
 }
+
+/// How long whoever joins with a link stays, as the apps offer it, with
+/// the words for each choice. An app also offers a number of days, up
+/// to 30.
+pub const LINK_GUEST: [(Option<u32>, &str); 4] = [
+    (None, "A member"),
+    (Some(3600), "A guest for 1 hour"),
+    (Some(86_400), "A guest for 1 day"),
+    (Some(7 * 86_400), "A guest for 1 week"),
+];
 
 /// How long a link can last, as the apps offer it, with the words for
 /// each choice.
@@ -72,7 +93,19 @@ pub fn link_terms_words(terms: &LinkTerms) -> String {
         Some(n) => format!("{n} people"),
         None => "any number of people".to_string(),
     };
-    format!("It {lasts} and lets {lets} in.")
+    let joins = match (terms.guest, terms.listener) {
+        (None, false) => String::new(),
+        (Some(seconds), false) => format!(
+            " Whoever joins with it is a guest for {}.",
+            span_words(seconds.into())
+        ),
+        (None, true) => " Whoever joins with it only listens.".to_string(),
+        (Some(seconds), true) => format!(
+            " Whoever joins with it is a guest for {}, and only listens.",
+            span_words(seconds.into())
+        ),
+    };
+    format!("It {lasts} and lets {lets} in.{joins}")
 }
 
 /// An open invite link as the lists say it, at time `now`: "Link 12:
@@ -93,6 +126,12 @@ pub(super) fn link_rest(link: &TicketInfo, now: u64) -> String {
     let mut line = String::new();
     if let Some(label) = &link.label {
         line.push_str(&format!(", label {label}"));
+    }
+    if let Some(seconds) = link.guest {
+        line.push_str(&format!(", guest pass for {}", span_words(seconds.into())));
+    }
+    if link.listener {
+        line.push_str(", listen-only");
     }
     line.push_str(&match link.expires_at {
         Some(at) if at.saturating_sub(now) < 60 => ", ends in less than a minute".to_string(),
@@ -222,6 +261,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         expires_in: Option<u32>,
         uses: Option<u32>,
         label: Option<String>,
+        (guest, listener): (Option<u32>, bool),
     ) -> Out {
         // Signed where this account is on the channel's staff, so that
         // it counts when the rules keep invitations to them.
@@ -232,6 +272,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             label,
             expires_in,
             uses,
+            guest,
+            listener,
             signature,
         })
     }
@@ -247,6 +289,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let (local, hub) = super::channel_parts(channel);
         let domain = hub.map_or_else(|| self.domain.clone(), str::to_ascii_lowercase);
         if !self.is_private(channel) {
+            if terms.guest.is_some() || terms.listener {
+                self.say(format!(
+                    "{} is a public channel: anyone can join it, so a link to it makes nobody a guest or a listener.",
+                    super::channel_words(channel)
+                ));
+                return Vec::new();
+            }
             let link = ChannelLink {
                 domain,
                 name: local.to_string(),
@@ -296,6 +345,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
             return Vec::new();
         }
+        if terms
+            .guest
+            .is_some_and(|s| s == 0 || s > heimdall_proto::MOST_GUEST_SECONDS)
+        {
+            self.say("A guest pass lasts at most 30 days.");
+            return Vec::new();
+        }
         let ticket = JoinTicket::random();
         let hash = ticket.hash().to_vec();
         let link = ChannelLink {
@@ -313,6 +369,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             terms.expires_in,
             terms.uses,
             terms.label.clone(),
+            (terms.guest, terms.listener),
         );
         self.pending_links.insert(
             hash,
@@ -362,6 +419,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Some(heimdall_proto::INVITATION_TICKET_DAYS * 86_400),
             Some(1),
             Some("Invitation".into()),
+            (None, false),
         );
         self.pending_links.insert(
             hash,
@@ -584,7 +642,26 @@ mod tests {
             expires_in,
             uses,
             label: None,
+            guest: None,
+            listener: false,
         };
+        let pass = |guest, listener| LinkTerms {
+            guest,
+            listener,
+            ..LinkTerms::default()
+        };
+        assert_eq!(
+            link_terms_words(&pass(Some(86_400), false)),
+            "It lasts 7 days and lets 25 people in. Whoever joins with it is a guest for 1 day."
+        );
+        assert_eq!(
+            link_terms_words(&pass(None, true)),
+            "It lasts 7 days and lets 25 people in. Whoever joins with it only listens."
+        );
+        assert_eq!(
+            link_terms_words(&pass(Some(3600), true)),
+            "It lasts 7 days and lets 25 people in. Whoever joins with it is a guest for 1 hour, and only listens."
+        );
         assert_eq!(
             link_terms_words(&terms(Some(3600), Some(1))),
             "It lasts 1 hour and lets 1 person in."
@@ -624,7 +701,18 @@ mod tests {
             expires_at,
             uses_left,
             used,
+            guest: None,
+            listener: false,
         };
+        let pass = TicketInfo {
+            guest: Some(7 * 86_400),
+            listener: true,
+            ..link(15, Some("Open day"), None, Some(5), 0)
+        };
+        assert_eq!(
+            link_line(&pass, 1000),
+            "Link 15: made by kim@example.org, label Open day, guest pass for 7 days, listen-only, does not end, 5 uses left, not used yet."
+        );
         let links = [
             link(12, Some("Choir"), Some(1000 + 6 * 86_400 + 5), Some(3), 2),
             link(13, None, None, None, 0),

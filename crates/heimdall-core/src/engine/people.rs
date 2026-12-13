@@ -95,16 +95,31 @@ pub struct Hearer {
     pub verified: bool,
     /// Online here right now, as their devices said.
     pub online: bool,
+    /// A Listener in this channel: they hear and read, and do not
+    /// talk, write or react.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listener: bool,
+    /// A guest in this channel: the Unix time their guest pass ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_until: Option<u64>,
 }
 
 impl Hearer {
     /// How the row reads: "Sam Jones (sam@example.org), 2 devices,
-    /// verified, online".
+    /// verified, online". A Listener and a guest are said right after
+    /// the name: "Sam Jones (sam@example.org), listener, guest until
+    /// 18:00, 1 device, verified".
     pub fn line(&self) -> String {
         let mut text = match &self.display_name {
             Some(name) => format!("{name} ({})", self.address),
             None => self.address.clone(),
         };
+        if self.listener {
+            text.push_str(", listener");
+        }
+        if let Some(until) = self.guest_until {
+            text.push_str(&format!(", {}", super::guest_words(until)));
+        }
         if self.bot {
             text.push_str(", bot");
         }
@@ -551,6 +566,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .any(|c| c.verified && self.contact_address(&c.name) == l.address),
                 online: here.contains(&l.address),
                 bot: self.is_bot(&l.address),
+                listener: self.is_listener(&id, &l.address),
+                guest_until: self.guest_until(&id, &l.address),
                 devices: l.devices,
                 address: l.address,
             })

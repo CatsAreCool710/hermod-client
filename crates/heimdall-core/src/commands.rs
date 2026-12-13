@@ -45,6 +45,14 @@ impl Item {
                     Some(level) => format!(", you are {}", level_article(level)),
                     None => String::new(),
                 };
+                // How this account stands there, where it is no full
+                // member.
+                if c.listener {
+                    staff.push_str(", you are a listener");
+                }
+                if let Some(until) = c.guest_until {
+                    staff.push_str(&format!(", {}", crate::engine::guest_words(until)));
+                }
                 // For its admins: who waits to be let in.
                 match c.asking {
                     0 => {}
@@ -1683,7 +1691,7 @@ Listening: listen all hears every connected channel; listen one hears only the s
   scan add [CHANNEL] and scan remove [CHANNEL] change the scan list. scan priority CHANNEL names the channel whose voice cuts in; scan priority off names none. scan hold SECONDS sets the hold time, 0 to 30, 4 to start. scan announce speech, sound or off chooses how a change of channel is announced. channel connect all and channel disconnect all connect or disconnect every channel.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
 Channels: channel create NAME, or channel create private NAME for an invite-only one. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create private open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK; a link is asked about first, with what the channel is and who made it. channel leave [CHANNEL]. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their owners put there. channel ask NAME asks the admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
-  channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel invite NAME. channel link (or share) makes a link to it; for an invite-only channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires 1h, 1d, 7d or never, uses 1, 5, 25 or unlimited, label NOTE, as in channel link create expires 1d uses 5 label Choir. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
+  channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel invite NAME. channel link (or share) makes a link to it; for an invite-only channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires 1h, 1d, 7d or never, uses 1, 5, 25 or unlimited, label NOTE, as in channel link create expires 1d uses 5 label Choir. guest 1h, 1d, 7d or any time up to 30d makes whoever joins with the link a guest for that long, and listen-only makes them a listener, who hears and reads and cannot talk, write or react; both come before label. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
   channel nickname TEXT gives the selected channel a name of your own, said and shown before its real one, as in Friends (test, private, made by Kim); channel nickname off takes it away. Only your own devices know it, and go and the other commands take it too. The list says each channel's kind: public or private, who made a private one, and this server only or the server it is on.
   channel disconnect [CHANNEL] stops everything from a channel on all your devices while you stay a member: no voice, no messages and no notifications come from it, and you do not count among those who can hear. channel connect [CHANNEL] opens it again, and what was said meanwhile comes from its history.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
@@ -1693,7 +1701,7 @@ History: history [NAME] shows what this device saved, each item with a number. h
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Heimdall link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover WORDS restores keys on an unlinked device. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the admins have not resolved it. account reports drafts lists the reports that were not sent, which this device keeps; account reports draft N reads one again and sends it, and account reports draft delete N deletes it.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys lists passkeys; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
 Channel staff: channel info lists the staff (owners, admins and moderators) and the rules. Moderators: channel kick NAME removes someone; they can rejoin. channel reports lists the reports members sent to the channel's admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
-Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, channel any-server deletes the list, and channel servers shows it with the rest of the rules. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role. channel reports off stops members sending reports to the channel's admins, and channel reports on allows it again. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
+Channel admins: channel limit SECONDS sets the talk time limit; channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, channel any-server deletes the list, and channel servers shows it with the rest of the rules. channel mod NAME makes someone a moderator, channel unstaff NAME removes their role. channel listener NAME makes someone a listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's admins, and channel reports on allows it again. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
 Channel owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete (or close) deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
@@ -2949,6 +2957,11 @@ fn is_link_word(args: &str) -> bool {
 /// What `channel link create` takes.
 const CONTACT_LINK_CREATE: &str = "Type contact link create, then any of these: expires and 1h, 1d, 7d or never; uses and 1, 5, 25 or unlimited; label and a note, which comes last. Without them a link lasts 7 days and lets 1 person send you a contact request.";
 
+/// What a contact link is told that was asked to make someone a guest
+/// or a listener.
+const CONTACT_LINK_NO_PASS: &str =
+    "A contact link makes nobody a guest or a listener: those are for invite links to channels.";
+
 /// `contact link`: a link that lets its holder send this account a
 /// contact request. `contact link create` takes its limits, `contact
 /// link list` lists the open ones, `contact link revoke N` and `contact
@@ -2962,6 +2975,9 @@ fn contact_link(args: &str) -> Input {
         "create" | "new" => {
             match link_terms_from(rest, crate::engine::contact_link_terms(), CONTACT_LINK_CREATE)
             {
+                Ok(terms) if terms.guest.is_some() || terms.listener => {
+                    Input::Say(CONTACT_LINK_NO_PASS.into())
+                }
                 Ok(terms) => act(ContactLinkAct::Create(terms)),
                 Err(problem) => Input::Say(problem),
             }
@@ -2985,7 +3001,7 @@ fn contact_link(args: &str) -> Input {
     }
 }
 
-const LINK_CREATE: &str = "Type channel link create, then any of these: expires and 1h, 1d, 7d or never; uses and 1, 5, 25 or unlimited; label and a note, which comes last. Without them a link lasts 7 days and lets 25 people in.";
+const LINK_CREATE: &str = "Type channel link create, then any of these: expires and 1h, 1d, 7d or never; uses and 1, 5, 25 or unlimited; guest and 1h, 1d, 7d or any time up to 30d, for a guest pass; listen-only, for a link that makes whoever joins a listener; label and a note, which comes last. Without them a link lasts 7 days, lets 25 people in, and makes them members.";
 
 /// `channel link`: a link to the channel with the usual limits.
 /// `channel link create` takes the limits, `channel link list` lists
@@ -3043,8 +3059,27 @@ fn link_terms_from(
             terms.label = Some(after.to_string());
             break;
         }
+        // Whoever joins only listens: a word by itself.
+        if matches!(word.as_str(), "listen-only" | "listener") {
+            terms.listener = true;
+            rest = after;
+            continue;
+        }
         let (value, after) = split_word(after);
         match word.as_str() {
+            // A guest pass, and how long the guest stays.
+            "guest" => {
+                terms.guest = match value.as_str() {
+                    "off" | "no" | "none" => None,
+                    value => Some(
+                        link_lasts(value)
+                            .ok()
+                            .flatten()
+                            .filter(|s| *s <= heimdall_proto::MOST_GUEST_SECONDS)
+                            .ok_or(help)?,
+                    ),
+                }
+            }
             "expires" | "lasts" => {
                 terms.expires_in = link_lasts(&value).map_err(|_| help.to_string())?;
             }
@@ -3374,6 +3409,9 @@ fn who_level(what: &str, arg: &str, level: Option<Level>) -> Result<Moderate, St
     }
 }
 
+/// What `channel listener` takes.
+const LISTENER_NEEDED: &str = "Type channel listener followed by the person's address to make them a listener, who hears and reads and cannot talk, write or react. Add off to make them a full member again, as in channel listener sam@example.org off.";
+
 /// A channel staff subcommand, with what follows it.
 fn moderate(what: &str, arg: &str) -> Result<Moderate, String> {
     let args: Vec<&str> = arg.split_whitespace().collect();
@@ -3401,6 +3439,25 @@ fn moderate(what: &str, arg: &str) -> Result<Moderate, String> {
         "kick" => who(Moderate::Kick),
         "ban" => who(Moderate::Ban),
         "unban" => who(Moderate::Unban),
+        "keep-guest" => who(Moderate::KeepGuest),
+        // channel listener NAME, and channel listener NAME off for a
+        // full member again.
+        "listener" => match arg.rsplit_once(char::is_whitespace) {
+            _ if arg.is_empty() => Err(LISTENER_NEEDED.into()),
+            Some((name, word)) if matches!(word.to_lowercase().as_str(), "off" | "no") => {
+                match name.trim() {
+                    "" => Err(LISTENER_NEEDED.into()),
+                    name => Ok(Moderate::Listener(name.to_string(), false)),
+                }
+            }
+            Some((name, word)) if matches!(word.to_lowercase().as_str(), "on" | "yes") => {
+                match name.trim() {
+                    "" => Err(LISTENER_NEEDED.into()),
+                    name => Ok(Moderate::Listener(name.to_string(), true)),
+                }
+            }
+            _ => Ok(Moderate::Listener(arg.to_string(), true)),
+        },
         "servers" if arg.is_empty() => Ok(Moderate::Show),
         "allow-server" | "remove-server" if args.len() != 1 => Err(format!(
             "Type channel {what} followed by the server's domain, like example.org."
@@ -5792,14 +5849,49 @@ mod tests {
                     expires_in: Some(3600),
                     uses: Some(5),
                     label: Some("Choir friends".into()),
+                    guest: None,
+                    listener: false,
                 }
         ));
         assert!(matches!(
             run("channel link create uses unlimited expires never", Some(&lobby)),
             Input::Engine(Command::CreateChannelLink { terms, .. })
-                if terms == LinkTerms { expires_in: None, uses: None, label: None }
+                if terms == LinkTerms {
+                    expires_in: None,
+                    uses: None,
+                    ..LinkTerms::default()
+                }
+        ));
+        // A guest pass, and a link that makes whoever joins a listener.
+        assert!(matches!(
+            run("channel link create guest 1d uses 1 in Lab", Some(&lobby)),
+            Input::Engine(Command::CreateChannelLink { channel, terms })
+                if channel == "Lab" && terms == LinkTerms {
+                    guest: Some(86_400),
+                    uses: Some(1),
+                    ..LinkTerms::default()
+                }
+        ));
+        assert!(matches!(
+            run("channel link create listen-only guest 30d label Open day", Some(&lobby)),
+            Input::Engine(Command::CreateChannelLink { terms, .. })
+                if terms == LinkTerms {
+                    guest: Some(30 * 86_400),
+                    listener: true,
+                    label: Some("Open day".into()),
+                    ..LinkTerms::default()
+                }
+        ));
+        assert!(matches!(
+            run("channel link create guest 1h guest off", Some(&lobby)),
+            Input::Engine(Command::CreateChannelLink { terms, .. })
+                if terms == LinkTerms::default()
         ));
         for bad in [
+            "channel link create guest 31d",
+            "channel link create guest never",
+            "channel link create guest",
+            "channel link create guest 0h",
             "channel link create expires soon",
             "channel link create uses 0",
             "channel link create uses 100001",
@@ -5831,7 +5923,11 @@ mod tests {
                 matches!(
                     run(typed, Some(&lobby)),
                     Input::Engine(Command::ContactLink(ContactLinkAct::Create(terms)))
-                        if terms == LinkTerms { expires_in: Some(7 * 86_400), uses: Some(1), label: None }
+                        if terms == LinkTerms {
+                            expires_in: Some(7 * 86_400),
+                            uses: Some(1),
+                            ..LinkTerms::default()
+                        }
                 ),
                 "{typed}"
             );
@@ -5843,8 +5939,42 @@ mod tests {
                     expires_in: None,
                     uses: Some(5),
                     label: Some("Choir friends".into()),
+                    guest: None,
+                    listener: false,
                 }
         ));
+        // A contact link is no guest pass, and makes nobody a listener.
+        for bad in [
+            "contact link create guest 1d",
+            "contact link create listen-only",
+        ] {
+            assert!(
+                matches!(run(bad, Some(&lobby)), Input::Say(m) if m.starts_with("A contact link makes nobody")),
+                "{bad}"
+            );
+        }
+        // Listeners and guests, for a channel's admins.
+        assert!(matches!(
+            run("channel listener Sam in Lab", Some(&lobby)),
+            Input::Engine(Command::Moderate { channel, what: Moderate::Listener(who, true) })
+                if channel == "Lab" && who == "Sam"
+        ));
+        assert!(matches!(
+            run("channel listener sam@example.net off", Some(&lobby)),
+            Input::Engine(Command::Moderate { channel, what: Moderate::Listener(who, false) })
+                if channel == "Lobby" && who == "sam@example.net"
+        ));
+        assert!(matches!(
+            run("channel listener", Some(&lobby)),
+            Input::Say(m) if m.starts_with("Type channel listener")
+        ));
+        assert!(matches!(
+            run("channel keep-guest Sam", Some(&lobby)),
+            Input::Engine(Command::Moderate { channel, what: Moderate::KeepGuest(who) })
+                if channel == "Lobby" && who == "Sam"
+        ));
+        assert_eq!(Moderate::Listener("Sam".into(), true).needs(), Level::Admin);
+        assert_eq!(Moderate::KeepGuest("Sam".into()).needs(), Level::Admin);
         for bad in [
             "contact link create expires soon",
             "contact link create uses 0",

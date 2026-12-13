@@ -1573,6 +1573,22 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
             button(&dialog, &row, "&Unban someone..."),
             crate::ID_CH_UNBAN,
         ));
+        // Who only listens, and who stays past a guest pass.
+        let row = button_row(&dialog, &sizer);
+        actions.push((
+            button(&dialog, &row, "Make s&omeone a listener..."),
+            crate::ID_CH_LISTENER,
+        ));
+        actions.push((
+            button(&dialog, &row, "Make a listener a full member..."),
+            crate::ID_CH_UNLISTENER,
+        ));
+        if c.private {
+            actions.push((
+                button(&dialog, &row, "Make a &guest a member..."),
+                crate::ID_CH_KEEP_GUEST,
+            ));
+        }
         let row = button_row(&dialog, &sizer);
         actions.push((
             button(&dialog, &row, "Talk time li&mit..."),

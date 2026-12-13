@@ -52,10 +52,11 @@ mod local;
 mod messages;
 mod moderation;
 mod outbox;
+mod passes;
 mod people;
 mod reporting;
 mod split;
-pub use links::{LINK_LASTS, LINK_USES, LinkTerms, link_lines, link_terms_words};
+pub use links::{LINK_GUEST, LINK_LASTS, LINK_USES, LinkTerms, link_lines, link_terms_words};
 pub use listing::{
     JoinRequestInfo, join_request_lines, listed_line, listing_notice, public_list_lines,
 };
@@ -101,6 +102,7 @@ pub use contact_links::{
 pub use listen::{ListenMode, Listening, SwitchAnnounce};
 pub use listening::{ListenAct, listening_lines};
 pub use local::{local_account_words, local_cannot_reach};
+pub use passes::{guest_pass_words, guest_words, listener_words};
 pub use people::{Hearer, describe_audience};
 
 /// How to log in.
@@ -2497,6 +2499,10 @@ struct Policy {
     refreshing: HashSet<String>,
     /// A channel's rules: who is banned, which servers' accounts may join.
     rules: Option<heimdall_proto::moderation::Policy>,
+    /// A channel's guests whose passes ended, as the server that hosts
+    /// it told the room: taken out, as someone banned is. Never anyone
+    /// on the channel's staff.
+    ended: Vec<String>,
 }
 
 impl Policy {
@@ -2514,6 +2520,9 @@ impl Policy {
             return false;
         }
         if self.rules.as_ref().is_some_and(|r| !r.allows(&m.address)) {
+            return false;
+        }
+        if self.ended.iter().any(|e| same_address(e, &m.address)) {
             return false;
         }
         if self.refreshing.contains(&m.address) {
@@ -2846,6 +2855,15 @@ struct Session<'a, M: Mic, S: Speaker> {
     listen_at: Option<tokio::time::Instant>,
     /// When to tell the channels which of them this device plays live.
     tell_at: Option<tokio::time::Instant>,
+    /// For each channel's room, its guests and those who joined with a
+    /// listen-only ticket, as the server that hosts it said.
+    passes: HashMap<String, passes::Passes>,
+    /// The channels a move to a new key is due for, and when this
+    /// device makes each unless another has: see
+    /// [`Session::key_move_due`].
+    key_moves: HashMap<String, tokio::time::Instant>,
+    /// The soonest of those.
+    key_move_at: Option<tokio::time::Instant>,
     /// Where the push-to-talk key talked when that was last looked at.
     key_now: Option<Target>,
     /// The held channel the apps were last told.
@@ -3969,6 +3987,9 @@ async fn session<M: Mic, S: Speaker>(
         scanner: listen::Scanner::default(),
         listen_at: None,
         tell_at: None,
+        passes: HashMap::new(),
+        key_moves: HashMap::new(),
+        key_move_at: None,
         key_now: None,
         held_said: None,
         listening_told: None,
@@ -4087,6 +4108,8 @@ async fn session<M: Mic, S: Speaker>(
             }
 
             _ = sleep_until(s.tell_at) => s.tell_due(),
+
+            _ = sleep_until(s.key_move_at) => s.key_moves_due(),
 
             _ = sleep_until(s.outbox_at) => {
                 s.outbox_due();
@@ -4703,6 +4726,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 online: self.online_in(&id),
                 can_hear: self.hearing_now(&id).len() as u32,
                 disconnected: self.disconnected(&name),
+                guest_until: self.guest_until(&id, &self.address),
+                listener: self.listens_only(&id),
                 level: self.my_level(&name),
                 private: self.is_private(&name),
                 muted: prefs.muted,
@@ -5437,6 +5462,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             pins,
             refreshing: self.refreshing.clone(),
             rules: self.channel_rules(id),
+            ended: self.ended_guests(id),
             directory: self
                 .directory
                 .iter()
@@ -5506,6 +5532,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match self.keys.tidy(&key, &|m| policy.belongs(m)) {
             Ok(Some(c)) => (vec![Self::commit_message(id, c)], false),
             Ok(None) => {
+                // Whoever's guest pass ended is out of the group now.
+                self.ended_settled(id);
                 let members = self.keys.members(id);
                 let clean = !members.is_empty()
                     && members.iter().all(|m| policy.known(m) && policy.trusted(m));
@@ -7289,6 +7317,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 {
                     return refuse(self, Self::closed_words(channel));
                 }
+                // A Listener does not talk: said here, without asking
+                // the server, which would refuse too.
+                if self.listens_only(&id) {
+                    let shown = self.said_name(&to);
+                    return refuse(self, listener_words(&shown));
+                }
                 if let Target::Contact(_) = &to
                     && let Some(c) = self.contact(&name).cloned()
                 {
@@ -8328,6 +8362,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     Moderate::Kick(who) => Moderate::Kick(person(who)?),
                     Moderate::Ban(who) => Moderate::Ban(person(who)?),
                     Moderate::Unban(who) => Moderate::Unban(person(who)?),
+                    Moderate::Listener(who, on) => Moderate::Listener(person(who)?, on),
+                    Moderate::KeepGuest(who) => Moderate::KeepGuest(person(who)?),
                     Moderate::Staff(who, level) => Moderate::Staff(person(who)?, level),
                     other => other,
                 },
@@ -9769,6 +9805,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 state,
                 talk_limit,
             } => out.extend(self.rules_outdated(&id, state, talk_limit)),
+            RoomEvent::Passes {
+                room: id,
+                guests,
+                listeners,
+            } => self.passes_arrived(&id, guests, listeners),
+            RoomEvent::GuestsEnded { room: id, who } => out.extend(self.guests_ended(&id, who)),
+            RoomEvent::GuestEnded { room: id } => self.guest_ended(&id),
+            RoomEvent::KeyMoveDue { room: id } => self.key_move_due(&id),
+            RoomEvent::ListenOnly { room: id } => self.listen_only(&id),
             RoomEvent::Kicked { room: id } => out.extend(self.kicked(&id)),
             RoomEvent::Banned { room: id } => out.extend(self.banned(&id)),
             RoomEvent::Restricted { room: id, server } => self.restricted(&id, &server),
@@ -9955,6 +10000,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 let from = self.display(&talker.address);
                 let (said_in, said_of) = (id.clone(), talker.address.clone());
+                if self.is_listener(&id, &talker.address) {
+                    // A Listener the server gave the floor all the
+                    // same: not heard, not said, and not kept.
+                    tracing::warn!("not heard: a listener was given the floor");
+                    let talker = Some((talker.address, talker.device));
+                    self.ignore_stream(stream, from, Source::Room(id), talker);
+                    return out;
+                }
                 if self.server_blocked(&talker.address) {
                     // On a server this account blocks: not heard, not
                     // said, and not kept.
@@ -10418,6 +10471,7 @@ mod tests {
                 ),
             )]),
             refreshing: HashSet::new(),
+            ended: Vec::new(),
             rules: None,
         };
         let sam = member("sam@example.org", "phone-00001", 2);
@@ -10444,6 +10498,15 @@ mod tests {
             ..Default::default()
         });
         assert!(!policy.belongs(&sam) && !policy.trusted(&sam));
+        // A guest whose pass ended, as the room was told, does not
+        // belong either. No such word takes this account's own device
+        // out.
+        policy.rules = None;
+        policy.ended = vec!["SAM@example.org".into(), "kim@example.org".into()];
+        assert!(!policy.belongs(&sam) && !policy.trusted(&sam));
+        assert!(policy.belongs(&member("kim@example.org", "laptop-0001", 1)));
+        policy.ended.clear();
+        assert!(policy.belongs(&sam));
         // In a room for two contacts, nobody else belongs.
         policy.rules = None;
         policy.contact = Some("ana@example.org".into());

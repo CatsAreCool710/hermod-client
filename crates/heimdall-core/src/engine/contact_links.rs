@@ -38,6 +38,8 @@ pub fn contact_link_terms() -> LinkTerms {
         expires_in: Some(7 * 86_400),
         uses: Some(1),
         label: None,
+        guest: None,
+        listener: false,
     }
 }
 
@@ -299,7 +301,9 @@ mod tests {
             contact_link_words(&LinkTerms {
                 expires_in: None,
                 uses: None,
-                label: None
+                label: None,
+                guest: None,
+                listener: false,
             }),
             "It does not end and lets any number of people send you a contact request, whatever requests you take otherwise."
         );
@@ -315,6 +319,8 @@ mod tests {
             expires_at: Some(6 * 86_400),
             uses_left: Some(1),
             used: 0,
+            guest: None,
+            listener: false,
         };
         assert_eq!(
             contact_link_lines(std::slice::from_ref(&link), 0),

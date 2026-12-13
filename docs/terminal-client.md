@@ -237,7 +237,7 @@ unless you name one. Type the group's name alone for a hint.
 | `channel info` | Its staff (owners, admins and moderators), rules and welcome message, and the most history the server lets channels keep. |
 | `channel report [in CHANNEL]` | Reports the channel to your server's admins: the selected one, or the one you name. Its welcome message goes with the report if this computer has it. The app shows the report, and sends it only when you type `yes`. To report someone in the channel, use `history report` or `contact report`. See [reporting](reporting.md). |
 | `channel link` (or `channel share`) | Makes a link to the channel and shows it. For an invite-only channel the link lasts 7 days and lets 25 people in. See [invite links](#invite-links-to-an-invite-only-channel). |
-| `channel link create [expires TIME] [uses N] [label NOTE]` | Makes an invite link with its own limits. `expires` takes `1h`, `1d`, `7d`, any number of minutes, hours or days up to 366 days, or `never`; the default is `7d`. `uses` takes a number from 1 to 100000, or `unlimited`; the default is 25. `label` takes a note of at most 64 characters, which comes last and which the server can read. |
+| `channel link create [expires TIME] [uses N] [guest TIME] [listen-only] [label NOTE]` | Makes an invite link with its own limits. `expires` takes `1h`, `1d`, `7d`, any number of minutes, hours or days up to 366 days, or `never`; the default is `7d`. `uses` takes a number from 1 to 100000, or `unlimited`; the default is 25. `guest` makes the link a guest pass, and takes any number of minutes, hours or days up to `30d`; without it whoever joins is a member. `listen-only` makes whoever joins a listener. `label` takes a note of at most 64 characters, which comes last and which the server can read. |
 | `channel link list` | Lists the channel's open invite links: yours, or everyone's if you are an admin or owner. |
 | `channel link revoke N` | Revokes link N of that list: one you made, or any as an admin or owner. |
 | `channel invite NAME` | Invites a contact. |
@@ -262,6 +262,8 @@ owner out first changes that person's level with `channel staff`.
 | `channel kick NAME` | Moderators | Removes someone; they can rejoin. |
 | `channel limit SECONDS` | Admins | The talk time limit; 0 for the server's. |
 | `channel ban NAME`, `channel unban NAME` | Admins | Bans someone or lets them rejoin. Banning asks first, and in an invite-only channel changes the channel's key. `channel ban @example.net` bans everyone on that server, and `channel unban @example.net` lifts it. |
+| `channel listener NAME`, `channel listener NAME off` | Admins | Makes someone a listener, who hears and reads and cannot talk, write or react. With `off` it makes them a full member again. See [guest passes and listeners](#guest-passes-and-listeners). |
+| `channel keep-guest NAME` | Admins | Makes a guest of an invite-only channel a member whose time does not end. |
 | `channel allow-server DOMAIN` | Admins | Takes people from that server. The first server starts the channel's list of servers: from then on, only people on the servers on the list can be in the channel. A channel has no list to start with. See [which servers a channel takes people from](other-servers.md#which-servers-a-channel-takes-people-from). |
 | `channel remove-server DOMAIN` | Admins | Takes a server off the list, after asking. People on it are removed and cannot rejoin. |
 | `channel any-server` | Admins | Deletes the list: people on any server can join. |
@@ -328,6 +330,33 @@ tickets, and lets nobody in.", each followed by "Ask one of the admins
 of Den for a new one." When a channel's key changes, every invite link
 to it stops working. The desktop app's guide has
 [the same in full](desktop-app.md#invite-links-to-an-invite-only-channel).
+
+#### Guest passes and listeners
+
+`channel link create guest 1d uses 1` makes a guest pass: whoever
+joins with it is a member for one day, counted from joining, and the
+program adds "Whoever joins with it is a guest for 1 day." A guest
+pass lasts 30 days at most. The guest is told "Your guest pass for Den
+ends at 18:00." at joining and at each connection, and `channel hear`
+and `channel info` say who is a guest and until when. When the pass
+ends the channel's server removes the guest, who is told "Your guest
+pass for Den ended. It stays in your channels, with its history. To
+join again, ask one of its admins for a new invite link." The channel
+then gets a new key, at most once an hour, made by an admin's or
+owner's program when it is connected. `channel keep-guest NAME` makes
+a guest a member whose time does not end.
+
+`channel link create listen-only` makes a link whose holder joins as
+a listener, and the program adds "Whoever joins with it only listens."
+`channel listener NAME` makes a member a listener, and `channel
+listener NAME off` makes them a full member again. A listener hears and
+reads, and is told "You are a listener in Den: you hear and read there,
+and cannot talk, write or react." when they try to talk, write, react
+or nudge. `guest` and `listen-only` can be used together, and both
+come before `label`. Neither works on a public channel's link or on a
+contact link. The desktop app's guide has
+[guest passes](desktop-app.md#guest-passes) and
+[listeners](desktop-app.md#listeners) in full.
 
 #### The public list and asking to join
 

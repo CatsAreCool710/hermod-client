@@ -186,6 +186,9 @@ const ID_PANE_PREVIOUS: i32 = 1142;
 const ID_REQUEST_ANSWER: i32 = 1143;
 const ID_CONTACT_LINK: i32 = 1144;
 const ID_CONTACT_LINKS: i32 = 1145;
+const ID_CH_LISTENER: i32 = 1146;
+const ID_CH_UNLISTENER: i32 = 1147;
+const ID_CH_KEEP_GUEST: i32 = 1148;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -3479,6 +3482,27 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             )
             .map(Moderate::Unban)
         }
+        ID_CH_LISTENER => person(
+            &format!(
+                "Who to make a listener in {channel}? Their name, or name@server. They hear and read there, and cannot talk, write or react."
+            ),
+            "Make someone a listener",
+        )
+        .map(|who| Moderate::Listener(who, true)),
+        ID_CH_UNLISTENER => person(
+            &format!(
+                "Which listener to make a full member of {channel} again? Their name, or name@server. They can talk, write and react there."
+            ),
+            "Make a listener a full member",
+        )
+        .map(|who| Moderate::Listener(who, false)),
+        ID_CH_KEEP_GUEST => person(
+            &format!(
+                "Which guest to make a member of {channel}? Their name, or name@server. Their guest pass no longer ends."
+            ),
+            "Make a guest a member",
+        )
+        .map(Moderate::KeepGuest),
         ID_CH_ALLOW_SERVER => ask(
             frame,
             &format!(

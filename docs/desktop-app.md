@@ -545,6 +545,9 @@ the server allows), the staff list with each one's level, and buttons:
 | Kick someone... | Moderators | Removes someone from the channel; they can rejoin. |
 | Ban someone... | Admins | Removes someone and stops them rejoining. In an invite-only channel this also changes the channel's key, so old invite links stop working. Type an at sign and a domain, as in `@example.net`, to ban everyone on that server. |
 | Unban someone... | Admins | Lets someone rejoin. Type `@example.net` to lift the ban of a server. |
+| Make someone a listener... | Admins | Makes a member a listener: they hear and read, and cannot talk, write or react. See [listeners](#listeners). |
+| Make a listener a full member... | Admins | Makes a listener a full member again. |
+| Make a guest a member... | Admins | For an invite-only channel: makes a guest a member whose time does not end. See [guest passes](#guest-passes). |
 | Allow a server... | Admins | Takes people from a server, by its domain, such as `example.net`. The first server starts the channel's list of servers: from then on, only people on the servers on the list can be in the channel, and people on other servers are removed. A channel has no list to start with. See [which servers a channel takes people from](other-servers.md#which-servers-a-channel-takes-people-from). |
 | Take a server off the list... | Admins | Takes a server off the channel's list of servers. People on it are removed and cannot rejoin. |
 | Allow any server... | Admins | Deletes the channel's list of servers, after asking. People on any server can then join. |
@@ -580,17 +583,22 @@ what the channel's server checks before it lets a new account in. Both
 are in the part of the link after the number sign, which no app sends
 to a server when the link is opened.
 
-**Conversations > Copy invite link...** opens a dialog with three
+**Conversations > Copy invite link...** opens a dialog with six
 controls:
 
 | Control | Choices | Default |
 |---------|---------|---------|
 | **The link lasts** | 1 hour, 1 day, 7 days, Does not end | 7 days |
 | **The link lets in** | 1 person, 5 people, 25 people, Any number of people | 25 people |
+| **Whoever joins is** | A member, A guest for 1 hour, A guest for 1 day, A guest for 1 week, A guest for a number of days. See [guest passes](#guest-passes). | A member |
+| **Number of days as a guest, 1 to 30, for the last choice above** | A number from 1 to 30. It counts only with **A guest for a number of days**. | 30 |
+| **Whoever joins only listens: they hear and read, and cannot talk, write or react** | A check box. See [listeners](#listeners). | Not checked |
 | **Label** | A note of at most 64 characters, shown in the list of invite links. The server can read it. | Empty |
 
 **Copy link** copies the link and says, for example, "Copied an invite
-link to Den. It lasts 7 days and lets 25 people in." **Cancel** makes
+link to Den. It lasts 7 days and lets 25 people in." For a guest pass
+it adds "Whoever joins with it is a guest for 1 day.", and for a
+listen-only link "Whoever joins with it only listens." **Cancel** makes
 no link. A channel can have 100 open invite links at a time.
 
 **Conversations > Invite someone...** sends an invitation instead. It
@@ -599,9 +607,11 @@ carries its own ticket, which lets one account in and lasts 30 days.
 **Conversations > Invite links...** lists the open links: yours, or
 everyone's if you are an admin or owner of the channel. Each line reads
 like "Link 12: made by kim@example.org, label Choir, ends in 6 days, 3
-uses left, used 2 times." Invitations that nobody has answered yet are
-in the list too, with the label Invitation. The list never shows a link
-itself: a link is shown once, when it is made.
+uses left, used 2 times." A guest pass adds "guest pass for 1 day"
+after the label, and a listen-only link adds "listen-only". Invitations
+that nobody has answered yet are in the list too, with the label
+Invitation. The list never shows a link itself: a link is shown once,
+when it is made.
 
 - **Revoke** ends the selected link, after asking. You can revoke a
   link you made. Admins and owners can revoke any link.
@@ -647,6 +657,90 @@ When a channel's key changes, every invite link and unanswered
 invitation to it stops working.
 
 A public channel's link has no key and no ticket, and does not end.
+
+#### Guest passes
+
+A guest pass is an invite link to an invite-only channel that makes
+whoever joins with it a guest. A guest is a member for a set time: 1
+hour, 1 day, 1 week, or a number of days up to 30. The time counts from
+the moment the guest joins, not from when the link was made. A guest
+hears, reads, talks and writes as any member does. Links make members
+unless you choose otherwise in **Whoever joins is**.
+
+- When you join with a guest pass, the app says "Your guest pass for
+  Den ends at 18:00." For an end on another day it says the day too, as
+  in "Your guest pass for Den ends on Mon 18:00." It says so again each
+  time you connect. The channel's line in the list has "guest until
+  18:00".
+- [Who can hear](settings.md#who-can-hear) says who is a guest, as in
+  "Sam Jones (sam@example.org), guest until 18:00, 1 device, not
+  verified". **Channel settings...** lists them in its summary: "Guests:
+  Sam until 18:00."
+- When the pass ends, the channel's server removes the guest. The guest
+  hears "Your guest pass for Den ended. It stays in your channels, with
+  its history. To join again, ask one of its admins for a new invite
+  link." The others hear "Sam left Den."
+- A guest who left still holds the channel's key. The channel gets a
+  new key, as after a ban, which the guest's devices do not get. The
+  server asks for this at most once an hour for one channel, so guests
+  whose passes end within the same hour are covered by one change. An
+  admin's or owner's app makes the change when it is connected, and
+  says "A guest pass for Den ended. The channel's key changes, so the
+  guests who left cannot rejoin with the old key." The other members
+  hear what they hear at any change of key. Every open invite link to
+  the channel stops working then. Until an admin's or owner's app is
+  connected, the key stays: the guests are out of the channel and
+  cannot open it.
+- An admin or owner can make a guest a member whose time does not end:
+  **Make a guest a member...** in **Channel settings...**. The app
+  says "Sam is now a member of Den: their guest pass no longer ends.",
+  and the guest hears "You are now a member of Den: your guest pass no
+  longer ends."
+- A member who opens a guest pass stays a member: the pass does nothing
+  for them.
+
+The channel's server knows who is a guest and when each pass ends, and
+tells the channel's members. That is the server's word. It is not
+signed by the channel's staff. Nobody on a channel's staff is removed
+because the server says a pass ended. A public channel has no guest
+passes: anyone can join it.
+
+#### Listeners
+
+A listener is a member who hears and reads in a channel, and cannot
+talk, write, react or nudge there. A listener counts among those who
+can hear. A channel has no listeners unless its staff make some.
+
+There are two ways to become one:
+
+- An admin or owner makes a member a listener: **Make someone a
+  listener...** in **Channel settings...**. The app says "Sam is now a
+  listener in Den: they hear and read there, and cannot talk, write or
+  react." This works in public and invite-only channels.
+- Someone joins an invite-only channel with a listen-only link, which
+  is one made with **Whoever joins only listens** checked.
+
+A listener hears "You are a listener in Den: you hear and read there,
+and cannot talk, write or react." when it starts, and again whenever
+they press the push-to-talk key there, send a message, react or nudge.
+The channel's line in the list has "you are a listener".
+[Who can hear](settings.md#who-can-hear) says who listens, as in "Sam
+Jones (sam@example.org), listener, 1 device, not verified", and
+**Channel settings...** lists them: "Listeners: Sam."
+
+**Make a listener a full member...** undoes it. The app says "Sam is a
+full member of Den again: they can talk, write and react there.", and
+they hear "You are a full member of Den again: you can talk, write and
+react there." A channel can have 1000 listeners. Nobody on a channel's
+staff is a listener: take someone off the staff first.
+
+Who listens is part of the channel's rules, which its admins and owners
+sign. The channel's server refuses a listener the floor and their
+messages, and every member's app drops what comes from a listener as it
+arrives. For someone who joined with a listen-only link, the server
+says so until an admin or owner makes them a listener in the rules or
+a full member. Messages and voice messages a person sent before they
+became a listener stay.
 
 #### The public list and asking to join
 

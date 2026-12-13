@@ -4634,6 +4634,7 @@ async fn an_invite_link_lets_in_as_many_people_as_it_says() {
             expires_in: Some(3600),
             uses: Some(1),
             label: Some("Choir".into()),
+            ..LinkTerms::default()
         },
     )
     .await;
@@ -4669,6 +4670,7 @@ async fn an_invite_link_lets_in_as_many_people_as_it_says() {
             expires_in: Some(1),
             uses: None,
             label: None,
+            ..LinkTerms::default()
         },
     )
     .await;
@@ -6067,4 +6069,311 @@ async fn while_scanning_the_priority_channel_cuts_in() {
     sam.wait_say("Kim talking in Lobby").await;
     kim.send(Command::TalkStop);
     sam.wait_say("Kim done").await;
+}
+
+/// What `client` is told of who can hear `channel`.
+async fn hearers_of(client: &mut Client, channel: &Target) -> Vec<engine::Hearer> {
+    client.send(Command::WhoCanHear(channel.clone()));
+    match client.wait(|e| matches!(e, Event::Audience { .. })).await {
+        Event::Audience { hearers, .. } => hearers,
+        _ => unreachable!(),
+    }
+}
+
+/// A guest pass: whoever joins with it is a member until it ends. The
+/// guest is told when, the channel's members see it, the server puts
+/// the guest out at the end, the members' devices take the guest out of
+/// the group, and an admin's device moves the channel to a new key. An
+/// admin can make a guest a member whose time does not end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_pass_ends_and_the_channel_gets_a_new_key() {
+    use engine::LinkTerms;
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let moderate = |what| Command::Moderate {
+        channel: "Den".into(),
+        what,
+    };
+    let pass = |guest| LinkTerms {
+        uses: Some(1),
+        guest: Some(guest),
+        ..LinkTerms::default()
+    };
+    let guest_in = |name: &'static str| {
+        move |channels: &[heimdall_proto::ChannelInfo], _: &[heimdall_proto::ContactInfo]| {
+            channels
+                .iter()
+                .any(|c| c.name == name && c.guest_until.is_some())
+        }
+    };
+
+    // No guest pass lasts more than 30 days.
+    kim.send(Command::CreateChannelLink {
+        channel: "Den".into(),
+        terms: pass(31 * 86_400),
+    });
+    kim.wait_say("A guest pass lasts at most 30 days.").await;
+    let (hour, about) = invite_link(&mut kim, "Den", pass(3600)).await;
+    assert_eq!(
+        about,
+        "It lasts 7 days and lets 1 person in. Whoever joins with it is a guest for 1 hour."
+    );
+    let (short, _) = invite_link(&mut kim, "Den", pass(6)).await;
+    let links = invite_links(&mut kim, "Den").await;
+    assert_eq!(
+        links.iter().map(|l| l.guest).collect::<Vec<_>>(),
+        [Some(3600), Some(6)]
+    );
+
+    // Bo joins for an hour. He is told until when, and his list says
+    // so. Kim sees it where she asks who can hear.
+    bo.send(Command::JoinLink(hour));
+    bo.wait_all(&[
+        &|e| *e == Event::Secured(den.clone()),
+        &|e| matches!(e, Event::Say(t) if t.starts_with("Your guest pass for Den ends ")),
+    ])
+    .await;
+    bo.wait_lists(guest_in("Den")).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let hearers = hearers_of(&mut kim, &den).await;
+    assert_eq!(hearers.len(), 1, "{hearers:?}");
+    assert!(hearers[0].guest_until.is_some() && !hearers[0].listener);
+    assert!(
+        hearers[0].line().contains(", guest until "),
+        "{}",
+        hearers[0].line()
+    );
+
+    // Only someone who is a guest can be made a member, and only the
+    // channel's admins and owners do it.
+    kim.send(moderate(Moderate::KeepGuest("Sam".into())));
+    kim.wait_say("Sam is not a guest in Den.").await;
+    bo.send(moderate(Moderate::KeepGuest("Bo".into())));
+    bo.wait_say("Only Den's owners, admins and moderators can do that.")
+        .await;
+    kim.send(moderate(Moderate::KeepGuest("Bo".into())));
+    kim.wait_say("Bo is now a member of Den: their guest pass no longer ends.")
+        .await;
+    bo.wait_say("You are now a member of Den: your guest pass no longer ends.")
+        .await;
+    bo.wait_lists(|channels, _| {
+        channels
+            .iter()
+            .any(|c| c.name == "Den" && c.guest_until.is_none())
+    })
+    .await;
+    assert!(hearers_of(&mut kim, &den).await[0].guest_until.is_none());
+
+    // Sam joins for a few seconds. When they are over the server puts
+    // him out, and the channel stays in his list, closed.
+    sam.send(Command::JoinLink(short));
+    sam.wait_all(&[
+        &|e| *e == Event::Secured(den.clone()),
+        &|e| matches!(e, Event::Say(t) if t.starts_with("Your guest pass for Den ends ")),
+    ])
+    .await;
+    sam.wait_up_to(Duration::from_secs(20), |e| {
+        matches!(e, Event::Say(t) if t.starts_with("Your guest pass for Den ended. It stays in your channels"))
+    })
+    .await;
+    // Kim's device, an owner's, moves the channel to a new key, which
+    // Sam's devices do not get. Bo, a member now, goes along.
+    kim.wait_up_to(Duration::from_secs(20), |e| {
+        matches!(e, Event::Say(t) if t.starts_with("A guest pass for Den ended. The channel's key changes"))
+    })
+    .await;
+    bo.wait_up_to(
+        Duration::from_secs(20),
+        |e| matches!(e, Event::Say(t) if t.contains("Den changed its key")),
+    )
+    .await;
+    bo.wait(|e| *e == Event::Secured(den.clone())).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let hearers = hearers_of(&mut kim, &den).await;
+    assert_eq!(
+        hearers
+            .iter()
+            .map(|h| h.address.as_str())
+            .collect::<Vec<_>>(),
+        ["bo@example.org"]
+    );
+    bo.send(Command::TalkStart(den.clone()));
+    kim.wait_say("Bo talking in Den").await;
+    bo.send(Command::TalkStop);
+    kim.wait_say("Bo done").await;
+    // Sam is no member, and talks nowhere there.
+    sam.send(Command::TalkStart(den.clone()));
+    sam.wait(|e| matches!(e, Event::Say(_))).await;
+    assert!(
+        !kim.earlier().iter().any(|e| e.contains("Sam talking")),
+        "a guest whose pass ended was heard"
+    );
+}
+
+/// A Listener hears and reads, and does not talk, write, react or
+/// nudge. A listen-only link makes one from the moment of joining, and
+/// the channel's admins and owners make a member one, or a full member
+/// again, in the channel's signed rules.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listener_hears_and_reads_and_does_not_talk_or_write() {
+    use engine::LinkTerms;
+    const LISTENER: &str =
+        "You are a listener in Den: you hear and read there, and cannot talk, write or react.";
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let moderate = |what| Command::Moderate {
+        channel: "Den".into(),
+        what,
+    };
+    let write = |text: &str| Command::SendMessage {
+        to: den.clone(),
+        text: text.into(),
+        reply_to: None,
+    };
+    let listens = |name: &'static str, listener: bool| {
+        move |channels: &[heimdall_proto::ChannelInfo], _: &[heimdall_proto::ContactInfo]| {
+            channels
+                .iter()
+                .any(|c| c.name == name && c.listener == listener)
+        }
+    };
+
+    // Sam joins with a listen-only link, and Bo with one for members.
+    let (listen, about) = invite_link(
+        &mut kim,
+        "Den",
+        LinkTerms {
+            uses: Some(1),
+            listener: true,
+            ..LinkTerms::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        about,
+        "It lasts 7 days and lets 1 person in. Whoever joins with it only listens."
+    );
+    assert!(invite_links(&mut kim, "Den").await[0].listener);
+    let (plain, _) = invite_link(&mut kim, "Den", LinkTerms::default()).await;
+    sam.send(Command::JoinLink(listen));
+    sam.wait_all(&[
+        &|e| *e == Event::Secured(den.clone()),
+        &|e| matches!(e, Event::Say(t) if t == LISTENER),
+    ])
+    .await;
+    sam.wait_lists(listens("Den", true)).await;
+    bo.send(Command::JoinLink(plain));
+    bo.wait(|e| *e == Event::Secured(den.clone())).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+
+    // Kim sees who only listens. Sam counts among those who can hear.
+    let hearers = hearers_of(&mut kim, &den).await;
+    let sam_row = hearers
+        .iter()
+        .find(|h| h.address == "sam@example.org")
+        .expect("Sam can hear");
+    assert!(sam_row.listener, "{hearers:?}");
+    assert!(sam_row.line().contains(", listener,"), "{}", sam_row.line());
+    assert!(
+        hearers
+            .iter()
+            .any(|h| h.address == "bo@example.org" && !h.listener)
+    );
+
+    // Sam hears and reads.
+    bo.send(Command::TalkStart(den.clone()));
+    sam.wait_say("Bo talking in Den").await;
+    bo.send(Command::TalkStop);
+    sam.wait_say("Bo done").await;
+    bo.send(write("welcome"));
+    let got = sam
+        .wait(|e| matches!(e, Event::Item { live: true, .. }) && text_of(e).is_some())
+        .await;
+    assert_eq!(text_of(&got).as_deref(), Some("welcome"));
+
+    // He does not talk, write or nudge: his app says so, and nothing
+    // reaches the others.
+    sam.send(Command::TalkStart(den.clone()));
+    sam.wait(|e| matches!(e, Event::Say(t) if t == LISTENER))
+        .await;
+    sam.send(write("hello"));
+    sam.wait(|e| matches!(e, Event::Say(t) if t == LISTENER))
+        .await;
+    sam.send(Command::Nudge(den.clone()));
+    sam.wait(|e| matches!(e, Event::Say(t) if t == LISTENER))
+        .await;
+
+    // Only the channel's admins and owners change who listens, and
+    // nobody on its staff is a listener.
+    bo.send(moderate(Moderate::Listener("Sam".into(), false)));
+    bo.wait_say("Only Den's owners, admins and moderators can do that.")
+        .await;
+    kim.send(moderate(Moderate::Listener("Kim".into(), true)));
+    kim.wait_say("nobody on the staff is a listener").await;
+    kim.send(moderate(Moderate::Listener("Bo".into(), false)));
+    kim.wait_say("Bo is not a listener in Den.").await;
+
+    // Kim makes Sam a full member: he talks and writes.
+    kim.send(moderate(Moderate::Listener("Sam".into(), false)));
+    kim.wait_say("Sam is a full member of Den again").await;
+    sam.wait_say("You are a full member of Den again: you can talk, write and react there.")
+        .await;
+    sam.wait_lists(listens("Den", false)).await;
+    // Bo joined since Sam was last free to talk: the app warns once.
+    sam.send(Command::TalkStart(den.clone()));
+    sam.wait(|e| matches!(e, Event::Warning(t) if t.starts_with("Before you talk in Den")))
+        .await;
+    sam.send(Command::TalkStart(den.clone()));
+    kim.wait_say("Sam talking in Den").await;
+    sam.send(Command::TalkStop);
+    kim.wait_say("Sam done").await;
+    sam.send(write("hello"));
+    let got = kim
+        .wait(|e| matches!(e, Event::Item { live: true, .. }) && text_of(e).is_some())
+        .await;
+    assert_eq!(text_of(&got).as_deref(), Some("hello"));
+    assert!(
+        !kim.earlier()
+            .iter()
+            .any(|e| e.to_lowercase().contains("nudge")),
+        "a listener's nudge came through"
+    );
+
+    // Kim makes Bo a listener in the channel's rules, and a member
+    // again.
+    kim.send(moderate(Moderate::Listener("Bo".into(), true)));
+    kim.wait_say(
+        "Bo is now a listener in Den: they hear and read there, and cannot talk, write or react.",
+    )
+    .await;
+    bo.wait(|e| matches!(e, Event::Say(t) if t == LISTENER))
+        .await;
+    bo.wait_lists(listens("Den", true)).await;
+    kim.send(moderate(Moderate::Listener("Bo".into(), true)));
+    kim.wait_say("Bo is a listener in Den already.").await;
+    bo.send(Command::TalkStart(den.clone()));
+    bo.wait(|e| matches!(e, Event::Say(t) if t == LISTENER))
+        .await;
+    bo.send(write("me too"));
+    bo.wait(|e| matches!(e, Event::Say(t) if t == LISTENER))
+        .await;
+    kim.send(moderate(Moderate::Show));
+    kim.wait_say("Listeners: Bo.").await;
+    kim.send(moderate(Moderate::Listener("Bo".into(), false)));
+    bo.wait_say("You are a full member of Den again").await;
+    bo.send(Command::TalkStart(den.clone()));
+    kim.wait_say("Bo talking in Den").await;
+    bo.send(Command::TalkStop);
 }

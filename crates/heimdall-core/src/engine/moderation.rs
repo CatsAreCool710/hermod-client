@@ -92,6 +92,8 @@ pub(super) enum RuleChange {
     /// Whether people who see the channel on the public list may ask to
     /// join it.
     JoinRequests(bool),
+    /// Someone made a Listener, or a full member again: their address.
+    Listener(String, bool),
 }
 
 /// Puts `domain` on a list of servers, in lower case, once.
@@ -165,6 +167,12 @@ impl RuleChange {
             RuleChange::Reports(taken) => p.no_reports = !taken,
             RuleChange::MemberInvites(may) => p.no_member_invites = !may,
             RuleChange::JoinRequests(taken) => p.no_join_requests = !taken,
+            RuleChange::Listener(address, on) => {
+                p.listeners.retain(|l| !same_address(l, address));
+                if *on {
+                    p.listeners.push(address.clone());
+                }
+            }
         }
     }
 }
@@ -248,6 +256,11 @@ pub enum Moderate {
     /// Whether people who see the channel on the public list may ask to
     /// join it.
     JoinRequests(bool),
+    /// Make someone a Listener, who hears and reads and does not talk,
+    /// write or react, or a full member again.
+    Listener(String, bool),
+    /// Make a guest a member whose time does not end.
+    KeepGuest(String),
     /// Say who the admins are and what the rules are.
     Show,
 }
@@ -270,6 +283,8 @@ impl Moderate {
             | Moderate::Reports(_)
             | Moderate::MemberInvites(_)
             | Moderate::JoinRequests(_)
+            | Moderate::Listener(..)
+            | Moderate::KeepGuest(_)
             | Moderate::Staff(..) => Level::Admin,
             Moderate::MakePrivate
             | Moderate::MakePublic
@@ -570,6 +585,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 missing,
             });
         }
+        // The rules say who only listens: perhaps this account.
+        self.listener_told(id);
         // The lists say whether a channel takes reports to its staff.
         let takes_none = |rules: Option<&Policy>| rules.is_some_and(|r| r.no_reports);
         if takes_none(before.rules.as_ref()) != takes_none(self.channel_rules(id).as_ref()) {
@@ -994,6 +1011,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 out
             }
+            Moderate::Listener(name, on) => self.set_listener(channel, &id, &name, on),
+            Moderate::KeepGuest(name) => self.keep_guest(channel, &id, &name),
             Moderate::Unban(name) => {
                 let address = self.contact_address(&name);
                 self.say(format!(
@@ -1570,6 +1589,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 .collect();
             parts.push(format!("Banned: {}.", names.join(", ")));
         }
+        parts.extend(self.passes_summary(id));
         // How far it reaches. Its sign is never said.
         parts.push(match super::channel_parts(channel) {
             (_, Some(domain)) => format!("On {domain}, open to people on other servers."),

@@ -2011,6 +2011,7 @@ async fn an_invite_link_brings_someone_on_another_server_in_once() {
             expires_in: Some(3600),
             uses: Some(1),
             label: None,
+            ..LinkTerms::default()
         },
     });
     let Event::ChannelLink { link, private, .. } =
@@ -2615,6 +2616,7 @@ async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
             expires_in,
             uses,
             label: Some("Choir".into()),
+            ..LinkTerms::default()
         })));
     };
     async fn made(kim: &mut Client) -> (String, String) {
@@ -2792,4 +2794,131 @@ async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
     .await;
     assert_eq!(asked(&kim, &at("bo", ORG)), 1, "{:?}", kim.earlier());
     assert_eq!(asked(&kim, &at("kim", ORG)), 0, "{:?}", kim.earlier());
+}
+
+/// A guest pass and a listen-only link work for someone on another
+/// server as for one of the channel's own: the channel's server holds
+/// the guest to the pass and the Listener to listening, through the
+/// guest's own server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_and_a_listener_on_another_server() {
+    use heimdall_core::engine::{LinkTerms, Moderate};
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut bo = Client::logged_in(&servers[1], "Bo").await;
+    sam.send(Command::CreatePrivateChannel("#Den".into()));
+    let den = Target::Channel("Den".into());
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    let there = Target::Channel(chan("Den", ORG));
+    let listener = format!(
+        "You are a listener in Den on {ORG}: you hear and read there, and cannot talk, write or react."
+    );
+    let link = |terms: LinkTerms| Command::CreateChannelLink {
+        channel: "Den".into(),
+        terms,
+    };
+    let made = |e: &Event| matches!(e, Event::ChannelLink { .. });
+
+    // Kim joins with a link that makes her a guest for an hour who
+    // only listens.
+    sam.send(link(LinkTerms {
+        uses: Some(1),
+        guest: Some(3600),
+        listener: true,
+        ..LinkTerms::default()
+    }));
+    let Event::ChannelLink {
+        link: pass, about, ..
+    } = sam.wait(made).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        about,
+        "It lasts 7 days and lets 1 person in. Whoever joins with it is a guest for 1 hour, and only listens."
+    );
+    kim.send(Command::JoinLink(pass));
+    kim.wait_all(&[
+        &|e| *e == Event::Secured(there.clone()),
+        &|e| matches!(e, Event::Say(t) if t.starts_with(&format!("Your guest pass for Den on {ORG} ends "))),
+        &|e| matches!(e, Event::Say(t) if *t == listener),
+    ])
+    .await;
+    kim.wait_lists(|channels, _| {
+        channels
+            .iter()
+            .any(|c| c.name == chan("Den", ORG) && c.listener && c.guest_until.is_some())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    // Sam sees both where he asks who can hear.
+    sam.send(Command::WhoCanHear(den.clone()));
+    let Event::Audience { hearers, .. } = sam.wait(|e| matches!(e, Event::Audience { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(hearers.len(), 1, "{hearers:?}");
+    assert_eq!(hearers[0].address, at("kim", NET));
+    assert!(hearers[0].listener && hearers[0].guest_until.is_some());
+
+    // She talks and writes nowhere there. Nothing reaches Sam.
+    kim.send(Command::TalkStart(there.clone()));
+    kim.wait(|e| matches!(e, Event::Say(t) if *t == listener))
+        .await;
+    write(&kim, &there, "hello");
+    kim.wait(|e| matches!(e, Event::Say(t) if *t == listener))
+        .await;
+
+    // Sam makes her a full member, and then a member whose time does
+    // not end: she talks.
+    let moderate = |what| Command::Moderate {
+        channel: "Den".into(),
+        what,
+    };
+    sam.send(moderate(Moderate::Listener(at("kim", NET), false)));
+    kim.wait_say(&format!("You are a full member of Den on {ORG} again"))
+        .await;
+    sam.send(moderate(Moderate::KeepGuest(at("kim", NET))));
+    kim.wait_say(&format!(
+        "You are now a member of Den on {ORG}: your guest pass no longer ends."
+    ))
+    .await;
+    kim.send(Command::TalkStart(there.clone()));
+    sam.wait_say("talking in Den").await;
+    kim.send(Command::TalkStop);
+    assert!(
+        !sam.earlier().iter().any(|e| e.contains("hello")),
+        "a listener's message came through"
+    );
+
+    // Bo joins for a few seconds. The channel's server puts him out
+    // when they are over, across servers, and Sam's device changes the
+    // channel's key.
+    sam.send(link(LinkTerms {
+        uses: Some(1),
+        guest: Some(6),
+        ..LinkTerms::default()
+    }));
+    let Event::ChannelLink { link: short, .. } = sam.wait(made).await else {
+        unreachable!()
+    };
+    bo.send(Command::JoinLink(short));
+    bo.wait_all(&[&|e| *e == Event::Secured(there.clone()), &|e| {
+        matches!(e, Event::Say(t) if t.starts_with(&format!("Your guest pass for Den on {ORG} ends ")))
+    }])
+    .await;
+    bo.wait_up_to(Duration::from_secs(20), |e| {
+        matches!(e, Event::Say(t) if t.starts_with(&format!("Your guest pass for Den on {ORG} ended.")))
+    })
+    .await;
+    sam.wait_up_to(Duration::from_secs(20), |e| {
+        matches!(e, Event::Say(t) if t.starts_with("A guest pass for Den ended. The channel's key changes"))
+    })
+    .await;
+    kim.wait_up_to(
+        Duration::from_secs(20),
+        |e| matches!(e, Event::Say(t) if t.contains("changed its key")),
+    )
+    .await;
 }
