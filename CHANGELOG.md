@@ -120,6 +120,7 @@ What changed in each release of the Heimdall desktop app and terminal clients. E
 
 ### Fixed
 
+- After another server uses a pairing ticket you made, the notice says what your server did: "example.net used a pairing ticket: it is on this server's allow list. The pairing is complete when example.net has checked this server's answer." Before, it said that each server was on the other's allow list, which your server cannot know.
 - `channel link create expires` and `guest` take a time that ends in a letter outside English, such as `7д`, as a time that is not valid. The terminal apps stopped on it.
 - While you talk back to the last channel heard or scan, the push-to-talk key goes back to the selected conversation at once when the voice it followed stops being heard: when you deafen this device, turn Solo on, disconnect the channel, or lose the channel. It stayed on that channel for as long as the other person talked.
 - The number of a report in `server reports` stays the same when the connection is lost and made again. After a reconnection `server report 2` could name another report than the one listed as 2.

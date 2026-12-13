@@ -2979,8 +2979,10 @@ async fn an_owner_pairs_their_server_with_another() {
 
     // The other server's operator enters it, and the owner is told.
     servers[1].run(&["federation", "pair", "use"], &format!("{ticket}\n"));
-    root.wait(said(&*format!("This server is paired with {NET}").leak()))
-        .await;
+    root.wait(said(
+        &*format!("{NET} used a pairing ticket: it is on this server's allow list.").leak(),
+    ))
+    .await;
     // The running server there reads its lists within seconds.
     tokio::time::sleep(Duration::from_secs(6)).await;
     befriend_across(&mut sam, &mut kim).await;
