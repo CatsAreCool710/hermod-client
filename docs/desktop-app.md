@@ -10,6 +10,11 @@ For installing it, see [installing and building](install.md). The
 `heimdall-cli` and `heimdall-tui` terminal clients have their own guides:
 [the terminal client](terminal-client.md) and [the terminal UI](tui.md).
 
+`heimdall -V` prints the version, and `heimdall --version` prints the
+version and the build. Neither opens a window. `heimdall --quit` closes
+the copy of the app that is running, as **File > Quit** does, and
+starts none. The installer uses it.
+
 ## The login window
 
 When you are not logged in, the window shows a form in its middle, under
@@ -590,7 +595,7 @@ The **Listening** submenu:
 | All channels | A radio item, selected by default: every connected channel is heard. |
 | One channel at a time | A radio item: only the selected channel is heard live. The other channels stay connected, their messages arrive, and their voice is kept as missed voice messages where the channel keeps voice messages. |
 | Scan | A radio item: the channels of the scan list are heard, one voice at a time. |
-| Scan list... | A dialog with four controls. **Channels heard while you scan** is a list of check boxes. No channel is checked by default. **Priority channel** is None by default. **Hold time in seconds** takes 0 to 30, and is 4 by default. **When the push-to-talk key moves to another channel** is Say the channel's name (the default), Play a sound, or Do nothing. **Save** keeps them for your account. |
+| Scan list... | A dialog with four controls. **Channels heard while you scan** is a list of check boxes. No channel is checked by default. **Priority channel: its voice cuts in on another channel's** is None by default. **Hold time in seconds: how long the push-to-talk key stays on a channel after a voice ends there** takes 0 to 30, and is 4 by default. **When the push-to-talk key moves to another channel** is Say the channel's name (the default), Play a sound, or Do nothing. **Save** keeps them for your account. |
 | Talk back to the last channel heard | A check box, off by default. While you listen to all channels, the push-to-talk key talks to the channel a voice came from for the hold time, then to the selected conversation again. |
 | Connect all channels | Connects every channel you disconnected. |
 | Disconnect all channels... | Asks, then disconnects every channel. You stay a member of each. |
@@ -616,7 +621,7 @@ The **Listening** submenu:
 | Mute notifications | Ctrl+Shift+U | A check box: the selected conversation's messages and nudges make no sound and are not spoken. They are still saved in the history. |
 | Mute voice | | A check box: nobody in the selected conversation is heard, and their talking is not announced. Muting a contact's voice mutes it everywhere, channels included; muting a channel's voice mutes everyone in it. |
 | Pin to the top | Ctrl+Shift+T | A check box: the selected conversation stays at the top of its list. This computer's own pin changes if it has one, otherwise the account's. See [pinning and sorting](settings.md#pinning-and-sorting). |
-| Conversation settings... | | A dialog for the selected conversation. It says whether the conversation is pinned on every device of your account. It says whether it is pinned on this computer: the same as the account's, pinned here, or not pinned here. It has Mute notifications and Mute voice. It has the volume, a slider from 0% to 200%, and whether the volume applies to all your devices or this device only. That last choice is there only while **File > Settings > Output > Sync conversation volumes across your devices** is on, as it is by default. It says whether the conversation's messages are read aloud: on, off, or the app's setting. A contact's volume is their voice everywhere, channels included. In a channel, its volume and the talker's multiply. |
+| Conversation settings... | | A dialog for the selected conversation. **Pinned to the top of the list, on every device of your account** is a check box, off by default. **Pinned on this computer** is **Same as your account** (the default), **Pinned here** or **Not pinned here**. **Mute notifications** and **Mute voice** are check boxes, off by default. The volume is a slider from 0 to 200 percent, and is 100 by default. **Volume applies to** is **All your devices** (the default) or **This device only**. That choice is there only while **File > Settings > Output > Sync conversation volumes across your devices** is on, as it is by default. **Read its messages aloud** is **Use app setting** (the default), **Always read aloud** or **Never read aloud**. A contact's volume is their voice everywhere, channels included. In a channel, its volume and the talker's multiply. See [mute notifications, mute voice, volume and read aloud](settings.md#mute-notifications-mute-voice-volume-and-read-aloud) for each label in full. |
 | Clear activity log | | Empties the activity log. |
 | Sections | | A submenu: the sections of the sidebar and the keys that move between the parts of the window. See the next table and [the sections](#the-sections). |
 
@@ -904,7 +909,7 @@ For an invitation the messages say "This invite" in place of "This
 invite link".
 
 As an Admin or Owner of a channel, you can keep inviting to its staff:
-**Who can invite...** in **Channel settings...**. A member who then
+**Channel > Channel settings... > Who can invite...**. A member who then
 tries is told "Only Den's staff can invite people to it." Links that
 members already have keep working until they end or you revoke them.
 
@@ -954,7 +959,8 @@ whoever joins a member's place unless you choose otherwise in
   connected, the key stays: the guests are out of the channel and
   cannot open it.
 - As an Admin or Owner, you can make a guest a member whose time does
-  not end: **Make a guest a member...** in **Channel settings...**.
+  not end: **Channel > Channel settings... > Make a guest a
+  member...**.
   The app says "Sam is now a member of Den: their guest pass no longer
   ends." The guest's app says "You are now a member of Den: your guest
   pass no longer ends."
@@ -994,8 +1000,8 @@ can hear. A channel has no listeners unless its staff make some.
 
 There are two ways to become one:
 
-- An Admin or Owner makes a member a listener: **Make someone a
-  listener...** in **Channel settings...**. The app says "Sam is now a
+- An Admin or Owner makes a member a listener: **Channel > Channel
+  settings... > Make someone a listener...**. The app says "Sam is now a
   listener in Den: they hear and read there, and cannot talk, write or
   react." This works in public and invite-only channels.
 - Someone joins an invite-only channel with a listen-only link, which
@@ -1011,7 +1017,8 @@ listener".
 Jones (sam@example.org), listener, 1 device, not verified", and
 **Channel settings...** lists them: "Listeners: Sam."
 
-**Make a listener a full member...** undoes it. The app says "Sam is a
+**Channel > Channel settings... > Make a listener a full member...**
+undoes it. The app says "Sam is a
 full member of Den again: they can talk, write and react there." Sam's
 app says "You are a full member of Den again: you can talk, write and
 react there." A channel can have 1,000 listeners. Nobody on a channel's
@@ -1081,8 +1088,9 @@ you get an invitation to it."
   example.org's own channels. Join, decline or block it in Invites and
   requests." Join it in **Conversations > Invites and requests...**.
   The app does not join it by itself. The invitation reaches you
-  whatever you chose under "Take contact requests and channel invites
-  from", unless you blocked its sender or their server.
+  whatever you chose in **File > Account > Invites > Take contact
+  requests and channel invites from**, unless you blocked its sender or
+  their server.
 - When an Admin or Owner declines, the app says "Your request to join
   General was declined." It does not say who declined or why.
 - A request waits for 30 days. While it waits, asking again says "You
@@ -1104,7 +1112,7 @@ there: only the server's staff, on a server as it starts. Otherwise the
 app says "Only server staff can put a channel on this server's public
 list." or "Nobody can put a channel on this server's public list."
 
-In **Channel settings...**, choose **Put on the public list...**. The
+Choose **Channel > Channel settings... > Put on the public list...**. The
 dialog says "Listing General shows its name and description to the
 server and to everyone on its public list." and has one field for a
 description of at most 200 characters, which can stay empty. After
@@ -1128,8 +1136,9 @@ encrypted for its members, and the server still cannot read or hear
 them. Nobody joins without an invitation or an invite link, and the
 limit on members of an invite-only channel still applies.
 
-**Public list description...** changes the description. **Take off the
-public list...** asks "Take General off the public list? Requests to
+**Channel > Channel settings... > Public list description...** changes
+the description. **Channel > Channel settings... > Take off the public
+list...** asks "Take General off the public list? Requests to
 join it that wait are dropped." and then says "General is off
 example.org's public list. Requests to join it that waited are
 dropped." A channel also leaves the list when it is made public or
@@ -1164,11 +1173,12 @@ which answer. The server does see that an invitation ticket was made.
 A channel holds at most 100 waiting requests. Of these, at most 25
 come from any one other server.
 
-To stop requests, choose **Requests to join...** in **Channel
-settings...** and then "General takes no requests to join". The app
+To stop requests, choose **Channel > Channel settings... > Requests to
+join...** and then **General takes no requests to join**. The app
 says "General takes no requests to join now. Requests that wait stay
 until an admin answers them." The channel stays on the list, marked as
-taking no requests. "People can ask to join General" allows them again.
+taking no requests. **People can ask to join General** allows them
+again.
 
 #### When a channel's key changes
 
@@ -1247,6 +1257,34 @@ The server's staff manage accounts and channels, never content: nothing
 here reads or hears a conversation, and the server's staff never act as
 a channel's staff.
 
+**Admin > Server settings...** has these controls. The terminal clients
+set each with `server set` and the name in the second column. The last
+column is what a new server starts with, unless its configuration file
+says otherwise.
+
+| Control | `server set` | On a new server |
+|---------|--------------|-----------------|
+| **Server name, shown when people log in (empty for none)** | `name` | Empty |
+| **Who can sign up** | `signups` | **Closed: only Admins create accounts (invites still work)**. The other choices are **By approval: anyone can ask, an Admin approves** and **Open: anyone can sign up**. |
+| **Talk time limit (channels can set a shorter one)** | `talk-limit` | 1 minute. The choices are 15 seconds, 30 seconds, 1 minute, 1 minute 30 seconds, 2 minutes, 3 minutes, 5 minutes and 10 minutes. |
+| **Highest voice quality (channels and people choose within it)** | `voice-quality` | See [voice quality](settings.md#voice-quality-and-weak-connections). |
+| **Shortest voice packets (people choose this or longer)** | `voice-packets` | See [voice quality](settings.md#voice-quality-and-weak-connections). |
+| **Days text messages are kept** | `text-days` | 30 |
+| **Maximum text messages per conversation** | `text-count` | 10,000 |
+| **Hours voice messages are kept** | `voice-hours` | 24 |
+| **Maximum voice messages per conversation** | `voice-count` | 50 |
+| **Any member can create invites** | `member-invites` | Off |
+| **Days an invite lasts** | `invite-days` | 7 |
+| **Unused invites per member, at most** | `invites-per-member` | 5 |
+| **Days announcements are kept for offline people** | `announcement-days` | 7 |
+| **Who can create public channels** | `public-channels` | **The server's staff: Moderators, Admins and Owners**. The other choices are **Everyone**, **The server's Admins and Owners, not its Moderators** and **Nobody**. |
+| **Who can create invite-only channels** | `private-channels` | **Everyone**. The other choices are the same. |
+| **Most public channels one account can have (0 for no limit; staff have none)** | `channels-per-account` | 0 |
+| **Most invite-only channels one account can have (0 for no limit; staff have none)** | `private-channels-per-account` | 25 |
+| **Most members of a public channel (0 for no limit)** | `public-members-per-channel` | 1,000 |
+| **Most members of an invite-only channel (0 for no limit)** | `private-members-per-channel` | 100 |
+| **Channels everyone joins, one per line (optional; each joins once and can leave)** | `auto-join` | Empty |
+
 ### Help
 
 | Item | Shortcut | What it does |
@@ -1259,8 +1297,8 @@ a channel's staff.
 
 If Heimdall closed unexpectedly the last time, a dialog says so once
 when it starts: "Heimdall closed unexpectedly last time. A crash report
-is in the log folder." It has two buttons, "Open the log folder"
-(Alt+O) and Close, which Enter and Escape press.
+is in the log folder." It has two buttons, **Open the log folder**
+(Alt+O) and **Close**, which Enter and Escape press.
 
 ## The Account dialog
 
@@ -1302,7 +1340,7 @@ linking, changing keys and starting over.
 
 ## The Settings dialog
 
-**File > Settings...** (Ctrl+comma) holds what this computer does, laid
+**File > Settings...** (Ctrl+,) holds what this computer does, laid
 out like the Account dialog.
 
 | Category | What is in it |
@@ -1317,7 +1355,7 @@ out like the Account dialog.
 | Scripting | **Let scripts and other programs control Heimdall** is a check box, on by default. See [scripting](scripting.md). |
 | Diagnostics | **Diagnostic log** has four choices: Off; Normal, which is the default; Detailed, for bug reports; and Everything (trace), until Heimdall next starts. **Open the log folder** opens the folder the log is in. |
 | Lists | **Sort conversations on this computer** is Same as your account by default. That choice names the account's order, as in Same as your account (in the order added). The others give this computer an order of its own: In the order added; By name; Online first, then by name; and Most recent first. |
-| Window | **Closing the window (Alt+F4) puts Heimdall in the notification area**, **Minimizing puts Heimdall in the notification area** and **Start in the notification area when the login is saved** are check boxes, off by default. See [the notification area](#the-notification-area). **Start Heimdall when I log in to Windows** is a check box, off by default. On Linux it reads **Start Heimdall when I log in**. Windows and Linux. |
+| Window | **Closing the window (Alt+F4) puts Heimdall in the notification area**, **Minimizing puts Heimdall in the notification area** and **Start in the notification area when the login is saved** are check boxes, off by default. See [the notification area](#the-notification-area). **Start Heimdall when I log in to Windows** is a check box, off by default. On Linux it reads **Start Heimdall when I log in**. |
 
 ### The Sounds page
 

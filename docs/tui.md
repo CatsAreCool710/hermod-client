@@ -21,6 +21,8 @@ heimdall-tui --plain
 | `--no-remember` | Do not stay logged in on this computer. |
 | `--plain` | No colors, bold or reverse text: the selected row shows only by its `> ` marker. |
 | `--audio-driver DRIVER` | The sound system OpenAL uses: `pipewire`, `pulse`, `alsa` or `oss`. Without it, OpenAL uses the first that works. Also `HEIMDALL_AUDIO_DRIVER`. |
+| `-h`, `--help` | Help. |
+| `-V`, `--version` | The version. `--version` adds the build. |
 
 Started without an address while another Heimdall program already runs on
 this computer (the desktop app, `heimdall-cli`, or `heimdall-cli daemon`),

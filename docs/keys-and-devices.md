@@ -107,7 +107,8 @@ the control socket or a one-shot command. More on new devices is in
 
 - `account devices` lists the devices and browsers logged in to your
   account, numbered, this one marked.
-- `account logout-device N` (or `account forget-device N`) logs out
+- `account logout-device N` (or `account forget-device N`, `account
+  forget N`) logs out
   number N, after asking. It must log
   in, and be linked, again to be used. It is not offered for this device;
   `account logout` is for that.
@@ -150,9 +151,9 @@ clients:
 
 | Command | What it does |
 |---------|--------------|
-| `account password` | Changes your password: asks for the current one and the new one twice, without showing them. Your other devices and browsers are logged out; this one stays. |
+| `account password` (or `account passwd`) | Changes your password: asks for the current one and the new one twice, without showing them. Your other devices and browsers are logged out; this one stays. |
 | `account security` | Shows your two-step verification: what is on, your passkeys, and backup codes left. |
-| `account totp on` | Shows a setup key, as text and an `otpauth://` setup link, to add to an authenticator app. |
+| `account totp on` (or `account totp start`) | Shows a setup key, as text and an `otpauth://` setup link, to add to an authenticator app. |
 | `account totp confirm CODE` | Turns it on with a code the app shows. Your backup codes are shown then, once. |
 | `account totp off CODE` | Turns it off, with a code from the app or a backup code. |
 | `account backup-codes CODE` | Creates new backup codes, replacing the old. |

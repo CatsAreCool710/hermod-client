@@ -57,8 +57,8 @@ replace the files you want:
   desktop app](desktop-app.md#the-sounds-page)).
 
 This writes the built-in sounds of the style in use as WAV files, with a README listing them.
-Change sounds one at a time with `sounds set N FILE` or the desktop app's
-Change button, or replace the files yourself and choose the pack again to
+Change sounds one at a time with `sounds set N FILE` or **File >
+Settings > Sounds > Change...** in the desktop app, or replace the files yourself and choose the pack again to
 reload it.
 
 To share a pack, zip its folder; to install one, unzip it into `sounds`.
@@ -69,27 +69,27 @@ In the terminal clients:
 
 | Command | What it does |
 |---------|--------------|
-| `sounds` | Lists the packs. |
-| `sounds style` | Lists the styles of built-in sounds. |
+| `sounds` (or `sounds list`) | Lists the packs. `sound` works in place of `sounds` in each of these commands. |
+| `sounds style` (or `sounds styles`) | Lists the styles of built-in sounds. |
 | `sounds style NAME` | Uses a style. |
 | `sounds NAME` | Uses a pack. |
-| `sounds built-in` | Goes back to the built-in sounds, which are the default. |
+| `sounds built-in` (or `sounds builtin`, `sounds default`, `sounds off`) | Goes back to the built-in sounds, which are the default. |
 | `sounds new NAME` | Makes a pack from the built-in sounds. |
-| `sounds play` | Plays every sound, one after another. |
-| `sounds show` | Lists each sound, numbered: on or off, the pack's own or built in. |
-| `sounds play N` | Plays one, even when it is off. N is its number, its file name or the start of what it is for. |
+| `sounds play` (or `sounds test`) | Plays every sound, one after another. |
+| `sounds show` (or `sounds each`) | Lists each sound, numbered: on or off, the pack's own or built in. |
+| `sounds play N` (or `sounds test N`) | Plays one, even when it is off. N is its number, its file name or the start of what it is for. |
 | `sounds off N`, `sounds on N` | Turns one off or on. |
-| `sounds set N FILE` | Copies your file into the pack in use as that sound. |
+| `sounds set N FILE` (or `sounds change N FILE`) | Copies your file into the pack in use as that sound. |
 | `sounds reset N` | Removes the pack's own file, so the built-in sound plays. |
-| `sounds volume PERCENT` | How loud sounds play, 0 to 100, or `default` for 50. Voices are not changed. |
+| `sounds volume PERCENT` | How loud sounds play, 0 to 100, or `default` (or `reset`) for 50. The number may end in `%`. `sounds volume` alone says the volume. Voices are not changed. |
 
-In the desktop app, all of this is on the Sounds page of its settings.
+In the desktop app, all of this is in **File > Settings > Sounds**.
 
 ## Turning sounds off
 
 A sound turned off does not play in any Heimdall app on this computer,
-whatever the pack. Playing it on purpose (`sounds play N`, or Play in the
-desktop app) still plays it, to hear what it is. Deafen also silences the
+whatever the pack. Playing it on purpose (`sounds play N`, or **File >
+Settings > Sounds > Play** in the desktop app) still plays it, to hear what it is. Deafen also silences the
 sounds of others starting and stopping.
 
 ## The sounds

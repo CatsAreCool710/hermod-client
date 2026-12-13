@@ -140,11 +140,11 @@ invites in one numbered list:
 
 | Command | What it does |
 |---------|--------------|
-| `requests` | Lists what waits. |
-| `requests accept N` | Accepts contact request N, or joins the channel of invite N. |
-| `requests decline N` | Declines it. |
+| `requests` (or `requests list`) | Lists what waits. `request` and `req` work in place of `requests`. |
+| `requests accept N` (or `requests add N`, `requests join N`, `requests yes N`) | Accepts contact request N, or joins the channel of invite N. |
+| `requests decline N` (or `requests reject N`, `requests no N`) | Declines it. |
 | `requests block N` | Blocks the person who sent it. |
-| `requests block N server` | Blocks everyone on their server. |
+| `requests block N server` (or `requests block N everyone`, `requests block N domain`) | Blocks everyone on their server. |
 
 Declining and blocking do not tell the sender.
 
@@ -757,7 +757,7 @@ In the terminal clients:
 | `block ADDRESS` | Blocks a person. |
 | `block @DOMAIN` | Blocks everyone on that server. See [blocking a whole server](#blocking-a-whole-server). |
 | `unblock ADDRESS`, `unblock @DOMAIN` | Removes the block. |
-| `blocked` | Says whom you block. |
+| `blocked` (or `block` alone) | Says whom you block. |
 
 `contact block`, `contact unblock` and `contact blocked` do the same.
 
@@ -1014,9 +1014,9 @@ before. A server that hosted a conversation with you still has its
 record of it, and people there keep what you sent them.
 
 For server staff: as an Admin or Owner, you make an account local with
-**Admin > Accounts...**, then **Make local to this server...**, which
-asks first, or with `server local NAME`. **Let reach other servers
-again**, or `server federated NAME`, ends it. The list of accounts says
+**Admin > Accounts... > Make local to this server...**, which asks
+first, or with `server local NAME`. **Admin > Accounts... > Let reach
+other servers again**, or `server federated NAME`, ends it. The list of accounts says
 "local to this server" for an account whose owner chose it and "local
 to this server, set by the admins" for one an Admin set. You do not
 change your own account this way.

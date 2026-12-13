@@ -13,7 +13,7 @@ Heimdall keeps two kinds of settings:
 
 ## In the desktop app
 
-**File > Account...** and **File > Settings...** (Ctrl+comma) are laid
+**File > Account...** and **File > Settings...** (Ctrl+,) are laid
 out with a tab for each category, then **OK**, **Cancel** and **Apply**.
 Ctrl+Tab and Ctrl+Shift+Tab move between the tabs, and Tab from the tabs
 to the controls and on to the buttons; each control has its label just
@@ -46,14 +46,23 @@ Settings:
 | Lists | How the conversation lists are sorted on this computer, or the same as your account, which is the default. |
 | Window | Whether closing, minimizing or starting puts Heimdall in the notification area, and whether Heimdall starts when you log in to the computer (all off by default). |
 
-The Status menu (Ctrl+Shift+1 to Ctrl+Shift+4, Ctrl+Shift+M) and the Conversations
-menu's Mute notifications (Ctrl+Shift+U), Mute voice, Pin to the top (Ctrl+Shift+T) and Conversation
-settings are shortcuts to the same settings.
+The **Status** menu (Ctrl+Shift+1 to Ctrl+Shift+4, Ctrl+Shift+M),
+**Conversations > Mute notifications** (Ctrl+Shift+U), **Conversations >
+Mute voice**, **Conversations > Pin to the top** (Ctrl+Shift+T) and
+**Conversations > Conversation settings...** are shortcuts to the same
+settings.
+
+**Talk > Reply mode: the push-to-talk key talks to whoever talked last**
+makes the push-to-talk key talk to whoever talked to you last. In the
+terminal clients it is `talk mode reply`, and `talk mode selected` turns
+it off. It is off by default.
 
 ## In the terminal clients
 
 `settings list` shows every setting, its value, whose it is and what it
-takes. `settings get NAME` shows one; `settings set NAME VALUE` changes it.
+takes. `settings` alone, `settings ls` and `settings show` do the same.
+`settings get NAME` shows one; `settings set NAME VALUE` changes it.
+`setting` and `set` work in place of `settings`.
 In `heimdall-tui`, F9 (or `settings` on its own) shows them in a pane:
 Enter on one puts `settings set NAME ` on the command line.
 
@@ -94,6 +103,18 @@ Enter on one puts `settings set NAME ` on the command line.
 | `history-megabytes` | this computer | a number: the most space the history takes in all, in megabytes. `200` by default. |
 | `log` | this computer | `off`, `normal`, `detailed` or `everything`. `normal` by default. |
 
+A name may be typed with `_` in place of `-`. Where a setting takes `on`
+or `off`, `yes`, `true` and `1` work in place of `on`, and `no`, `false`
+and `0` in place of `off`. A volume or a speed may end in `%`, and
+`vox-hang` in `ms`. For `status`, `online` and `here` work in place of
+`available`, `dnd` in place of `busy`, and `hidden` and `offline` in
+place of `invisible`. For `sort` and `sort-here`, `order` and `default`
+work in place of `added`; `names`, `alphabetical` and `abc` in place of
+`name`; `online-first` and `presence` in place of `online`; and
+`recent-activity`, `activity` and `latest` in place of `recent`. `same`
+works in place of `account` for `sort-here`. `trace` works in place of
+`everything` for `log`.
+
 `log everything` lasts until Heimdall next starts; then it is `normal`
 again. `settings report FILE` saves a diagnostic report, a zip file, to
 FILE: see [troubleshooting](troubleshooting.md#a-diagnostic-report).
@@ -127,6 +148,13 @@ you are connected, and the members of your conversations still see that
 you are in them and count you among those who can hear. Your profile is
 not changed, so going invisible looks the same as going offline.
 
+## Away when idle
+
+**Status > Away when idle...** in the desktop app shows you as away when
+nobody has used this computer for a while. It counts only while your
+status is available. You choose 5, 10, 15, 30 or 60 minutes, or never.
+It is 10 minutes by default. The setting is this computer's.
+
 ## Who can hear
 
 Each conversation in the list reads like "Testers, public, this server
@@ -142,7 +170,8 @@ not counted, and Who can hear names them apart. Neither is a member who
 is in the channel now and
 [listens to another channel](#listening-to-channels-all-one-at-a-time-or-scan).
 
-- Who can hear (Ctrl+Shift+W; `channel hear`, `contact hear`) lists them
+- **Conversations > Who can hear** (Ctrl+Shift+W; `channel hear`,
+  `contact hear`) lists them
   with their display name, address, how many devices and whether you
   verified them.
 - When the group changes, the app says so: "Sam joined Testers", "Sam left
@@ -166,8 +195,9 @@ voices while you talk, hearing yourself, syncing volumes, the speed of
 missed voice messages, voice quality, the sound style, the sounds
 volume, which sounds are off, each conversation's own volume here, and
 the time before you show as away. You set them in the desktop app's
-Settings, under Input, Output and Sounds, or with the terminal clients'
-`audio`, `sounds` and `settings` commands. They are saved in `audio.json` in the data folder. A device that
+**File > Settings > Input**, **File > Settings > Output** and **File >
+Settings > Sounds**, or with the terminal clients' `audio`, `sounds` and
+`settings` commands. They are saved in `audio.json` in the data folder. A device that
 is not connected is remembered and used again when it is back; the system's
 default plays meanwhile.
 
@@ -491,15 +521,15 @@ test contact Echo is sorted like any other; pin it to keep it first.
 
 Pins and the order go to every device of your account. A device can
 also have its own, which counts there instead: a conversation pinned or
-not pinned here, and an order of its own, until set back to "the same as
-the account's". In the desktop app: **Conversations > Pin to the top**
+not pinned here, and an order of its own, until set back to **Same as your account** (`account` in the
+terminal clients). In the desktop app: **Conversations > Pin to the top**
 (Ctrl+Shift+T), and **Conversations > Conversation settings...** for
 this computer's own pin; **File > Account > Lists > Sort
 conversations** and **File > Settings > Lists > Sort conversations on
 this computer** for the order. In
 the terminal clients: `contact pin`, `contact unpin`, `contact pin here`,
-`contact unpin here` and `contact pin here account` (and the same under
-`channel`), and `settings set sort` and `settings set sort-here`. Lists
+`contact unpin here` and `contact pin here account` (or `contact pin
+here same`), and the same under `channel`, and `settings set sort` and `settings set sort-here`. Lists
 say ", pinned", ", pinned here" or ", not pinned here".
 
 ## Connecting and disconnecting channels
@@ -568,6 +598,7 @@ is how you hear one contact only.
 In the desktop app the modes are in **Talk > Listening**. In the
 terminal clients they are `listen all`, `listen one` and `listen scan`.
 `listen` alone (or `listen show`, `listen status`) says how you listen.
+`listening` works in place of `listen`.
 
 Voice that a mode does not play is kept as a missed voice message where
 the channel keeps voice messages. A channel that keeps none has nothing
@@ -578,9 +609,9 @@ second.
 
 This is the default. You hear every connected channel.
 
-**Connect all channels** and **Disconnect all channels...** in **Talk >
-Listening** connect or disconnect every channel at once; so do `channel
-connect all` and `channel disconnect all`. Disconnect all asks first in
+**Talk > Listening > Connect all channels** and **Talk > Listening >
+Disconnect all channels...** connect or disconnect every channel at
+once; so do `channel connect all` and `channel disconnect all`. Disconnect all asks first in
 the desktop app. A channel that is not open on the device yet stays
 connected, and the app names it.
 
@@ -592,7 +623,8 @@ it talks to the selected conversation again. The hold time is 4 seconds
 to start with. You can set it from 0 to 30 seconds. It is the same hold
 time that scanning uses. Turn the setting on with **Talk > Listening >
 Talk back to the last channel heard** or `listen talkback on`, and off
-with the same item or `listen talkback off`.
+with the same item or `listen talkback off`. `listen talk-back` works
+in place of `listen talkback`.
 
 ### One channel at a time
 
@@ -616,7 +648,8 @@ account can have different channels selected, and each plays its own.
 
 ### Scan
 
-You choose a scan list from your channels. All of them stay connected.
+You choose a scan list from your channels. The scan list is empty to
+start with. All of them stay connected.
 
 - You hear the channels of the scan list, and the selected channel
   whether it is on the list or not.
@@ -645,8 +678,8 @@ In the desktop app, **Talk > Listening > Scan list...** has the channels
 to scan as check boxes, the priority channel, the hold time and how a
 change of channel is announced. In the terminal clients:
 
-- `scan add [CHANNEL]` and `scan remove [CHANNEL]` change the scan list.
-  Without a name they act on the selected channel.
+- `scan add [CHANNEL]` and `scan remove [CHANNEL]` (or `scan rm`) change
+  the scan list. Without a name they act on the selected channel.
 - `scan priority CHANNEL` sets the priority channel and puts it on the
   scan list. `scan priority off` (or `scan priority none`) sets none.
 - `scan hold SECONDS` sets the hold time.
@@ -663,8 +696,8 @@ channel, the app says "To General." When the hold time ends, it says
 "Back to Lobby." with the name of the selected conversation. Your screen
 reader reads both. You can replace the words with a short sound, the one
 that plays when you select another conversation, or turn the
-announcement off: **Scan list...** in the desktop app, or `scan
-announce`. The default is the spoken name.
+announcement off: **Talk > Listening > Scan list...** in the desktop
+app, or `scan announce`. The default is the spoken name.
 
 `talk status` in the terminal clients adds a `held:` line while the
 push-to-talk key is on a channel in this way.
@@ -711,11 +744,41 @@ there. Mute voice does not change the volume setting.
 A conversation has one volume. While **Sync conversation volumes
 across your devices** is on, it goes to every device of your account,
 unless this device has its own. The setting is in **File > Settings >
-Output**, or `settings set sync-volumes`, and is on by default. In the
-desktop app's Conversation settings, the volume "applies to" all your
-devices or this device only. In the terminal clients, `contact volume
+Output**, or `settings set sync-volumes`, and is on by default. In
+**Conversations > Conversation settings...** in the desktop app,
+**Volume applies to** is **All your devices** or **This device only**.
+In the terminal clients, `contact volume
 here` and `channel volume here` set this device's own, and `here
-account` follows the account's again. With syncing off, the
+account` (or `here same`, `here off`) follows the account's again. With syncing off, the
 account's volumes do not count on this device, and every volume set here
 stays here. This device's own are saved in its `audio.json`, for each
 account separately.
+
+In the desktop app, **Conversations > Conversation settings...** has
+these controls for the selected conversation:
+
+- **Pinned to the top of the list, on every device of your account** is
+  a check box. It is off by default.
+- **Pinned on this computer** is **Same as your account**, **Pinned
+  here** or **Not pinned here**. It is **Same as your account** by
+  default.
+- **Mute notifications: its messages and nudges make no sound and are
+  not spoken** is a check box. It is off by default. For a contact it
+  reads **Mute notifications: their messages and nudges make no sound
+  and are not spoken**.
+- **Mute voice: nobody in it is heard** is a check box. It is off by
+  default. For a contact it reads **Mute voice: heard nowhere, channels
+  included**.
+- **Volume of everyone in it, as well as each contact's own volume, in
+  percent (100 is unchanged)** is a slider from 0 to 200. It is 100 by
+  default. For a contact it reads **Volume of their voice, here and in
+  channels, in percent (100 is unchanged)**.
+- **Volume applies to** is **All your devices** or **This device
+  only**. It is **All your devices** by default. It is there only while
+  **File > Settings > Output > Sync conversation volumes across your
+  devices** is on.
+- **Read its messages aloud** is **Use app setting**, **Always read
+  aloud** or **Never read aloud**. It is **Use app setting** by default,
+  and that choice says what the app's setting is now, as in **Use app
+  setting (now read aloud)**. For a contact it reads **Read their
+  messages aloud**.

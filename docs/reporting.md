@@ -368,8 +368,8 @@ and Moderators:
 | `channel reports off [in CHANNEL]` | Admins and Owners | The channel takes no reports to its admins. Members' apps stop offering it. |
 | `channel reports on [in CHANNEL]` | Admins and Owners | The channel takes them again. This is the default. |
 
-In the desktop app, **Channel settings... > Reports to the admins...**
-sets the same, for Admins and Owners. **Channel > Channel info** says
+In the desktop app, **Channel > Channel settings... > Reports to the
+admins...** sets the same, for Admins and Owners. **Channel > Channel info** says
 "Takes no reports to its admins." for a channel that takes none.
 
 Act on a report with what the channel gives you. You have no powers
@@ -530,7 +530,7 @@ the server with your address.
 - **Keeping the account out of public channels.** The account opens no
   public channel and creates no public channel, until a staff member
   lets it back in. Its contacts and invite-only channels are not touched. The
-  person is told that an admin did this, not why: a reason you give is
+  person is told that the server's staff did this, not why: a reason you give is
   for the server's record only. Moderators, Admins and Owners can do
   this. With a full address on another server, such as
   `sam@example.net`, it keeps that account out of the public channels
