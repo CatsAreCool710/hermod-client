@@ -142,11 +142,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// Whether the account at `address` joined room `id` with a
-    /// listen-only ticket and is held to it: the newest thing it
-    /// signed to join that this device was handed, and that checks out
-    /// against a key of the account's, says so, and the channel's
-    /// signed rules do not say an admin made it a full member since. A
-    /// server's word alone makes nobody a Listener, and frees nobody.
+    /// listen-only ticket and is held to it: something it signed to
+    /// join that this device was handed, and that checks out against a
+    /// key of the account's, says so, and the channel's signed rules
+    /// do not say an admin made it a full member since. A server's
+    /// word alone makes nobody a Listener, and frees nobody. Nor does
+    /// anything the account signs later free it.
     pub(super) fn ticket_listener(&self, id: &str, address: &str) -> bool {
         let Some(p) = self.passes.get(id) else {
             return false;
@@ -172,42 +173,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// the server that hosts it handed it on. Nothing is believed of it
     /// here: [`Session::ticket_listener`] checks it when it counts.
     pub(super) fn joined_with(&mut self, id: &str, accept: JoinAccept) {
-        if heimdall_proto::split_address(&accept.address).1.is_none()
-            || accept.address.len() > 320
-            || accept.signature.len() != 64
-        {
-            return;
-        }
-        let p = self.passes.entry(id.to_string()).or_default();
-        if p.joins.iter().any(|a| a.signature == accept.signature) {
-            return;
-        }
-        // The newest few of one account count: an old one played again
-        // pushes out nothing newer.
-        let mut same: Vec<u64> = p
-            .joins
-            .iter()
-            .filter(|a| same_address(&a.address, &accept.address))
-            .map(|a| a.at)
-            .collect();
-        if same.len() >= JOINS_EACH {
-            same.sort_unstable();
-            let oldest = same[0];
-            if accept.at <= oldest {
-                return;
-            }
-            if let Some(i) = p
-                .joins
-                .iter()
-                .position(|a| same_address(&a.address, &accept.address) && a.at == oldest)
-            {
-                p.joins.remove(i);
-            }
-        }
-        if p.joins.len() >= MOST_NAMED {
-            p.joins.remove(0);
-        }
-        p.joins.push(accept);
+        keep_join(
+            &mut self.passes.entry(id.to_string()).or_default().joins,
+            accept,
+        );
     }
 
     /// Whether nothing new is taken from the account at `address` in
@@ -769,12 +738,51 @@ fn pass_is_over(
         && keys.iter().any(|key| accept.holds(room, key))
 }
 
+/// Puts what an account signed to join a room among `joins`, what is
+/// kept of the room. Only what holds the account to something is
+/// kept: listening, or a guest pass.
+fn keep_join(joins: &mut Vec<JoinAccept>, accept: JoinAccept) {
+    if heimdall_proto::split_address(&accept.address).1.is_none()
+        || accept.address.len() > 320
+        || accept.signature.len() != 64
+        || (!accept.listener && accept.seconds == 0)
+        || joins.iter().any(|a| a.signature == accept.signature)
+    {
+        return;
+    }
+    // The newest few of one account and one kind count: an old one
+    // played again pushes out nothing newer, and what an account signs
+    // for a guest pass pushes out nothing it signed to listen.
+    let alike =
+        |a: &JoinAccept| same_address(&a.address, &accept.address) && a.listener == accept.listener;
+    let mut same: Vec<u64> = joins.iter().filter(|a| alike(a)).map(|a| a.at).collect();
+    if same.len() >= JOINS_EACH {
+        same.sort_unstable();
+        let oldest = same[0];
+        if accept.at <= oldest {
+            return;
+        }
+        if let Some(i) = joins.iter().position(|a| alike(a) && a.at == oldest) {
+            joins.remove(i);
+        }
+    }
+    if joins.len() >= MOST_NAMED {
+        joins.remove(0);
+    }
+    joins.push(accept);
+}
+
 /// Whether the account at `address` is held to listening in `room` by
 /// what it signed to join: of `joins`, what this device was handed,
-/// the newest one of the account's that checks out against one of
-/// `keys`, the identity keys this device knows the account by, is for
-/// a listen-only ticket, and `rules`, the channel's, do not say that
-/// an admin made the account a full member since.
+/// one of the account's that checks out against one of `keys`, the
+/// identity keys this device knows the account by, is for a
+/// listen-only ticket, and `rules`, the channel's, do not say that an
+/// admin made the account a full member since.
+///
+/// Nothing the account signs later frees it. Anyone can sign that
+/// they joined with another ticket, at any time they like, so the
+/// newest thing an account signed says only what the account wants.
+/// The staff's signature frees a Listener, and nothing else does.
 fn listens_by_ticket(
     joins: &[JoinAccept],
     room: &str,
@@ -782,18 +790,12 @@ fn listens_by_ticket(
     keys: &[Vec<u8>],
     rules: Option<&heimdall_proto::moderation::Policy>,
 ) -> bool {
-    let mut signed: Vec<&JoinAccept> = joins
-        .iter()
-        .filter(|a| same_address(&a.address, address))
-        .collect();
-    signed.sort_by_key(|a| std::cmp::Reverse(a.at));
-    let Some(newest) = signed
-        .into_iter()
-        .find(|a| keys.iter().any(|key| a.holds(room, key)))
-    else {
-        return false;
-    };
-    newest.listener && !rules.is_some_and(|r| r.keeps(address, newest.at))
+    joins.iter().any(|a| {
+        a.listener
+            && same_address(&a.address, address)
+            && !rules.is_some_and(|r| r.keeps(address, a.at))
+            && keys.iter().any(|key| a.holds(room, key))
+    })
 }
 
 /// "until 18:00", for this account's own pass.
@@ -858,10 +860,15 @@ mod tests {
         };
         assert!(!held(std::slice::from_ref(&talks), &keys, None));
         assert!(!held(&[changed], &keys, None));
-        // The newest counts. Joined again later with a ticket that
-        // lets them talk: a member. The other way round: a Listener.
-        let later = sam.sign_join_accept("room", "sam@example.org", &ticket(9), 0, false, at + 60);
-        assert!(!held(&[listens.clone(), later], &keys, None));
+        // Nothing the account signs later frees it: not for a ticket
+        // that lets them talk, signed a minute later or dated as far
+        // ahead as a time goes. Before, the newest counted, so a
+        // Listener freed itself with one signature.
+        for when in [at + 60, u64::MAX] {
+            let later = sam.sign_join_accept("room", "sam@example.org", &ticket(9), 0, false, when);
+            assert!(held(&[listens.clone(), later.clone()], &keys, None));
+            assert!(held(&[later, listens.clone()], &keys, None));
+        }
         let earlier =
             sam.sign_join_accept("room", "sam@example.org", &ticket(9), 0, false, at - 60);
         assert!(held(&[earlier, listens.clone()], &keys, None));
@@ -884,6 +891,57 @@ mod tests {
         assert!(!held(one, &keys, Some(&kept(at + 10))));
         assert!(held(one, &keys, Some(&kept(at - 86_400))));
         assert!(held(one, &keys, Some(&Policy::default())));
+    }
+
+    /// What an account signed to listen stays among what a device
+    /// keeps of a room, whatever the account signs after it. Before,
+    /// the newest four of an account were kept, of any kind, so four
+    /// later signatures pushed the listen-only one out.
+    #[test]
+    fn what_an_account_signed_to_listen_is_not_pushed_out() {
+        let sam = heimdall_e2ee::AccountSecret::generate();
+        let keys = [sam.identity_key()];
+        let at = 1_800_000_000;
+        let sign = |n: u8, seconds: u32, listener: bool, at: u64| {
+            sam.sign_join_accept("room", "sam@example.org", &ticket(n), seconds, listener, at)
+        };
+        let mut joins = Vec::new();
+        keep_join(&mut joins, sign(1, 0, true, at));
+        // For tickets that hold the account to nothing: not kept.
+        for n in 2..12 {
+            keep_join(&mut joins, sign(n, 0, false, at + u64::from(n)));
+        }
+        assert_eq!(joins.len(), 1);
+        // For guest passes: the newest few are kept, beside it.
+        for n in 12..22 {
+            keep_join(&mut joins, sign(n, 3600, false, at + u64::from(n)));
+        }
+        assert_eq!(joins.len(), 1 + JOINS_EACH);
+        assert!(listens_by_ticket(
+            &joins,
+            "room",
+            "sam@example.org",
+            &keys,
+            None
+        ));
+        // The same one handed on again is kept once.
+        keep_join(&mut joins, sign(1, 0, true, at));
+        assert_eq!(joins.len(), 1 + JOINS_EACH);
+        // Of many signed to listen, the newest few stay, and an older
+        // one played again pushes out none of them.
+        for n in 30..40 {
+            keep_join(&mut joins, sign(n, 0, true, at + u64::from(n)));
+        }
+        keep_join(&mut joins, sign(29, 0, true, at + 1));
+        let listens: Vec<u64> = joins.iter().filter(|a| a.listener).map(|a| a.at).collect();
+        assert_eq!(listens, [at + 36, at + 37, at + 38, at + 39]);
+        assert!(listens_by_ticket(
+            &joins,
+            "room",
+            "sam@example.org",
+            &keys,
+            None
+        ));
     }
 
     /// A server's word that a pass ended takes a guest out of the
