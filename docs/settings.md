@@ -99,7 +99,7 @@ Enter on one puts `settings set NAME ` on the command line.
 | `voice-packets` | this computer | `auto`, `10`, `20` or `40` (milliseconds). `auto` by default. |
 | `sounds` | this computer | a pack's name, or `built-in`. `built-in` by default. |
 | `history-messages` | this computer | a number: the most messages kept per conversation. `10000` by default. |
-| `history-turns` | this computer | a number: the most voice messages kept per conversation. `1000` by default. |
+| `history-voice-messages` | this computer | a number: the most voice messages kept per conversation. `1000` by default. |
 | `history-megabytes` | this computer | a number: the most space the history takes in all, in megabytes. `200` by default. |
 | `log` | this computer | `off`, `normal`, `detailed` or `everything`. `normal` by default. |
 

@@ -2331,7 +2331,7 @@ impl App {
                 self.history_limits.texts.to_string(),
             ),
             (
-                "history-turns".into(),
+                "history-voice-messages".into(),
                 self.history_limits.turns.to_string(),
             ),
             (

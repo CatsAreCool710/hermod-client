@@ -215,7 +215,7 @@ pub const SETTINGS: &[Setting] = &[
         account: false,
     },
     Setting {
-        name: "history-turns",
+        name: "history-voice-messages",
         about: "Most voice messages this computer keeps per conversation.",
         values: "a number",
         account: false,
@@ -412,7 +412,7 @@ impl Values {
             "auto-gain" => shown(crate::audio_settings::get().auto_gain).into(),
             "sounds" => self.sounds.clone().unwrap_or_else(|| "built-in".into()),
             "history-messages" => self.history.texts.to_string(),
-            "history-turns" => self.history.turns.to_string(),
+            "history-voice-messages" => self.history.turns.to_string(),
             "history-megabytes" => (self.history.total_bytes >> 20).to_string(),
             _ => self.log.name().to_string(),
         })
@@ -661,12 +661,12 @@ impl Values {
                 }
                 Change::Sounds(pack.to_string())
             }
-            "history-messages" | "history-turns" | "history-megabytes" => {
+            "history-messages" | "history-voice-messages" | "history-megabytes" => {
                 let n = number()?;
                 let n32 = u32::try_from(n).map_err(|_| bad())?;
                 match setting.name {
                     "history-messages" => self.history.texts = n32,
-                    "history-turns" => self.history.turns = n32,
+                    "history-voice-messages" => self.history.turns = n32,
                     _ => self.history.total_bytes = n.checked_mul(1 << 20).ok_or_else(bad)?,
                 }
                 Change::Local(Some(Command::HistoryLimits(self.history)))
@@ -847,7 +847,7 @@ mod tests {
                 .contains("on or off")
         );
         assert!(
-            v.set("history-turns", "lots")
+            v.set("history-voice-messages", "lots")
                 .unwrap_err()
                 .contains("number")
         );
