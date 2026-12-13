@@ -2330,13 +2330,6 @@ impl Pull {
         }
         p.drop_finished();
     }
-
-    /// How much of a voice is kept waiting to play when its next piece
-    /// is due, in ms: what the connection's unevenness asks for now.
-    pub fn margin_ms(&self) -> u32 {
-        let p = self.0.lock();
-        (p.margin() / p.per_ms.max(1)) as u32
-    }
 }
 
 /// The speakers as the engine sees them: decodes each incoming stream and
