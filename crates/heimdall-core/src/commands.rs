@@ -4871,15 +4871,14 @@ mod tests {
             })
         );
         assert!(matches!(run("server reports", None), Input::AdminShow));
-        for line in ["server delete Lobby"] {
-            assert!(
-                matches!(
-                    run(line, None),
-                    Input::Confirm(Command::ServerChannel(ServerChannelAction::Close, c), q)
-                        if c == "Lobby" && q.starts_with("Delete Lobby")
-                ),
-                "{line}"
-            );
+        assert!(matches!(
+            run("server delete Lobby", None),
+            Input::Confirm(Command::ServerChannel(ServerChannelAction::Close, c), q)
+                if c == "Lobby" && q.starts_with("Delete Lobby")
+        ));
+        // Words that are gone are not taken.
+        for line in ["server close Lobby", "server turn 90s"] {
+            assert!(matches!(run(line, None), Input::Say(_)), "{line}");
         }
         assert!(matches!(
             run("server channel-remove Sam from Lobby", None),
