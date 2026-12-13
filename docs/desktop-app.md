@@ -671,7 +671,7 @@ one's level, and these buttons:
 
 | Button | Who | What it does |
 |--------|-----|--------------|
-| Kick someone... | Moderators | Removes someone from the channel; they can rejoin. |
+| Kick someone... | Moderators | Removes someone from the channel. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link to come back, and the invite links they made stop working. This holds for a member who is not connected too: the app then says "Sam is not in Den right now. If they were a member, they now need a new invite link to come back." |
 | Ban someone... | Admins | Removes someone and stops them rejoining. In an invite-only channel this also changes the channel's key, so old invite links stop working. Type an at sign and a domain, as in `@example.net`, to ban everyone on that server. |
 | Unban someone... | Admins | Lets someone rejoin. Type `@example.net` to lift the ban of a server. |
 | Make someone a listener... | Admins | Makes a member a listener: they hear and read, and cannot talk, write or react. See [listeners](#listeners). |
@@ -759,14 +759,47 @@ its key, and it never has the ticket itself until someone joins with
 it.
 
 Once you are in the channel you do not need a ticket again, on any of
-your devices. If you do not open the channel for 365 days, you need a
-new link. The channel then stays in the list, closed, and the app
-says "Den did not open: this account is no longer one of its
-members. Ask one of its admins for a new invite link, and join with
-it."
+your devices, while you stay a member. You need a new link in these
+cases:
 
-When a link does not let you in, the app says which it is and takes the
-channel off your list:
+- You do not open the channel for 365 days, or you leave it. The
+  channel then stays in the list, closed, and the app says "Den did
+  not open: this account is no longer one of its members. Ask one of
+  its admins for a new invite link, and join with it."
+- One of the channel's staff kicks you. The app says "You were kicked
+  from Den. It stays in your channels, closed, with its history. To
+  come back, ask a member for a new invite link, and join with it."
+- None of your devices is in the channel any more: you started over
+  with new keys, or your devices were all taken out of it. The app
+  says "The members' apps did not let this device back into Den: your
+  account has no device left in the channel, and no invite link that
+  they take. Den stays in your channels, closed. Ask a member for a
+  new invite link, and join with it."
+
+A link lets you in once. The link you joined with before does not let
+you in again, even if it has uses left: the app says "This invite link
+has been used up. Ask one of the admins of Den for a new one." Anyone
+who may invite people to the channel can give you a new one.
+
+The members' apps check every newcomer themselves, and do not take the
+server's word for it. Your app shows theirs the link you joined with,
+as its maker signed it, when it comes into the channel. Only an
+account that already has a device in the channel, or is on the
+channel's staff, comes in without a link. When someone else does, each
+member's app takes them out again and says "Sam came into Den with no
+invite link to show, and is not on its staff. This device takes them
+out of the channel's encrypted group." When the link is not one that a
+member or the staff signed, it says "Sam joined Den with an invite
+link that did not check out: nobody in the channel signed the link.
+This device takes them out of the channel's encrypted group." The
+person who was taken out is told "The members' apps did not take the
+invite link you joined Den with: they could not check who made it. Den
+stays in your channels, closed. Ask a member for a new invite link,
+and join with it."
+
+When a link does not let you in, the app says which it is. It takes
+the channel off your list, unless the channel was in your list before
+you opened the link:
 
 - "This invite link has expired. Ask one of the admins of Den for a new
   one."

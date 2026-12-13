@@ -291,7 +291,7 @@ Owner out first changes that person's level with `channel staff`.
 
 | Command | Who | What it does |
 |---------|-----|--------------|
-| `channel kick NAME` | Moderators | Removes someone; they can rejoin. |
+| `channel kick NAME` | Moderators | Removes someone. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link to come back, and the invite links they made stop working. This holds for a member who is not connected too. |
 | `channel limit SECONDS` | Admins | The talk time limit; 0 for the server's. |
 | `channel ban NAME`, `channel unban NAME` | Admins | Bans someone or lets them rejoin. Banning asks first, and in an invite-only channel changes the channel's key. `channel ban @example.net` bans everyone on that server, and `channel unban @example.net` lifts it. |
 | `channel listener NAME`, `channel listener NAME off` | Admins | Makes someone a listener, who hears and reads and cannot talk, write or react. With `off` it makes them a full member again. See [guest passes and listeners](#guest-passes-and-listeners). |
@@ -355,8 +355,14 @@ server says "You are making links too fast. Wait a few minutes."
 left, used 2 times." for each. Invitations that nobody has answered yet
 are listed with the label Invitation.
 
-Once you are in the channel you do not need a ticket again. A member
-who has not opened the channel for 365 days needs a new link. When a
+Once you are in the channel you do not need a ticket again while you
+stay a member. A member who has not opened the channel for 365 days,
+who left it, who was kicked from it, or who has no device left in it
+needs a new link. A link lets you in once: the one you joined with
+before is answered with "This invite link has been used up." The
+members' programs take out whoever comes into the channel with no
+invite link to show, unless the account already has a device there or
+is on the channel's staff. When a
 link does not let you in, the program says "This invite link has
 expired.", "This invite link has been used up.", "This invite link no
 longer works.", "This invite link is from before invite links had

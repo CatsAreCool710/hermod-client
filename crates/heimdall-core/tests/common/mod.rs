@@ -844,7 +844,9 @@ pub fn frames_played(client: &Client) -> usize {
 /// ([`RogueHub::gives_floor_to`]): the real server is never asked, and
 /// the account's voice goes to the other devices behind the hub. And it
 /// makes join tickets in an account's name
-/// ([`RogueHub::signs_tickets_of`]).
+/// ([`RogueHub::signs_tickets_of`]). It can also let an account into
+/// an invite-only channel as a server would that works with someone
+/// who holds the channel's key ([`RogueHub::lets_in_bare`]).
 pub struct RogueHub {
     /// Where devices log in to be behind it: `127.0.0.1:port`.
     pub addr: String,
@@ -860,6 +862,8 @@ struct Rogue {
     no_rules_to: Option<String>,
     /// The account whose join tickets it signs itself, in lower case.
     signs_for: Option<String>,
+    /// The account it lets in with nothing to show, in lower case.
+    bare: Option<String>,
     /// The way to each device behind it, with its account in lower case.
     devices: Vec<(
         String,
@@ -915,6 +919,20 @@ impl RogueHub {
     /// signature with.
     pub fn signs_tickets_of(&self, account: &str) {
         self.state.lock().unwrap().signs_for = Some(account.to_lowercase());
+    }
+
+    /// From here on `account` comes into invite-only channels with
+    /// nothing to show, as the holder of a channel's key does whom the
+    /// channel's server lets in without a ticket. The real server
+    /// behind the hub lets nobody in without one, so the account joins
+    /// with a real ticket, and the hub takes out every trace of it:
+    /// the account's devices are not handed the ticket or what the
+    /// account signed for it, so they show nothing when they come into
+    /// the encrypted group, and no device behind the hub is handed
+    /// what the account signed. To the members' devices behind the hub
+    /// that is an account the server let in on the key alone.
+    pub fn lets_in_bare(&self, account: &str) {
+        self.state.lock().unwrap().bare = Some(account.to_lowercase());
     }
 }
 
@@ -1076,7 +1094,80 @@ async fn rogue_connection(
                 }
             }
             sent = from_server.next() => {
-                let Some(Ok(message)) = sent else { break };
+                let Some(Ok(mut message)) = sent else { break };
+                // The account the hub lets in with nothing to show.
+                let bare = state.lock().unwrap().bare.clone();
+                if let (Some(bare), Message::Text(text)) = (&bare, &message)
+                    && let Ok(ServerMessage::Room { event: seen }) =
+                        ServerMessage::from_json(text.as_str())
+                {
+                    let of_bare = |accept: &heimdall_proto::JoinAccept| {
+                        accept.address.to_lowercase().starts_with(&format!("{bare}@"))
+                    };
+                    let changed = match seen {
+                        RoomEvent::Opened {
+                            room,
+                            sub,
+                            exists,
+                            others,
+                            talk_limit,
+                            channel,
+                            retention,
+                            last,
+                            ticket,
+                            accept,
+                        } if *bare == account && (ticket.is_some() || accept.is_some()) => {
+                            Some(RoomEvent::Opened {
+                                room,
+                                sub,
+                                exists,
+                                others,
+                                talk_limit,
+                                channel,
+                                retention,
+                                last,
+                                ticket: None,
+                                accept: None,
+                            })
+                        }
+                        RoomEvent::Committed {
+                            room,
+                            epoch,
+                            commit,
+                            accept: Some(accept),
+                        } if of_bare(&accept) => Some(RoomEvent::Committed {
+                            room,
+                            epoch,
+                            commit,
+                            accept: None,
+                        }),
+                        RoomEvent::State {
+                            room,
+                            epoch,
+                            mut commits,
+                            group_info,
+                        } if commits
+                            .iter()
+                            .any(|c| c.accept.as_ref().is_some_and(&of_bare)) =>
+                        {
+                            for c in &mut commits {
+                                if c.accept.as_ref().is_some_and(&of_bare) {
+                                    c.accept = None;
+                                }
+                            }
+                            Some(RoomEvent::State {
+                                room,
+                                epoch,
+                                commits,
+                                group_info,
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(changed) = changed {
+                        message = event(changed);
+                    }
+                }
                 if let Message::Text(text) = &message
                     && state.lock().unwrap().no_rules_to.as_deref() == Some(account.as_str())
                     && matches!(

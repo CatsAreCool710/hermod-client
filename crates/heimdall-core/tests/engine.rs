@@ -6669,6 +6669,161 @@ async fn a_ticket_a_server_made_in_a_members_name_lets_nobody_stay() {
     .await;
 }
 
+/// The key of an invite-only channel alone gets nobody into it,
+/// whatever the channel's server lets in. Here the server
+/// ([`RogueHub`]) lets Bo in as one would that works with someone who
+/// holds the channel's key: Bo's device comes into the encrypted group
+/// with no ticket to show, and nothing Bo signed reaches the members.
+/// Before, the members' devices judged only a join that the server
+/// handed such a signature on with, so Bo stayed. Now each of them
+/// says that Bo showed no invite link and takes Bo out, and Bo reads
+/// nothing that is said afterwards.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_key_alone_gets_nobody_into_an_invite_only_channel() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    async fn link(client: &mut Client) -> String {
+        client.send(Command::ChannelLink("Den".into()));
+        let Event::ChannelLink { link, .. } = client
+            .wait(|e| matches!(e, Event::ChannelLink { .. }))
+            .await
+        else {
+            unreachable!()
+        };
+        link
+    }
+    // Sam joins with a link of Kim's, and stays: the hub passes on
+    // what is his.
+    let for_sam = link(&mut kim).await;
+    sam.send(Command::JoinLink(for_sam));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // The hub lets Bo in with nothing to show.
+    hub.lets_in_bare("Bo");
+    let for_bo = link(&mut kim).await;
+    bo.send(Command::JoinLink(for_bo));
+    // Someone who is no contact goes by the name in their address.
+    const REFUSED: &str = "bo came into Den with no invite link to show, and is not on its staff. This device takes them out of the channel's encrypted group.";
+    kim.wait_up_to(
+        Duration::from_secs(60),
+        |e| matches!(e, Event::Say(said) if said == REFUSED),
+    )
+    .await;
+    sam.wait_up_to(
+        Duration::from_secs(60),
+        |e| matches!(e, Event::Say(said) if said == REFUSED),
+    )
+    .await;
+    // Bo's device gives up, and says why.
+    bo.wait_up_to(Duration::from_secs(120), |e| {
+        matches!(e, Event::Say(said) if said.starts_with("The members' apps did not take the invite link you joined Den with"))
+    })
+    .await;
+    // Bo reads nothing that is said in the channel after that, once
+    // the members' devices have changed the group's keys for the last
+    // time.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    kim.send(Command::SendMessage {
+        to: den.clone(),
+        text: "for members".into(),
+        reply_to: None,
+    });
+    sam.wait_up_to(
+        Duration::from_secs(30),
+        |e| matches!(e, Event::Item { live: true, item, .. } if !item.own),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    bo.send(Command::History(den.clone()));
+    let Event::History { items, .. } = bo.wait(|e| matches!(e, Event::History { .. })).await else {
+        unreachable!()
+    };
+    assert!(
+        !items.iter().any(|i| i.line().contains("for members")),
+        "{items:?}"
+    );
+}
+
+/// A member who is kicked from an invite-only channel needs a new
+/// invite link to come back. The link Sam joined with has uses left,
+/// and does not let him in again. The channel stays in his list,
+/// closed, through all of it. A new link of Kim's lets him back in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_kicked_from_an_invite_only_channel_needs_a_new_link() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    async fn link(client: &mut Client) -> String {
+        client.send(Command::ChannelLink("Den".into()));
+        let Event::ChannelLink { link, .. } = client
+            .wait(|e| matches!(e, Event::ChannelLink { .. }))
+            .await
+        else {
+            unreachable!()
+        };
+        link
+    }
+    let first = link(&mut kim).await;
+    sam.send(Command::JoinLink(first.clone()));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    kim.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::Kick("Sam".into()),
+    });
+    kim.wait_say("Kicked Sam from Den.").await;
+    sam.wait_say("You were kicked from Den. It stays in your channels, closed, with its history. To come back, ask a member for a new invite link, and join with it.")
+        .await;
+    // Kim's device took Sam's out of the encrypted group: nobody but
+    // her can hear the channel.
+    kim.wait_up_to(Duration::from_secs(30), |e| {
+        matches!(e, Event::Lists { channels, .. }
+            if channels.iter().any(|c| c.name == "Den" && c.can_hear == 0))
+    })
+    .await;
+
+    // The link he joined with lets him in no more.
+    sam.send(Command::JoinLink(first));
+    sam.wait_say("Den is already in your channels. Trying it again with this invite.")
+        .await;
+    sam.wait_say("This invite link has been used up. Ask one of the admins of Den for a new one.")
+        .await;
+
+    // A new link does, and he stays. The channel never left his list:
+    // the app tries it again, where it would say that he joined.
+    let second = link(&mut kim).await;
+    sam.send(Command::JoinLink(second));
+    sam.wait_say("Den is already in your channels. Trying it again with this invite.")
+        .await;
+    kim.wait_up_to(
+        Duration::from_secs(60),
+        |e| matches!(e, Event::Say(said) if said == "Sam joined Den."),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    kim.send(Command::SendMessage {
+        to: den.clone(),
+        text: "welcome back".into(),
+        reply_to: None,
+    });
+    sam.wait_up_to(
+        Duration::from_secs(30),
+        |e| matches!(e, Event::Item { live: true, item, .. } if !item.own),
+    )
+    .await;
+}
+
 /// A device takes nothing new from a Listener, whatever the server
 /// does. Here the server is one that does not keep to the rules
 /// ([`RogueHub`]): it gives Sam the floor itself and passes his voice

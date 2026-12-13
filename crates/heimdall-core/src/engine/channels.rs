@@ -1014,6 +1014,7 @@ pub(super) fn same_channel(a: &str, b: &str) -> bool {
 /// different channel given the same name later starts afresh.
 pub(super) fn forget_channel(v: &mut super::Vault, name: &str, room: &str) {
     v.join_tickets.remove(room);
+    v.move_passes.remove(room);
     let k = heimdall_proto::channel_key(name);
     v.channels.retain(|c| heimdall_proto::channel_key(c) != k);
     v.private_channels.remove(&k);
@@ -1079,6 +1080,9 @@ pub(super) struct PendingMove {
     sent: bool,
     /// Times the server refused it.
     tries: u32,
+    /// The ticket for the new room that went with the move, once it
+    /// was sent: an invite-only room's members show it.
+    pass: Option<heimdall_proto::TicketRecord>,
 }
 
 /// Where a channel moved, as the server said.
@@ -1179,6 +1183,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 open,
                 sent: false,
                 tries: 0,
+                pass: None,
             },
         );
         let room = id.to_string();
@@ -1215,6 +1220,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     open,
                     sent: false,
                     tries: 0,
+                    pass: None,
                 },
             );
         }
@@ -1273,8 +1279,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             (m.key.clone(), m.public, m.open)
         };
         let new_room = key.id();
+        // The members' devices take nobody into an invite-only room's
+        // encrypted group without a ticket, and the tickets of the room
+        // the channel leaves are not for the new one. So the move
+        // carries one: signed here for the new room, with no terms and
+        // a hash that no ticket has, and sealed with the key, so that
+        // only the members of the group as it is now get it.
+        let pass = (!public).then(|| {
+            admin.sign_ticket(
+                &new_room,
+                &self.address,
+                &heimdall_proto::JoinTicket::random().hash(),
+                &heimdall_proto::TicketTerms::default(),
+                self.sign_time(),
+            )
+        });
         let note = MoveNote {
             key: key.to_bytes().to_vec(),
+            pass: pass.clone(),
         };
         let Ok(json) = serde_json::to_vec(&note) else {
             return Vec::new();
@@ -1294,6 +1316,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let policy = admin.sign_policy(&rules);
         if let Some(m) = self.moves.get_mut(id) {
             m.sent = true;
+            m.pass = pass;
         }
         vec![room(RoomRequest::MoveChannel {
             room: id.to_string(),
@@ -1411,22 +1434,25 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .get(id)
             .filter(|m| m.sent && m.key.id() == new_room)
         {
-            let key = m.key.to_bytes();
-            return self.follow_move(id, &name, &new_room, key);
+            let (key, pass) = (m.key.to_bytes(), m.pass.clone());
+            return self.follow_move(id, &name, &new_room, key, pass);
         }
         match self.keys.epoch(id) {
             Some(now) if now < epoch => return Vec::new(),
             None => return Vec::new(),
             _ => {}
         }
-        let key = self
+        let note = self
             .keys
             .open_move(id, epoch, &data)
             .and_then(|json| serde_json::from_slice::<MoveNote>(&json).ok())
-            .and_then(|note| <[u8; 32]>::try_from(note.key.as_slice()).ok())
-            .filter(|k| RoomKey::from_bytes(*k).id() == new_room);
-        match key {
-            Some(key) => self.follow_move(id, &name, &new_room, key),
+            .and_then(|note| {
+                let key = <[u8; 32]>::try_from(note.key.as_slice()).ok()?;
+                Some((key, note.pass))
+            })
+            .filter(|(k, _)| RoomKey::from_bytes(*k).id() == new_room);
+        match note {
+            Some((key, pass)) => self.follow_move(id, &name, &new_room, key, pass),
             None => self.move_unreadable(id),
         }
     }
@@ -1465,7 +1491,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         Vec::new()
     }
 
-    fn follow_move(&mut self, id: &str, name: &str, new_room: &str, key: [u8; 32]) -> Vec<Out> {
+    /// Takes channel `name` from room `id` to `new_room`, whose key is
+    /// `key`. `pass` is the ticket for the new room that the move
+    /// carried: kept with the channel, for this account's devices to
+    /// show when they come into the new room's group.
+    fn follow_move(
+        &mut self,
+        id: &str,
+        name: &str,
+        new_room: &str,
+        key: [u8; 32],
+        pass: Option<heimdall_proto::TicketRecord>,
+    ) -> Vec<Out> {
         // Our own move that opens it to other servers.
         let opening = self.moves.remove(id).is_some_and(|m| m.open);
         // Those of the group who are connected follow the move too, each
@@ -1527,9 +1564,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let k = heimdall_proto::channel_key(name);
         let room_key = to_b64(&key);
         let old = id.to_string();
+        let new = new_room.to_string();
         self.edit(move |v| {
             v.pending_moves.remove(&old);
             v.pending_opens.remove(&old);
+            // The ticket for the room the channel left is for nothing
+            // now. The one for the new room is kept only for an
+            // invite-only room: a public one takes anyone.
+            v.move_passes.remove(&old);
+            match pass.clone().filter(|_| !public) {
+                Some(pass) => {
+                    v.move_passes.insert(new.clone(), pass);
+                }
+                None => {
+                    v.move_passes.remove(&new);
+                }
+            }
             if opened {
                 v.open_channels.insert(k.clone());
             }
@@ -1586,6 +1636,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ));
                 self.ticket_said.remove(&id);
                 let room = id.clone();
+                // Refused, it takes the channel off no list: this
+                // account was in it, and its history is here.
+                let ticket = super::links::PendingTicket {
+                    again: true,
+                    ..ticket
+                };
                 let mut out = self.edit(move |v| {
                     drop_invites(v);
                     v.join_tickets.insert(room.clone(), ticket.clone());
@@ -1612,7 +1668,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 _ => None,
             });
         if let Some((old, name)) = moved_here {
-            let mut out = self.follow_move(&old, &name, &id, key);
+            // The invitation's own ticket lets this account in there:
+            // it has none from the move.
+            let mut out = self.follow_move(&old, &name, &id, key, None);
             out.extend(self.edit(drop_invites));
             return out;
         }
@@ -1741,6 +1799,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             invited: true,
             guest: None,
             listener: false,
+            again: false,
         };
         self.join_channel(
             &invite.channel,

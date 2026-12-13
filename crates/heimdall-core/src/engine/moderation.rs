@@ -838,6 +838,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let Some(r) = self.rooms.get_mut(id) {
             r.opened = false;
         }
+        // An invite-only channel takes nobody back without a new
+        // invite link: the kick ended this account's membership.
+        if self.is_private(&name) {
+            let shown = super::channel_words(&name);
+            self.say(format!(
+                "You were kicked from {shown}. It stays in your channels, closed, with its history. To come back, ask a member for a new invite link, and join with it."
+            ));
+            self.ticket_said.insert(id.to_string());
+            self.join_notes.remove(id);
+            self.join_accepts.remove(id);
+            let room = id.to_string();
+            return self.edit(move |v| {
+                v.move_passes.remove(&room);
+            });
+        }
         self.say(format!(
             "You were kicked from {name}. It stays in your channels, with its history; it opens again when you next connect, unless you were banned."
         ));
@@ -1012,11 +1027,26 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Moderate::Kick(name) => {
                 let address = self.contact_address(&name);
+                // Whether any device of theirs is connected to the
+                // channel or in its encrypted group.
+                let there = self.keys.members(&id).iter().any(|m| m.address == address)
+                    || self.rooms.get(&id).is_some_and(|r| {
+                        r.subs
+                            .values()
+                            .flatten()
+                            .any(|who| heimdall_proto::same_address(who, &address))
+                    });
                 let mut out = self.put_out(&id, &address, &admin, &challenge);
                 if out.is_empty() {
                     self.say(format!("{name} is not in {channel} right now."));
-                } else {
+                } else if there {
                     self.say(format!("Kicked {name} from {channel}."));
+                } else {
+                    // An invite-only channel: the kick ends a
+                    // membership whether or not they are connected.
+                    self.say(format!(
+                        "{name} is not in {channel} right now. If they were a member, they now need a new invite link to come back."
+                    ));
                 }
                 out.extend(self.tidy(&id));
                 out
@@ -1508,8 +1538,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         out
     }
 
-    /// Asks the server to put every connection of `address` out of the
-    /// room, and takes their devices out of the group.
+    /// Asks the server to put the account at `address` out of the room,
+    /// every connection of it, and takes its devices out of the group.
+    /// In an invite-only channel the server ends the membership too,
+    /// connected or not, so the request goes whether or not the
+    /// account has the channel open. In a public channel it goes only
+    /// for an account that is there.
     fn put_out(
         &mut self,
         id: &str,
@@ -1517,27 +1551,25 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         admin: &AccountSecret,
         challenge: &[u8],
     ) -> Vec<Out> {
-        let subs: Vec<u32> = self
-            .rooms
-            .get(id)
-            .map(|r| {
-                r.subs
-                    .iter()
-                    .filter(|(_, who)| who.as_deref() == Some(address))
-                    .map(|(s, _)| *s)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut out: Vec<Out> = subs
-            .iter()
-            .map(|sub| {
-                room(RoomRequest::Kick {
-                    room: id.to_string(),
-                    sub: *sub,
-                    signature: self.staff_signature(admin, challenge, id, &format!("kick {sub}")),
-                })
-            })
-            .collect();
+        let here = self.rooms.get(id).is_some_and(|r| {
+            r.subs
+                .values()
+                .flatten()
+                .any(|who| heimdall_proto::same_address(who, address))
+        });
+        let private = match self.rooms.get(id).map(|r| &r.conversation) {
+            Some(Target::Channel(name)) => self.is_private(name),
+            _ => false,
+        };
+        let mut out = Vec::new();
+        if here || private {
+            let action = format!("kick {}", heimdall_proto::account_key(address));
+            out.push(room(RoomRequest::Kick {
+                room: id.to_string(),
+                account: address.to_string(),
+                signature: self.staff_signature(admin, challenge, id, &action),
+            }));
+        }
         let Some(key) = self.rooms.get(id).map(|r| r.key.clone()) else {
             return out;
         };

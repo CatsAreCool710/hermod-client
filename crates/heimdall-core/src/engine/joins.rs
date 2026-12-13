@@ -1,24 +1,36 @@
-//! Who comes into an invite-only channel's encrypted group with a join
-//! ticket, as this device judges it.
+//! Who comes into an invite-only channel's encrypted group, as this
+//! device judges it.
 //!
-//! The server that hosts a channel checks a join ticket by its hash. In
-//! a channel where every member may invite, it cannot check who made
-//! the ticket: it has no list of the members' keys. A server between a
-//! member's device and the channel's could therefore make a ticket in
-//! that member's name. The members' devices can check it. The maker's
-//! device signs every ticket; the device that joins with one shows it,
-//! signed, in the change that brings it into the group; and the
-//! channel's server hands on what the joining account signed for the
-//! ticket. Each device then looks for the maker's key in the group as
-//! it was just before, or on the channel's signed staff list, and
-//! takes out a newcomer whose ticket nobody there signed.
+//! The key of an invite-only channel does not make anyone a member: a
+//! join ticket does. The server that hosts the channel checks a ticket
+//! by its hash, and decides whom it lets open the room. The members'
+//! devices do not take its word for it. Every device that comes into
+//! the group shows, in the change that brings it in, the ticket its
+//! account holds, as the ticket's maker signed it, and for a guest
+//! pass or a listen-only ticket what the account signed to join with
+//! it. That part of the change is under the device's own signature,
+//! so no server can leave it out or put another in. Each member's
+//! device then looks for the maker's key in the group as it was just
+//! before, or on the channel's signed staff list, and takes out a
+//! newcomer who shows no ticket, or one that nobody there signed.
 //!
-//! A change that comes with nothing the newcomer signed is not judged.
-//! An account that comes back within a year, or is on the staff, joins
-//! with no ticket, and a device cannot tell that from a server that
-//! hands nothing on. The channel's server stays the gate for who may
-//! join; what it cannot do is have a forged ticket taken for a
-//! member's.
+//! Two kinds of newcomer need no ticket: a device of an account that
+//! already had a device in the group, and one of the channel's staff,
+//! by the key on the signed staff list. Everyone else does. So a
+//! member who was kicked, or whose every device is out of the group,
+//! comes back only with a ticket that checks out, whatever the
+//! channel's server lets in. A server that hosts a channel and works
+//! with someone who holds its key gets that account nowhere, and
+//! neither does a ticket made up in a member's name.
+//!
+//! In a room that a channel moved to, the ticket is the one the move
+//! carried ([`heimdall_proto::MoveNote`]), which the admin who moved
+//! the channel signed for the new room.
+//!
+//! What a device cannot do is count a ticket's uses or tell an old
+//! ticket from a new one: the channel's server does that. A ban is in
+//! the channel's signed rules, and keeps an account out whatever
+//! ticket it shows.
 
 use heimdall_e2ee::Joined;
 use heimdall_proto::moderation::{Admin, Policy};
@@ -30,11 +42,13 @@ use super::{Mic, Out, Session, Speaker, Target, channel_words, room};
 /// channel's group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Verdict {
-    /// Nothing to go by: the account had a device in the group already,
-    /// or the change came with nothing the account signed for a ticket.
+    /// Needs no ticket: the account had a device in the group already,
+    /// or is on the channel's staff.
     Unjudged,
     /// The ticket checks out.
     Keep,
+    /// The newcomer showed no ticket.
+    NoTicket,
     /// The ticket does not check out, and why, in words for the user.
     Refuse(&'static str),
 }
@@ -52,32 +66,41 @@ pub(super) struct Makers<'a> {
 }
 
 /// Judges `joined`, a device that came into the group of the
-/// invite-only channel in `room` by a change of its own, which the
-/// channel's server sent with `accept`: what the account signed to join
-/// with a ticket, if the server has that.
-pub(super) fn verdict(
-    room: &str,
-    joined: &Joined,
-    accept: Option<&JoinAccept>,
-    makers: &Makers<'_>,
-) -> Verdict {
+/// invite-only channel in `room` by a change of its own, by what the
+/// change itself carries. Nothing a server hands on is asked: a server
+/// could leave it out.
+pub(super) fn verdict(room: &str, joined: &Joined, makers: &Makers<'_>) -> Verdict {
     if joined.had_place() {
         return Verdict::Unjudged;
     }
-    // Only what the newcomer itself signed counts as the server's
-    // saying it joined with a ticket: by the key in the credential the
-    // group checked, for this room.
-    let Some(accept) = accept.filter(|a| {
-        same_address(&a.address, &joined.member.address)
-            && a.holds(room, &joined.member.identity_key)
-    }) else {
+    // The staff are members by the signed staff list, with the key it
+    // names: they made the channel, or its owners put them there.
+    if makers.staff.iter().any(|a| {
+        same_address(&a.address, &joined.member.address) && a.key == joined.member.identity_key
+    }) {
         return Verdict::Unjudged;
+    }
+    let note = JoinNote::from_bytes(&joined.note);
+    let Some(record) = note.ticket else {
+        return Verdict::NoTicket;
     };
-    let Some(record) = JoinNote::from_bytes(&joined.note).ticket else {
-        return Verdict::Refuse("their app showed no invite link");
-    };
-    if !record.fits(accept) {
-        return Verdict::Refuse("the link they showed is not the one they joined with");
+    // What the newcomer signed to join counts only by the key in the
+    // credential the group checked, for this room and this ticket. A
+    // ticket that makes a guest or a Listener of its holder is taken
+    // only with it: the members hold the newcomer to it.
+    match &note.accept {
+        Some(accept) => {
+            if !same_address(&accept.address, &joined.member.address)
+                || !accept.holds(room, &joined.member.identity_key)
+                || !record.fits(accept)
+            {
+                return Verdict::Refuse("the link they showed is not the one they signed for");
+            }
+        }
+        None if record.limits() => {
+            return Verdict::Refuse("their app did not show what they signed to join");
+        }
+        None => {}
     }
     // The staff sign with the keys on the signed staff list. A member's
     // key is the one its devices showed in the group, just before.
@@ -107,10 +130,11 @@ pub(super) fn verdict(
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Looks at the devices that came into groups by the changes this
     /// device applied since the last call, in room `id`, whose server
-    /// sent the change with `accept`. An account that came in with a
-    /// ticket that does not check out no longer belongs
-    /// ([`super::Policy::belongs`]), so the next tidy takes it out, as
-    /// every member's device does that saw the same change.
+    /// sent the change with `accept`. An account that came into an
+    /// invite-only channel with no ticket, or with one that does not
+    /// check out, no longer belongs ([`super::Policy::belongs`]), so
+    /// the next tidy takes it out, as every member's device does that
+    /// saw the same change.
     pub(super) fn joins_judged(&mut self, id: &str, accept: Option<JoinAccept>) {
         for joined in self.keys.take_joins() {
             if joined.room != id {
@@ -128,7 +152,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             let verdict = verdict(
                 id,
                 &joined,
-                accept.as_ref(),
                 &Makers {
                     staff: &staff,
                     rules: rules.as_ref(),
@@ -136,29 +159,45 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     listener: &|address| self.is_listener(id, address),
                 },
             );
+            // What the newcomer signed, from the change itself: kept
+            // as what a server hands on is, and checked when it counts.
+            if let Some(shown) = JoinNote::from_bytes(&joined.note).accept
+                && same_address(&shown.address, &joined.member.address)
+            {
+                self.joined_with(id, shown);
+            }
             let account = heimdall_proto::account_key(&joined.member.address);
-            match verdict {
-                Verdict::Unjudged => {}
+            let why = match verdict {
+                Verdict::Unjudged => continue,
                 Verdict::Keep => {
                     if let Some(refused) = self.refused_joins.get_mut(id) {
                         refused.remove(&account);
                     }
+                    continue;
                 }
-                Verdict::Refuse(why) => {
-                    tracing::warn!(why, "a device joined with a ticket that did not check out");
-                    if self
-                        .refused_joins
-                        .entry(id.to_string())
-                        .or_default()
-                        .insert(account)
-                    {
-                        let who = self.display(&joined.member.address);
-                        self.say(format!(
-                            "{who} joined {} with an invite link that did not check out: {why}. This device takes them out of the channel's encrypted group.",
-                            channel_words(&name)
-                        ));
-                    }
-                }
+                Verdict::NoTicket => None,
+                Verdict::Refuse(why) => Some(why),
+            };
+            tracing::warn!(
+                ?why,
+                "a device joined an invite-only channel with no ticket that checks out"
+            );
+            if self
+                .refused_joins
+                .entry(id.to_string())
+                .or_default()
+                .insert(account)
+            {
+                let who = self.display(&joined.member.address);
+                let shown = channel_words(&name);
+                self.say(match why {
+                    None => format!(
+                        "{who} came into {shown} with no invite link to show, and is not on its staff. This device takes them out of the channel's encrypted group."
+                    ),
+                    Some(why) => format!(
+                        "{who} joined {shown} with an invite link that did not check out: {why}. This device takes them out of the channel's encrypted group."
+                    ),
+                });
             }
         }
         // What the account signed says whether it joined to listen
@@ -169,11 +208,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// The members' devices took this device out of the group of room
-    /// `id` again and again, right after it joined with a ticket: the
-    /// ticket did not check out for them. The channel stays in the
-    /// list with nothing in it, closed, and the channel's server is
-    /// told that this account left, so that a new invite link is taken
-    /// as one for a new member.
+    /// `id` again and again: what it showed them did not check out, or
+    /// it had nothing to show, as after a kick or when the account has
+    /// no device left in the group. The channel stays in the list with
+    /// nothing in it, closed, and the channel's server is told that
+    /// this account left, so that a new invite link is taken as one
+    /// for a new member.
     pub(super) fn join_turned_down(&mut self, id: &str) -> Vec<Out> {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return Vec::new();
@@ -185,19 +225,31 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             r.removals = 0;
         }
         self.join_notes.remove(id);
-        self.ticket_joins.remove(id);
+        self.join_accepts.remove(id);
+        let with_ticket = self.ticket_joins.remove(id).is_some();
         self.passes.remove(id);
         self.keys.forget(id);
         // Said here: not again when the channel does not open.
         self.ticket_said.insert(id.to_string());
         let shown = channel_words(&name);
-        self.say(format!(
-            "The members' apps did not take the invite link you joined {shown} with: they could not check who made it. {shown} stays in your channels, closed. Ask a member for a new invite link, and join with it."
-        ));
+        self.say(if with_ticket {
+            format!(
+                "The members' apps did not take the invite link you joined {shown} with: they could not check who made it. {shown} stays in your channels, closed. Ask a member for a new invite link, and join with it."
+            )
+        } else {
+            format!(
+                "The members' apps did not let this device back into {shown}: your account has no device left in the channel, and no invite link that they take. {shown} stays in your channels, closed. Ask a member for a new invite link, and join with it."
+            )
+        });
         self.lists_changed();
-        vec![room(RoomRequest::LeaveChannel {
+        let gone = id.to_string();
+        let mut out = self.edit(move |v| {
+            v.move_passes.remove(&gone);
+        });
+        out.push(room(RoomRequest::LeaveChannel {
             room: id.to_string(),
-        })]
+        }));
+        out
     }
 }
 
@@ -228,7 +280,7 @@ mod tests {
         }
     }
 
-    /// Kim and Ana are in the group. Sam comes in with a ticket.
+    /// Kim and Ana are in the group. Sam comes in.
     struct Scene {
         kim: AccountSecret,
         ana: AccountSecret,
@@ -269,11 +321,12 @@ mod tests {
             )
         }
 
-        fn joined(&self, ticket: Option<TicketRecord>) -> Joined {
+        /// Sam's device comes in and shows `ticket` and `accept`.
+        fn joined(&self, ticket: Option<TicketRecord>, accept: Option<JoinAccept>) -> Joined {
             Joined {
                 room: ROOM.into(),
                 member: member("sam@example.net", &self.sam),
-                note: JoinNote { ticket }.to_bytes(),
+                note: JoinNote { ticket, accept }.to_bytes(),
                 before: vec![
                     member("kim@example.org", &self.kim),
                     member("ana@example.org", &self.ana),
@@ -281,12 +334,11 @@ mod tests {
             }
         }
 
-        fn judge(&self, joined: &Joined, accept: Option<&JoinAccept>) -> Verdict {
+        fn judge(&self, joined: &Joined) -> Verdict {
             let staff = self.staff();
             verdict(
                 ROOM,
                 joined,
-                accept,
                 &Makers {
                     staff: &staff,
                     rules: None,
@@ -302,17 +354,67 @@ mod tests {
     }
 
     /// A member's ticket is taken when the member's own key signed it,
-    /// and the staff's when a key on the staff list did.
+    /// and the staff's when a key on the staff list did, with or
+    /// without what the newcomer signed for it.
     #[test]
     fn a_ticket_its_maker_signed_lets_the_newcomer_stay() {
         let s = Scene::new();
-        let accept = s.accept(false);
-        let by_kim = s.joined(Some(s.ticket(&s.kim, "kim@example.org", false)));
-        assert_eq!(s.judge(&by_kim, Some(&accept)), Verdict::Keep);
+        let kims = s.ticket(&s.kim, "kim@example.org", false);
+        assert_eq!(
+            s.judge(&s.joined(Some(kims.clone()), Some(s.accept(false)))),
+            Verdict::Keep
+        );
+        assert_eq!(s.judge(&s.joined(Some(kims), None)), Verdict::Keep);
         // The owner has no device in the group now: the staff list has
         // the key.
-        let by_owner = s.joined(Some(s.ticket(&s.owner, "owner@example.org", false)));
-        assert_eq!(s.judge(&by_owner, Some(&accept)), Verdict::Keep);
+        let owners = s.ticket(&s.owner, "owner@example.org", false);
+        assert_eq!(
+            s.judge(&s.joined(Some(owners), Some(s.accept(false)))),
+            Verdict::Keep
+        );
+    }
+
+    /// Whoever comes into the group with nothing to show is taken out:
+    /// the channel's key alone, with a server that lets its holder in,
+    /// makes nobody a member. What the account signed, with no ticket
+    /// beside it, is nothing to show either.
+    #[test]
+    fn nobody_stays_without_a_ticket() {
+        let s = Scene::new();
+        assert_eq!(s.judge(&s.joined(None, None)), Verdict::NoTicket);
+        assert_eq!(
+            s.judge(&s.joined(None, Some(s.accept(false)))),
+            Verdict::NoTicket
+        );
+        // A note that is not one says nothing.
+        let mut garbled = s.joined(None, None);
+        garbled.note = b"{".to_vec();
+        assert_eq!(s.judge(&garbled), Verdict::NoTicket);
+    }
+
+    /// A device of an account that is in the group, and one of the
+    /// channel's staff by the key on the staff list, need no ticket.
+    /// Someone who only has a staff member's address does.
+    #[test]
+    fn a_second_device_and_the_staff_need_no_ticket() {
+        let s = Scene::new();
+        let mut second = s.joined(None, None);
+        second.before.push(member("sam@example.net", &s.sam));
+        assert_eq!(s.judge(&second), Verdict::Unjudged);
+        // The same address with another key is another account: the
+        // one that started over with new keys has no device there.
+        let mut other_keys = s.joined(None, None);
+        other_keys
+            .before
+            .push(member("sam@example.net", &AccountSecret::generate()));
+        assert_eq!(s.judge(&other_keys), Verdict::NoTicket);
+
+        let mut owner = s.joined(None, None);
+        owner.member = member("Owner@Example.Org", &s.owner);
+        assert_eq!(s.judge(&owner), Verdict::Unjudged);
+        let mut imposter = s.joined(None, None);
+        imposter.member = member("owner@example.org", &s.sam);
+        assert_eq!(s.judge(&imposter), Verdict::NoTicket);
     }
 
     /// A ticket a server made up in a member's name has no signature by
@@ -322,7 +424,6 @@ mod tests {
     #[test]
     fn a_ticket_nobody_in_the_channel_signed_is_refused() {
         let s = Scene::new();
-        let accept = s.accept(false);
         let server = AccountSecret::generate();
         for ticket in [
             // The server's own key, in Kim's name.
@@ -331,7 +432,7 @@ mod tests {
             s.ticket(&server, "eve@example.net", false),
             // Ana's key, in Kim's name.
             s.ticket(&s.ana, "kim@example.org", false),
-            // Kim's, for another room.
+            // Kim's, for another room: the one a channel left, say.
             s.kim.sign_ticket(
                 "another room",
                 "kim@example.org",
@@ -345,46 +446,47 @@ mod tests {
                 ..s.ticket(&s.kim, "kim@example.org", false)
             },
         ] {
-            assert!(refused(s.judge(&s.joined(Some(ticket)), Some(&accept))));
+            assert!(refused(s.judge(&s.joined(Some(ticket.clone()), None))));
+            assert!(refused(
+                s.judge(&s.joined(Some(ticket), Some(s.accept(false))))
+            ));
         }
-        // No ticket shown at all, when the account signed for one.
-        assert!(refused(s.judge(&s.joined(None), Some(&accept))));
         // Sam's own, who was not in the group before.
         let own = s.ticket(&s.sam, "sam@example.net", false);
-        assert!(refused(s.judge(&s.joined(Some(own)), Some(&accept))));
+        assert!(refused(
+            s.judge(&s.joined(Some(own), Some(s.accept(false))))
+        ));
     }
 
-    /// The ticket shown is the one the account signed for: the same
-    /// hash, and listen-only if that is what was signed.
+    /// What the newcomer signed is for the ticket shown: the same
+    /// hash, and listen-only if the ticket is. A listen-only ticket is
+    /// taken only with it.
     #[test]
     fn the_ticket_shown_is_the_one_signed_for() {
         let s = Scene::new();
         let listen = s.ticket(&s.kim, "kim@example.org", true);
         assert!(refused(
-            s.judge(&s.joined(Some(listen.clone())), Some(&s.accept(false)))
+            s.judge(&s.joined(Some(listen.clone()), Some(s.accept(false))))
         ));
+        assert!(refused(s.judge(&s.joined(Some(listen.clone()), None))));
         assert_eq!(
-            s.judge(&s.joined(Some(listen)), Some(&s.accept(true))),
+            s.judge(&s.joined(Some(listen), Some(s.accept(true)))),
             Verdict::Keep
         );
         let other = s
             .kim
             .sign_ticket(ROOM, "kim@example.org", &[8; 32], &terms(false), 1);
         assert!(refused(
-            s.judge(&s.joined(Some(other)), Some(&s.accept(false)))
+            s.judge(&s.joined(Some(other), Some(s.accept(false))))
         ));
     }
 
-    /// Nothing is judged without the newcomer's own signature for this
-    /// room, or for an account that had a device in the group already.
+    /// What is shown as the newcomer's signature counts only if it is:
+    /// for this account, this room, and by the key its device shows.
     #[test]
-    fn only_a_newcomer_who_signed_for_a_ticket_is_judged() {
+    fn what_another_signed_is_not_the_newcomers() {
         let s = Scene::new();
-        let forged = s.ticket(&AccountSecret::generate(), "kim@example.org", false);
-        let joined = s.joined(Some(forged));
-        assert_eq!(s.judge(&joined, None), Verdict::Unjudged);
-        // What another account signed, or Sam for another room, or by
-        // another key than the one Sam's device shows.
+        let kims = s.ticket(&s.kim, "kim@example.org", false);
         let ana = s
             .ana
             .sign_join_accept(ROOM, "ana@example.org", &[7; 32], 0, false, 1);
@@ -395,13 +497,10 @@ mod tests {
             .kim
             .sign_join_accept(ROOM, "sam@example.net", &[7; 32], 0, false, 1);
         for accept in [ana, elsewhere, other_key] {
-            assert_eq!(s.judge(&joined, Some(&accept)), Verdict::Unjudged);
+            assert!(refused(
+                s.judge(&s.joined(Some(kims.clone()), Some(accept)))
+            ));
         }
-        // A second device of an account that is in the group.
-        let mut second = joined.clone();
-        second.before.push(member("sam@example.net", &s.sam));
-        assert_eq!(s.judge(&second, Some(&s.accept(false))), Verdict::Unjudged);
-        assert!(refused(s.judge(&joined, Some(&s.accept(false)))));
     }
 
     /// A member's ticket counts only where members may invite: not
@@ -416,18 +515,18 @@ mod tests {
             no_member_invites: true,
             ..Policy::default()
         };
-        let kims = s.joined(Some(s.ticket(&s.kim, "kim@example.org", false)));
-        let owners = s.joined(Some(s.ticket(&s.owner, "owner@example.org", false)));
-        let accept = s.accept(false);
-        let judge = |joined: &Joined,
-                     accept: &JoinAccept,
-                     rules: Option<&Policy>,
-                     guest: bool,
-                     listener: bool| {
+        let kims = s.joined(
+            Some(s.ticket(&s.kim, "kim@example.org", false)),
+            Some(s.accept(false)),
+        );
+        let owners = s.joined(
+            Some(s.ticket(&s.owner, "owner@example.org", false)),
+            Some(s.accept(false)),
+        );
+        let judge = |joined: &Joined, rules: Option<&Policy>, guest: bool, listener: bool| {
             verdict(
                 ROOM,
                 joined,
-                Some(accept),
                 &Makers {
                     staff: &staff,
                     rules,
@@ -436,24 +535,15 @@ mod tests {
                 },
             )
         };
-        assert_eq!(judge(&kims, &accept, None, false, false), Verdict::Keep);
-        assert!(refused(judge(
-            &kims,
-            &accept,
-            Some(&staff_only),
-            false,
-            false
-        )));
-        assert_eq!(
-            judge(&owners, &accept, Some(&staff_only), true, true),
-            Verdict::Keep
+        assert_eq!(judge(&kims, None, false, false), Verdict::Keep);
+        assert!(refused(judge(&kims, Some(&staff_only), false, false)));
+        assert_eq!(judge(&owners, Some(&staff_only), true, true), Verdict::Keep);
+        assert!(refused(judge(&kims, None, true, false)));
+        assert!(refused(judge(&kims, None, false, true)));
+        let listen = s.joined(
+            Some(s.ticket(&s.kim, "kim@example.org", true)),
+            Some(s.accept(true)),
         );
-        assert!(refused(judge(&kims, &accept, None, true, false)));
-        assert!(refused(judge(&kims, &accept, None, false, true)));
-        let listen = s.joined(Some(s.ticket(&s.kim, "kim@example.org", true)));
-        assert_eq!(
-            judge(&listen, &s.accept(true), None, false, true),
-            Verdict::Keep
-        );
+        assert_eq!(judge(&listen, None, false, true), Verdict::Keep);
     }
 }

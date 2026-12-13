@@ -196,10 +196,30 @@ one.
 
 ### "Den did not open: this account is no longer one of its members."
 
-You were in this invite-only channel, and have not opened it for 365
-days. The channel stays in your list with its history. Ask one of its
-staff for a new invite link and join with it: the channel then opens
-again.
+You were in this invite-only channel, and you are no longer a member:
+you left it, one of its staff kicked you while your app was not
+connected, or you have not opened it for 365 days. The channel stays in
+your list with its history. Ask someone who may invite people to it
+for a new invite link and join with it: the channel then opens again.
+The link you joined with before does not work a second time.
+
+### "You were kicked from Den."
+
+In a public channel a kick puts you out for the moment, and the
+channel opens again when you next connect. In an invite-only channel a
+kick ends your membership. The channel stays in your list, closed,
+with its history. Ask a member for a new invite link and join with it.
+
+### "The members' apps did not let this device back into Den"
+
+In an invite-only channel the members' apps let in only an account
+that shows an invite link, that already has a device in the channel,
+or that is on the channel's staff. This device had none of these: your
+account has no device left in the channel, which happens when you
+start over with new keys or when your devices were taken out of it,
+and the invite link you once joined with no longer counts. The channel
+stays in your list, closed, with its history. Ask a member for a new
+invite link and join with it.
 
 ### "Only Den's staff can invite people to it."
 

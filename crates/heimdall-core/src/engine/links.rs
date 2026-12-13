@@ -242,6 +242,12 @@ pub(super) struct PendingTicket {
     /// that too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) listener: bool,
+    /// The channel was in this account's list already, closed, when
+    /// the ticket came: someone who was kicked, or who left, comes
+    /// back with a new invite. If the ticket is refused the channel
+    /// stays in the list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) again: bool,
 }
 
 impl std::fmt::Debug for PendingTicket {
@@ -259,6 +265,7 @@ impl PendingTicket {
             invited,
             guest: None,
             listener: false,
+            again: false,
         }
     }
 }
@@ -665,10 +672,26 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     "{shown} did not open: this account is no longer one of its members. Ask one of its admins for a new invite link, and join with it."
                 ));
             }
-            return Vec::new();
+            // What the account showed to come into the channel's group
+            // is of no use to someone who is no member.
+            self.join_notes.remove(id);
+            self.join_accepts.remove(id);
+            let room = id.to_string();
+            return self.edit(move |v| {
+                v.move_passes.remove(&room);
+            });
         };
-        // One this account never got into: it goes from the list.
         self.say(ticket_refused_words(&shown, why, pending.invited));
+        if pending.again {
+            // One this account was in before: it stays in the list,
+            // closed, with its history.
+            self.ticket_said.insert(id.to_string());
+            let room = id.to_string();
+            return self.edit(move |v| {
+                v.join_tickets.remove(&room);
+            });
+        }
+        // One this account never got into: it goes from the list.
         self.rooms.remove(id);
         self.keys.forget(id);
         let room = id.to_string();
