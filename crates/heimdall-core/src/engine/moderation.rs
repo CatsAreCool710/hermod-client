@@ -11,8 +11,7 @@
 use heimdall_e2ee::AccountSecret;
 use heimdall_proto::RoomRequest;
 use heimdall_proto::moderation::{
-    Admin, ChannelState, KEPT_FOR_SECONDS, Level, Listed, MAX_KEPT, NextRoster, Policy, RosterPin,
-    SignedRoster,
+    Admin, ChannelState, Level, Listed, MAX_KEPT, NextRoster, Policy, RosterPin, SignedRoster,
 };
 
 use super::{Mic, Out, Session, Speaker, Target, room};
@@ -181,12 +180,11 @@ impl RuleChange {
                 }
             }
             RuleChange::Kept(address, since) => {
-                // Entries too old to matter go: no pass signed that
-                // long ago can still take anyone out of the group.
-                p.kept.retain(|k| {
-                    !same_address(&k.address, address)
-                        && k.since.saturating_add(KEPT_FOR_SECONDS) > *since
-                });
+                // One entry for an account: the newest. No entry
+                // goes for its age: what an account signed to listen
+                // never ends, so what frees it must not either. When
+                // the list is full the oldest go.
+                p.kept.retain(|k| !same_address(&k.address, address));
                 let room = p.kept.len().saturating_sub(MAX_KEPT - 1);
                 p.kept.drain(..room);
                 p.kept.push(Listed {
@@ -1839,5 +1837,42 @@ pub(super) fn article(level: Option<Level>) -> &'static str {
         Some(Level::Admin) => "an admin",
         Some(Level::Moderator) => "a moderator",
         None => "a member",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What frees a Listener stays in the rules. An account that
+    /// joined with a listen-only link signed that for good, and the
+    /// channel's server hands it on again and again. Before, the next
+    /// change to the list left out every entry over 31 days old, so a
+    /// Listener made a full member was a Listener again a month later.
+    #[test]
+    fn what_frees_a_listener_does_not_go_for_its_age() {
+        let (mut rules, mut admins) = (Policy::default(), Vec::new());
+        let day = 86_400;
+        let at = 1_800_000_000;
+        let keep = |rules: &mut Policy, admins: &mut Vec<Admin>, who: &str, since: u64| {
+            RuleChange::Kept(who.into(), since).apply(rules, admins);
+        };
+        keep(&mut rules, &mut admins, "kim@example.org", at);
+        keep(&mut rules, &mut admins, "sam@example.org", at + 40 * day);
+        assert!(rules.keeps("kim@example.org", at - 60));
+        assert!(rules.keeps("sam@example.org", at));
+        // One entry for an account, the newest, however the address
+        // is written.
+        keep(&mut rules, &mut admins, "KIM@example.org", at + 50 * day);
+        assert_eq!(rules.kept.len(), 2);
+        assert!(rules.keeps("kim@example.org", at + 45 * day));
+        // A full list leaves out the oldest.
+        for n in 0..MAX_KEPT as u64 - 1 {
+            let who = format!("guest{n}@example.org");
+            keep(&mut rules, &mut admins, &who, at + 60 * day + n);
+        }
+        assert_eq!(rules.kept.len(), MAX_KEPT);
+        assert!(!rules.keeps("sam@example.org", at));
+        assert!(rules.keeps("kim@example.org", at));
     }
 }
