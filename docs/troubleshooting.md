@@ -238,6 +238,22 @@ server the message names that server, as in "Lobby on example.net is
 full: it has 1000 members, the most example.net allows.": the server
 that hosts a channel sets its limit.
 
+A member's place is free again when the member leaves the channel, is
+banned from it, or does not open it for 30 days. Closing a channel, or
+disconnecting it, keeps the place. Leaving frees the place only while
+your app is connected to the channel's server; a channel you leave
+while offline, or while it is disconnected, keeps your place for those
+30 days.
+
+### "Lobby on example.net takes no more members from example.org: it has 500 members from there, the most it allows one other server."
+
+The channel is on another server and has room, but not for another
+account of your server. The accounts of one other server hold at most
+half of a channel's places, so that no one server can fill a channel.
+The number in the message is how many members the channel has from
+your server. You get in when one of them leaves, or when the channel's
+server allows the channel more members.
+
 The channel stays in your channels. The app says the message once, tries
 again each time it connects, and opens the channel when there is room. If
 you are already a member, the limit does not keep you out. To get in

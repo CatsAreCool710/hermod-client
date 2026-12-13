@@ -4598,6 +4598,29 @@ async fn a_full_channel_says_how_many_members_it_has() {
     root.send(Command::AddChannel("Lobby".into()));
     root.wait_say("Lobby is full: it has 2 members, the most this server allows.")
         .await;
+    root.send(Command::Remove(lobby.clone()));
+    root.wait_say("Left Lobby.").await;
+    // Sam leaves the channel, which gives up his place: Root takes it.
+    // Sam, who is no member now, finds the channel full.
+    sam.send(Command::Remove(lobby.clone()));
+    sam.wait_say("Left Lobby.").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    root.send(Command::AddChannel("Lobby".into()));
+    root.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    sam.send(Command::AddChannel("Lobby".into()));
+    sam.wait_say("Lobby is full: it has 2 members, the most this server allows.")
+        .await;
+    // And back as they were: Root leaves, and Sam is a member again.
+    sam.send(Command::Remove(lobby.clone()));
+    sam.wait_say("Left Lobby.").await;
+    root.send(Command::Remove(lobby.clone()));
+    root.wait_say("Left Lobby.").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    sam.send(Command::AddChannel("Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    root.send(Command::AddChannel("Lobby".into()));
+    root.wait_say("Lobby is full: it has 2 members, the most this server allows.")
+        .await;
     // An invite-only channel has its own number: one, here.
     kim.send(Command::CreatePrivateChannel("Den".into()));
     kim.wait_say("Created the invite-only channel Den").await;

@@ -965,6 +965,20 @@ pub(super) enum Trust {
     Changed,
 }
 
+impl<M: Mic, S: Speaker> Session<'_, M, S> {
+    /// Tells the server of the channel in room `id` that this account
+    /// leaves it for good, if the room is one this device has: the
+    /// server forgets the membership, and the place is free.
+    pub(super) fn leave_for_good(&self, id: &str) -> Vec<Out> {
+        if !self.rooms.contains_key(id) {
+            return Vec::new();
+        }
+        vec![room(RoomRequest::LeaveChannel {
+            room: id.to_string(),
+        })]
+    }
+}
+
 /// Whether two channel names are the same channel's.
 pub(super) fn same_channel(a: &str, b: &str) -> bool {
     heimdall_proto::channel_key(a) == heimdall_proto::channel_key(b)

@@ -1701,11 +1701,26 @@ pub fn channel_full_words(channel: &str, members: u32) -> String {
         (_, Some(domain)) => (channel_words(channel), format!("{domain} allows")),
         _ => (channel.to_string(), "this server allows".to_string()),
     };
-    let members = match members {
+    let members = members_words(members);
+    format!("{name} is full: it has {members}, the most {allows}.")
+}
+
+/// What to say when a channel on another server has room, but not for
+/// another account of `server`, this account's own: the accounts of
+/// one other server hold only a share of a channel's places.
+pub fn server_share_words(channel: &str, server: &str, members: u32) -> String {
+    let name = channel_words(channel);
+    let members = members_words(members);
+    format!(
+        "{name} takes no more members from {server}: it has {members} from there, the most it allows one other server."
+    )
+}
+
+fn members_words(members: u32) -> String {
+    match members {
         1 => "1 member".to_string(),
         n => format!("{n} members"),
-    };
-    format!("{name} is full: it has {members}, the most {allows}.")
+    }
 }
 
 pub fn channel_suspended_words(channel: &str, server: &str) -> String {
@@ -8640,10 +8655,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 } else {
                     format!("Left {name}.")
                 });
-                self.edit(move |v| {
+                // For good: the channel's server forgets the membership,
+                // so the place is free for someone else. Sent before
+                // the room is closed, while the request still finds its
+                // way to a channel's server elsewhere.
+                let mut out = self.leave_for_good(&id);
+                out.extend(self.edit(move |v| {
                     channels::decline(v, &id);
                     channels::forget_channel(v, &name, &id);
-                })
+                }));
+                out
             }
             Command::Remove(Target::Contact(name)) => {
                 if is_echo(&name) {
@@ -9907,7 +9928,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             RoomEvent::ChannelSuspended { room: id, server } => {
                 self.channel_suspended(&id, &server);
             }
-            RoomEvent::ChannelFull { room: id, members } => self.channel_full(&id, members),
+            RoomEvent::ChannelFull {
+                room: id,
+                members,
+                from_server,
+            } => self.channel_full(&id, members, from_server),
             RoomEvent::TicketRefused { room: id, why } => {
                 out.extend(self.ticket_refused(&id, why));
             }
@@ -10493,6 +10518,15 @@ mod tests {
         assert_eq!(
             channel_full_words("#Lobby@example.net", 1000),
             "Lobby on example.net is full: it has 1000 members, the most example.net allows."
+        );
+        // The channel has room, but this account's server has its share.
+        assert_eq!(
+            super::server_share_words("#Lobby@example.net", "example.org", 500),
+            "Lobby on example.net takes no more members from example.org: it has 500 members from there, the most it allows one other server."
+        );
+        assert_eq!(
+            super::server_share_words("#Lobby@example.net", "example.org", 1),
+            "Lobby on example.net takes no more members from example.org: it has 1 member from there, the most it allows one other server."
         );
     }
 

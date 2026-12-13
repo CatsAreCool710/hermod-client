@@ -930,7 +930,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// allows, and this account is not one of them: its room did not
     /// open. The channel stays in the list, and opens at a later
     /// connection once there is room.
-    pub(super) fn channel_full(&mut self, id: &str, members: u32) {
+    pub(super) fn channel_full(&mut self, id: &str, members: u32, from_server: bool) {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return;
         };
@@ -940,7 +940,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             r.opened = false;
         }
         if self.full_said.insert(id.to_string()) {
-            self.say(super::channel_full_words(&name, members));
+            self.say(if from_server {
+                let own = super::domain_of(&self.address).unwrap_or_default();
+                super::server_share_words(&name, &own, members)
+            } else {
+                super::channel_full_words(&name, members)
+            });
         }
     }
 

@@ -238,6 +238,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let id = self.channel_id(&name);
                 self.forget_history(&id);
                 self.forget_away(&id);
+                out.extend(self.leave_for_good(&id));
                 left.push((name, id));
             }
             out.extend(self.edit(move |v| {
