@@ -133,7 +133,7 @@ example.org's admins may pass this on to example.net's admins, without your name
 
 | Command | What it reports |
 |---------|-----------------|
-| `history report N` | Whoever sent item N of the history last shown, with that item and up to 4 earlier ones of theirs from the day before it. `last` in place of N is the newest item from someone else. |
+| `history report N` | Whoever sent item N of the history last shown, with that item and up to 4 earlier ones of theirs from the day before it. `last` in place of N is the newest message from someone else. |
 | `history report N N N` | The same person, with exactly the items you number. |
 | `contact report [NAME]` | A contact, or anyone by `name@server`. Without a name, the selected contact. No item goes with it. |
 | `channel report [in CHANNEL]` | A channel: the selected one, or the one you name. Its welcome message goes with it if this device has it. |

@@ -162,7 +162,7 @@ scan or talk back to the last channel heard.
 | `scan on`, `scan off`, `scan` (or `scan list`, `scan show`) | `scan on` is `listen scan`; `scan off` is `listen all`; `scan` alone says how you listen. |
 | `status available`, `away`, `busy` or `invisible` `[MESSAGE]` | Sets your status, with a message if you like. `back` is `status available`. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them. |
 | `help` (or `h`, `?`) | Lists the commands. Staff commands show only to those whose role on the server, or level on a channel's staff, lets them use them. |
-| `log off`, `normal` or `detailed` | Sets the diagnostic log's level; see [logs](troubleshooting.md#logs). |
+| `log off`, `normal`, `detailed` or `everything` | Sets the diagnostic log's level. `everything` lasts until Heimdall next starts. See [logs](troubleshooting.md#logs). |
 | `quit` | Quits. |
 
 Your display name, the other settings, and who can hear each
@@ -239,7 +239,11 @@ from going, `history delete N` is enough.
 ## Command groups
 
 The other commands come in groups, each acting on the selected conversation
-unless you name one. Type the group's name alone for a hint.
+unless you name one. `channel`, `contact` and `account` alone give a
+hint. `history` alone shows the selected conversation's history.
+`server` alone shows what your role lets you see. `settings` alone
+lists the settings. `audio` alone says the devices in use. `sounds`
+alone lists the sound packs.
 
 ### `channel` (or `ch`)
 
@@ -249,7 +253,7 @@ unless you name one. Type the group's name alone for a hint.
 | `channel create private NAME` | Creates an invite-only channel, on your server only. If your server's public list has a public channel with that name, or with a name that looks like it, the app asks first: "There is already a public channel called test on this server. Use the name anyway? Type yes to go ahead." |
 | `channel create open NAME`, `channel create private open NAME` | Creates a channel that is open to other servers. `channel create #NAME` does the same, and `channel create &NAME` creates one on your server only. See [channels on your server only](other-servers.md#channels-on-your-server-only). |
 | `channel limits` | Says how many channels of each kind you have created on your server and still have, and how many you can have: "Private channels: 2 of 25 used." and "Public channels: 1 used, with no limit." Private channels are the invite-only ones. Where you cannot create a kind, it says "Public channels: you cannot create them on this server." At the limit it says "Private channels: 25 of 25 used. That is the most this server allows one account. Deleting one frees a slot." Channels you joined, and channels on other servers, are not counted. |
-| `channel join NAME` or `channel join LINK` | Joins a channel by name or link. A link is asked about first, with what the channel is and who made it: "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels. Type yes to go ahead." Run as one command, `heimdall-cli --yes channel join LINK` answers yes. A channel on another server is typed by its address, as in `channel join #Lobby@example.org`. On your own server, `channel join Lobby` finds a channel of either kind, `channel join &Lobby` only one that is on your server only, and `channel join #Lobby` only one that is open to other servers. Where a command takes a channel in your lists, type its name, its number in `list`, or its address; the start of the name is enough. |
+| `channel join NAME` or `channel join LINK` | Joins a channel by name or link. A link is asked about first, with what the channel is and who made it: "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels. Type yes to go ahead." Run as one command, `heimdall-cli --yes channel join LINK` answers yes for a link to a public channel. A link to an invite-only channel carries a ticket and is not taken on the command line: start `heimdall-cli`, type `account paste`, and paste it there. A channel on another server is typed by its address, as in `channel join #Lobby@example.org`. On your own server, `channel join Lobby` finds a channel of either kind, `channel join &Lobby` only one that is on your server only, and `channel join #Lobby` only one that is open to other servers. Where a command takes a channel in your lists, type its name, its number in `list`, or its address; the start of the name is enough. |
 | `channel browse`, `channel browse DOMAIN` | Lists the channels on your server's public list, or on another server's: its public channels, and the invite-only channels their Owners put there. A line reads "Lobby: public", "General: invite only. For the choir" or "Den: invite only, takes no requests to join". `channel public-list` does the same as `channel browse`. See [the public list](#the-public-list-and-asking-to-join). |
 | `channel ask NAME` | Asks the Admins and Owners of an invite-only channel on the public list to let you in. For one on another server, type its address, as in `channel ask #General@example.net`. They see your address and that you asked. |
 | `channel leave [CHANNEL]` | Leaves it, and tells its server that you are no longer a member, so your place is free for someone else. Leaving an invite-only channel asks first: rejoining needs a new invite. |
@@ -648,9 +652,14 @@ command is one only the program running Heimdall may do. A refusal the
 server gives in words is printed, but does not yet change the exit
 status.
 
-Recovery key words, login links and invite links are never accepted as
-one-shot commands, because the shell's history and other programs would
-see them. Linking a device, new keys, recovery, changing the password,
+Recovery key words, login links, invite links, contact links and links
+to invite-only channels are never accepted as one-shot commands, because
+the shell's history and other programs would see them. For a contact
+link or a link to an invite-only channel, `heimdall-cli` says "A contact
+link or a link to an invite-only channel carries a ticket, and on the
+command line the shell's history and other programs can see it. Start
+heimdall-cli, type account paste, and paste it when asked, where it is
+not shown." Linking a device, new keys, recovery, changing the password,
 logging out a device and logging out are done in the program running
 Heimdall. `account paste` asks for its link without showing it.
 

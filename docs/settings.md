@@ -98,11 +98,14 @@ Enter on one puts `settings set NAME ` on the command line.
 again. `settings report FILE` saves a diagnostic report, a zip file, to
 FILE: see [troubleshooting](troubleshooting.md#a-diagnostic-report).
 
-A conversation's own settings: `channel mute` and `channel unmute`
+A conversation's own settings are `channel mute` and `channel unmute`
 (notifications), `channel voice off` and `channel voice on` (voice),
-`channel read on`, `off` or `default`, `channel pin` and `channel unpin`
-(and the same under `contact`), for the selected conversation or one
-named after it.
+`channel read on`, `off` or `default`, `channel pin` and `channel unpin`,
+and the same under `contact`. They act on the selected conversation.
+For another channel, end the command with `in CHANNEL`, as in `channel
+voice off in Lobby`. `channel mute` and `channel unmute` also take the
+name straight after. For another contact, put the name last, as in
+`contact voice off Kim`.
 
 ## Your profile
 

@@ -1018,12 +1018,12 @@ react there." A channel can have 1,000 listeners. Nobody on a channel's
 staff is a listener: take someone off the staff first.
 
 Who listens is part of the channel's rules, which its Admins and Owners
-sign. The rules give each listener the time they were made one. The
-channel's server refuses a listener the floor and their messages. Every
-member's app drops what comes from a listener in the rules as it
-arrives, and drops a stored message or voice message from one if the
-time sealed inside it is not before the time in the rules. Messages and
-voice messages a person sent before they became a listener stay.
+sign. The channel's server refuses a listener the floor and their
+messages. Every member's app takes nothing new from a listener in the
+rules: no voice, no message and no reaction, live or kept by a server.
+What your device already has from that person stays. What it does not
+have yet is not taken while they are a listener, even if they sent it
+before. It is taken again once they are a full member.
 
 When you open a listen-only link, the app says "This link is
 listen-only: you hear and read in Den, and do not talk, write or react
@@ -1161,7 +1161,8 @@ The server keeps each request's address and time until it is answered
 or 30 days have passed, and shows it only to the channel's Admins and
 Owners. Your app tells the server that a request has its answer, not
 which answer. The server does see that an invitation ticket was made.
-A channel holds at most 100 waiting requests.
+A channel holds at most 100 waiting requests. Of these, at most 25
+come from any one other server.
 
 To stop requests, choose **Requests to join...** in **Channel
 settings...** and then "General takes no requests to join". The app

@@ -156,7 +156,7 @@ clients:
 | `account totp confirm CODE` | Turns it on with a code the app shows. Your backup codes are shown then, once. |
 | `account totp off CODE` | Turns it off, with a code from the app or a backup code. |
 | `account backup-codes CODE` | Creates new backup codes, replacing the old. |
-| `account passkeys` | Lists passkeys. They are added on the server's account web page. |
+| `account passkeys` | Shows the same as `account security`, with your passkeys numbered. They are added on the server's account web page. |
 | `account passkey remove N` | Removes passkey N, after asking. |
 | `account approve CODE` | Logs in a browser whose "log in with the app" page shows that code. |
 

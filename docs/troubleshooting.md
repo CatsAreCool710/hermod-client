@@ -243,8 +243,9 @@ the channel then lets you in or declines.
 ### "You cannot ask to join General right now. Try again later."
 
 One of the channel's Admins or Owners answered a request of yours in
-the last 24 hours, the channel has 100 requests waiting, or you asked
-to join channels too often in a short time. Wait and ask again, or ask
+the last 24 hours, the channel has 100 requests waiting, 25 of them
+are from your server and the channel is on another server, or you
+asked to join channels too often in a short time. Wait and ask again, or ask
 a member for an invite link.
 
 ### "Only server staff can put a channel on this server's public list."
