@@ -1277,9 +1277,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.check_moved(id)
     }
 
-    /// Checks that a move the server announced is the admins': signed by
-    /// one of the admins trusted for the channel, and newer than the rules
-    /// seen. Nothing is done on the server's word alone. Gives whether it
+    /// Checks that a move the server announced is the staff's: signed by
+    /// an admin or an owner trusted for the channel, never by a
+    /// moderator, and newer than the rules seen. Nothing is done on the server's word alone. Gives whether it
     /// is, or none while the channel's admins are not known yet.
     fn check_move_signature(&self, id: &str, name: &str) -> Option<bool> {
         let r = self.rooms.get(id)?;
@@ -1312,6 +1312,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let good = m.version > seen
             && admins
                 .iter()
+                .filter(|a| a.level >= heimdall_proto::moderation::Level::Admin)
                 .any(|a| heimdall_proto::keys::verify(&a.key, &message, &m.signature));
         Some(good)
     }

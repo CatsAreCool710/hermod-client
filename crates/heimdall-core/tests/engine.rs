@@ -6239,7 +6239,7 @@ async fn hearers_of(client: &mut Client, channel: &Target) -> Vec<engine::Hearer
 /// A guest pass: whoever joins with it is a member until it ends. The
 /// guest is told when, the channel's members see it, the server puts
 /// the guest out at the end, the members' devices take the guest out of
-/// the group, and an owner's device moves the channel to a new key. An
+/// the group, and a staff device moves the channel to a new key. An
 /// admin can make a guest a member whose time does not end.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guest_pass_ends_and_the_channel_gets_a_new_key() {
@@ -6868,12 +6868,12 @@ async fn a_voice_message_that_is_gone_does_not_end_the_run() {
     assert_eq!(frames_played(&sam), 6, "{:?}", sam.played());
 }
 
-/// The server takes a move to a new key from a channel's owners only.
-/// So after a guest pass ends, an admin's device is not asked to move
-/// the channel and does not say that its key changes. An owner's device
-/// moves it when one is next connected.
+/// A move to a new key is an admin's as well as an owner's. With only
+/// an admin connected when a guest pass ends, the admin's device moves
+/// the channel, and the owner's follows when it is next connected. An
+/// admin's ban from an invite-only channel moves it too.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_move_after_a_guest_pass_waits_for_an_owner() {
+async fn an_admin_moves_a_channel_to_a_new_key() {
     use engine::LinkTerms;
     use heimdall_proto::moderation::Level;
     let server = start_server().await;
@@ -6920,31 +6920,66 @@ async fn a_key_move_after_a_guest_pass_waits_for_an_owner() {
     )
     .await;
 
-    // Bo's device says nothing of a new key, and asks the server for
-    // nothing it would refuse.
+    // Bo's device moves the channel, and the server takes the move.
     let mut said = Vec::new();
-    let until = tokio::time::Instant::now() + Duration::from_secs(12);
+    let until = tokio::time::Instant::now() + Duration::from_secs(30);
     while let Ok(Some(e)) = tokio::time::timeout_at(until, bo.events.recv()).await {
+        if let Event::Say(text) = e {
+            let done = text.contains("Den changed its key");
+            said.push(text);
+            if done {
+                break;
+            }
+        }
+    }
+    assert!(
+        said.iter()
+            .any(|t| t.starts_with("A guest pass for Den ended. The channel's key changes")),
+        "{said:?}"
+    );
+    assert!(
+        said.iter().any(|t| t.contains("Den changed its key")),
+        "{said:?}"
+    );
+    assert!(
+        !said.iter().any(|t| t.starts_with("Could not change")),
+        "{said:?}"
+    );
+
+    // Kim comes back, and her device follows the move.
+    let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
+    kim.wait_up_to(
+        Duration::from_secs(20),
+        |e| matches!(e, Event::Say(t) if t.contains("Den changed its key")),
+    )
+    .await;
+    for client in [&mut kim, &mut bo] {
+        client.wait_online("Den", 1).await;
+    }
+
+    // Bo bans Sam, and the channel moves again: an admin's ban from an
+    // invite-only channel is not left with the old key.
+    bo.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::Ban("Sam".into()),
+    });
+    bo.wait_say("Banned Sam from Den. The channel's key changes")
+        .await;
+    kim.wait_up_to(
+        Duration::from_secs(20),
+        |e| matches!(e, Event::Say(t) if t.contains("Den changed its key")),
+    )
+    .await;
+    let mut said = Vec::new();
+    while let Ok(Some(e)) =
+        tokio::time::timeout(Duration::from_millis(1500), bo.events.recv()).await
+    {
         if let Event::Say(text) = e {
             said.push(text);
         }
     }
     assert!(
-        !said
-            .iter()
-            .any(|t| t.contains("key changes") || t.contains("owner can do that")),
+        !said.iter().any(|t| t.starts_with("Could not change")),
         "{said:?}"
     );
-
-    // Kim comes back, and her device moves the channel. Bo goes along.
-    let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
-    kim.wait_up_to(Duration::from_secs(20), |e| {
-        matches!(e, Event::Say(t) if t.starts_with("A guest pass for Den ended. The channel's key changes"))
-    })
-    .await;
-    bo.wait_up_to(
-        Duration::from_secs(20),
-        |e| matches!(e, Event::Say(t) if t.contains("Den changed its key")),
-    )
-    .await;
 }
