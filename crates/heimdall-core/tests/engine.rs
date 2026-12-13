@@ -3608,7 +3608,7 @@ async fn a_reports_number_stays_its_own_when_the_connection_comes_back() {
         number: 1,
         act: ReportAct::Delete,
     });
-    assert_eq!(open(&mut root, 1).await, [second.clone()]);
+    assert_eq!(open(&mut root, 1).await, std::slice::from_ref(&second));
 
     // The connection is lost and comes back. The report that is left is
     // still number 2, and number 1 is no report.
