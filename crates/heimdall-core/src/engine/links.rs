@@ -89,14 +89,32 @@ pub const LINK_USES: [(Option<u32>, &str); 4] = [
     (None, "Any number of people"),
 ];
 
-/// A stretch of time in words: "7 days", "1 hour", "45 minutes".
+/// A stretch of time in words, in its largest unit and rounded down:
+/// "7 days", "1 hour", "45 minutes". Less than a minute is "1 minute".
+/// jiff rounds it and writes it, as it does every span the apps say.
 pub(super) fn span_words(seconds: u64) -> String {
-    let (n, unit) = match seconds {
-        s if s >= 86_400 => (s / 86_400, "day"),
-        s if s >= 3600 => (s / 3600, "hour"),
-        s => ((s / 60).max(1), "minute"),
+    let unit = match seconds {
+        86_400.. => jiff::Unit::Day,
+        3600.. => jiff::Unit::Hour,
+        _ => jiff::Unit::Minute,
     };
-    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+    jiff::Span::new()
+        .seconds(
+            i64::try_from(seconds)
+                .unwrap_or(i64::MAX)
+                .clamp(60, 3_000_000_000),
+        )
+        .round(
+            jiff::SpanRound::new()
+                .largest(unit)
+                .smallest(unit)
+                .mode(jiff::RoundMode::Trunc)
+                .days_are_24_hours(),
+        )
+        .map_or_else(
+            |_| format!("{} minutes", seconds / 60),
+            |span| super::span_words(&span),
+        )
 }
 
 /// What a new link is told with: "It lasts 7 days and lets 25 people in."
