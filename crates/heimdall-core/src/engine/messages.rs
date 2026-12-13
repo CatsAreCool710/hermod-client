@@ -1429,9 +1429,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         token,
                     }));
                 } else {
-                    // Kept by this app before it noted what the servers
-                    // keep of an item: it cannot name the item to the
-                    // server that hosts the channel.
+                    // Kept with no note of what the servers keep of
+                    // it, which is written apart and can fail: this
+                    // device cannot name the item to the server that
+                    // hosts the channel.
                     self.say(
                         "Deleted on the devices of everyone in the channel. The servers keep their copy until its time runs out: this device cannot name the item to them.",
                     );

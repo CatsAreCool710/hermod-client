@@ -1258,12 +1258,12 @@ async fn a_channels_staff_on_another_server() {
 }
 
 /// The reports a server's staff see, once one of them asks.
-/// An item this device saved before the app noted what the servers
-/// keep of each item: a channel's staff on another server can still
+/// An item this device kept with no note of what the servers keep of
+/// it (the note is written apart, and a write can fail): a channel's staff on another server can still
 /// delete it on everyone's devices, and are told plainly that the
 /// servers keep their copy.
 #[tokio::test(flavor = "multi_thread")]
-async fn staff_delete_an_item_saved_before_the_update_and_are_told_what_stays() {
+async fn staff_delete_an_item_their_device_cannot_name_and_are_told_what_stays() {
     use heimdall_proto::moderation::Level;
     use sqlx::ConnectOptions;
     const TOLD: &str = "Deleted on the devices of everyone in the channel. The servers keep their copy until its time runs out: this device cannot name the item to them.";
@@ -1302,16 +1302,16 @@ async fn staff_delete_an_item_saved_before_the_update_and_are_told_what_stays() 
 
     // Bo writes twice. Kim's device keeps both, with what the servers
     // keep of each.
-    write(&bo, &here, "from before the update");
-    assert_eq!(next_message(&mut kim).await.2, "from before the update");
-    write(&bo, &here, "from after the update");
-    assert_eq!(next_message(&mut kim).await.2, "from after the update");
-    wait_text(&mut sam, &here, "from after the update", true).await;
+    write(&bo, &here, "the first message");
+    assert_eq!(next_message(&mut kim).await.2, "the first message");
+    write(&bo, &here, "the second message");
+    assert_eq!(next_message(&mut kim).await.2, "the second message");
+    wait_text(&mut sam, &here, "the second message", true).await;
     kim.send(Command::Quit);
     kim.wait(|e| matches!(e, Event::Closed(_))).await;
     drop(kim);
 
-    // Make the first as an app from before the update kept it: with no
+    // Make the first as a device keeps it when that write failed: with no
     // note of what the servers keep. The history is this device's own
     // file, opened with this device's own key.
     let key = heimdall_core::links::store_key(&store).unwrap();
@@ -1353,12 +1353,9 @@ async fn staff_delete_an_item_saved_before_the_update_and_are_told_what_stays() 
             .unwrap_or_else(|| panic!("{text}: {items:?}"))
             .id
     };
-    let (old, new) = (
-        id_of("from before the update"),
-        id_of("from after the update"),
-    );
+    let (old, new) = (id_of("the first message"), id_of("the second message"));
 
-    // The one from before: gone from everyone's devices, and Kim is
+    // The first: gone from everyone's devices, and Kim is
     // told what stays.
     kim.send(Command::DeleteItem {
         conversation: there.clone(),
@@ -1366,9 +1363,9 @@ async fn staff_delete_an_item_saved_before_the_update_and_are_told_what_stays() 
         everywhere: true,
     });
     kim.wait(|e| *e == Event::Say(TOLD.into())).await;
-    wait_text(&mut sam, &here, "from before the update", false).await;
-    wait_text(&mut bo, &here, "from before the update", false).await;
-    wait_text(&mut kim, &there, "from before the update", false).await;
+    wait_text(&mut sam, &here, "the first message", false).await;
+    wait_text(&mut bo, &here, "the first message", false).await;
+    wait_text(&mut kim, &there, "the first message", false).await;
 
     // The one from after is named to the servers, so nothing of the
     // kind is said.
@@ -1377,9 +1374,9 @@ async fn staff_delete_an_item_saved_before_the_update_and_are_told_what_stays() 
         id: new,
         everywhere: true,
     });
-    wait_text(&mut sam, &here, "from after the update", false).await;
-    wait_text(&mut bo, &here, "from after the update", false).await;
-    wait_text(&mut kim, &there, "from after the update", false).await;
+    wait_text(&mut sam, &here, "the second message", false).await;
+    wait_text(&mut bo, &here, "the second message", false).await;
+    wait_text(&mut kim, &there, "the second message", false).await;
     // Said once, for the first of the two.
     let said = kim
         .earlier()
