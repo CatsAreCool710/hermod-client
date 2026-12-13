@@ -5257,13 +5257,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // The server's copy; or this device's, with none from the server
         // that opens.
         let unread = server_unread || local_unread && !matches!(server, Some((Some(_), _)));
+        // Until a copy comes that reads: another device may save one.
+        self.vault_unread = unread;
         let mut overwrite = false;
         let mut vault = match (server, local) {
-            // Not saved over, by this session: with this device's copy to
-            // go by, or with empty lists.
+            // Not saved over: with this device's copy to go by, or with
+            // empty lists.
             (_, local) if unread => {
                 self.say(VAULT_UNREAD);
-                self.vault_unread = true;
                 local.map(|(ours, _)| ours).unwrap_or_default()
             }
             // The server's copy is as new as ours, or newer.
