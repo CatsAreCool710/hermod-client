@@ -589,7 +589,7 @@ what the channel's server checks before it lets a new account in. Both
 are in the part of the link after the number sign, which no app sends
 to a server when the link is opened.
 
-**Conversations > Copy invite link...** opens a dialog with six
+**Channel > Copy invite link...** opens a dialog with six
 controls:
 
 | Control | Choices | Default |
@@ -607,10 +607,10 @@ it adds "Whoever joins with it is a guest for 1 day.", and for a
 listen-only link "Whoever joins with it only listens." **Cancel** makes
 no link. A channel can have 100 open invite links at a time.
 
-**Conversations > Invite someone...** sends an invitation instead. It
+**Channel > Invite someone...** sends an invitation instead. It
 carries its own ticket, which lets one account in and lasts 30 days.
 
-**Conversations > Invite links...** lists the open links: yours, or
+**Channel > Invite links...** lists the open links: yours, or
 everyone's if you are an admin or owner of the channel. Each line reads
 like "Link 12: made by kim@example.org, label Choir, ends in 6 days, 3
 uses left, used 2 times." A guest pass adds "guest pass for 1 day"

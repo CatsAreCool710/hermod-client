@@ -164,7 +164,7 @@ comes from your server, so it is not end-to-end encrypted.
 
 Your server's staff keep your account out of public channels, on your
 server and on others. The channels stay in your list, closed. You
-cannot create a channel. Your contacts, group conversations and
+cannot create a public channel. Your contacts, group conversations and
 invite-only channels work as before. You are not told why. When the
 staff let you back in, the channels open at your next login.
 
@@ -355,7 +355,7 @@ find it.
 Every channel that existed before channels could be on one server only
 is now on its server only. Links to them that start with
 `heimdall://channel/` no longer open them. Copy a new link:
-**Conversations > Copy invite link...**, or `channel link`.
+**Channel > Copy invite link...**, or `channel link`.
 
 ### "This channel does not take people from your server."
 

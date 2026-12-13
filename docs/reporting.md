@@ -508,8 +508,8 @@ the server with your address.
   you give one, at most 500 characters. Admins and owners can suspend,
   and end a suspension early.
 - **Keeping the account out of public channels.** The account opens no
-  public channel and creates no channel, until a staff member lets it
-  back in. Its contacts and invite-only channels are not touched. The
+  public channel and creates no public channel, until a staff member
+  lets it back in. Its contacts and invite-only channels are not touched. The
   person is told that an admin did this, not why: a reason you give is
   for the server's record only. Moderators, admins and owners can do
   this. With a full address on another server, such as
