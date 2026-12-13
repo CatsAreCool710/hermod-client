@@ -1419,7 +1419,7 @@ impl History {
                 };
                 block(
                     sqlx::query(
-                        "UPDATE OR IGNORE items SET room = ?, seq = 0, epoch = 0, who = ?, body = ?, reactions = ? WHERE id = ?",
+                        "UPDATE OR IGNORE items SET room = ?, seq = 0, who = ?, body = ?, reactions = ? WHERE id = ?",
                     )
                     .bind(to)
                     .bind(who)

@@ -18,8 +18,6 @@ CREATE TABLE items (
     body BLOB,
     millis INTEGER NOT NULL DEFAULT 0,
     heard INTEGER NOT NULL DEFAULT 1,
-    -- For a stored turn not downloaded yet: its epoch and sealed note.
-    epoch INTEGER NOT NULL DEFAULT 0,
     size INTEGER NOT NULL DEFAULT 0,
     -- A reply names the message it answers by that message's id, which
     -- came inside the sealed message. Kept like the item's own id: in
