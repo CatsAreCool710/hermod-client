@@ -112,9 +112,9 @@ If it cannot add them, the app says why:
 
 | Message | What it means |
 |---------|---------------|
-| "You can't add kim@example.net: your server does not talk to example.net." | Federation is off on your server, or your server's operators do not allow that server. |
-| "You can't add kim@example.net: example.net does not talk to your server." | Their server has federation off, or does not allow yours. |
-| "You can't add kim@example.net: example.net could not be reached. Try again later." | Their server did not answer. |
+| "You cannot add kim@example.net: your server does not talk to example.net." | Federation is off on your server, or your server's operators do not allow that server. |
+| "You cannot add kim@example.net: example.net does not talk to your server." | Their server has federation off, or does not allow yours. |
+| "You cannot add kim@example.net: example.net could not be reached. Try again later." | Their server did not answer. |
 | "There is no account called kim@example.net." | Their server answered, and has no such account. |
 | "example.net is not a server's domain." | The part after the at sign is not a domain a server can have. |
 
@@ -513,9 +513,9 @@ connects to another server.
 ## When another server cannot be reached
 
 When the server that hosts a conversation does not answer, the app
-plays the connection lost sound and says, once for that server, "Can't
+plays the connection lost sound and says, once for that server, "Cannot
 reach example.org. Lobby on example.org will come back when it does."
-When it hosts several of your conversations, it says "Can't reach
+When it hosts several of your conversations, it says "Cannot reach
 example.org. Your conversations there will come back when it does."
 
 Until it is back:
@@ -525,9 +525,9 @@ Until it is back:
   "Waiting to send to Lobby on example.org: example.org is not
   answering." In the history list the message reads "You, 14:03, waiting
   to send: on my way". See [messages that wait](#messages-that-wait).
-- A nudge or a reaction there says "Can't send to Lobby on example.org:
+- A nudge or a reaction there says "Cannot send to Lobby on example.org:
   example.org is not answering." It is not sent later.
-- The push-to-talk key plays the busy sound, and the app says "Can't
+- The push-to-talk key plays the busy sound, and the app says "Cannot
   talk in Lobby on example.org: example.org is not answering."
 - The history already on your device stays readable.
 
@@ -620,12 +620,12 @@ other devices is named "another of your devices".
 
 Until it is fixed:
 
-- Sending a message or a nudge there says "Can't send to Lobby on
+- Sending a message or a nudge there says "Cannot send to Lobby on
   example.org: people there do not see the same conversation, and its
-  server may be faulty or hostile." For a contact it says "Can't send
+  server may be faulty or hostile." For a contact it says "Cannot send
   to Kim: the two of you do not see the same conversation, and the
   server may be faulty or hostile." The message is not sent later.
-- The push-to-talk key plays the busy sound, and the app says "Can't
+- The push-to-talk key plays the busy sound, and the app says "Cannot
   talk in Lobby on example.org: people there do not see the same
   conversation, and its server may be faulty or hostile."
 - The history already on your device stays readable.

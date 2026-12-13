@@ -4495,7 +4495,7 @@ async fn members_given_different_changes_are_warned_and_send_nothing() {
         heard.eq_ignore_ascii_case(&format!("Warning: you and Kim {warning}")),
         "{heard}"
     );
-    let refused = "Can't send to Lobby: people there do not see the same conversation, and its server may be faulty or hostile.";
+    let refused = "Cannot send to Lobby: people there do not see the same conversation, and its server may be faulty or hostile.";
     for client in [&mut kim, &mut sam] {
         client.send(Command::SendMessage {
             to: lobby.clone(),
@@ -4505,7 +4505,7 @@ async fn members_given_different_changes_are_warned_and_send_nothing() {
         client.wait_say(refused).await;
     }
     kim.send(Command::TalkStart(lobby.clone()));
-    kim.wait_say("Can't talk in Lobby: people there do not see the same conversation")
+    kim.wait_say("Cannot talk in Lobby: people there do not see the same conversation")
         .await;
 }
 

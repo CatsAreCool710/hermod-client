@@ -272,16 +272,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(result) = result else {
             self.say(match problem {
                 Some(LookupProblem::NotFederating) => {
-                    format!("You can't ask to join {shown}: your server does not talk to {hub}.")
+                    format!("You cannot ask to join {shown}: your server does not talk to {hub}.")
                 }
                 Some(LookupProblem::Refused) => {
-                    format!("You can't ask to join {shown}: {hub} does not talk to your server.")
+                    format!("You cannot ask to join {shown}: {hub} does not talk to your server.")
                 }
                 Some(LookupProblem::LocalAccount) => {
                     format!("Your account is local to its server, so it cannot reach {hub}.")
                 }
                 _ => format!(
-                    "You can't ask to join {shown} right now: {hub} could not be reached. Try again later."
+                    "You cannot ask to join {shown} right now: {hub} could not be reached. Try again later."
                 ),
             });
             return Vec::new();

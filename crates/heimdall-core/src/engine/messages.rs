@@ -1128,10 +1128,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let name = super::target_name(to).to_string();
         let id = self.known_room(to)?;
         if let Some(why) = self.unreachable_why(&id) {
-            return Err(format!("Can't send to {}: {why}.", self.said_name(to)));
+            return Err(format!("Cannot send to {}: {why}.", self.said_name(to)));
         }
         if let Some(why) = self.split_why(&id) {
-            return Err(format!("Can't send to {}: {why}.", self.said_name(to)));
+            return Err(format!("Cannot send to {}: {why}.", self.said_name(to)));
         }
         if !self.keys.is_ready(&id)
             || self.keys.is_waiting(&id)

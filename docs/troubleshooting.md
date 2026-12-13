@@ -329,17 +329,17 @@ Nickname...**, or `channel nickname TEXT`.
 
 ## People on other servers
 
-### "You can't add kim@example.net: your server does not talk to example.net."
+### "You cannot add kim@example.net: your server does not talk to example.net."
 
 Your server has federation off, which is the default, or its operators
 do not allow that server. Only they can change it.
 
-### "You can't add kim@example.net: example.net does not talk to your server."
+### "You cannot add kim@example.net: example.net does not talk to your server."
 
 Their server has federation off, or does not allow yours. Only its
 operators can change it.
 
-### "You can't add kim@example.net: example.net could not be reached. Try again later."
+### "You cannot add kim@example.net: example.net could not be reached. Try again later."
 
 Their server did not answer. Check the domain for typing mistakes, then
 try again later.
@@ -413,7 +413,7 @@ some servers only, and yours is not one of them. The channel stays in
 your channels. Ask the channel's staff, or the operators of that
 server.
 
-### "Can't reach example.org. Lobby on example.org will come back when it does."
+### "Cannot reach example.org. Lobby on example.org will come back when it does."
 
 The server that hosts the conversation does not answer your server. The
 conversation reads "cannot be reached" in the list until it is back.

@@ -181,7 +181,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     tracing::warn!("keeping a message to send later: {e:#}");
                 }
                 self.speaker.tone(Tone::Busy);
-                self.say(format!("Can't send to {name}: {why}."));
+                self.say(format!("Cannot send to {name}: {why}."));
             }
         }
     }

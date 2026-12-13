@@ -935,20 +935,20 @@ pub fn blocked_lines(people: &[String], domains: &[String]) -> Vec<String> {
 }
 
 /// Why someone on another server cannot be added, or a channel there
-/// cannot be joined: "You can't add kim@example.net: your server does not
+/// cannot be joined: "You cannot add kim@example.net: your server does not
 /// talk to example.net."
 pub fn cannot_add_text(address: &str, problem: heimdall_proto::LookupProblem) -> String {
     use heimdall_proto::LookupProblem;
     let domain = heimdall_proto::split_address(address).1.unwrap_or_default();
     match problem {
         LookupProblem::NotFederating => {
-            format!("You can't add {address}: your server does not talk to {domain}.")
+            format!("You cannot add {address}: your server does not talk to {domain}.")
         }
         LookupProblem::Refused => {
-            format!("You can't add {address}: {domain} does not talk to your server.")
+            format!("You cannot add {address}: {domain} does not talk to your server.")
         }
         LookupProblem::Unreachable => {
-            format!("You can't add {address}: {domain} could not be reached. Try again later.")
+            format!("You cannot add {address}: {domain} could not be reached. Try again later.")
         }
         LookupProblem::LocalAccount => {
             format!("Your account is local to its server, so it cannot reach {address}.")
@@ -1006,10 +1006,10 @@ pub fn hub_lost_text(
     use heimdall_proto::LookupProblem;
     match (problem, name) {
         (LookupProblem::Unreachable, Some(name)) => {
-            format!("Can't reach {hub}. {name} will come back when it does.")
+            format!("Cannot reach {hub}. {name} will come back when it does.")
         }
         (LookupProblem::Unreachable, None) => {
-            format!("Can't reach {hub}. Your conversations there will come back when it does.")
+            format!("Cannot reach {hub}. Your conversations there will come back when it does.")
         }
         (problem, Some(name)) => format!(
             "{name} cannot be opened: {}.",
@@ -7830,11 +7830,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 if let Some(why) = self.unreachable_why(&id) {
                     let name = self.said_name(&to);
-                    return refuse(self, format!("Can't talk in {name}: {why}."));
+                    return refuse(self, format!("Cannot talk in {name}: {why}."));
                 }
                 if let Some(why) = self.split_why(&id) {
                     let name = self.said_name(&to);
-                    return refuse(self, format!("Can't talk in {name}: {why}."));
+                    return refuse(self, format!("Cannot talk in {name}: {why}."));
                 }
                 if !self.keys.is_ready(&id) {
                     return refuse(

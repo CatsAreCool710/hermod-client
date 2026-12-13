@@ -40,10 +40,10 @@ jobs:
           VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1; then
-            echo "v$VERSION is already released, so there's nothing to publish."
+            echo "v$VERSION is already released, so there is nothing to publish."
             echo "release=false" >> "$GITHUB_OUTPUT"
           elif ! grep -q "^## \[$VERSION\] [0-9]" CHANGELOG.md; then
-            # scripts/release.py dates the section; one still marked Unreleased isn't ready.
+            # scripts/release.py dates the section; one still marked Unreleased is not ready.
             echo "CHANGELOG.md has no released section for $VERSION, \"## [$VERSION] <date>\": run scripts/release.py $VERSION on dev." >&2
             exit 1
           else
@@ -284,7 +284,7 @@ jobs:
               gh release delete "$old" --yes --cleanup-tag
             done
 
-  # A push to main whose version isn't released yet publishes it, once
+  # A push to main whose version is not released yet publishes it, once
   # everything passes: tag v<version>, the release builds, and that
   # version's section of CHANGELOG.md as the notes.
   release:
@@ -311,7 +311,7 @@ jobs:
           for f in "heimdall-$VERSION-windows-setup.exe" "heimdall-$VERSION-windows-portable.zip" \
             "heimdall-$VERSION-linux-x86_64.tar.gz"; do
             if [ ! -f "dist/$f" ]; then
-              echo "dist/$f is missing: the builds aren't named $VERSION." >&2
+              echo "dist/$f is missing: the builds are not named $VERSION." >&2
               ls dist >&2
               exit 1
             fi

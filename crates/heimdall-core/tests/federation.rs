@@ -106,7 +106,7 @@ async fn people_on_two_servers_add_each_other() {
         .await;
     sam.send(Command::AddContact(at("kim", UNREACHABLE)));
     sam.wait_say(&format!(
-        "You can't add kim@{UNREACHABLE}: {UNREACHABLE} could not be reached. Try again later."
+        "You cannot add kim@{UNREACHABLE}: {UNREACHABLE} could not be reached. Try again later."
     ))
     .await;
     sam.send(Command::AddContact("kim@not a domain".into()));
@@ -128,12 +128,12 @@ async fn servers_that_do_not_talk_say_which_side_refuses() {
 
     sam.send(Command::AddContact(at("Kim", NET)));
     sam.wait_say(&format!(
-        "You can't add kim@{NET}: your server does not talk to {NET}."
+        "You cannot add kim@{NET}: your server does not talk to {NET}."
     ))
     .await;
     kim.send(Command::AddContact(at("Sam", ORG)));
     kim.wait_say(&format!(
-        "You can't add sam@{ORG}: {ORG} does not talk to your server."
+        "You cannot add sam@{ORG}: {ORG} does not talk to your server."
     ))
     .await;
     // Nothing was added on either side.
@@ -710,7 +710,7 @@ async fn a_server_that_hosts_a_conversation_goes_away_and_comes_back() {
     // The first server hosts the conversation, and stops.
     servers[0].kill();
     kim.wait_say(&format!(
-        "Can't reach {ORG}. Sam ({ORG}) will come back when it does."
+        "Cannot reach {ORG}. Sam ({ORG}) will come back when it does."
     ))
     .await;
     assert!(kim.played().iter().any(|p| p == "tone ConnectionLost"));
@@ -742,7 +742,7 @@ async fn a_server_that_hosts_a_conversation_goes_away_and_comes_back() {
     .await;
     kim.send(Command::TalkStart(to_sam.clone()));
     kim.wait_say(&format!(
-        "Can't talk in Sam ({ORG}): {ORG} is not answering."
+        "Cannot talk in Sam ({ORG}): {ORG} is not answering."
     ))
     .await;
 
@@ -2946,7 +2946,7 @@ async fn an_owner_pairs_their_server_with_another() {
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     sam.send(Command::AddContact(at("Bo", NET)));
     sam.wait_say(&format!(
-        "You can't add bo@{NET}: your server does not talk to {NET}."
+        "You cannot add bo@{NET}: your server does not talk to {NET}."
     ))
     .await;
 
