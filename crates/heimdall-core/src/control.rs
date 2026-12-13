@@ -3,7 +3,7 @@
 //! Whichever program runs the engine (the desktop app, the terminal
 //! client, or `heimdall-cli daemon`, perhaps started by systemd) serves
 //! this socket; the others connect to it. A script can then press talk
-//! (`heimdall-cli talk Lobby`), the terminal UI and the line client can
+//! (`heimdall-cli talk Lobby`), the terminal UI and the terminal client can
 //! share one login, and no desktop is needed.
 //!
 //! It is a local socket only this user can open: `control.sock` in a

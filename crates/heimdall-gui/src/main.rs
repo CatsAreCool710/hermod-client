@@ -1212,7 +1212,7 @@ impl App {
             match registered {
                 Ok(hotkey) => self.global_key = Some((hotkey, chosen)),
                 Err(e) => {
-                    tracing::warn!("global talk key {}: {e}", chosen.hotkey);
+                    tracing::warn!("global push-to-talk key {}: {e}", chosen.hotkey);
                     self.say(&format!(
                         "{} cannot be the global push-to-talk key: another app may be using it. Choose another in Settings, Talking.",
                         chosen.name

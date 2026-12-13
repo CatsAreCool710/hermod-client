@@ -207,7 +207,7 @@ fn show_links(app: &crate::Shared, channel: Option<&str>, links: &[TicketInfo], 
         match (chosen, selected) {
             (REVOKE_ONE, Some(link)) => {
                 let question = format!(
-                    "Revoke contact link {}? Nobody new can send you a contact request with it afterwards. Your contacts stay.",
+                    "Revoke contact link {}? Nobody new can send you a contact request with it afterward. Your contacts stay.",
                     link.id
                 );
                 if crate::confirm(&frame, &question, "Revoke contact link") {
@@ -217,7 +217,7 @@ fn show_links(app: &crate::Shared, channel: Option<&str>, links: &[TicketInfo], 
             }
             (REVOKE_ONE, None) => app.borrow_mut().say("Select a link first."),
             (REVOKE_ALL, _) => {
-                let question = "Revoke every contact link? Nobody new can send you a contact request with them afterwards. Your contacts stay.";
+                let question = "Revoke every contact link? Nobody new can send you a contact request with them afterward. Your contacts stay.";
                 if crate::confirm(&frame, question, "Revoke all contact links") {
                     app.borrow()
                         .send(Command::ContactLink(ContactLinkAct::RevokeAll));
@@ -230,7 +230,7 @@ fn show_links(app: &crate::Shared, channel: Option<&str>, links: &[TicketInfo], 
     match (chosen, selected) {
         (REVOKE_ONE, Some(link)) => {
             let question = format!(
-                "Revoke link {} to {channel}? Nobody can join with it afterwards. Those who joined with it stay.",
+                "Revoke link {} to {channel}? Nobody can join with it afterward. Those who joined with it stay.",
                 link.id
             );
             if crate::confirm(&frame, &question, "Revoke invite link") {
@@ -243,7 +243,7 @@ fn show_links(app: &crate::Shared, channel: Option<&str>, links: &[TicketInfo], 
         (REVOKE_ONE, None) => app.borrow_mut().say("Select a link first."),
         (REVOKE_ALL, _) => {
             let question = format!(
-                "Revoke every invite link to {channel}? Nobody can join with them afterwards. The channel's key does not change, nobody is banned, and its members stay."
+                "Revoke every invite link to {channel}? Nobody can join with them afterward. The channel's key does not change, nobody is banned, and its members stay."
             );
             if crate::confirm(&frame, &question, "Revoke all invite links") {
                 app.borrow()

@@ -1,5 +1,5 @@
 //! What the user types in a terminal client, turned into what to do: the
-//! line client, its one-shot commands and the terminal UI share it.
+//! terminal client, its one-shot commands and the terminal UI share it.
 
 use crate::engine::{AccountAct, ReportAct, ReportForward, ReportPick, ReportRequest, ReportWho};
 use crate::engine::{
@@ -3029,7 +3029,7 @@ fn contact_link(args: &str) -> Input {
         "list" if rest.is_empty() => act(ContactLinkAct::List),
         "revoke" if matches!(rest, "all" | "everything") => Input::Confirm(
             Command::ContactLink(ContactLinkAct::RevokeAll),
-            "Revoke every contact link? Nobody new can send you a contact request with them afterwards. Your contacts stay.".into(),
+            "Revoke every contact link? Nobody new can send you a contact request with them afterward. Your contacts stay.".into(),
         ),
         "revoke" => match rest.parse::<u64>() {
             Ok(link) => act(ContactLinkAct::Revoke(link)),
@@ -3069,7 +3069,7 @@ fn channel_link(channel: String, args: &str) -> Input {
         },
         "revoke-all" if rest.is_empty() => {
             let question = format!(
-                "Revoke every invite link to {channel}? Nobody can join with them afterwards. The channel's key does not change, nobody is banned, and its members stay."
+                "Revoke every invite link to {channel}? Nobody can join with them afterward. The channel's key does not change, nobody is banned, and its members stay."
             );
             Input::Confirm(Command::RevokeChannelLinks(channel), question)
         }

@@ -50,7 +50,7 @@ struct Args {
     /// Do not stay logged in on this computer.
     #[arg(long)]
     no_remember: bool,
-    /// No colours, bold or reversed text: the selection shows only by its
+    /// No colors, bold or reversed text: the selection shows only by its
     /// marker.
     #[arg(long)]
     plain: bool,

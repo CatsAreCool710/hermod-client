@@ -6,8 +6,8 @@
 ;   /DNUMBER=0.1.1.57         the same as four numbers: the version, then
 ;                             the build number; what versions compare by
 ;   /DSOURCE=<folder>         where heimdall.exe and its DLLs are
-;   /DLICENSE=<file>          Heimdall's own licence (LICENSE)
-;   /DLICENSES=<folder>       where the DLLs' licences are
+;   /DLICENSE=<file>          Heimdall's own license (LICENSE)
+;   /DLICENSES=<folder>       where the DLLs' licenses are
 ;                             (crates\heimdall-gui\windows)
 ;   /DOUTFILE=<file>          the installer to write
 ;
@@ -184,9 +184,9 @@ Section "${APP} (required)" SecMain
   ; Speech through NVDA and other screen readers.
   File "${SOURCE}\nvdaControllerClient64.dll"
   File "${SOURCE}\SAAPI64.dll"
-  ; Their licences: NVDA's controller client is LGPL 2.1, Tolk LGPL 3.
+  ; Their licenses: NVDA's controller client is LGPL 2.1, Tolk LGPL 3.
   SetOutPath "$INSTDIR\licenses"
-  ; Heimdall's own licence, AGPL-3.0-only.
+  ; Heimdall's own license, AGPL-3.0-only.
   File /oname=LICENSE-Heimdall.txt "${LICENSE}"
   File "${LICENSES}\LICENSE-NVDA.txt"
   File "${LICENSES}\LICENSE-Tolk.txt"

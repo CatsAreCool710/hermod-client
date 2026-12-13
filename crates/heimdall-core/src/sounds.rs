@@ -213,7 +213,7 @@ pub fn chosen_text(name: Option<&str>, problems: &[String]) -> String {
     text
 }
 
-/// The `sounds` command of a text client: `sounds` lists the packs and
+/// The `sounds` command of a terminal client: `sounds` lists the packs and
 /// styles, `sounds style NAME` chooses a style of built-in sounds,
 /// `sounds NAME` or `sounds built-in` chooses a pack, `sounds new NAME` makes
 /// a pack from the built-in sounds, `sounds play` plays them all.

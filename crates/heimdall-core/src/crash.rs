@@ -19,7 +19,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// What the apps say on the start after a crash. The desktop app adds a
-/// button to open the folder; the terminal apps add the folder's path.
+/// button to open the folder; the terminal clients add the folder's path.
 pub const NOTICE: &str =
     "Heimdall closed unexpectedly last time. A crash report is in the log folder.";
 

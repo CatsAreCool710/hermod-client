@@ -1,4 +1,4 @@
-//! What the terminal clients (the line client and the terminal UI) keep
+//! What the terminal clients (the terminal client and the terminal UI) keep
 //! between runs, in the data folder. No secrets: the login token is in the
 //! system keyring, or a private file where there is none.
 
