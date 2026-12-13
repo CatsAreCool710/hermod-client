@@ -661,10 +661,10 @@ async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
     // As a server and an app start: 10 ms.
     assert_eq!(
         talk(&mut kim, &mut sam).await,
-        (VoiceQuality::Standard, PacketLength::Short)
+        (VoiceQuality::Standard, PacketLength::Ms10)
     );
 
-    root.send(set(PacketLength::Long));
+    root.send(set(PacketLength::Ms20));
     root.wait_say("Shortest voice packets are now 20 ms.").await;
     for who in [&mut kim, &mut sam] {
         who.wait_say("The shortest voice packets on example.org are now 20 ms.")
@@ -672,7 +672,7 @@ async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
     }
     assert_eq!(
         talk(&mut kim, &mut sam).await,
-        (VoiceQuality::Standard, PacketLength::Long)
+        (VoiceQuality::Standard, PacketLength::Ms20)
     );
     // Said once, not once a channel.
     let told = |said: &&String| said.contains("packets on example.org are now 20 ms");
@@ -682,12 +682,12 @@ async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
     sam.wait_say("Kim talking in Lobby").await;
     kim.send(Command::TalkStop);
     sam.wait_say("Kim done").await;
-    assert_eq!(kim.last_talk().unwrap().1, PacketLength::Long);
+    assert_eq!(kim.last_talk().unwrap().1, PacketLength::Ms20);
 
-    root.send(set(PacketLength::Short));
+    root.send(set(PacketLength::Ms10));
     kim.wait_say("The shortest voice packets on example.org are now 10 ms.")
         .await;
-    assert_eq!(talk(&mut kim, &mut sam).await.1, PacketLength::Short);
+    assert_eq!(talk(&mut kim, &mut sam).await.1, PacketLength::Ms10);
 }
 
 #[tokio::test(flavor = "multi_thread")]

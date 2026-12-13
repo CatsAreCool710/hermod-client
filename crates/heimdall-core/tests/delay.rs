@@ -18,12 +18,12 @@
 mod common;
 
 use common::*;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use heimdall_core::audio::{Codec, MicEncoder, PacketLength, Pull, Quality, Speakers, Tone};
-use heimdall_core::audio_settings::QualityChoice;
+use heimdall_core::audio_settings::{PacketsChoice, QualityChoice};
 use heimdall_core::engine::{Command, Event, Login, Mic, Secret, Speaker};
 use heimdall_proto::Target;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -88,6 +88,11 @@ struct SignalMic {
     bursts: Arc<Mutex<Vec<(bool, Instant)>>>,
     /// When each turn's first packet left the encoder.
     packed: Arc<Mutex<Vec<Instant>>>,
+    /// How long the engine wants the packets, in ms: as each turn
+    /// began, and as it changed them since.
+    length: Arc<AtomicU32>,
+    /// Every quality and length the engine asked for, in order.
+    asked: Arc<Mutex<Vec<(Quality, u32)>>>,
 }
 
 impl Mic for SignalMic {
@@ -97,11 +102,25 @@ impl Mic for SignalMic {
             (self.packets.clone(), self.turn.clone(), self.bursts.clone());
         let packed = self.packed.clone();
         let mut unpacked = true;
+        self.length.store(length.ms(), Ordering::SeqCst);
+        self.asked
+            .lock()
+            .unwrap()
+            .push((quality, quality.packet_ms(length)));
+        let wanted = self.length.clone();
         std::thread::spawn(move || {
             let mut encoder = MicEncoder::with_quality(RATE, quality, length);
+            let mut now = length;
             let start = Instant::now();
             let mut blocks = 0;
             while current.load(Ordering::SeqCst) == turn {
+                // The engine changed the packets: from the next one.
+                if let Some(next) = PacketLength::of_ms(wanted.load(Ordering::SeqCst))
+                    && next != now
+                {
+                    now = next;
+                    encoder.set_length(next);
+                }
                 // A device hands a block over once its last sample is in.
                 let first = blocks * BLOCK;
                 blocks += 1;
@@ -125,6 +144,16 @@ impl Mic for SignalMic {
             }
             let _ = packets.send(Vec::new());
         });
+    }
+
+    fn packet_length(&self, length: PacketLength) {
+        self.length.store(length.ms(), Ordering::SeqCst);
+        if let Some((quality, _)) = self.asked.lock().unwrap().last().copied() {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((quality, quality.packet_ms(length)));
+        }
     }
 
     fn end_turn(&self) {
@@ -220,6 +249,7 @@ struct App {
     client: Client,
     bursts: Arc<Mutex<Vec<(bool, Instant)>>>,
     packed: Arc<Mutex<Vec<Instant>>>,
+    asked: Arc<Mutex<Vec<(Quality, u32)>>>,
     times: Arc<Mutex<Times>>,
     pull: Pull,
 }
@@ -228,6 +258,7 @@ fn app(server: &str, username: &str, password: &str) -> App {
     let (packets_tx, packets_rx) = unbounded_channel();
     let bursts = Arc::new(Mutex::new(Vec::new()));
     let packed = Arc::new(Mutex::new(Vec::new()));
+    let asked = Arc::new(Mutex::new(Vec::new()));
     let times = Arc::new(Mutex::new(Times::default()));
     let (speakers, pull) = Speakers::pulled(RATE);
     let client = Client::start_with_sound(
@@ -244,6 +275,8 @@ fn app(server: &str, username: &str, password: &str) -> App {
             turn: Arc::new(AtomicU64::new(0)),
             bursts: bursts.clone(),
             packed: packed.clone(),
+            length: Arc::new(AtomicU32::new(0)),
+            asked: asked.clone(),
         },
         (packets_tx, packets_rx),
         Heard {
@@ -255,6 +288,7 @@ fn app(server: &str, username: &str, password: &str) -> App {
         client,
         bursts,
         packed,
+        asked,
         times,
         pull,
     }
@@ -279,6 +313,9 @@ struct Measured {
     later: Vec<f64>,
     /// Bursts that never came out.
     lost: usize,
+    /// The quality and the packet length, in ms, the talker's app
+    /// chose: for each turn as it began, and each change during one.
+    asked: Vec<(Quality, u32)>,
 }
 
 fn ms(from: Instant, to: Instant) -> f64 {
@@ -315,20 +352,20 @@ impl Measured {
 }
 
 /// Kim talks to Sam in a channel `turns` times, about four and a half
-/// seconds each, at `quality` in packets of `length`, through the
+/// seconds each, at `quality` in the `packets` chosen, through the
 /// server at `server`.
 async fn measure(
     server: &str,
     kim: (&str, &str),
     sam: (&str, &str),
     channel: &str,
-    (quality, length): (QualityChoice, PacketLength),
+    (quality, packets): (QualityChoice, PacketsChoice),
     turns: usize,
 ) -> Measured {
     heimdall_core::audio_settings::in_memory_only();
     heimdall_core::audio_settings::update(|s| {
         s.quality = quality;
-        s.packet_ms = length;
+        s.packet_ms = packets;
     })
     .unwrap();
     let mut kim = app(server, kim.0, kim.1);
@@ -387,6 +424,7 @@ async fn measure(
             measured.arrives.push(ms(*pressed, *at));
         }
     }
+    measured.asked = kim.asked.lock().unwrap().clone();
     let bursts = kim.bursts.lock().unwrap().clone();
     for (first, said) in &bursts {
         // The first to come out after it went in, and before the next.
@@ -404,27 +442,66 @@ async fn measure(
     measured
 }
 
-/// The lengths a quality's packets come in: both where there is a
-/// choice, and the one it has otherwise.
-fn lengths(quality: QualityChoice) -> Vec<PacketLength> {
-    let chosen = quality
-        .fixed()
-        .is_none_or(|q| q.packet_ms(PacketLength::Short) != q.packet_ms(PacketLength::Long));
-    if chosen {
-        PacketLength::ALL.to_vec()
-    } else {
-        vec![PacketLength::default()]
+/// The lengths a quality's packets come in: those no shorter than its
+/// own shortest, or that one.
+fn lengths(quality: QualityChoice) -> Vec<PacketsChoice> {
+    let Some(quality) = quality.fixed() else {
+        return vec![PacketsChoice::Auto];
+    };
+    let mut lengths: Vec<PacketLength> = PacketLength::ALL.to_vec();
+    lengths.dedup_by_key(|l| quality.packet_ms(*l));
+    lengths.into_iter().map(PacketsChoice::Fixed).collect()
+}
+
+/// How a choice of packets reads in a line of numbers.
+fn packets_words(quality: QualityChoice, packets: PacketsChoice) -> String {
+    match (quality.fixed(), packets.fixed()) {
+        (Some(q), Some(l)) => format!("{} ms packets", q.packet_ms(l)),
+        (_, Some(l)) => format!("{} ms packets", l.ms()),
+        (_, None) => "automatic packets".into(),
     }
 }
 
-/// On a server on this machine, at the quality and in the packets the
-/// apps start with, a voice comes out of the listener's speakers soon
-/// after it went into the talker's microphone, and none of it is lost.
-/// The same holds in the longer packets a person may choose.
+/// On a server on this machine, as the apps start, with the quality
+/// and the packets left to the app, a voice comes out of the
+/// listener's speakers soon after it went into the talker's
+/// microphone, and none of it is lost. On a connection this good the
+/// app keeps to standard quality in the shortest packets, 10 ms, for
+/// all of every talk.
+#[tokio::test(flavor = "multi_thread")]
+async fn left_to_the_app_a_voice_is_heard_soonest_on_a_good_connection() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    assert_eq!(QualityChoice::default(), QualityChoice::Auto);
+    assert_eq!(PacketsChoice::default(), PacketsChoice::Auto);
+    let server = start_server().await;
+    let measured = measure(
+        &server,
+        ("Kim", PASSWORD),
+        ("Sam", PASSWORD),
+        "Delay",
+        (QualityChoice::Auto, PacketsChoice::Auto),
+        4,
+    )
+    .await;
+    println!(
+        "{}",
+        measured.line("automatic quality and packets, this machine")
+    );
+    assert_eq!(measured.lost, 0, "{measured:?}");
+    assert_eq!(measured.later.len(), 16, "{measured:?}");
+    let (_, middle, most) = spread(&measured.later);
+    assert!(middle < 160.0 && most < 500.0, "{measured:?}");
+    // Four talks, each begun at standard in 10 ms packets, and none
+    // changed on the way.
+    assert_eq!(measured.asked, [(Quality::Standard, 10); 4], "{measured:?}");
+}
+
+/// The same holds at standard quality in each length of packets a
+/// person may choose.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_voice_is_heard_soon_after_it_is_said() {
     let _alone = ONE_AT_A_TIME.lock().await;
-    assert_eq!(PacketLength::default(), PacketLength::Short);
+    assert_eq!(PacketLength::default(), PacketLength::Ms10);
     for length in PacketLength::ALL {
         let server = start_server().await;
         let measured = measure(
@@ -432,7 +509,7 @@ async fn a_voice_is_heard_soon_after_it_is_said() {
             ("Kim", PASSWORD),
             ("Sam", PASSWORD),
             "Delay",
-            (QualityChoice::Standard, length),
+            (QualityChoice::Standard, PacketsChoice::Fixed(length)),
             3,
         )
         .await;
@@ -445,6 +522,11 @@ async fn a_voice_is_heard_soon_after_it_is_said() {
         );
         assert_eq!(measured.lost, 0, "{measured:?}");
         assert_eq!(measured.later.len(), 12, "{measured:?}");
+        assert_eq!(
+            measured.asked,
+            [(Quality::Standard, length.ms()); 3],
+            "{measured:?}"
+        );
         let (_, middle, most) = spread(&measured.later);
         assert!(middle < 160.0 && most < 500.0, "{measured:?}");
     }
@@ -453,28 +535,27 @@ async fn a_voice_is_heard_soon_after_it_is_said() {
 /// Every quality, on a server on this machine: the numbers, for whoever
 /// asks for them (`cargo test --test delay -- --ignored --nocapture`).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "takes three minutes and only prints numbers"]
+#[ignore = "takes five minutes and only prints numbers"]
 async fn the_delay_at_every_quality() {
     let _alone = ONE_AT_A_TIME.lock().await;
     for quality in QualityChoice::ALL {
-        if quality == QualityChoice::Auto {
-            continue;
-        }
-        for length in lengths(quality) {
+        for packets in lengths(quality) {
             let server = start_server().await;
             let measured = measure(
                 &server,
                 ("Kim", PASSWORD),
                 ("Sam", PASSWORD),
                 "Delay",
-                (quality, length),
+                (quality, packets),
                 4,
             )
             .await;
-            let ms = quality.fixed().map_or(0, |q| q.packet_ms(length));
             println!(
                 "{}",
-                measured.line(&format!("{quality:?}, {ms} ms packets, this machine"))
+                measured.line(&format!(
+                    "{quality:?}, {}, this machine",
+                    packets_words(quality, packets)
+                ))
             );
         }
     }
@@ -514,10 +595,10 @@ async fn the_delay_through_a_server_elsewhere() {
                 .any(|w| w.trim().eq_ignore_ascii_case(&name)),
             None => quality == QualityChoice::Standard,
         };
-        if !chosen || quality == QualityChoice::Auto {
+        if !chosen {
             continue;
         }
-        for length in lengths(quality) {
+        for packets in lengths(quality) {
             // A channel of this run's own.
             let channel = format!("Delay{}", rand::random::<u32>() % 1_000_000);
             let measured = measure(
@@ -525,15 +606,18 @@ async fn the_delay_through_a_server_elsewhere() {
                 ("kim", &kim),
                 ("sam", &sam),
                 &channel,
-                (quality, length),
+                (quality, packets),
                 4,
             )
             .await;
-            let ms = quality.fixed().map_or(0, |q| q.packet_ms(length));
             println!(
                 "{}",
-                measured.line(&format!("{name}, {ms} ms packets, test server"))
+                measured.line(&format!(
+                    "{name}, {}, test server",
+                    packets_words(quality, packets)
+                ))
             );
+            println!("    chosen by the app: {:?}", measured.asked);
         }
     }
 }

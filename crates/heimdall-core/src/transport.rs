@@ -9,7 +9,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use bytes::{BufMut, Bytes, BytesMut};
@@ -233,33 +233,42 @@ async fn connect_quic(websocket: &str, doc: &QuicDoc) -> anyhow::Result<Link> {
     })
 }
 
-/// How well one of our turns went out, to judge whether the connection
-/// keeps up with the quality it was sent at: over QUIC, by the packets
-/// lost and the round trip, as quinn counts them; over the WebSocket, by
-/// audio that took long to hand over, as TCP backs up.
-#[derive(Debug, Default)]
+/// Measures how one of our turns goes out, about a second at a time,
+/// for [`crate::adapt`] to judge whether the connection keeps up with
+/// the quality and the packets it is sent in: over QUIC, by the packets
+/// lost, the round trip and how fast the connection takes data, as
+/// quinn counts them; over the WebSocket, by audio that took long to
+/// hand over, as TCP backs up. Nothing of the sound is measured.
+#[derive(Debug)]
 pub(crate) struct TurnHealth {
-    /// QUIC's lost and sent packets when the turn began.
-    start: Option<(u64, u64)>,
+    /// When this window began, and QUIC's counts then.
+    since: Instant,
+    start: Option<QuicCounts>,
     sends: u32,
     slow: u32,
+}
+
+/// QUIC's packets lost and sent, and the bytes sent, so far.
+#[derive(Debug, Clone, Copy)]
+struct QuicCounts {
+    lost: u64,
+    sent: u64,
+    bytes: u64,
 }
 
 impl TurnHealth {
     /// A send of audio taking longer than this is slow: TCP is backed up.
     const SLOW_SEND: Duration = Duration::from_millis(60);
-    /// More than this share of packets lost, or of sends slow, is poor.
-    const POOR_SHARE: f64 = 0.05;
-    /// A round trip longer than this is poor.
-    const POOR_RTT: Duration = Duration::from_millis(500);
-    /// Fewer packets than this say too little to judge by.
-    const LEAST_SENDS: u32 = 10;
+    /// How much of a turn one window covers, at least.
+    const WINDOW: Duration = Duration::from_secs(1);
 
     /// A turn starts going out on `link`.
     pub(crate) fn begin(link: &Link) -> Self {
         TurnHealth {
+            since: Instant::now(),
             start: link.quic_counts(),
-            ..Default::default()
+            sends: 0,
+            slow: 0,
         }
     }
 
@@ -271,48 +280,72 @@ impl TurnHealth {
         }
     }
 
-    /// Whether the connection did not keep up; `None` when the turn was
-    /// too short to tell.
-    pub(crate) fn poor(&self, link: &Link) -> Option<bool> {
-        let quic = match (self.start, link.quic_counts(), link.rtt()) {
-            (Some((lost0, sent0)), Some((lost, sent)), Some(rtt)) => {
-                Some((lost.saturating_sub(lost0), sent.saturating_sub(sent0), rtt))
-            }
-            _ => None,
-        };
-        Self::judge(self.sends, self.slow, quic)
+    /// What was measured since the last window, once a second of the
+    /// turn and enough packets have gone out; the next window starts.
+    pub(crate) fn window(&mut self, link: &Link) -> Option<crate::adapt::Window> {
+        (self.since.elapsed() >= Self::WINDOW && self.sends >= crate::adapt::LEAST_SENDS)
+            .then(|| self.take(link))
     }
 
-    /// The judgement: from the audio sends and how many were slow, and
-    /// over QUIC the packets lost and sent meanwhile and the round trip.
-    fn judge(sends: u32, slow: u32, quic: Option<(u64, u64, Duration)>) -> Option<bool> {
-        if sends < Self::LEAST_SENDS {
-            return None;
-        }
-        let slow = f64::from(slow) / f64::from(sends) > Self::POOR_SHARE;
-        let quic = quic.is_some_and(|(lost, sent, rtt)| {
-            lost as f64 / sent.max(1) as f64 > Self::POOR_SHARE || rtt > Self::POOR_RTT
-        });
-        Some(slow || quic)
+    /// The turn is over: what was measured since the last window, if
+    /// enough went out to tell.
+    pub(crate) fn rest(mut self, link: &Link) -> Option<crate::adapt::Window> {
+        (self.sends >= crate::adapt::LEAST_SENDS).then(|| self.take(link))
+    }
+
+    fn take(&mut self, link: &Link) -> crate::adapt::Window {
+        let (now, rtt) = (link.quic_counts(), link.quic_path());
+        let took = self.since.elapsed().as_secs_f64().max(0.001);
+        let quic = self.start.zip(now).zip(rtt);
+        let window = crate::adapt::Window {
+            sends: self.sends,
+            slow: self.slow,
+            lost: quic.map_or(0, |((a, b), _)| b.lost.saturating_sub(a.lost)),
+            sent: quic.map_or(0, |((a, b), _)| b.sent.saturating_sub(a.sent)),
+            rtt: quic.map(|(_, (rtt, _))| rtt),
+            room: quic.and_then(|((a, b), (rtt, cwnd))| {
+                Self::room(b.bytes.saturating_sub(a.bytes), took, rtt, cwnd)
+            }),
+        };
+        *self = TurnHealth {
+            since: Instant::now(),
+            start: now,
+            sends: 0,
+            slow: 0,
+        };
+        window
+    }
+
+    /// How many times what was sent the connection takes: its
+    /// congestion window over its round trip, as bytes a second,
+    /// divided by the `bytes` that went out in `took` seconds.
+    fn room(bytes: u64, took: f64, rtt: Duration, cwnd: u64) -> Option<f64> {
+        let (rtt, sent) = (rtt.as_secs_f64(), bytes as f64 / took);
+        (rtt > 0.0 && sent > 0.0).then(|| cwnd as f64 / rtt / sent)
     }
 }
 
 impl Link {
-    /// QUIC's lost and sent packets so far, as quinn counts them.
-    fn quic_counts(&self) -> Option<(u64, u64)> {
+    /// QUIC's counts so far, as quinn keeps them.
+    fn quic_counts(&self) -> Option<QuicCounts> {
         match self {
             Link::Quic { conn, .. } => {
-                let path = conn.stats().path;
-                Some((path.lost_packets, path.sent_packets))
+                let stats = conn.stats();
+                Some(QuicCounts {
+                    lost: stats.path.lost_packets,
+                    sent: stats.path.sent_packets,
+                    bytes: stats.udp_tx.bytes,
+                })
             }
             Link::Ws { .. } => None,
         }
     }
 
-    /// QUIC's round trip now, as quinn estimates it.
-    fn rtt(&self) -> Option<Duration> {
+    /// QUIC's round trip and congestion window now, as quinn estimates
+    /// them.
+    fn quic_path(&self) -> Option<(Duration, u64)> {
         match self {
-            Link::Quic { conn, .. } => Some(conn.rtt()),
+            Link::Quic { conn, .. } => Some((conn.rtt(), conn.stats().path.cwnd)),
             Link::Ws { .. } => None,
         }
     }
@@ -502,25 +535,18 @@ mod health_tests {
     use super::*;
 
     #[test]
-    fn a_turn_is_poor_when_audio_is_lost_late_or_slow() {
+    fn how_much_more_a_connection_takes_than_was_sent() {
         let ms = Duration::from_millis;
-        // Too short to tell.
-        assert_eq!(TurnHealth::judge(5, 5, None), None);
-        // Over the WebSocket: a few slow sends are fine, many are not.
-        assert_eq!(TurnHealth::judge(100, 3, None), Some(false));
-        assert_eq!(TurnHealth::judge(100, 10, None), Some(true));
-        // Over QUIC: packets lost, or a long round trip.
-        assert_eq!(
-            TurnHealth::judge(100, 0, Some((2, 120, ms(80)))),
-            Some(false)
-        );
-        assert_eq!(
-            TurnHealth::judge(100, 0, Some((12, 120, ms(80)))),
-            Some(true)
-        );
-        assert_eq!(
-            TurnHealth::judge(100, 0, Some((0, 120, ms(700)))),
-            Some(true)
-        );
+        // 14 kB went out in a second. A window of 12 kB at a round
+        // trip of 50 ms takes 240 kB a second: 17 times that.
+        let room = TurnHealth::room(14_000, 1.0, ms(50), 12_000).unwrap();
+        assert!((17.0..17.3).contains(&room), "{room}");
+        // The same window at 600 ms takes 20 kB a second: not half as
+        // much again.
+        let room = TurnHealth::room(14_000, 1.0, ms(600), 12_000).unwrap();
+        assert!((1.4..1.5).contains(&room), "{room}");
+        // Nothing sent, or no round trip measured yet: nothing to say.
+        assert_eq!(TurnHealth::room(0, 1.0, ms(50), 12_000), None);
+        assert_eq!(TurnHealth::room(14_000, 1.0, ms(0), 12_000), None);
     }
 }

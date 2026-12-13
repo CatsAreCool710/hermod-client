@@ -1761,6 +1761,10 @@ pub trait Mic {
     /// Start sending encoded frames to the packet channel, at `quality`,
     /// in packets of `length` where the quality has a choice of them.
     fn begin_turn(&self, quality: crate::audio::Quality, length: crate::audio::PacketLength);
+    /// The turn that is on goes on in packets of `length`, from its
+    /// next packet. A microphone that cannot change its packets keeps
+    /// them.
+    fn packet_length(&self, _length: crate::audio::PacketLength) {}
     /// Stop; the packet channel then gets one empty packet once the last
     /// frame is out.
     fn end_turn(&self);
@@ -1805,10 +1809,6 @@ pub trait Speaker {
         Err("the speakers cannot change here".into())
     }
 }
-
-/// Turns that go out smoothly, after the quality was lowered, before it
-/// goes a step back up.
-const SMOOTH_TURNS_TO_RISE: u8 = 3;
 
 /// Said when Echo is asked for after it was removed.
 const ECHO_REMOVED: &str =
@@ -3080,11 +3080,20 @@ struct Session<'a, M: Mic, S: Speaker> {
     own_frames: Vec<(u64, Vec<u8>)>,
     /// What our turn is encoded with.
     own_codec: crate::audio::Codec,
+    /// The quality of the turn being sent.
+    own_quality: crate::audio::Quality,
     /// How much voice each packet of the turn being sent carries, in ms.
     own_packet_ms: u32,
-    /// Where automatic quality has brought our turns, from how the
-    /// connection kept up.
-    auto_quality: crate::audio::Quality,
+    /// Where automatic quality and automatic packets have brought our
+    /// turns, from how the connection kept up, and the choices that
+    /// was for: a changed choice starts from the top again.
+    adapt: crate::adapt::Adapt,
+    /// The automatic quality last said, or the one it starts at.
+    quality_said: crate::audio::Quality,
+    adapt_for: (
+        crate::audio_settings::QualityChoice,
+        crate::audio_settings::PacketsChoice,
+    ),
     /// The server whose changed highest voice quality was last said,
     /// and that quality ([`Session::limits_changed`]).
     quality_told: Option<(String, crate::audio::Quality)>,
@@ -3094,10 +3103,8 @@ struct Session<'a, M: Mic, S: Speaker> {
     hushed: bool,
     /// Our turn began: how it goes out is tallied from now.
     link_begin: bool,
-    /// Our turn is over: how it went out is judged.
+    /// Our turn is over: how its last part went out is judged.
     link_judge: bool,
-    /// Turns that went out smoothly since the quality last changed.
-    smooth_turns: u8,
     own_at: u64,
     own_started: Instant,
     /// A password change waiting for the server's answer.
@@ -4257,14 +4264,16 @@ async fn session<M: Mic, S: Speaker>(
         last_played: None,
         own_frames: Vec::new(),
         own_codec: crate::audio::Codec::Opus,
+        own_quality: crate::audio_settings::QualityChoice::AUTO_START,
         own_packet_ms: heimdall_proto::FRAME_MS,
-        auto_quality: crate::audio_settings::QualityChoice::AUTO_START,
+        adapt: crate::adapt::Adapt::default(),
+        quality_said: crate::audio_settings::QualityChoice::AUTO_START,
+        adapt_for: Default::default(),
         quality_told: None,
         packets_told: None,
         hushed: false,
         link_begin: false,
         link_judge: false,
-        smooth_turns: 0,
         own_at: 0,
         own_started: Instant::now(),
         changing: None,
@@ -4475,6 +4484,9 @@ async fn session<M: Mic, S: Speaker>(
                     send_on(&mut link, m).await?;
                     if let Some(h) = &mut health {
                         h.sent(at.elapsed());
+                        if let Some(window) = h.window(&link) {
+                            s.connection_measured(&window);
+                        }
                     }
                 }
                 Out::Account(m) => send_on(&mut link, m).await?,
@@ -4482,10 +4494,11 @@ async fn session<M: Mic, S: Speaker>(
                 Out::Room(m) => room_queue.push(m),
             }
         }
-        if std::mem::take(&mut s.link_judge)
-            && let Some(poor) = health.take().and_then(|h| h.poor(&link))
-        {
-            s.connection_judged(poor);
+        if std::mem::take(&mut s.link_judge) {
+            if let Some(window) = health.take().and_then(|h| h.rest(&link)) {
+                s.connection_measured(&window);
+            }
+            s.say_auto_quality();
         }
         if let Some(reason) = s.end.take() {
             return Ok(End::Final(reason));
@@ -7332,7 +7345,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Some(Source::Room(id)) if !self.room_clean(id) => return None,
             Some(Source::Room(id)) => {
                 if self.own_frames.len() < messages::MAX_RECORDED {
-                    self.own_frames.push((u64::from(self.seq), payload.clone()));
+                    let kept = self.own_codec.kept_packet(&payload).to_vec();
+                    self.own_frames.push((u64::from(self.seq), kept));
                 }
                 self.keys.encrypt_audio(id, &self.turn, &payload)
             }
@@ -7368,7 +7382,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             let address = self.address.clone();
             let turn = self.turn;
             let millis = u32::try_from(self.own_started.elapsed().as_millis()).unwrap_or(u32::MAX);
-            let codec = self.own_codec;
+            let codec = self.own_codec.kept();
             self.keep_turn(&id, &address, (&turn, codec), self.own_at, millis, frames);
         }
         self.warn_at = None;
@@ -7498,7 +7512,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 if incoming.source != Source::Echo
                     && incoming.recorded.len() < messages::MAX_RECORDED
                 {
-                    incoming.recorded.push((u64::from(seq), voice.clone()));
+                    let kept = incoming.codec.kept_packet(&voice).to_vec();
+                    incoming.recorded.push((u64::from(seq), kept));
                 }
                 self.speaker.voice_frame(stream, seq, &voice)
             }
@@ -7868,6 +7883,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.talk_to = Some(source);
         self.turn = turn;
         self.own_codec = crate::audio::codec_of(quality);
+        self.own_quality = quality;
         let length = self.turn_packets(&to);
         self.own_packet_ms = quality.packet_ms(length);
         self.mic.begin_turn(quality, length);
@@ -7891,41 +7907,81 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         vec![request]
     }
 
-    /// How our last turn went out, with automatic quality: on a
-    /// connection that did not keep up, turns go one step lower, down to
-    /// ultra low; after [`SMOOTH_TURNS_TO_RISE`] smooth ones, a step back
-    /// up, to standard at most. Said when it changes.
-    fn connection_judged(&mut self, poor: bool) {
-        use crate::audio_settings::QualityChoice;
-        if crate::audio_settings::get().quality != QualityChoice::Auto {
-            self.auto_quality = QualityChoice::AUTO_START;
-            self.smooth_turns = 0;
+    /// The step of the ladder the connection has brought our turns to:
+    /// the quality and the packets for the next turn, before a
+    /// channel's and a server's limits. A choice changed in the
+    /// settings since starts from the top.
+    fn auto_step(&self) -> (crate::audio::Quality, crate::audio::PacketLength) {
+        let settings = crate::audio_settings::get();
+        let steps = crate::adapt::ladder(settings.quality, settings.packet_ms);
+        let level = if self.adapt_for == (settings.quality, settings.packet_ms) {
+            self.adapt.level()
+        } else {
+            0
+        };
+        steps[level.min(steps.len() - 1)]
+    }
+
+    /// How a second of our turn went out, or its last part
+    /// ([`crate::adapt`]). On a connection that did not keep up, the
+    /// choice the settings leave to the app goes a step down: longer
+    /// packets, then lower qualities. After enough seconds that went
+    /// well, a step back up. A changed quality counts from the next
+    /// turn, and is said once this one is over
+    /// ([`Session::say_auto_quality`]). Changed packets count at once,
+    /// from the next packet of a turn that is on.
+    fn connection_measured(&mut self, window: &crate::adapt::Window) {
+        let settings = crate::audio_settings::get();
+        let choice = (settings.quality, settings.packet_ms);
+        if self.adapt_for != choice {
+            self.adapt = crate::adapt::Adapt::default();
+            self.adapt_for = choice;
+        }
+        let steps = crate::adapt::ladder(choice.0, choice.1);
+        let Some(moved) = self.adapt.window(window, steps.len()) else {
+            return;
+        };
+        let after = self.auto_step();
+        tracing::info!(
+            ?moved,
+            quality = after.0.name(),
+            packet_ms = after.0.packet_ms(after.1),
+            "the connection changed how voice is sent"
+        );
+        // A turn that is on keeps its quality and codec. Its packets
+        // follow: Opus takes any length from one packet to the next.
+        if matches!(self.talk, Talk::Talking)
+            && self.own_codec == crate::audio::Codec::Opus
+            && let Some(to) = self.talk_target.clone()
+        {
+            let length = self.turn_packets(&to);
+            let ms = self.own_quality.packet_ms(length);
+            if ms != self.own_packet_ms {
+                self.own_packet_ms = ms;
+                self.mic.packet_length(length);
+            }
+        }
+    }
+
+    /// Our turn is over. With automatic quality, says the quality the
+    /// next one goes at when the connection changed it: once, and not
+    /// while you talk.
+    fn say_auto_quality(&mut self) {
+        if crate::audio_settings::get().quality.fixed().is_some() {
+            self.quality_said = crate::audio_settings::QualityChoice::AUTO_START;
             return;
         }
-        let words = |q: crate::audio::Quality| q.name().replace('-', " ");
-        if poor {
-            self.smooth_turns = 0;
-            if let Some(lower) = self.auto_quality.lower() {
-                self.auto_quality = lower;
-                tracing::info!(quality = lower.name(), "connection poor: quality lowered");
-                self.say(format!(
-                    "Your connection could not keep up: your voice is now sent at {} quality.",
-                    words(lower)
-                ));
-            }
-        } else if self.auto_quality < QualityChoice::AUTO_START {
-            self.smooth_turns += 1;
-            if self.smooth_turns >= SMOOTH_TURNS_TO_RISE {
-                self.smooth_turns = 0;
-                let higher = self.auto_quality.higher().unwrap_or(self.auto_quality);
-                self.auto_quality = higher;
-                tracing::info!(quality = higher.name(), "connection better: quality raised");
-                self.say(format!(
-                    "Your connection is better: your voice is sent at {} quality again.",
-                    words(higher)
-                ));
-            }
+        let now = self.auto_step().0;
+        let said = std::mem::replace(&mut self.quality_said, now);
+        if now == said {
+            return;
         }
+        let words = now.name().replace('-', " ");
+        self.say(if now < said {
+            format!("Your connection could not keep up: your voice is now sent at {words} quality.")
+        } else {
+            format!("Your connection is better: your voice is sent at {words} quality again.")
+        });
     }
 
     /// The quality a turn to `to` is sent at: the one chosen, or with
@@ -7933,10 +7989,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// a channel's rule, and never above what the server that hosts the
     /// conversation allows.
     fn turn_quality(&self, to: &Target) -> crate::audio::Quality {
-        let quality = crate::audio_settings::get()
-            .quality
-            .fixed()
-            .unwrap_or(self.auto_quality);
+        let quality = self.auto_step().0;
         let Some(id) = self.room_of(to) else {
             return quality;
         };
@@ -7947,17 +8000,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         quality.min(self.most_quality(&id))
     }
 
-    /// How long the packets of a turn to `to` are, where its quality has
-    /// a choice: the length chosen, and never shorter than the server
-    /// that hosts the conversation allows.
+    /// How long the packets of a turn to `to` are: the length chosen,
+    /// or with automatic packets where the connection has brought
+    /// them, and never shorter than the server that hosts the
+    /// conversation allows. (A quality whose own packets are longer
+    /// goes in those.)
     fn turn_packets(&self, to: &Target) -> crate::audio::PacketLength {
-        let chosen = crate::audio_settings::get().packet_ms;
         let least = self
             .room_of(to)
             .and_then(|id| self.rooms.get(&id))
             .map(|r| r.packet_ms)
             .unwrap_or_default();
-        chosen.max(least)
+        self.auto_step().1.max(least)
     }
 
     /// The highest voice quality the server that hosts a room allows.
@@ -8464,7 +8518,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.keep_turn(
                 id,
                 address,
-                (&incoming.turn, incoming.codec),
+                (&incoming.turn, incoming.codec.kept()),
                 incoming.at,
                 millis,
                 incoming.recorded,
@@ -10942,6 +10996,11 @@ impl Mic for OptionalMic {
     fn begin_turn(&self, quality: crate::audio::Quality, length: crate::audio::PacketLength) {
         if let Some(m) = &*self.mic.borrow() {
             m.begin_turn(quality, length);
+        }
+    }
+    fn packet_length(&self, length: crate::audio::PacketLength) {
+        if let Some(m) = &*self.mic.borrow() {
+            m.packet_length(length);
         }
     }
     fn reopen(&self) -> Result<String, String> {

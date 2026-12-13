@@ -9,7 +9,7 @@
 
 use heimdall_core::audio::Tone;
 use heimdall_core::audio_settings::{
-    Duplex, NoiseSuppression, PacketLength, QualityChoice, VoxSensitivity, WhenTooSlow,
+    Duplex, NoiseSuppression, PacketsChoice, QualityChoice, VoxSensitivity, WhenTooSlow,
     WhileTalking,
 };
 use heimdall_core::engine::{self, Command, Hearer, InvitesFrom};
@@ -919,9 +919,9 @@ fn audio_page(paged: &Paged, input: usize, output: usize) -> AudioChoices {
     );
     let packets = paged.choice(
         input,
-        "Voice &packets at standard and high quality",
-        &PacketLength::ALL.map(heimdall_core::audio_settings::packet_words),
-        PacketLength::ALL
+        "Voice &packets",
+        &PacketsChoice::ALL.map(PacketsChoice::describe),
+        PacketsChoice::ALL
             .iter()
             .position(|l| *l == now.packet_ms)
             .unwrap_or(0),
@@ -1072,7 +1072,7 @@ fn apply_audio(app: &Shared, audio: &AudioChoices) {
     next.packet_ms = audio
         .packets
         .get_selection()
-        .and_then(|n| PacketLength::ALL.get(n as usize).copied())
+        .and_then(|n| PacketsChoice::ALL.get(n as usize).copied())
         .unwrap_or(now.packet_ms);
     next.replay_speed = audio
         .replay_speed

@@ -800,6 +800,11 @@ impl Mic for PhoneMic {
             m.begin_turn(quality, length);
         }
     }
+    fn packet_length(&self, length: heimdall_core::audio::PacketLength) {
+        if let Some(m) = &self.mic {
+            m.packet_length(length);
+        }
+    }
     fn end_turn(&self) {
         match &self.mic {
             Some(m) => m.end_turn(),

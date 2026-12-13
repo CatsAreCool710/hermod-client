@@ -1450,7 +1450,7 @@ fn settings_change(rest: &str) -> Result<heimdall_proto::SettingsChange, String>
             c.voice_quality = Some(
                 heimdall_proto::moderation::VoiceQuality::named(value).ok_or_else(|| {
                     format!(
-                        "{value} is not a voice quality: ultra-low, very-low, low, medium, standard or high."
+                        "{value} is not a voice quality: minimal, ultra-low, very-low, low, medium, standard or high."
                     )
                 })?,
             )
@@ -1465,7 +1465,7 @@ fn settings_change(rest: &str) -> Result<heimdall_proto::SettingsChange, String>
                     .ok()
                     .and_then(heimdall_proto::moderation::PacketLength::of_ms)
                     .ok_or_else(|| {
-                        format!("{value} is not a length of voice packets: 10 or 20.")
+                        format!("{value} is not a length of voice packets: 10, 20 or 40.")
                     })?,
             )
         }
@@ -3554,7 +3554,7 @@ fn moderate(what: &str, arg: &str) -> Result<Moderate, String> {
 fn channel_quality(arg: &str) -> Result<Moderate, String> {
     use heimdall_proto::moderation::{QualityRange, VoiceQuality};
     let wrong = || {
-        "Type channel quality followed by the lowest and highest quality allowed, from ultra-low, very-low, low, medium, standard and high, or one of them alone, or any.".to_string()
+        "Type channel quality followed by the lowest and highest quality allowed, from minimal, ultra-low, very-low, low, medium, standard and high, or one of them alone, or any.".to_string()
     };
     let words: Vec<&str> = arg.split_whitespace().filter(|w| *w != "to").collect();
     let quality = |w: &str| VoiceQuality::named(w).ok_or_else(wrong);
@@ -4953,6 +4953,7 @@ mod tests {
         let settings: heimdall_proto::ServerSettings = serde_json::from_value(serde_json::json!({
             "signups": "approval",
             "talk_seconds": 90,
+            "voice_quality": "high",
             "voice_packet_ms": 10,
             "history": {"text_days": 7, "text_count": 500, "voice_hours": 24, "voice_count": 100},
             "invites": {"members": false, "days": 7, "per_member": 0},
@@ -6290,12 +6291,17 @@ mod tests {
         assert_eq!(set("server set voice-quality best"), None);
         assert_eq!(
             set("server set voice-packets 20").unwrap().voice_packet_ms,
-            Some(heimdall_proto::moderation::PacketLength::Long)
+            Some(heimdall_proto::moderation::PacketLength::Ms20)
         );
         assert_eq!(
             set("server set packets 10 ms").unwrap().voice_packet_ms,
-            Some(heimdall_proto::moderation::PacketLength::Short)
+            Some(heimdall_proto::moderation::PacketLength::Ms10)
         );
+        assert_eq!(
+            set("server set voice-packets 40").unwrap().voice_packet_ms,
+            Some(heimdall_proto::moderation::PacketLength::Ms40)
+        );
+        assert_eq!(set("server set voice-packets 60"), None);
         assert_eq!(set("server set voice-packets 15"), None);
         assert_eq!(
             set("server set voice-hours 48").unwrap().voice_hours,

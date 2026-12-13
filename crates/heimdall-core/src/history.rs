@@ -542,8 +542,11 @@ pub struct KeptReport {
 /// How a codec is kept in the `codec` column.
 fn codec_name(codec: crate::audio::Codec) -> &'static str {
     match codec {
-        crate::audio::Codec::Opus => "opus",
+        // A talk sent with each packet twice is kept as plain Opus
+        // ([`crate::audio::Codec::kept`]).
+        crate::audio::Codec::Opus | crate::audio::Codec::OpusTwice => "opus",
         crate::audio::Codec::Codec2 => "codec2_1600",
+        crate::audio::Codec::Codec2Minimal => "codec2_1200",
     }
 }
 
@@ -1150,6 +1153,7 @@ impl History {
         .flatten();
         match name.as_deref() {
             Some("codec2_1600") => crate::audio::Codec::Codec2,
+            Some("codec2_1200") => crate::audio::Codec::Codec2Minimal,
             _ => crate::audio::Codec::Opus,
         }
     }

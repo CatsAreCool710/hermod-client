@@ -86,8 +86,8 @@ Enter on one puts `settings set NAME ` on the command line.
 | `while-talking` | this computer | `play`, `quieter` or `silent` |
 | `hear-yourself` | this computer | `on` or `off` |
 | `sync-volumes` | this computer | `on` or `off` |
-| `quality` | this computer | `auto`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high` |
-| `voice-packets` | this computer | `10` or `20` |
+| `quality` | this computer | `auto`, `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high` |
+| `voice-packets` | this computer | `auto`, `10`, `20` or `40` |
 | `sounds` | this computer | a pack's name, or `built-in` |
 | `history-messages` | this computer | a number |
 | `history-turns` | this computer | a number |
@@ -297,67 +297,135 @@ what you say. How clearly it goes (**File > Settings > Input > Voice
 quality I send**, or `settings set quality`) is auto (below), which is
 the default, or one of:
 
+- **Minimal**: Codec2 at 1,200 bit/s, a packet every 240 ms, about
+  6 kbit/s with what each packet carries besides. Robotic, and the
+  least data there is. Others hear you 230 ms later than at standard.
 - **Ultra low**: Codec2 at 1,600 bit/s, a packet every 120 ms, about
-  10 kbit/s with what each packet carries besides. Robotic, but clear
-  enough, for the worst connections. Others hear you 110 ms later than
-  at standard.
+  10 kbit/s in all. Robotic, but clear enough, for the worst
+  connections. Others hear you 110 ms later than at standard.
 - **Very low**: Opus at 8 kbit/s, to the telephone's band, a packet every
-  60 ms, about 22 kbit/s in all. Others hear you 50 ms later.
-- **Low**: Opus at 12 kbit/s, a packet every 60 ms, about 26 kbit/s in
+  60 ms, about 30 kbit/s in all. Others hear you 50 ms later.
+- **Low**: Opus at 12 kbit/s, a packet every 60 ms, about 38 kbit/s in
   all, a little less clear than standard.
-- **Medium**: Opus at 16 kbit/s, a packet every 40 ms, about 37 kbit/s in
-  all.
+- **Medium**: Opus at 16 kbit/s, a packet every 40 ms, about 53 kbit/s in
+  all. It holds up when packets are lost.
 - **Standard**: Opus at 24 kbit/s, a packet every 10 ms, about
   110 kbit/s in all.
 - **High**: Opus at 48 kbit/s, a packet every 10 ms, about
   134 kbit/s in all. It needs a microphone that records at 44.1 or 48 kHz;
   from a slower one your voice goes at standard.
 
-Each packet carries some 107 bytes besides the voice: its encryption (up
-to 44 bytes), its number, and the network's own headers (over QUIC and
+Each packet carries some 107 bytes besides the voice: its encryption (41
+to 45 bytes), its number, and the network's own headers (over QUIC and
 IPv4). That is why the lower qualities send fewer, longer packets, and
 why the figures are not much smaller than the voice's own bitrates
 suggest.
 
-At standard and high quality you choose how much voice goes in each
-packet (**File > Settings > Input > Voice packets at standard and high
-quality**, or `settings set voice-packets`):
+A listener who loses a packet still hears it. At standard and high
+quality, each packet carries a smaller copy of the packet before it,
+which Opus makes. Below standard, Opus leaves that copy out, so each
+packet carries the whole packet before it, and one lost packet is heard
+exactly as it was sent. That doubles the voice in each packet. It is
+why medium takes more data than standard does in 40 ms packets.
 
-- **10 ms: least delay** is the default. Others hear you soonest.
-- **20 ms: less data, about 43 kbit/s less** sends half as many packets.
-  Others hear you 10 ms later. Standard is then about 67 kbit/s in all,
-  and high about 91 kbit/s.
+You choose how much voice goes in each packet (**File > Settings >
+Input > Voice packets**, or `settings set voice-packets`). A shorter
+packet is heard sooner and takes more data:
+
+- **Automatic: 10 ms, or longer on a poor connection** is the default
+  (`auto`). See "What Automatic does" below.
+- **10 ms: least delay**. Others hear you soonest.
+- **20 ms: less data, about 43 kbit/s less**. Others hear you 10 ms
+  later.
+- **40 ms: least data, about 64 kbit/s less at standard quality. High
+  quality goes in 20 ms**. Others hear you 30 ms later at standard
+  quality.
+
+The choice counts at standard and high quality. Each lower quality has
+one packet length of its own: 240 ms at minimal, 120 ms at ultra low,
+60 ms at very low and low, and 40 ms at medium.
 
 | Quality | Voice | Packet | Packets a second | You send | Each listener receives |
 |---|---|---|---|---|---|
+| Minimal | 1.2 kbit/s, sent twice | 240 ms | 4 | 6 kbit/s | 6 kbit/s |
 | Ultra low | 1.6 kbit/s, sent twice | 120 ms | 8 | 10 kbit/s | 11 kbit/s |
-| Very low | 8 kbit/s | 60 ms | 17 | 22 kbit/s | 23 kbit/s |
-| Low | 12 kbit/s | 60 ms | 17 | 26 kbit/s | 27 kbit/s |
-| Medium | 16 kbit/s | 40 ms | 25 | 37 kbit/s | 38 kbit/s |
+| Very low | 8 kbit/s, sent twice | 60 ms | 17 | 30 kbit/s | 31 kbit/s |
+| Low | 12 kbit/s, sent twice | 60 ms | 17 | 38 kbit/s | 39 kbit/s |
+| Medium | 16 kbit/s, sent twice | 40 ms | 25 | 53 kbit/s | 54 kbit/s |
+| Standard | 24 kbit/s | 40 ms | 25 | 45 kbit/s | 46 kbit/s |
 | Standard | 24 kbit/s | 20 ms | 50 | 67 kbit/s | 68 kbit/s |
 | Standard | 24 kbit/s | 10 ms | 100 | 110 kbit/s | 113 kbit/s |
 | High | 48 kbit/s | 20 ms | 50 | 91 kbit/s | 92 kbit/s |
 | High | 48 kbit/s | 10 ms | 100 | 134 kbit/s | 137 kbit/s |
 
 The figures are for QUIC over IPv4. IPv6 adds 20 bytes to each packet:
-3 kbit/s at 17 packets a second, 8 kbit/s at 50 and 16 kbit/s at 100.
-A listener's packet carries 4 bytes more than yours, the number of the
-talk. A person who listens can receive short and long packets at once:
-each packet says its own length.
+1 kbit/s at 4 or 8 packets a second, 3 kbit/s at 17, 4 kbit/s at 25,
+8 kbit/s at 50 and 16 kbit/s at 100. A listener's packet carries
+4 bytes more than yours, the number of the talk. A person who listens
+can receive packets of every length at once, and in one talk: each
+packet says its own length.
 
-A server's Owners may allow only 20 ms packets (**Admin > Server
-settings... > Shortest voice packets (people choose this or longer)**,
-or `server set voice-packets 20`). Your app then sends 20 ms packets
-there whatever you chose, and says so once: "The shortest voice packets
-on example.org are now 20 ms."
+At one quality and one packet length, every packet of your voice is
+the same size, whatever you say and when you are silent. The size of a
+packet tells a server the quality and the packet length, and nothing
+of what is said.
 
-It is how this computer sends: what you hear is as each talker sends it.
-**Auto**, the default, sends at standard. The next time you talk it
-goes one step lower if your connection could not keep up the last time
-(packets lost, a long round trip, or sending falling behind), down to
-ultra low. It comes back up a step after three smooth times, to
-standard at most. High is
-only ever chosen, as it takes the most data. A channel's Admins and
+A server's Owners set the shortest voice packets anyone sends there
+(**Admin > Server settings... > Shortest voice packets (people choose
+this or longer)**, or `server set voice-packets`): 10 ms, which is the
+default, 20 or 40 ms. Your app sends packets no shorter than that
+there, whatever you chose, and says so once: "The shortest voice
+packets on example.org are now 20 ms."
+
+### What Automatic does
+
+Both **Voice quality I send** and **Voice packets** are automatic by
+default. Your voice then starts at standard quality in 10 ms packets,
+which is heard soonest.
+
+While you talk, the app measures your connection about once a second:
+how many packets are lost, how long the round trip to the server takes
+and how much that varies, how fast the connection takes data, and
+whether sending falls behind. It measures the network only, never the
+sound, so what you say does not change how it is sent.
+
+When the connection does not keep up, the app goes one step down this
+list. When the connection does well for 10 seconds of talk in a row,
+the app goes one step back up. Each step takes less data than the one
+before it.
+
+1. Standard quality in 10 ms packets, about 110 kbit/s.
+2. Standard quality in 20 ms packets, about 67 kbit/s.
+3. Standard quality in 40 ms packets, about 45 kbit/s.
+4. Low quality, about 38 kbit/s.
+5. Very low quality, about 30 kbit/s.
+6. Ultra low quality, about 10 kbit/s.
+7. Minimal quality, about 6 kbit/s.
+
+- **The packet length changes at once**, between two packets, also in
+  the middle of a talk. Nothing is lost and nobody hears the change.
+- **The quality changes from your next talk.** The app tells you when
+  the talk is over: "Your connection could not keep up: your voice is
+  now sent at low quality." or "Your connection is better: your
+  voice is sent at standard quality again."
+- **The app does not go back and forth.** If a step up fails within 5
+  seconds, the next step up waits 20 good seconds, then 40, then 80.
+  A step up that holds puts the wait back to 10 seconds.
+- **Automatic never goes above standard.** High is only ever chosen,
+  as it takes the most data.
+- **Automatic never chooses medium.** Medium takes more data than
+  standard in 40 ms packets, and is less clear. Choose it yourself
+  for a connection that loses packets and has room to spare.
+
+If you choose one quality and leave **Voice packets** automatic, the
+app keeps that quality and changes only the packets: 10, 20 and 40 ms
+at standard, and 10 and 20 ms at high. If you choose one packet length
+and leave the quality automatic, the app keeps those packets at
+standard quality and changes only the quality, from standard down to
+minimal. If you choose both, nothing changes by itself.
+
+The choice is how this computer sends: what you hear is as each talker
+sends it. A channel's Admins and
 Owners may set the lowest and highest voice quality members may send
 there (`channel quality`, or **Channel > Channel settings... > Voice
 quality...** in the desktop app); your app follows it.
