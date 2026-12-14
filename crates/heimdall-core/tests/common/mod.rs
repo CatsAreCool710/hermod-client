@@ -1277,6 +1277,20 @@ async fn rogue_connection(
             }
             sent = from_server.next() => {
                 let Some(Ok(mut message)) = sent else { break };
+                // A device that comes back logs in with its token, not
+                // its name: the server names the account.
+                if account.is_empty()
+                    && let Message::Text(text) = &message
+                    && let Ok(ServerMessage::Welcome { name, .. }) =
+                        ServerMessage::from_json(text.as_str())
+                {
+                    account = name.to_lowercase();
+                    state
+                        .lock()
+                        .unwrap()
+                        .devices
+                        .push((account.clone(), inject.clone()));
+                }
                 if state.lock().unwrap().never_ends_talks_for.as_deref() == Some(account.as_str()) {
                     match &message {
                         Message::Text(text)

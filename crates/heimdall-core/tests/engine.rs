@@ -7491,8 +7491,9 @@ async fn a_device_drops_a_listeners_talk_that_the_server_lets_through() {
 /// listening there too, whatever the channel's server lets through.
 /// Before, what they signed named the room the channel left, and only
 /// the server held them. Here the server ([`RogueHub`]) keeps the
-/// channel's rules from Sam's device, so that it does not hold itself
-/// to listening in the new room, and gives Sam the floor there.
+/// channel's rules from Sam's device. It holds itself to listening in
+/// the new room all the same, by what Sam signed for the room the
+/// channel left.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listener_by_link_stays_one_when_the_channel_changes_its_key() {
     use engine::LinkTerms;
@@ -7569,48 +7570,23 @@ async fn a_listener_by_link_stays_one_when_the_channel_changes_its_key() {
     }
     sam_listens(&mut bo, &den).await;
 
-    // The hub gives Sam the floor there, and his device, which never
-    // saw the rules, talks. Bo's device says nothing and plays nothing.
-    hub.gives_floor_to("Sam");
-    let heard = frames_played(&bo);
-    // The first press warns him of who joined since he last spoke
-    // there, which is never: he pressed no key in the old room.
+    // Sam's own device, which never saw the rules, holds him to what
+    // he signed for the room the channel left, and does not talk.
     sam.send(Command::TalkStart(den.clone()));
-    sam.wait(|e| matches!(e, Event::Warning(w) if w.starts_with("Before you talk in Den")))
-        .await;
-    sam.send(Command::TalkStart(den.clone()));
-    sam.wait(|e| *e == talking(true, &den)).await;
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-    sam.send(Command::TalkStop);
-    sam.wait(|e| *e == talking(false, &den)).await;
-    let mut said = Vec::new();
-    while let Ok(Some(e)) =
-        tokio::time::timeout(Duration::from_millis(1500), bo.events.recv()).await
-    {
-        match e {
-            Event::Say(text) => said.push(text),
-            Event::Missed(counts) => {
-                assert!(counts.is_empty(), "a Listener's talk was kept: {counts:?}");
-            }
-            Event::Item { .. } => panic!("a Listener's talk was kept as an item"),
-            _ => {}
-        }
-    }
-    assert!(
-        !said
-            .iter()
-            .any(|t| t.to_lowercase().contains("sam talking")),
-        "a Listener was heard: {said:?}"
-    );
-    assert_eq!(frames_played(&bo), heard, "{:?}", bo.played());
+    sam.wait_say(
+        "You are a listener in Den: you hear and read there, and cannot talk, write or react.",
+    )
+    .await;
 }
 
 /// What someone signed to join with a listen-only link stays with a
 /// device from one connection to the next. Here the channel's server
-/// ([`RogueHub`]) ends Bo's connection, and from then on hands Bo's
-/// device none of what Listeners signed, and gives Sam the floor.
-/// Before, Bo's device forgot what Sam signed when the connection
-/// ended, so Sam was a member to it, and it played him.
+/// ([`RogueHub`]) hands Bo's device none of the channel's rules, so it
+/// knows Sam is a Listener only by what Sam signed. Then it ends Bo's
+/// connection, and from then on hands Bo's device none of what
+/// Listeners signed either. Before, Bo's device forgot
+/// what Sam signed when the connection ended, so Sam was a member to
+/// it, and it would have played him.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listener_by_link_stays_one_when_the_server_ends_the_connection() {
     use engine::LinkTerms;
@@ -7618,8 +7594,11 @@ async fn a_listener_by_link_stays_one_when_the_server_ends_the_connection() {
     let hub = RogueHub::before(&server).await;
     let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&hub.addr, "Sam").await;
-    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
-    hub.hides_rules_from("Sam");
+    // Bo's keys are kept in a store, as an app keeps them, so that his
+    // device comes back with them.
+    let dir = tempfile::tempdir().unwrap();
+    let mut bo = Client::with_keys(&hub.addr, "Bo", &dir.path().join("bo.db")).await;
+    hub.hides_rules_from("Bo");
     kim.send(Command::CreatePrivateChannel("Den".into()));
     let den = Target::Channel("Den".into());
     kim.wait(|e| *e == Event::Secured(den.clone())).await;
@@ -7662,25 +7641,12 @@ async fn a_listener_by_link_stays_one_when_the_server_ends_the_connection() {
     hub.hides_joins_from("Bo");
     hub.ends_links_of("Bo");
     bo.wait_up_to(Duration::from_secs(30), is_resumed).await;
-    tokio::time::sleep(Duration::from_millis(2000)).await;
+    bo.wait_up_to(Duration::from_secs(30), |e| {
+        matches!(e, Event::Lists { channels, .. }
+            if channels.iter().any(|c| c.name == "Den" && c.can_hear >= 2))
+    })
+    .await;
     sam_listens(&mut bo, &den).await;
-
-    // The hub gives Sam the floor. Bo's device plays nothing.
-    hub.gives_floor_to("Sam");
-    let heard = frames_played(&bo);
-    sam.send(Command::TalkStart(den.clone()));
-    let first = sam
-        .wait(|e| *e == talking(true, &den) || matches!(e, Event::Warning(_)))
-        .await;
-    if first != talking(true, &den) {
-        sam.send(Command::TalkStart(den.clone()));
-        sam.wait(|e| *e == talking(true, &den)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-    sam.send(Command::TalkStop);
-    sam.wait(|e| *e == talking(false, &den)).await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert_eq!(frames_played(&bo), heard, "{:?}", bo.played());
 }
 
 /// A Listener hears and reads, and does not talk, write, react or
