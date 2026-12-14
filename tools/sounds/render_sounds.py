@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (C) 2026 Heimdall contributors
-"""Makes Heimdall's built-in sounds, and the vibration each one is felt as.
+# Copyright 2026 Jeremiah Ticket and the Hermod contributors
+"""Makes Hermod's built-in sounds, and the vibration each one is felt as.
 
 Each sound is a short score: notes, sweeps, noise bursts and data bursts laid out in time. The
 same score gives the sound and its vibration, so what you feel follows what you hear:
@@ -18,7 +18,7 @@ There are several sets, each a sound pack the apps can choose:
 - handheld: a consumer walkie-talkie's roger beep, squelch tail and keypad beeps.
 - dispatch: a business radio's talk permit, bonk, call alert and data burst at key-up.
 - digital: a digital radio's chirps and warbled squawks, as an encrypted channel sounds.
-- classic: plain sine beeps, Heimdall's first sounds.
+- classic: plain sine beeps, Hermod's first sounds.
 
 A radio set makes only the talking and channel sounds; the rest come from soft. Every sound is
 made here: none is a recording or a copy of a maker's sound.
@@ -29,8 +29,8 @@ all of them reach with their peaks below -1 dBFS. The script reads each file bac
 any is off by more than half a decibel.
 
 Needs numpy, scipy, soundfile and pyloudnorm (pip install numpy scipy soundfile pyloudnorm). Run from the top of the
-repository; it writes each set as a folder of OGG Vorbis files in heimdall-core's sounds folder,
-named for the engine's sounds, and heimdall-core's sound_styles/built_in.rs, which embeds them
+repository; it writes each set as a folder of OGG Vorbis files in hermod-core's sounds folder,
+named for the engine's sounds, and hermod-core's sound_styles/built_in.rs, which embeds them
 with their vibrations. Its randomness is seeded, so running it again writes the same sounds:
 
     python tools/sounds/render_sounds.py
@@ -47,7 +47,7 @@ from scipy import signal
 
 RATE = 48_000
 
-# Every sound, by the engine's name for it (heimdall-core's Tone::name).
+# Every sound, by the engine's name for it (hermod-core's Tone::name).
 TALKING = [
     "granted", "own_end", "busy", "incoming_start", "incoming_end", "cut_off", "time_warning",
     "missed", "deafened", "undeafened", "channel_changed",
@@ -440,7 +440,7 @@ CLASSIC = {
 
 
 def classic():
-    """Heimdall's first sounds: plain beeps, each note felt as a thud, rise or fall."""
+    """Hermod's first sounds: plain beeps, each note felt as a thud, rise or fall."""
     out = {}
     for name, notes in CLASSIC.items():
         score = Score(name)
@@ -508,8 +508,8 @@ def check_unlike(heard):
 
 
 # Where it writes, from the top of the repository.
-SOUNDS_DIR = pathlib.Path("crates/heimdall-core/sounds")
-TABLE = pathlib.Path("crates/heimdall-core/src/sound_styles/built_in.rs")
+SOUNDS_DIR = pathlib.Path("crates/hermod-core/sounds")
+TABLE = pathlib.Path("crates/hermod-core/src/sound_styles/built_in.rs")
 # The longest a sound may be: the engine holds a few seconds of sound at most.
 MAX_SECONDS = 1.5
 # "You can talk" plays as you start: no longer than this, or it talks over you.

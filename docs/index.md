@@ -1,23 +1,22 @@
-# Heimdall apps documentation
+# Hermod apps documentation
 
-Heimdall is a privacy-first push-to-talk app: channels and contacts, live
+Hermod is a privacy-first push-to-talk app: channels and contacts, live
 voice with talk tones, text messages and missed voice, all end-to-end
 encrypted, on a server that cannot hear or read what is said. This is the
 guide to the apps for computers:
 
-- `heimdall`, the desktop app for Windows and Linux;
-- `heimdall-cli`, the line-by-line terminal client for Linux;
-- `heimdall-tui`, the full-screen terminal app for Linux.
+- `hermod`, the desktop app for Windows and Linux;
+- `hermod-cli`, the line-by-line terminal client for Linux;
+- `hermod-tui`, the full-screen terminal app for Linux.
 
-The Android app has its own guide, in the heimdall-android repository's
+The Android app has its own guide, in the hermod-android repository's
 `docs` folder. Accounts, servers and channels work the same in every
-Heimdall app.
+Hermod app.
 
-Heimdall is very experimental. It has not been released, its encryption
-and login code have not had an independent security audit, and updates
-can still mean logging in again, linking devices again and losing local
-history. Read [Very experimental](../README.md#very-experimental) in the
-README before relying on it.
+Hermod is very experimental. Its encryption and login code have not had
+an independent security audit. Read
+[Very experimental](../README.md#very-experimental) in the README before
+relying on it.
 
 ## Guides
 
@@ -26,11 +25,11 @@ README before relying on it.
 - [The desktop app](desktop-app.md): the login window, the main window,
   talking, the history list and replies, every menu, and every setting
   in the Account and Settings dialogs.
-- [The terminal clients](terminal-clients.md): `heimdall-cli` and
-  `heimdall-tui`, every command group and command, every key, one-shot
-  commands, and running Heimdall in the background.
+- [The terminal clients](terminal-clients.md): `hermod-cli` and
+  `hermod-tui`, every command group and command, every key, one-shot
+  commands, and running Hermod in the background.
 - [Logging in](logging-in.md): addresses and servers, passwords, creating
-  an account, Heimdall links, logging in through the browser or on a
+  an account, Hermod links, logging in through the browser or on a
   phone, two-step verification, and new devices.
 - [Keys and devices](keys-and-devices.md): verifying contacts, the
   recovery key, linking devices, changing keys, starting over, and
@@ -41,11 +40,20 @@ README before relying on it.
 - [Channels and staff](channels-and-staff.md): creating and joining
   channels, channel levels and channel settings, reporting, and the
   server's staff roles and tools.
+- [People on other servers](other-servers.md): contacts, talking,
+  messages and channels on other servers, contact requests and invites
+  from other servers, blocking, what happens when a server cannot be
+  reached, and what other servers learn. It is off unless your server's
+  operators turn it on.
+- [Reporting to your server's Admins](reporting.md): what a report
+  holds, choosing what is sent and reading it first, taking a report
+  back, passing a report on to another server, and what the server's
+  staff do with reports.
 - [Sounds and sound packs](sounds.md): every sound, the sound styles, and
   choosing and changing sounds.
 - [Making a sound pack](making-sound-packs.md): the files, their names
-  and formats, and theme.txt, for every Heimdall app.
-- [Scripting and the control socket](scripting.md): controlling Heimdall
+  and formats, and theme.txt, for every Hermod app.
+- [Scripting and the control socket](scripting.md): controlling Hermod
   from scripts and other programs.
 - [Troubleshooting](troubleshooting.md): logging in, connecting, sound,
   logs, and reporting a problem.
@@ -56,12 +64,12 @@ README before relying on it.
   `protocol/`: [how the encryption works](../protocol/docs/encryption.md),
   [what the server can and cannot see](../protocol/docs/privacy.md) and
   [logging in](../protocol/docs/login.md).
-- Running a server is documented in the heimdall-server repository.
+- Running a server is documented in the hermod-server repository.
 - Working on the apps: [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-## How Heimdall is made
+## How Hermod is made
 
-Much of Heimdall's code and documentation is written with AI coding
+Much of Hermod's code and documentation is written with AI coding
 tools, directed by its maintainer, a programmer who uses a screen reader
 every day. The maintainer reviews the AI's changes before they go in, and
 changes are formatted, linted and tested on Windows and Linux before they
@@ -87,7 +95,7 @@ which screen reader and which system you use.
 ## License
 
 The desktop app, the terminal client, the terminal UI and the engine
-(`crates/heimdall-core` and `crates/heimdall-mobile`) are free software
+(`crates/hermod-core` and `crates/hermod-mobile`) are free software
 under the GNU General Public License, version 3 or later
 ([LICENSE](../LICENSE)). You may use, change and share them. If you share
 a changed version, or an app built on the engine, you must offer its
@@ -102,8 +110,8 @@ the `licenses` folder.
 
 The documentation, in `docs/`, is under the Creative Commons Attribution
 4.0 International license ([LICENSE](LICENSE)): anyone may share and adapt it,
-crediting Jeremiah Ticket and the Heimdall contributors. Code examples in
+crediting Jeremiah Ticket and the Hermod contributors. Code examples in
 it, such as commands and scripts, may also be used under the license of
 the code they work with.
 
-Copyright 2026 Jeremiah Ticket and the Heimdall contributors.
+Copyright 2026 Jeremiah Ticket and the Hermod contributors.

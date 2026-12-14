@@ -1,0 +1,26 @@
+[package]
+name = "hermod-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Hermod push-to-talk in a terminal, for Linux and its screen readers"
+
+[[bin]]
+name = "hermod-cli"
+path = "src/main.rs"
+
+# Linux only: elsewhere the program just says so.
+[target.'cfg(target_os = "linux")'.dependencies]
+hermod-core = { path = "../hermod-core" }
+hermod-proto = { path = "../../protocol/crates/hermod-proto" }
+parking_lot = "0.12.5"
+anyhow = "1.0.105"
+clap = { version = "4.5.54", features = ["derive", "env"] }
+rpassword = "7.4.0"
+rustyline = "18.0.0"
+ctrlc = { version = "3.5.4", features = ["termination"] }
+tracing = "0.1.44"
+# Keys typed while attaching are held back and dropped (see app.rs).
+rustix = { version = "1.1.6", features = ["termios"] }

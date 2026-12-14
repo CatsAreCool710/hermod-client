@@ -1,37 +1,34 @@
-# Heimdall client
+# Hermod client
 
-The apps for Heimdall, a privacy-first push-to-talk app: channels and
+The apps for Hermod, a privacy-first push-to-talk app: channels and
 contacts, live voice with talk tones, end-to-end encrypted, on a server you
 can host yourself that cannot hear what is said.
 
 ## Very experimental
 
-Heimdall is very experimental. It has not been released, its encryption
-and login code have not had an independent security audit, and its
-protocol, database and saved files still change in ways that break what
-came before: an update can mean setting passwords again, linking devices
-again and losing local history. Do not rely on it yet to keep anything
-private or to reach anyone when it matters. It is written with AI help; see
-[How Heimdall is made](#how-heimdall-is-made).
+Hermod is very experimental. Its encryption and login code have not
+had an independent security audit. Do not rely on it yet to keep
+anything private or to reach anyone when it matters. It is written with
+AI help; see [How Hermod is made](#how-hermod-is-made).
 
 ## Layout
 
-- `crates/heimdall-core`: what every client shares: the engine
+- `crates/hermod-core`: what every client shares: the engine
   (connections, encryption, talking, moderation), audio, saved logins
   and the diagnostic log.
-- `crates/heimdall-gui`: the desktop app for Windows and Linux, made with
-  native controls (wxWidgets, through wxDragon). The program is called `heimdall`.
-- `crates/heimdall-cli`: the terminal client for Linux, `heimdall-cli`.
-- `crates/heimdall-tui`: the full-screen terminal app for Linux,
-  `heimdall-tui`.
-- `crates/heimdall-mobile`: the engine for the Android app
-  (heimdall-android), made callable from Kotlin with UniFFI.
+- `crates/hermod-gui`: the desktop app for Windows and Linux, made with
+  native controls (wxWidgets, through wxDragon). The program is called `hermod`.
+- `crates/hermod-cli`: the terminal client for Linux, `hermod-cli`.
+- `crates/hermod-tui`: the terminal UI for Linux, a full-screen app,
+  `hermod-tui`.
+- `crates/hermod-mobile`: the engine for the Android app
+  (hermod-android), made callable from Kotlin with UniFFI.
 - `scripts/`: building and packaging on Windows and Linux, installing
   build dependencies, running the tests.
 - `packaging/`: the Windows installer, the Arch packages and the Linux
   menu entry.
 - `protocol/`: the wire protocol and encryption shared with the server, a
-  git submodule (the heimdall-protocol repository).
+  git submodule (the hermod-protocol repository).
 - `docs/`: the documentation.
 
 ## Getting it
@@ -41,9 +38,9 @@ private or to reach anyone when it matters. It is written with AI help; see
 - **Arch Linux:** `cd packaging/arch/cli && makepkg -si` for the terminal
   clients, or `cd packaging/arch/desktop && makepkg -si` for the desktop
   app as well.
-- **From source:** clone with `git clone --recursive`, then
+- **From source,** with Rust 1.95 or later: clone with `git clone --recursive`, then
   `scripts\build-windows.ps1` on Windows, or `scripts/install-deps.sh` and
-  `cargo build --release -p heimdall-gui` on Linux.
+  `cargo build --release -p hermod-gui` on Linux.
 
 The [installation guide](docs/install.md) has the details, including the
 tools Windows builds need.
@@ -51,10 +48,11 @@ tools Windows builds need.
 ## Using it
 
 Log in with your address, such as `kim@example.org`, and password; the
-app finds the server from the address. The main window has your
-conversations, on a **Channels** tab and a **Contacts** tab, beside the
-history of the selected one, its buttons, and **Activity**, a log of
-everything the app announced. Echo, a test contact, is in your list to
+app finds the server from the address. The main window has the sections
+on the left: **Contacts**, **Private channels**, **Public channels**,
+**Local channels**, **Requests** and **Reports**. Beside them are the
+list of the section shown, the history of the selected conversation, its
+buttons, and **Activity**, a log of everything the app announced. Echo, a test contact, is in your list to
 start with: talk to it and it plays back what you said. Remove it when you
 are done with it; adding a contact named echo brings it back.
 
@@ -71,7 +69,7 @@ are done with it; adding a contact named echo brings it back.
 - F1 lists the keys.
 
 [The desktop app](docs/desktop-app.md) describes the window, every menu
-and dialog, and every setting. `heimdall-cli` and `heimdall-tui` have
+and dialog, and every setting. `hermod-cli` and `hermod-tui` have
 [the terminal clients](docs/terminal-clients.md).
 
 ## Documentation
@@ -94,9 +92,9 @@ How the encryption works and what the server can see are in the protocol
 repository: [encryption](protocol/docs/encryption.md) and
 [privacy](protocol/docs/privacy.md).
 
-## How Heimdall is made
+## How Hermod is made
 
-Much of Heimdall's code and documentation is written with AI coding
+Much of Hermod's code and documentation is written with AI coding
 tools, directed by its maintainer, a programmer who uses a screen reader
 every day. The maintainer reviews the AI's changes before they go in, and
 changes are formatted, linted and tested on Windows and Linux before they
@@ -121,7 +119,7 @@ for what to include.
 ## License
 
 The desktop app, the terminal client, the terminal UI and the engine
-(`crates/heimdall-core` and `crates/heimdall-mobile`) are free software
+(`crates/hermod-core` and `crates/hermod-mobile`) are free software
 under the GNU General Public License, version 3 or later
 ([LICENSE](LICENSE)). You may use, change and share them. If you share
 a changed version, or an app built on the engine, you must offer its
@@ -136,11 +134,11 @@ the `licenses` folder.
 
 The documentation, in `docs/`, is under the Creative Commons Attribution
 4.0 International license ([docs/LICENSE](docs/LICENSE)): anyone may share and adapt it,
-crediting Jeremiah Ticket and the Heimdall contributors. Code examples in
+crediting Jeremiah Ticket and the Hermod contributors. Code examples in
 it, such as commands and scripts, may also be used under the license of
 the code they work with.
 
-Copyright 2026 Jeremiah Ticket and the Heimdall contributors.
+Copyright 2026 Jeremiah Ticket and the Hermod contributors.
 
 ## Contributing
 

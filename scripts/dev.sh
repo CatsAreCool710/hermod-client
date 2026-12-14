@@ -4,20 +4,20 @@
 #
 #   scripts/dev.sh gui NAME        the desktop app as NAME
 #   scripts/dev.sh tui NAME        the terminal UI as NAME (Linux)
-#   scripts/dev.sh cli NAME [ARGS] the line client as NAME (Linux)
+#   scripts/dev.sh cli NAME [ARGS] the terminal client as NAME (Linux)
 #   scripts/dev.sh list            the test people made so far
 #   scripts/dev.sh reset NAME --yes  forget NAME's keys and history
 #   scripts/dev.sh reset --all --yes forget everyone's
 #
 # Each run builds the program and copies it into dev/NAME/, keeping its
-# data folder. Log in as NAME@heimdall.test against the local test server
-# from heimdall-server's scripts/dev.sh; its accounts and passwords:
-#   ../heimdall-server/scripts/dev.sh accounts
-# HEIMDALL_DEV_DIR picks another folder than dev/. Works in Git Bash.
+# data folder. Log in as NAME@hermod.test against the local test server
+# from hermod-server's scripts/dev.sh; its accounts and passwords:
+#   ../hermod-server/scripts/dev.sh accounts
+# HERMOD_DEV_DIR picks another folder than dev/. Works in Git Bash.
 set -eu
 cd "$(dirname "$0")/.."
 
-DEV=${HEIMDALL_DEV_DIR:-dev}
+DEV=${HERMOD_DEV_DIR:-dev}
 TARGET=${CARGO_TARGET_DIR:-target}
 
 usage() {
@@ -66,7 +66,7 @@ prepare() {
 
 linux_only() {
     if windows || [ "$(uname -s)" != Linux ]; then
-        echo "The terminal apps are for Linux. On Windows, use: scripts/dev.sh gui NAME" >&2
+        echo "The terminal clients are for Linux. On Windows, use: scripts/dev.sh gui NAME" >&2
         exit 1
     fi
 }
@@ -76,8 +76,8 @@ gui)
     [ -n "${2:-}" ] || usage 1
     name=$2
     shift 2
-    prepare heimdall-gui heimdall "$name"
-    exec "$DEV/$name/heimdall" "$@"
+    prepare hermod-gui hermod "$name"
+    exec "$DEV/$name/hermod" "$@"
     ;;
 tui | cli)
     [ -n "${2:-}" ] || usage 1
@@ -85,11 +85,11 @@ tui | cli)
     app=$1
     name=$2
     shift 2
-    prepare "heimdall-$app" "heimdall-$app" "$name"
+    prepare "hermod-$app" "hermod-$app" "$name"
     # Its own control socket, so test people do not attach to each other.
-    HEIMDALL_SOCKET=$(cd "$DEV/$name" && pwd)/control.sock
-    export HEIMDALL_SOCKET
-    exec "$DEV/$name/heimdall-$app" "$@"
+    HERMOD_SOCKET=$(cd "$DEV/$name" && pwd)/control.sock
+    export HERMOD_SOCKET
+    exec "$DEV/$name/hermod-$app" "$@"
     ;;
 list)
     if [ -d "$DEV" ]; then

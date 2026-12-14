@@ -8,11 +8,8 @@ all-features = false
 [advisories]
 version = 2
 yanked = "deny"
-# Each exception says why it does not affect Heimdall and when to drop it.
+# Each exception says why it does not affect Hermod and when to drop it.
 ignore = [
-    # chrono: unmaintained, no known flaw. The oauth2 crate's token types
-    # use it.
-    { id = "RUSTSEC-2026-0543", reason = "oauth2's API uses chrono; unmaintained, not vulnerable" },
     # curve25519-dalek 4: wrong results in the AVX-512 backend, which 4.x
     # only builds on nightly Rust. We build on stable (rust-toolchain.toml).
     # Gone once OpenMLS and spake2 move to curve25519-dalek 5.
@@ -57,7 +54,7 @@ allow = [
     "Zlib",
 ]
 
-# Heimdall's own crates, the engine included, are GPL-3.0-or-later
+# Hermod's own crates, the engine included, are GPL-3.0-or-later
 # (LICENSE); they are not
 # published (publish = false), so cargo-deny does not check them.
 # speech-dispatcher writes the deprecated SPDX name "LGPL-2.1"; it is
@@ -73,7 +70,7 @@ expression = "LGPL-2.1-only OR MIT OR Apache-2.0"
 license-files = []
 
 # Codec2, for very low quality voice, is LGPL-2.1: allowed for it alone.
-# Heimdall's source is public, so anyone can build it with a changed
+# Hermod's source is public, so anyone can build it with a changed
 # Codec2, as the LGPL asks.
 [[licenses.exceptions]]
 crate = "codec2"

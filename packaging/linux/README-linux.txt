@@ -1,21 +1,21 @@
-Heimdall for Linux
-==================
+Hermod for Linux
+================
 
-heimdall      the desktop app (GTK; works with the Orca screen reader)
-heimdall-cli  the terminal client
+hermod      the desktop app (GTK; works with the Orca screen reader)
+hermod-cli  the terminal client
 
 Run either from this folder, or copy them somewhere on your PATH, such as
-~/.local/bin. Opening the desktop app once registers it for heimdall://
+~/.local/bin. Opening the desktop app once registers it for hermod://
 login links.
 
-For a menu entry, copy heimdall.desktop to ~/.local/share/applications
-and put heimdall on your PATH (the entry runs "heimdall").
+For a menu entry, copy hermod.desktop to ~/.local/share/applications
+and put hermod on your PATH (the entry runs "hermod").
 
 To start it when you log in, put it where it will stay, then turn on
-File, Settings, Window, "Start Heimdall when I log in". That writes
-~/.config/autostart/Heimdall.desktop, which GNOME, KDE, Xfce and most
+File > Settings > Window > Start Hermod when I log in. That writes
+~/.config/autostart/Hermod.desktop, which GNOME, KDE, Xfce and most
 desktops run; with a bare window manager such as i3 or sway, add
-"exec heimdall" to its configuration instead.
+"exec hermod" to its configuration instead.
 
 They need GTK 3, ALSA (or PipeWire's ALSA support), Speech Dispatcher,
 OpenSSL, libjpeg, libtiff and Ayatana AppIndicator (for the icon in the

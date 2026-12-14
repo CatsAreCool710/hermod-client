@@ -1,6 +1,6 @@
 # Sounds and sound packs
 
-Heimdall plays a short sound for each thing that happens: you can talk,
+Hermod plays a short sound for each thing that happens: you can talk,
 someone starts talking, a message arrives, and so on. There are 24
 sounds. The built-in ones come in several styles, and a sound pack can
 replace any of them with your own files. You can also turn each sound off,
@@ -9,7 +9,7 @@ and set how loud they all play.
 This page covers the desktop app and the terminal clients. The Android app
 has the same styles, sounds and packs, under **Settings** > **Sounds and
 vibration**. [Making a sound pack](making-sound-packs.md) covers making
-and adding a pack in every Heimdall app.
+and adding a pack in every Hermod app.
 
 ## Sound styles
 
@@ -21,7 +21,7 @@ A style is a set of built-in sounds. Each app lists them as here:
 | Handheld radio | A walkie-talkie: a chirp to talk, a roger beep as you let go, and a squelch tail as others stop |
 | Digital radio | A digital radio: short chirps, and a warbled squawk as others start and stop |
 | Soft | Gentle plucks and tones, with no radio sounds |
-| Classic beeps | Plain beeps, Heimdall's original sounds |
+| Classic beeps | Plain beeps, Hermod's original sounds |
 
 The style is Dispatch radio to start with.
 
@@ -33,7 +33,7 @@ messages and contacts, they play Soft's sounds. Soft and Classic beeps
 have their own sound for everything.
 
 Choosing a style plays its "You can talk" sound, so you hear it at once.
-The style holds for every Heimdall app on this computer.
+The style holds for every Hermod app on this computer.
 
 A sound pack plays over the style: a sound the pack has no file for plays
 the style's.
@@ -49,8 +49,8 @@ such as `granted.wav`.
 |--------|-------|-----------|---------------|
 | 1 | You can talk | `granted` | You press the push-to-talk key and the server lets you talk. |
 | 2 | You stop talking | `own_end` | You let go, and your talking ends. |
-| 3 | You cannot talk: someone else is, or it was refused | `busy` | You try to talk and cannot: someone else is talking, the server refuses or does not answer, you are not connected, or Heimdall warns you first, as about members who are not verified. It also plays when a message cannot be sent. |
-| 4 | You are cut off: talk time limit, an admin interrupts, or the conversation closes | `cut_off` | The server ends your talking. |
+| 3 | You cannot talk: someone else is, or it was refused | `busy` | You try to talk and cannot: someone else is talking, the server refuses or does not answer, you are not connected, or Hermod warns you first, as about members who are not verified. It also plays when a message cannot be sent. |
+| 4 | You are cut off: talk time limit, an Admin interrupts, or the conversation closes | `cut_off` | The server ends your talking. |
 | 5 | Five seconds of talk time left | `time_warning` | Five seconds before the talk time limit, when the limit is over 10 seconds. |
 | 6 | You deafen | `deafened` | You turn on Deafen. |
 | 7 | You undeafen | `undeafened` | You turn off Deafen. |
@@ -70,7 +70,7 @@ such as `granted.wav`.
 | 21 | Your text message is sent | `message_sent` | You send a text message. |
 | 22 | Someone nudges you | `nudge` | Someone nudges you. |
 | 23 | Missed voice messages are waiting | `missed` | Voice messages you missed are waiting to be played. |
-| 24 | An announcement from the server's admins | `announcement` | The server's admins send an announcement. |
+| 24 | An announcement from the server's Admins | `announcement` | The server's Admins send an announcement. |
 
 Some sounds stay quiet at times:
 
@@ -82,21 +82,21 @@ Some sounds stay quiet at times:
 - In half duplex, while you talk, only the sounds of your own talking play:
   You can talk, You stop talking, the busy sound, the cut-off sound and the
   talk time warning. See [settings](settings.md).
-- A sound turned off does not play in any Heimdall app on this computer.
+- A sound turned off does not play in any Hermod app on this computer.
   Playing it on purpose, with **Play** or `sounds play N`, still plays it.
 
 ## The sound volume
 
 The sound volume is how loud the sounds play, from 0% to 100% of the
 sound file. It is 50% to start with. It does not change voices. The
-output volume, in **Settings** > **Output**, turns down everything Heimdall
+output volume, in **Settings** > **Output**, turns down everything Hermod
 plays, sounds included. Changing the sound volume plays the "A text message
 arrives" sound at the new volume.
 
 ## The Sounds page in the desktop app
 
 **Settings**, in the **File** menu, has a **Sounds** page. What it changes
-takes effect at once, and holds for every Heimdall app on this computer.
+takes effect at once, and holds for every Hermod app on this computer.
 See [the Settings dialog](desktop-app.md#the-settings-dialog).
 
 - **Built-in sound style**: each style with what it sounds like, such as
@@ -117,20 +117,20 @@ See [the Settings dialog](desktop-app.md#the-settings-dialog).
   does.
 - **Play**: plays the selected sound, even when it is off.
 - **Change...**: choose a WAV, OGG, FLAC or MP3 file for the selected
-  sound. It is copied into the pack in use and played, and Heimdall says,
+  sound. It is copied into the pack in use and played, and Hermod says,
   for example, "You can talk plays your sound now." The built-in sounds
   cannot change, so while they are in use, Change first asks for a name
   for a pack of your own, "My sounds" to start with, and makes it as with
   **New pack...**.
 - **Use built-in**: removes the pack's own file for the selected sound, so
-  the style's sound plays again. Heimdall says, for example, "You can
+  the style's sound plays again. Hermod says, for example, "You can
   talk: built in again."
 - **Play all**: plays every sound, one after another.
 - **New pack...**: asks for a name, "My sounds" to start with, and makes a
   pack from the built-in sounds of the style in use, then uses it.
-  Heimdall says "Created the sound pack My sounds, and it is in use."
+  Hermod says "Created the sound pack My sounds, and it is in use."
 - **Open the packs folder**: opens the folder sound packs are in. If it
-  cannot be opened, Heimdall says where it is, as "Sound packs are in"
+  cannot be opened, Hermod says where it is, as "Sound packs are in"
   and the folder.
 
 A pack you put in the packs folder while Settings is open is listed the
@@ -139,7 +139,7 @@ next time you open Settings.
 ## The sounds commands in the terminal clients
 
 The terminal clients have a `sounds` command group, also typed as `sound`.
-What it changes holds for every Heimdall app on this computer. See
+What it changes holds for every Hermod app on this computer. See
 [the terminal clients](terminal-clients.md#sounds).
 
 | Command | What it does |
@@ -152,13 +152,13 @@ What it changes holds for every Heimdall app on this computer. See
 | `sounds new NAME` | Makes a pack named NAME from the built-in sounds of the style in use, and uses it. |
 | `sounds show` | Lists each sound, numbered, as in "9: Someone starts talking: on, built in." or "the pack's own". `sounds each` does the same. |
 | `sounds play` | Plays every sound, one after another. `sounds test` does the same. |
-| `sounds play N` | Plays one sound, even when it is off. |
+| `sounds play N` | Plays one sound, even when it is off. `sounds test N` does the same. |
 | `sounds off N`, `sounds on N` | Turns one sound off or on. |
 | `sounds off`, `sounds on` | With nothing after them, turns every sound off or on. They say "Every sound is off. sounds on turns them all on again." and "Every sound is on." |
 | `sounds set N FILE` | Copies your WAV, OGG, FLAC or MP3 file into the pack in use as that sound. `sounds change N FILE` does the same. |
 | `sounds reset N` | Removes the pack's own file for that sound, so the style's sound plays again. |
 | `sounds volume` | Says the sound volume. |
-| `sounds volume PERCENT` | Sets the sound volume, 0 to 100, with or without `%`, and plays a sound at it. `sounds volume default` sets it back to 50. |
+| `sounds volume PERCENT` | Sets the sound volume, 0 to 100, with or without `%`, and plays a sound at it. `sounds volume default` or `sounds volume reset` sets it back to 50. Voices do not change. |
 
 N is a sound's number from `sounds show`, its file name, such as
 `incoming_start`, or the start of what it is for, such as `someone st`.
@@ -182,9 +182,9 @@ Some of what the commands say:
 - Choosing a pack: as in the desktop app, such as "Sounds: Lighthouse,
   with 6 of its own out of 24; the rest are Dispatch radio."
 
-`heimdall-cli sounds ...`, sent to a Heimdall already running in the
-background, changes the sounds for every Heimdall app on this computer
-and says "Heimdall uses the new sounds once it starts again."
+`hermod-cli sounds ...`, sent to a Hermod already running in the
+background, changes the sounds for every Hermod app on this computer
+and says "Hermod uses the new sounds once it starts again."
 
 The `settings` command sets these too: `sound-style`, `sounds-volume`,
 and `sounds`, which takes a pack's name or `built-in`. See
@@ -197,12 +197,12 @@ in the packs folder:
 
 | System | Packs folder |
 |--------|--------------|
-| Windows | `%APPDATA%\Heimdall\sounds` |
-| Linux | `~/.local/share/heimdall/sounds` (or `$XDG_DATA_HOME/heimdall/sounds`) |
+| Windows | `%APPDATA%\Hermod\sounds` |
+| Linux | `~/.local/share/hermod/sounds` (or `$XDG_DATA_HOME/hermod/sounds`) |
 | A portable copy | `data\sounds`, beside the program |
 
-The pack's name is its folder's name. Heimdall remembers the pack in use,
-and uses it again when it starts. If the pack will not load then, Heimdall
+The pack's name is its folder's name. Hermod remembers the pack in use,
+and uses it again when it starts. If the pack will not load then, Hermod
 says "The sound pack NAME would not load, so the built-in sounds play:"
 and why. A file in the pack that will not load is named, with why, and
 the style's sound plays in its place.

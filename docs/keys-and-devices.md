@@ -1,13 +1,13 @@
 # Keys and devices
 
-Everything said in Heimdall is encrypted on the talker's device and
+Everything said in Hermod is encrypted on the talker's device and
 decrypted only on the listeners' devices. The server never has the keys.
 This page covers the parts of that you deal with yourself: checking a
 contact's keys, your recovery key, linking your devices, logging devices
 out, what to do when a device is lost, and the security of your login.
 
 How it works underneath is in
-[how Heimdall encrypts talk](../protocol/docs/encryption.md), especially
+[how Hermod encrypts talk](../protocol/docs/encryption.md), especially
 [devices and recovery](../protocol/docs/encryption.md#devices-and-recovery)
 and [safety words](../protocol/docs/encryption.md#safety-words).
 
@@ -30,8 +30,8 @@ the app's data folder, named after your address, such as
 
 | System | Folder |
 |--------|--------|
-| Windows | `%APPDATA%\Heimdall\keys` |
-| Linux | `~/.local/share/heimdall/keys` |
+| Windows | `%APPDATA%\Hermod\keys` |
+| Linux | `~/.local/share/hermod/keys` |
 | A portable copy | `data\keys` beside the program |
 
 The key and history files are encrypted with SQLCipher. The key that
@@ -47,13 +47,13 @@ someone who can read all of your files can read it too.
 Logging out of a computer that stays logged in deletes its keys and
 history for the account. See [logging out](logging-in.md#logging-out).
 
-Only one Heimdall program can have an account's keys open at a time.
-Another one says "This account is open in another Heimdall app on this
+Only one Hermod program can have an account's keys open at a time.
+Another one says "This account is open in another Hermod app on this
 computer. Close that one first".
 
 ## Verifying contacts
 
-When you add someone, Heimdall trusts the keys their server gives it at
+When you add someone, Hermod trusts the keys their server gives it at
 that moment. To make sure nobody is listening in between you, compare
 safety words: two rows of twelve words, one row for each of you. You both
 see the same two rows, in the same order. Read them to each other in
@@ -83,9 +83,9 @@ In the terminal clients:
 
 Each command acts on the selected conversation unless you name one.
 Marking contacts verified and accepting new keys are done only in the
-program running Heimdall, never through the control socket, so a script
+program running Hermod, never through the control socket, so a script
 cannot vouch for anyone. See
-[what only the program running Heimdall does](#what-only-the-program-running-heimdall-does).
+[what only the program running Hermod does](#what-only-the-program-running-hermod-does).
 
 ### When a contact's keys change
 
@@ -128,11 +128,11 @@ recovery key**:
 - **Recovery key**: the twelve words, numbered, one on each line.
 - **Copy to clipboard**: copies the twelve words, one space apart, the way
   restoring takes them, such as to paste into a password manager. Copy
-  something else afterwards: clipboard history may keep a copy.
+  something else afterward: clipboard history may keep a copy.
 - **Close**.
 
 The terminal clients show the words once, in the program running
-Heimdall.
+Hermod.
 
 ### Creating a new recovery key
 
@@ -152,9 +152,9 @@ This is for a device that is not linked yet. See
 - In the desktop app, choose **Restore with recovery key** in the **Link
   this device** dialog, then type the twelve words, in order, with spaces
   between them.
-- In `heimdall-cli`, type `account recover` alone, and it asks for the
+- In `hermod-cli`, type `account recover` alone, and it asks for the
   words without showing them.
-- In `heimdall-tui`, type `account recover` followed by the words. That
+- In `hermod-tui`, type `account recover` followed by the words. That
   line is not kept in the command history.
 
 Recovery key words are never taken as a one-shot command or through the
@@ -204,8 +204,8 @@ devices** > **Devices...**. The **Devices** dialog has:
 In the terminal clients:
 
 - `account devices` lists the devices, numbered, this one marked.
-- `account logout-device N` (or `account forget-device N`) logs out
-  number N, after asking.
+- `account logout-device N` (or `account forget-device N`, or `account
+  forget N`) logs out number N, after asking.
 
 A device you log out must log in, and be linked, again to be used. The
 server's account web page shows the same list, with the apps you
@@ -232,7 +232,7 @@ other device and browser, and creates a new recovery key, shown once.
 Your lists are kept. The app says "New keys made. Your other devices are
 logged out and need linking again, and your contacts will hear that your
 keys changed. Your lists are kept." Link your other devices again
-afterwards.
+afterward.
 
 The device must be linked and connected to change keys.
 
@@ -269,14 +269,14 @@ In the desktop app, choose **File** > **Account...** > **Security** >
 **Current password**, **New password**, **Confirm new password**, **Change
 password** and **Cancel**.
 
-In the terminal clients, type `account password`. It asks for the
-current password and the new one twice, without showing them.
+In the terminal clients, type `account password` (or `account passwd`).
+It asks for the current password and the new one twice, without showing
+them.
 
 Your other devices and browsers are logged out, and log in again with the
 new password. This one stays logged in. The app says "Password changed.
-Your other devices and browsers are logged out; log in on them with the
-new password." If the current password is wrong, it says "Current
-password is wrong. Your password was not changed."
+Your other devices are logged out." If the current password is wrong, it
+says "Current password is wrong. Your password was not changed."
 
 ### Two-step verification
 
@@ -327,18 +327,18 @@ In the terminal clients:
 | Command | What it does |
 |---------|--------------|
 | `account security` | Shows your two-step verification: the authenticator app, passkeys and backup codes left. |
-| `account totp on` | Shows a setup key and a setup link, to add to an authenticator app. |
+| `account totp on` (or `account totp start`) | Shows a setup key, as text and an `otpauth://` setup link, to add to an authenticator app. |
 | `account totp confirm CODE` | Turns it on with a code the app shows. Your backup codes are shown then, once. |
 | `account totp off CODE` | Turns it off, with a code from the app or a backup code. |
 | `account backup-codes CODE` | Creates new backup codes, replacing the old ones. |
-| `account passkeys` | Lists your passkeys, numbered. Passkeys are added on the server's account web page. |
+| `account passkeys` | Shows the same as `account security`, with your passkeys numbered. Passkeys are added on the server's account web page. |
 | `account passkey remove N` | Removes passkey N, after asking. |
 | `account approve CODE` | Logs in a browser whose login page shows that code. |
 
-## What only the program running Heimdall does
+## What only the program running Hermod does
 
-Some things are done only in the program that runs Heimdall and holds the
-login: the desktop app, `heimdall-tui`, or `heimdall-cli` when it logged
+Some things are done only in the program that runs Hermod and holds the
+login: the desktop app, `hermod-tui`, or `hermod-cli` when it logged
 in itself. They are never done through the control socket or a one-shot
 command:
 
@@ -347,7 +347,7 @@ command:
 - marking contacts verified and accepting their new keys.
 
 A program that controls another one is told "That can only be done in the
-program running Heimdall." With Heimdall running in the background, stop
-it, run `heimdall-cli` on its own, do what you need, then start the
-background Heimdall again. See
+program running Hermod." With Hermod running in the background, stop
+it, run `hermod-cli` on its own, do what you need, then start the
+background Hermod again. See
 [running in the background](terminal-clients.md#running-in-the-background).

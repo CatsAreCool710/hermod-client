@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Builds the Heimdall desktop app on Windows, finding the build tools itself.
+Builds the Hermod desktop app on Windows, finding the build tools itself.
 
 .DESCRIPTION
 Needs Rust (rustup), Visual Studio 2022 or newer (or its Build Tools) with
@@ -14,7 +14,7 @@ scripts\build-windows.ps1 -Debug
 scripts\build-windows.ps1 -Run
 #>
 param(
-    # Build without optimisations (faster to build, slower to run).
+    # Build without optimizations (faster to build, slower to run).
     [switch]$Debug,
     # Start the app once it is built.
     [switch]$Run
@@ -29,13 +29,13 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path 
 # build script does not create.
 New-Item -ItemType Directory -Force (Join-Path $target "$profileName\build\examples") | Out-Null
 
-$cargoArgs = @('build', '--locked', '-p', 'heimdall-gui')
+$cargoArgs = @('build', '--locked', '-p', 'hermod-gui')
 if (-not $Debug) { $cargoArgs += '--release' }
 Write-Host "Building ($profileName). The first build compiles wxWidgets and takes a while."
 & cargo @cargoArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$exe = Join-Path $target "$profileName\heimdall.exe"
+$exe = Join-Path $target "$profileName\hermod.exe"
 Write-Host "Built $exe" -ForegroundColor Green
 Write-Host 'Keep nvdaControllerClient64.dll and SAAPI64.dll next to it for screen reader speech.'
 if ($Run) { & $exe }

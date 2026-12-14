@@ -1,12 +1,12 @@
 # Making a sound pack
 
-A sound pack replaces some or all of Heimdall's sounds with your own. It
+A sound pack replaces some or all of Hermod's sounds with your own. It
 is a folder of sound files, each named after the sound it replaces, such
 as `granted.wav` for "You can talk", with a small text file, `theme.txt`,
 that gives the pack's name and who made it. A sound the pack has no file
 for plays the built-in one, so a pack can change a few sounds or all 24.
 
-One pack works in every Heimdall app: the desktop app, the terminal
+One pack works in every Hermod app: the desktop app, the terminal
 clients and the Android app. [Sounds and sound packs](sounds.md) lists
 every sound and how to choose a pack.
 
@@ -14,7 +14,8 @@ every sound and how to choose a pack.
 
 You can start from an empty folder, or from a copy of the built-in sounds:
 
-- In the desktop app, choose **New pack...** in **Settings** > **Sounds**.
+- In the desktop app, choose **New pack...** in **File** > **Settings...** >
+  **Sounds**.
 - In the terminal clients, type `sounds new NAME`.
 
 This makes a pack named for what you type, in the packs folder, with
@@ -89,7 +90,7 @@ The sound is its name in the apps' lists of sounds.
 | `granted` | You can talk |
 | `own_end` | You stop talking |
 | `busy` | You cannot talk: someone else is, or it was refused |
-| `cut_off` | You are cut off: talk time limit, an admin interrupts, or the conversation closes |
+| `cut_off` | You are cut off: talk time limit, an Admin interrupts, or the conversation closes |
 | `time_warning` | Five seconds of talk time left |
 | `deafened` | You deafen |
 | `undeafened` | You undeafen |
@@ -109,7 +110,7 @@ The sound is its name in the apps' lists of sounds.
 | `message_sent` | Your text message is sent |
 | `nudge` | Someone nudges you |
 | `missed` | Missed voice messages are waiting |
-| `announcement` | An announcement from the server's admins |
+| `announcement` | An announcement from the server's Admins |
 
 [The sounds](sounds.md#the-sounds) says when each one plays.
 
@@ -170,8 +171,8 @@ The packs folder is:
 
 | System | Packs folder |
 |--------|--------------|
-| Windows | `%APPDATA%\Heimdall\sounds` |
-| Linux | `~/.local/share/heimdall/sounds` (or `$XDG_DATA_HOME/heimdall/sounds`) |
+| Windows | `%APPDATA%\Hermod\sounds` |
+| Linux | `~/.local/share/hermod/sounds` (or `$XDG_DATA_HOME/hermod/sounds`) |
 | A portable copy | `data\sounds`, beside the program |
 
 The terminal clients' `sounds` command says where the folder is, as
@@ -185,24 +186,24 @@ them.
 1. Copy the zip to your phone, if you made it elsewhere.
 2. In **Settings** > **Sounds and vibration**, choose **Add a sound
    pack**, and pick the zip.
-3. Heimdall copies the sounds in, so the zip can be moved or deleted
+3. Hermod copies the sounds in, so the zip can be moved or deleted
    afterward. It says "Added" with the pack's name and author and how many
    sounds it has, such as "Added Lighthouse, by Kim, with 6 sounds.", and
    chooses the pack.
 
-A zip is not added, and Heimdall says why:
+A zip is not added, and Hermod says why:
 
 - Without a `theme.txt` naming both the pack and its author: "That zip has
   no theme.txt with a Name: and an Author: line, so it cannot be added."
-- Without any file named for one of Heimdall's sounds: "No sounds in that
-  zip have names Heimdall knows."
+- Without any file named for one of Hermod's sounds: "No sounds in that
+  zip have names Hermod knows."
 
 Adding a zip with the same name and author as a pack already added
 replaces that pack. To update a pack, keep its name and author and add
 the new zip.
 
 **Sound pack** lists every pack you have added, with **None**, where the
-built-in sounds play. Under the pack in use, Heimdall says how many of the
+built-in sounds play. Under the pack in use, Hermod says how many of the
 24 sounds it has, such as "Has 6 of 24 sounds; the rest are built-in."
 **Remove this sound pack**, under it, asks first, then deletes its sounds,
 including any you set with **Change**, and the built-in sounds play again.

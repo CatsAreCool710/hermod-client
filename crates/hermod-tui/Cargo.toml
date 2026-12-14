@@ -1,0 +1,27 @@
+[package]
+name = "hermod-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Hermod push-to-talk as a full-screen terminal app, for Linux and its screen readers"
+
+[[bin]]
+name = "hermod-tui"
+path = "src/main.rs"
+
+[dependencies]
+crossterm = "0.29.0"
+hermod-core = { path = "../hermod-core" }
+hermod-proto = { path = "../../protocol/crates/hermod-proto" }
+ratatui = "0.30.2"
+textwrap = "0.16.4"
+# The line being typed: its text and cursor, edited by whole graphemes.
+tui-input = { version = "0.15.6", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+# Opens the web page to log in on, when there is a desktop.
+webbrowser = "1.2.8"

@@ -1,10 +1,10 @@
 # Logging in
 
-This page covers logging in with every Heimdall app: your address and the
-server, passwords, staying logged in, creating an account, `heimdall://`
+This page covers logging in with every Hermod app: your address and the
+server, passwords, staying logged in, creating an account, `hermod://`
 links, logging in through the browser, two-step verification, and what
 happens the first time you log in on a new device. Accounts and servers
-work the same in every Heimdall app, the Android app included.
+work the same in every Hermod app, the Android app included.
 
 The desktop app's whole window is described in
 [the desktop app](desktop-app.md), and the terminal clients' login in
@@ -16,25 +16,25 @@ You log in with your address, such as `kim@example.org`, and your
 password. Type your whole address, with the part after the `@`.
 
 The app finds the server from your address. For `kim@example.org`, it
-reads `https://example.org/.well-known/heimdall`, which says where the
+reads `https://example.org/.well-known/hermod`, which says where the
 server is. The server can be on another host, such as
-`heimdall.example.org`. Once it is found, the app says "Found the server
+`hermod.example.org`. Once it is found, the app says "Found the server
 for example.org at" and the server's address.
 
 Give the server yourself only when it cannot be found from your address,
-such as a test server, or when the server's admin tells you to. In the
+such as a test server, or when the server's Admin tells you to. In the
 desktop app, type it in **Server, only if it cannot be found from your
 address**. In the terminal clients, use `--server` (or `-s`). It takes:
 
-- a host, such as `heimdall.example.org`, reached with encryption
+- a host, such as `hermod.example.org`, reached with encryption
   (`wss://`) on the standard port;
-- a host and port, such as `heimdall.example.org:8443`;
+- a host and port, such as `hermod.example.org:8443`;
 - a whole `ws://` or `wss://` address.
 
 A host typed without `ws://` or `wss://` is reached without encryption
 only when it is this computer or the local network: `localhost`, a name
 ending in `.localhost` or `.test`, or a private IP address, such as
-`heimdall.test` or `192.168.1.20`. Those are reached with plain `ws://` on
+`hermod.test` or `192.168.1.20`. Those are reached with plain `ws://` on
 port 7373, unless you type another port. For any other server without
 encryption, type `ws://` yourself.
 
@@ -64,7 +64,7 @@ To change your password, see [login security](keys-and-devices.md#login-security
 ## Logging in on the desktop app
 
 When you are not logged in, the window shows the heading **Log in to
-Heimdall** and, from top to bottom:
+Hermod** and, from top to bottom:
 
 - **Address, like kim@example.org**: your whole address. It keeps the
   address you last logged in with.
@@ -103,16 +103,16 @@ Starting it again brings the running copy to the front.
 ## Logging in on the terminal clients
 
 ```sh
-heimdall-cli login kim@example.org
-heimdall-cli --server 127.0.0.1:7373 login kim@heimdall.test
-heimdall-cli --no-remember login kim@example.org
-heimdall-tui kim@example.org
+hermod-cli login kim@example.org
+hermod-cli --server 127.0.0.1:7373 login kim@hermod.test
+hermod-cli --no-remember login kim@example.org
+hermod-tui kim@example.org
 ```
 
-- `heimdall-cli login` asks for your password without showing it, then
-  logs in and saves the login. From then on, `heimdall-cli` on its own, or
+- `hermod-cli login` asks for your password without showing it, then
+  logs in and saves the login. From then on, `hermod-cli` on its own, or
   with your address, logs in with the saved login.
-- `heimdall-tui` opens its login screen with the address filled in. Type
+- `hermod-tui` opens its login screen with the address filled in. Type
   your password, or press Enter on the address to use the saved login.
 
 Every option and key is in
@@ -135,10 +135,10 @@ Where it is saved:
 - on Windows, in Windows Credential Manager;
 - on Linux, in the Secret Service keyring, such as GNOME Keyring or
   KWallet, when one is running, or else in a file only you can read, in
-  `~/.local/share/heimdall/tokens/`;
+  `~/.local/share/hermod/tokens/`;
 - in a portable copy, in its `data` folder.
 
-Each saved login shows in your list of devices as "Heimdall on" and the
+Each saved login shows in your list of devices as "Hermod on" and the
 computer's name. See [devices](keys-and-devices.md#devices-that-stay-logged-in).
 
 If the login cannot be saved, the desktop app says "Could not save the
@@ -148,7 +148,7 @@ closes.
 When you do not stay logged in, the app still does not ask for your
 password again after a lost connection. It holds a login for that session
 in memory only, never on disk. That login shows in your devices list as
-"Heimdall on" and the computer's name, then "(until it closes)", and is
+"Hermod on" and the computer's name, then "(until it closes)", and is
 ended on the server when you log out or quit. If the app is stopped
 without the chance to end it, that login runs out by itself after a time,
 and you can log it out sooner from your devices list.
@@ -177,7 +177,7 @@ server's account web page. See
 ## Creating an account
 
 Whether you can create an account depends on the server. Sign-ups may be
-open to anyone, need an admin to approve each new account, or be closed,
+open to anyone, need an Admin to approve each new account, or be closed,
 in which case you need an invite.
 
 In the desktop app, choose **Create a new account...** in the login
@@ -188,7 +188,7 @@ window. The **Create an account** dialog has:
 - **Confirm password**.
 - **Invite code or link (optional)**: an invite code, or a whole invite
   link. Pasting an invite link fills in the server and the domain.
-- **Note to the admins (if sign-ups need approval)**.
+- **Note to the Admins (if sign-ups need approval)**.
 - **Server, only if it cannot be found from your address**.
 - **Create account** and **Cancel**.
 
@@ -201,29 +201,30 @@ When you choose **Create account**, one of three things happens:
 
 - You are logged in. The app says "Your account" and your address, "is
   created, and you are logged in."
-- The account waits for an admin to approve it. The app says "Your
-  account" and your address, "is created and is waiting for an admin to
+- The account waits for an Admin to approve it. The app says "Your
+  account" and your address, "is created and is waiting for an Admin to
   approve it. Log in once they have."
 - The server says why not, such as sign-ups being closed, the name being
   taken, or the invite being used up. The dialog opens again, with the
   reason and the box it is about.
 
-In the terminal clients, use `heimdall-cli account signup`, or F2 on the
-`heimdall-tui` login screen. See
+In the terminal clients, use `hermod-cli account signup`, or F2 on the
+`hermod-tui` login screen. See
 [the terminal clients](terminal-clients.md#logging-in).
 
 A new account makes your account's keys and a recovery key. See
 [your recovery key](keys-and-devices.md#your-recovery-key).
 
-## Heimdall links
+## Hermod links
 
-There are three kinds of `heimdall://` link:
+There are four kinds of `hermod://` link:
 
 | Link | What it does |
 |------|--------------|
-| A login link, `heimdall://login?...` | Logs the app in as its account. It works once, for a few minutes. It works like a password. |
-| An invite link, `heimdall://invite?...` | Opens account creation with the server and the invite code filled in. It works like a password until it is used up. |
-| A channel link, `heimdall://channel/...` | Joins the channel. For an invite-only channel, it lets you join. |
+| A login link, `hermod://login?...` | Logs the app in as its account. It works once, for a few minutes. It works like a password. |
+| An invite link, `hermod://invite?...` | Opens account creation with the server and the invite code filled in. It works like a password until it is used up. |
+| A channel link, `hermod://channel/...` or `hermod://local-channel/...` | Joins the channel. For an invite-only channel, it lets you join. The app asks first, and says what the channel is and who made it. |
+| A contact link, `hermod://contact/...` | Sends a contact request to whoever made it. The app asks first. See [contact links](other-servers.md#contact-links). |
 
 Login links are made on the server's account web page, or by **File** >
 **Log in on a phone...** in the desktop app (see
@@ -233,15 +234,24 @@ the server's staff, or from members if the server lets them invite. See
 
 Login links and invite links are never shown, saved in history or
 written to the log, and never taken on a shell's command line, where the
-shell's history and other programs would see them.
+shell's history and other programs would see them. A contact link, and a
+link to an invite-only channel, carries a ticket. It is shown, since it
+is made to be shared, but the terminal clients do not take it on a
+shell's command line either.
 
 ### Opening a link in the desktop app
 
-- An installed copy opens `heimdall://` links from your browser and other
+- An installed copy opens `hermod://` links from your browser and other
   programs. If the app is already running, the link goes to it.
+- A portable copy does not register itself for `hermod://` links, so
+  nothing opens it when you follow one. If an installed copy has
+  registered itself on the computer, a link you follow opens that copy
+  instead. Paste the link into the portable copy in one of the ways
+  below. See [links opened from a browser or another
+  program](desktop-app.md#links-opened-from-a-browser-or-another-program).
 - To open a link you copied, choose **File** > **Paste a link**
   (Ctrl+Shift+K), which reads the clipboard. If the clipboard has no link,
-  it says "The clipboard has no Heimdall link. Copy one first."
+  it says "The clipboard has no Hermod link. Copy one first."
 - You can also paste a link into **Address, like kim@example.org** in the
   login window, or into the **Create an account** dialog. The link is
   taken out of the box and opened.
@@ -261,30 +271,36 @@ What happens next depends on the link:
   name you want, and a password." If you are logged in, the app first asks
   whether to log out and create a new account with it. This computer keeps
   its saved login.
-- **A channel link** pasted while you are logged in joins the channel.
-  One opened from a browser or another program first asks, in a dialog
-  named **Channel link**: "Join" the channel's name. Before you are logged
-  in, the app says "Got a link to the channel" with its name, "You will
-  join the channel once you are logged in."
+- **A channel link** first asks whether to join, and says what the
+  channel is and who made it. Before you are logged in, the app says "Got
+  a link to the channel" with its name and server, "You will join the
+  channel once you are logged in." It asks once you are logged in.
+- **A contact link** first asks whether to send a contact request to
+  whoever made it. Before you are logged in, the app says "Got a contact
+  link for" their address, "You are asked about it once you are logged
+  in."
 
 ### Opening a link in the terminal clients
 
-- Paste a link wherever `heimdall-cli` asks for your address, or use
-  `heimdall-cli login --link`, which asks for it without showing it.
+- Paste a link wherever `hermod-cli` asks for your address, or use
+  `hermod-cli login --link`, which asks for it without showing it.
 - Once logged in, type `account paste`, which asks for a link without
   showing it.
-- In `heimdall-tui`, paste a link at the address on the login screen.
+- In `hermod-tui`, paste a link at the address on the login screen.
 
 A login link or invite link typed or pasted on the input line shows as
 stars and is kept out of its history. See
 [questions and secrets](terminal-clients.md#questions-and-secrets).
+
+A channel link pasted before you are logged in is saved, and the channel
+joined once you are.
 
 ### Links that are refused
 
 A login link that would connect without encryption to anything but this
 computer is refused: "The link would connect to" its host "without
 encryption, so it was not used." A link this version does not know says
-"That Heimdall link is incomplete or not supported by this version, so it
+"That Hermod link is incomplete or not supported by this version, so it
 was ignored."
 
 ## Logging in through the browser
@@ -302,7 +318,7 @@ In the desktop app:
    name@example.org, then choose Log in with your browser."
 2. Choose **Log in with your browser...**. A dialog asks which way:
    - **In the browser on this computer**: the server's login page opens in
-     your browser. Log in there as your address and allow Heimdall. The
+     your browser. Log in there as your address and allow Hermod. The
      browser then returns you to the app, which logs in by itself. If the
      browser did not open, the dialog says so and shows the page's address
      in **Login page address**, with **Copy address**. The app waits up to
@@ -320,10 +336,10 @@ In the desktop app:
 
 If **Stay logged in on this computer** was off, the app asks once you are
 approved: "Logged in through the browser. Stay logged in on this
-computer, so Heimdall logs in by itself next time?"
+computer, so Hermod logs in by itself next time?"
 
-In the terminal clients, use `heimdall-cli --browser login`, or F3 on the
-`heimdall-tui` login screen. Both show the address and the code. See
+In the terminal clients, use `hermod-cli --browser login`, or F3 on the
+`hermod-tui` login screen. Both show the address and the code. See
 [the terminal clients](terminal-clients.md#logging-in).
 
 The app then shows in your devices list, and on the server's account web
@@ -339,7 +355,7 @@ In the desktop app, choose **File** > **Log in on a phone...**. The app
 asks the server for a login link and shows the **Log in on a phone**
 dialog, with:
 
-- a QR code of the login link, to scan with Heimdall on your phone, from
+- a QR code of the login link, to scan with Hermod on your phone, from
   its login page;
 - **Login link, to send to your phone**, with **Copy link**;
 - **Close**.
@@ -413,12 +429,22 @@ see [when the connection drops](terminal-clients.md#when-the-connection-drops).
 - A login that is no longer good, because the password was changed, this
   device was logged out, or the account's keys were changed, is
   forgotten. Log in again with your password.
-- A disabled account, or one waiting for an admin to approve it, keeps
-  its saved login. Ask the server's admins.
+- A disabled account, or one waiting for an Admin to approve it, keeps
+  its saved login. Ask the server's Admins.
 - When there have been too many attempts, or the server is busy, the
   login fails and says why, and a saved login is kept. Try again later.
-  `heimdall-cli daemon`, and `heimdall-tui` logging in with a saved
+  `hermod-cli daemon`, and `hermod-tui` logging in with a saved
   login, try again by themselves, waiting longer each time.
+
+If your server's staff suspend your account, every app is logged out
+at once and says "Your account on example.org is suspended until 19
+December 14:00. The Admins said: REASON." The time is in your device's
+own time zone, and the last sentence is there only if the staff gave a
+reason. Until then every login is refused with the same message. Your
+saved login is kept, so after that time you start the app, or choose
+**Log in**, and you are logged in without your password. The terminal
+UI and `hermod-cli daemon` do not try again by themselves while the
+account is suspended.
 
 Once you are logged in, every app keeps the session through a lost
 connection or a server restart, and logs in again by itself. See

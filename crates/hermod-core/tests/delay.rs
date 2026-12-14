@@ -1,0 +1,623 @@
+//! How long a voice takes from one device's microphone to another's
+//! speakers, measured.
+//!
+//! Two apps run in this program and talk through a server. The talker's
+//! microphone is a signal made here: a short burst of sound each second,
+//! handed over 10 ms at a time as a sound device does, through the same
+//! encoder the apps use. The listener's speakers are the apps' own, with
+//! no sound device behind them: this program takes their sound 10 ms at
+//! a time, as a device would, and notes when each burst comes out. The
+//! time between a burst going in and coming out is the delay.
+//!
+//! What it leaves out is what only a sound device adds: the microphone's
+//! and the speakers' own buffers.
+//!
+//! The settings are one set for the process, so the tests here run one
+//! at a time.
+
+mod common;
+
+use common::*;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use hermod_core::audio::{Codec, MicEncoder, PacketLength, Pull, Quality, Speakers, Tone};
+use hermod_core::audio_settings::{PacketsChoice, QualityChoice};
+use hermod_core::engine::{Command, Event, Login, Mic, Secret, Speaker};
+use hermod_proto::Target;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+/// The rate of the made-up sound devices, in Hz.
+const RATE: u32 = 48_000;
+/// What a device hands over or asks for at a time: 10 ms.
+const BLOCK: usize = RATE as usize / 100;
+/// A burst starts this often, in samples: each second.
+const BURST_EVERY: usize = RATE as usize;
+/// How long a burst is, in samples: 80 ms.
+const BURST: usize = RATE as usize * 80 / 1000;
+/// How loud counts as a burst, of 1.0.
+const HEARD: f32 = 0.02;
+/// How long the quiet before a burst is at least, in samples: 150 ms.
+const QUIET: usize = RATE as usize * 150 / 1000;
+
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Sample `n` of a turn: a burst of a voice-like sound, the first twelve
+/// harmonics of 150 Hz, at the start of each second, and silence between.
+fn signal(n: usize) -> f32 {
+    let at = n % BURST_EVERY;
+    if at >= BURST {
+        return 0.0;
+    }
+    let t = at as f32 / RATE as f32;
+    (1..=12u8)
+        .map(|k| {
+            let k = f32::from(k);
+            (std::f32::consts::TAU * 150.0 * k * t).sin() / k
+        })
+        .sum::<f32>()
+        * 0.1
+}
+
+/// Waits until `due`, to well within a millisecond.
+fn wait_until(due: Instant) {
+    loop {
+        let left = due.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        if left > Duration::from_millis(2) {
+            std::thread::sleep(left - Duration::from_millis(2));
+        } else {
+            std::thread::yield_now();
+        }
+    }
+}
+
+fn after(start: Instant, samples: usize) -> Instant {
+    start + Duration::from_secs_f64(samples as f64 / f64::from(RATE))
+}
+
+/// A microphone that hears [`signal`] while the account talks.
+struct SignalMic {
+    packets: UnboundedSender<Vec<u8>>,
+    /// Counts up at each start and each end of a turn.
+    turn: Arc<AtomicU64>,
+    /// When each burst went in, and whether it was its turn's first.
+    bursts: Arc<Mutex<Vec<(bool, Instant)>>>,
+    /// When each turn's first packet left the encoder.
+    packed: Arc<Mutex<Vec<Instant>>>,
+    /// How long the engine wants the packets, in ms: as each turn
+    /// began, and as it changed them since.
+    length: Arc<AtomicU32>,
+    /// Every quality and length the engine asked for, in order.
+    asked: Arc<Mutex<Vec<(Quality, u32)>>>,
+}
+
+impl Mic for SignalMic {
+    fn begin_turn(&self, quality: Quality, length: PacketLength) {
+        let turn = self.turn.fetch_add(1, Ordering::SeqCst) + 1;
+        let (packets, current, bursts) =
+            (self.packets.clone(), self.turn.clone(), self.bursts.clone());
+        let packed = self.packed.clone();
+        let mut unpacked = true;
+        self.length.store(length.ms(), Ordering::SeqCst);
+        self.asked
+            .lock()
+            .unwrap()
+            .push((quality, quality.packet_ms(length)));
+        let wanted = self.length.clone();
+        std::thread::spawn(move || {
+            let mut encoder = MicEncoder::with_quality(RATE, quality, length);
+            let mut now = length;
+            let start = Instant::now();
+            let mut blocks = 0;
+            while current.load(Ordering::SeqCst) == turn {
+                // The engine changed the packets: from the next one.
+                if let Some(next) = PacketLength::of_ms(wanted.load(Ordering::SeqCst))
+                    && next != now
+                {
+                    now = next;
+                    encoder.set_length(next);
+                }
+                // A device hands a block over once its last sample is in.
+                let first = blocks * BLOCK;
+                blocks += 1;
+                wait_until(after(start, blocks * BLOCK));
+                if first.is_multiple_of(BURST_EVERY) {
+                    bursts
+                        .lock()
+                        .unwrap()
+                        .push((first == 0, after(start, first)));
+                }
+                let block: Vec<f32> = (first..first + BLOCK).map(signal).collect();
+                for packet in encoder.push(&block) {
+                    if std::mem::take(&mut unpacked) {
+                        packed.lock().unwrap().push(Instant::now());
+                    }
+                    let _ = packets.send(packet);
+                }
+            }
+            for packet in encoder.flush() {
+                let _ = packets.send(packet);
+            }
+            let _ = packets.send(Vec::new());
+        });
+    }
+
+    fn packet_length(&self, length: PacketLength) {
+        self.length.store(length.ms(), Ordering::SeqCst);
+        if let Some((quality, _)) = self.asked.lock().unwrap().last().copied() {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((quality, quality.packet_ms(length)));
+        }
+    }
+
+    fn end_turn(&self) {
+        self.turn.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// When things happened at a device's speakers.
+#[derive(Default)]
+struct Times {
+    /// This device was given the floor.
+    granted: Vec<Instant>,
+    /// The first sound of someone's turn arrived.
+    first_frame: Vec<Instant>,
+    waiting_for_first: bool,
+}
+
+/// The apps' speakers, with no device, noting when things happen. The
+/// apps' own sounds are not played: only voices come out.
+struct Heard {
+    speakers: Speakers,
+    times: Arc<Mutex<Times>>,
+}
+
+impl Speaker for Heard {
+    fn voice_started(&mut self, stream: u32, codec: Codec) {
+        self.times.lock().unwrap().waiting_for_first = true;
+        self.speakers.voice_started(stream, codec);
+    }
+    fn voice_frame(&mut self, stream: u32, seq: u32, payload: &[u8]) {
+        {
+            let mut times = self.times.lock().unwrap();
+            if std::mem::take(&mut times.waiting_for_first) {
+                times.first_frame.push(Instant::now());
+            }
+        }
+        self.speakers.voice_frame(stream, seq, payload);
+    }
+    fn voice_ended(&mut self, stream: u32) {
+        self.speakers.voice_ended(stream);
+    }
+    fn voice_cut(&mut self, stream: u32) {
+        self.speakers.voice_cut(stream);
+    }
+    fn tone(&mut self, tone: Tone) {
+        if matches!(tone, Tone::Granted) {
+            self.times.lock().unwrap().granted.push(Instant::now());
+        }
+    }
+    fn voice_gain(&mut self, stream: u32, gain: f32) {
+        self.speakers.voice_gain(stream, gain);
+    }
+    fn duck(&mut self, gain: Option<f32>) {
+        self.speakers.duck(gain);
+    }
+    fn hush(&mut self, on: bool) {
+        self.speakers.hush(on);
+    }
+}
+
+/// Takes the speakers' sound 10 ms at a time, as a device does, until
+/// told to stop, and gives when each burst came out.
+fn listen(pull: Pull, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<Vec<Instant>> {
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let mut heard = Vec::new();
+        let mut block = [0.0f32; BLOCK];
+        let mut quiet = QUIET;
+        let mut blocks = 0;
+        while !stop.load(Ordering::SeqCst) {
+            // A device asks for a block when it is about to play it.
+            let at = after(start, blocks * BLOCK);
+            blocks += 1;
+            wait_until(at);
+            pull.fill(&mut block);
+            for (i, sample) in block.iter().enumerate() {
+                if sample.abs() < HEARD {
+                    quiet += 1;
+                    continue;
+                }
+                if quiet >= QUIET {
+                    heard.push(after(at, i));
+                }
+                quiet = 0;
+            }
+        }
+        heard
+    })
+}
+
+/// An app with the made-up microphone and speakers.
+struct App {
+    client: Client,
+    bursts: Arc<Mutex<Vec<(bool, Instant)>>>,
+    packed: Arc<Mutex<Vec<Instant>>>,
+    asked: Arc<Mutex<Vec<(Quality, u32)>>>,
+    times: Arc<Mutex<Times>>,
+    pull: Pull,
+}
+
+fn app(server: &str, username: &str, password: &str) -> App {
+    let (packets_tx, packets_rx) = unbounded_channel();
+    let bursts = Arc::new(Mutex::new(Vec::new()));
+    let packed = Arc::new(Mutex::new(Vec::new()));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let times = Arc::new(Mutex::new(Times::default()));
+    let (speakers, pull) = Speakers::pulled(RATE);
+    let client = Client::start_with_sound(
+        Login {
+            server: server.into(),
+            username: username.into(),
+            secret: Secret::Password(password.into()),
+            remember_as: None,
+            key_store: None,
+            keep_trying: false,
+        },
+        SignalMic {
+            packets: packets_tx.clone(),
+            turn: Arc::new(AtomicU64::new(0)),
+            bursts: bursts.clone(),
+            packed: packed.clone(),
+            length: Arc::new(AtomicU32::new(0)),
+            asked: asked.clone(),
+        },
+        (packets_tx, packets_rx),
+        Heard {
+            speakers,
+            times: times.clone(),
+        },
+    );
+    App {
+        client,
+        bursts,
+        packed,
+        asked,
+        times,
+        pull,
+    }
+}
+
+/// What was measured, in ms.
+#[derive(Debug, Default)]
+struct Measured {
+    /// From the talk key to the floor, for each turn.
+    floor: Vec<f64>,
+    /// From the talk key to the first packet of sound being ready to
+    /// send, for each turn.
+    packed: Vec<f64>,
+    /// From the talk key to the first sound arriving at the listener's
+    /// device, for each turn.
+    arrives: Vec<f64>,
+    /// From the talk key to the listener hearing the first sound, for
+    /// each turn: the burst that starts with the key.
+    first_heard: Vec<f64>,
+    /// From a burst going into the microphone to its coming out of the
+    /// speakers, for the bursts after a turn's first.
+    later: Vec<f64>,
+    /// Bursts that never came out.
+    lost: usize,
+    /// The quality and the packet length, in ms, the talker's app
+    /// chose: for each turn as it began, and each change during one.
+    asked: Vec<(Quality, u32)>,
+}
+
+fn ms(from: Instant, to: Instant) -> f64 {
+    to.saturating_duration_since(from).as_secs_f64() * 1000.0
+}
+
+/// The least, the middle and the most of `values`.
+fn spread(values: &[f64]) -> (f64, f64, f64) {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    match sorted.as_slice() {
+        [] => (f64::NAN, f64::NAN, f64::NAN),
+        all => (all[0], all[all.len() / 2], all[all.len() - 1]),
+    }
+}
+
+impl Measured {
+    fn line(&self, what: &str) -> String {
+        let show = |values: &[f64]| {
+            let (least, middle, most) = spread(values);
+            format!("{middle:.0} ms (from {least:.0} to {most:.0})")
+        };
+        format!(
+            "{what}: mouth to ear {}; key to floor {}; key to first packet ready {}; key to first sound arriving {}; key to first sound heard {}; {} of {} bursts lost",
+            show(&self.later),
+            show(&self.floor),
+            show(&self.packed),
+            show(&self.arrives),
+            show(&self.first_heard),
+            self.lost,
+            self.lost + self.later.len() + self.first_heard.len(),
+        )
+    }
+}
+
+/// Kim talks to Sam in a channel `turns` times, about four and a half
+/// seconds each, at `quality` in the `packets` chosen, through the
+/// server at `server`.
+async fn measure(
+    server: &str,
+    kim: (&str, &str),
+    sam: (&str, &str),
+    channel: &str,
+    (quality, packets): (QualityChoice, PacketsChoice),
+    turns: usize,
+) -> Measured {
+    hermod_core::audio_settings::in_memory_only();
+    hermod_core::audio_settings::update(|s| {
+        s.quality = quality;
+        s.packet_ms = packets;
+    })
+    .unwrap();
+    let mut kim = app(server, kim.0, kim.1);
+    let mut sam = app(server, sam.0, sam.1);
+    for client in [&mut kim.client, &mut sam.client] {
+        client.wait_logged_in().await;
+        // A server that keeps its accounts from one run to the next has
+        // the keys of an earlier run's device, which is gone: this one
+        // starts over with new keys.
+        let unlinked = std::env::var_os("HERMOD_DELAY_DIR").is_some()
+            && tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if let Some(Event::NeedsLink { .. }) = client.events.recv().await {
+                        break;
+                    }
+                }
+            })
+            .await
+            .is_ok();
+        if unlinked {
+            client.send(Command::StartOver);
+            client.wait(|e| *e == Event::Linked).await;
+            client.wait_logged_in().await;
+        }
+    }
+    let target: Target = share_channel(&mut kim.client, &mut sam.client, channel).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let ear = listen(sam.pull.clone(), stop.clone());
+    let mut measured = Measured::default();
+    let mut pressed = Vec::new();
+    for _ in 0..turns {
+        pressed.push(Instant::now());
+        kim.client.send(Command::TalkStart(target.clone()));
+        // Bursts at 0, 1, 2, 3 and 4 seconds.
+        tokio::time::sleep(Duration::from_millis(4500)).await;
+        kim.client.send(Command::TalkStop);
+        // Until the last of it has played, however long it waited.
+        tokio::time::sleep(Duration::from_millis(2000)).await;
+    }
+    stop.store(true, Ordering::SeqCst);
+    let heard = ear.join().unwrap();
+
+    let floor = kim.times.lock().unwrap().granted.clone();
+    let arrives = sam.times.lock().unwrap().first_frame.clone();
+    let packed = kim.packed.lock().unwrap().clone();
+    for (n, pressed) in pressed.iter().enumerate() {
+        if let Some(at) = floor.get(n) {
+            measured.floor.push(ms(*pressed, *at));
+        }
+        if let Some(at) = packed.get(n) {
+            measured.packed.push(ms(*pressed, *at));
+        }
+        if let Some(at) = arrives.get(n) {
+            measured.arrives.push(ms(*pressed, *at));
+        }
+    }
+    measured.asked = kim.asked.lock().unwrap().clone();
+    let bursts = kim.bursts.lock().unwrap().clone();
+    for (first, said) in &bursts {
+        // The first to come out after it went in, and before the next.
+        let out = heard
+            .iter()
+            .find(|at| **at > *said && **at < *said + Duration::from_millis(990));
+        match out {
+            Some(at) if *first => measured.first_heard.push(ms(*said, *at)),
+            Some(at) => measured.later.push(ms(*said, *at)),
+            None => measured.lost += 1,
+        }
+    }
+    close(&mut kim.client).await;
+    close(&mut sam.client).await;
+    measured
+}
+
+/// The lengths a quality's packets come in: those no shorter than its
+/// own shortest, or that one.
+fn lengths(quality: QualityChoice) -> Vec<PacketsChoice> {
+    let Some(quality) = quality.fixed() else {
+        return vec![PacketsChoice::Auto];
+    };
+    let mut lengths: Vec<PacketLength> = PacketLength::ALL.to_vec();
+    lengths.dedup_by_key(|l| quality.packet_ms(*l));
+    lengths.into_iter().map(PacketsChoice::Fixed).collect()
+}
+
+/// How a choice of packets reads in a line of numbers.
+fn packets_words(quality: QualityChoice, packets: PacketsChoice) -> String {
+    match (quality.fixed(), packets.fixed()) {
+        (Some(q), Some(l)) => format!("{} ms packets", q.packet_ms(l)),
+        (_, Some(l)) => format!("{} ms packets", l.ms()),
+        (_, None) => "automatic packets".into(),
+    }
+}
+
+/// On a server on this machine, as the apps start, with the quality
+/// and the packets left to the app, a voice comes out of the
+/// listener's speakers soon after it went into the talker's
+/// microphone, and none of it is lost. On a connection this good the
+/// app keeps to standard quality in the shortest packets, 10 ms, for
+/// all of every talk.
+#[tokio::test(flavor = "multi_thread")]
+async fn left_to_the_app_a_voice_is_heard_soonest_on_a_good_connection() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    assert_eq!(QualityChoice::default(), QualityChoice::Auto);
+    assert_eq!(PacketsChoice::default(), PacketsChoice::Auto);
+    let server = start_server().await;
+    let measured = measure(
+        &server,
+        ("Kim", PASSWORD),
+        ("Sam", PASSWORD),
+        "Delay",
+        (QualityChoice::Auto, PacketsChoice::Auto),
+        4,
+    )
+    .await;
+    println!(
+        "{}",
+        measured.line("automatic quality and packets, this machine")
+    );
+    assert_eq!(measured.lost, 0, "{measured:?}");
+    assert_eq!(measured.later.len(), 16, "{measured:?}");
+    let (_, middle, most) = spread(&measured.later);
+    assert!(middle < 160.0 && most < 500.0, "{measured:?}");
+    // Four talks, each begun at standard in 10 ms packets, and none
+    // changed on the way.
+    assert_eq!(measured.asked, [(Quality::Standard, 10); 4], "{measured:?}");
+}
+
+/// The same holds at standard quality in each length of packets a
+/// person may choose.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_is_heard_soon_after_it_is_said() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    assert_eq!(PacketLength::default(), PacketLength::Ms10);
+    for length in PacketLength::ALL {
+        let server = start_server().await;
+        let measured = measure(
+            &server,
+            ("Kim", PASSWORD),
+            ("Sam", PASSWORD),
+            "Delay",
+            (QualityChoice::Standard, PacketsChoice::Fixed(length)),
+            3,
+        )
+        .await;
+        println!(
+            "{}",
+            measured.line(&format!(
+                "standard, {} ms packets, this machine",
+                length.ms()
+            ))
+        );
+        assert_eq!(measured.lost, 0, "{measured:?}");
+        assert_eq!(measured.later.len(), 12, "{measured:?}");
+        assert_eq!(
+            measured.asked,
+            [(Quality::Standard, length.ms()); 3],
+            "{measured:?}"
+        );
+        let (_, middle, most) = spread(&measured.later);
+        assert!(middle < 160.0 && most < 500.0, "{measured:?}");
+    }
+}
+
+/// Every quality, on a server on this machine: the numbers, for whoever
+/// asks for them (`cargo test --test delay -- --ignored --nocapture`).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "takes five minutes and only prints numbers"]
+async fn the_delay_at_every_quality() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    for quality in QualityChoice::ALL {
+        for packets in lengths(quality) {
+            let server = start_server().await;
+            let measured = measure(
+                &server,
+                ("Kim", PASSWORD),
+                ("Sam", PASSWORD),
+                "Delay",
+                (quality, packets),
+                4,
+            )
+            .await;
+            println!(
+                "{}",
+                measured.line(&format!(
+                    "{quality:?}, {}, this machine",
+                    packets_words(quality, packets)
+                ))
+            );
+        }
+    }
+}
+
+/// The same through a server somewhere else, for whoever has one to
+/// measure against. `HERMOD_DELAY_DIR` names a folder with two files:
+/// `server.txt`, the server as it is typed at login, and
+/// `kim-sam-passwords.txt`, with a line `kim PASSWORD` and a line
+/// `sam PASSWORD` for two accounts there. Nothing from either file is
+/// printed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a server of your own and two accounts on it"]
+async fn the_delay_through_a_server_elsewhere() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let dir = std::path::PathBuf::from(
+        std::env::var("HERMOD_DELAY_DIR").expect("HERMOD_DELAY_DIR is not set"),
+    );
+    let server = std::fs::read_to_string(dir.join("server.txt")).expect("no server.txt");
+    let server = server.trim();
+    let passwords =
+        std::fs::read_to_string(dir.join("kim-sam-passwords.txt")).expect("no passwords file");
+    let password = |name: &str| {
+        passwords
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(' '))
+            .map(|password| password.trim().to_string())
+            .unwrap_or_else(|| panic!("no line for {name} in the passwords file"))
+    };
+    let (kim, sam) = (password("kim"), password("sam"));
+    let wanted = std::env::var("HERMOD_DELAY_QUALITY").ok();
+    for quality in QualityChoice::ALL {
+        let name = format!("{quality:?}");
+        let chosen = match &wanted {
+            Some(wanted) => wanted
+                .split(',')
+                .any(|w| w.trim().eq_ignore_ascii_case(&name)),
+            None => quality == QualityChoice::Standard,
+        };
+        if !chosen {
+            continue;
+        }
+        for packets in lengths(quality) {
+            // A channel of this run's own.
+            let channel = format!("Delay{}", rand::random::<u32>() % 1_000_000);
+            let measured = measure(
+                server,
+                ("kim", &kim),
+                ("sam", &sam),
+                &channel,
+                (quality, packets),
+                4,
+            )
+            .await;
+            println!(
+                "{}",
+                measured.line(&format!(
+                    "{name}, {}, test server",
+                    packets_words(quality, packets)
+                ))
+            );
+            println!("    chosen by the app: {:?}", measured.asked);
+        }
+    }
+}

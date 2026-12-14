@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 Heimdall contributors
-"""Prepares a stable release of the Heimdall client on dev, as one commit, ready to bring main up to:
+# Copyright 2026 Jeremiah Ticket and the Hermod contributors
+"""Prepares a stable release of the Hermod client on dev, as one commit, ready to bring main up to:
 
     python scripts/release.py 0.1.0
     python scripts/release.py 0.1.0 --date 2026-12-20
@@ -13,9 +13,9 @@ release, start the next version's notes on dev:
 
     python scripts/release.py --next
 
-The version is set with `cargo set-version` (cargo-edit) when it's installed, or else with tomlkit
+The version is set with `cargo set-version` (cargo-edit) when it is installed, or else with tomlkit
 (pip install tomlkit), which keeps Cargo.toml's comments and layout; Cargo.lock follows with
-`cargo update --workspace`. As Heimdall for Android's tools/release.py.
+`cargo update --workspace`. As Hermod for Android's tools/release.py.
 """
 import argparse
 import datetime
@@ -85,7 +85,7 @@ def has_set_version():
 def set_version(version):
     """Sets [workspace.package]'s version in Cargo.toml, and the workspace's crates in Cargo.lock."""
     if not shutil.which("cargo"):
-        fail("cargo isn't on the PATH; it's needed to update Cargo.lock.")
+        fail("cargo is not on the PATH; it is needed to update Cargo.lock.")
     if has_set_version():
         run("cargo", "set-version", "--workspace", version)
     else:
@@ -97,17 +97,17 @@ def set_version(version):
         doc = tomlkit.parse(text)
         doc["workspace"]["package"]["version"] = version
         write(CARGO, tomlkit.dumps(doc), newline)
-    # Only the workspace's own crates; every dependency stays as it's locked.
+    # Only the workspace's own crates; every dependency stays as it is locked.
     try:
         run("cargo", "update", "--workspace", "--offline")
     except subprocess.CalledProcessError:
         run("cargo", "update", "--workspace")
     if current_version() != version:
-        fail(f"Cargo.toml's version didn't change to {version}.")
+        fail(f"Cargo.toml's version did not change to {version}.")
 
 
 def require_clean():
-    # Changes to tracked files only: build output and scratch files don't count.
+    # Changes to tracked files only: build output and scratch files do not count.
     if git("status", "--porcelain", "--untracked-files=no"):
         fail("There are uncommitted changes; commit them first.")
 
@@ -142,9 +142,9 @@ def start_next():
 
 def release(version, date):
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        fail(f"{version} isn't a version like 0.1.0.")
+        fail(f"{version} is not a version like 0.1.0.")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
-        fail(f"{date} isn't a date like 2026-12-20.")
+        fail(f"{date} is not a date like 2026-12-20.")
     require_clean()
     if released(version):
         fail(f"v{version} is already released.")
@@ -160,7 +160,7 @@ def release(version, date):
         fail('CHANGELOG.md has no section for unreleased notes, "## [<version>] Unreleased".')
     notes = m.group(1).strip()
     if not notes:
-        fail("CHANGELOG.md's unreleased section is empty, so there's nothing to release.")
+        fail("CHANGELOG.md's unreleased section is empty, so there is nothing to release.")
     rest = changelog[m.end():]
     changelog = changelog[:m.start()] + f"## [{version}] {date}\n\n" + notes + "\n" + ("\n" + rest if rest else "")
 
@@ -181,7 +181,7 @@ def release(version, date):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Prepare a stable release of the Heimdall client.")
+    parser = argparse.ArgumentParser(description="Prepare a stable release of the Hermod client.")
     parser.add_argument("version", nargs="?", help="the new version, such as 0.1.0")
     parser.add_argument("--next", action="store_true",
                         help="after a release, start the next version's notes on dev")

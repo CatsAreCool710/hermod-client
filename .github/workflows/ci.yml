@@ -40,10 +40,10 @@ jobs:
           VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1; then
-            echo "v$VERSION is already released, so there's nothing to publish."
+            echo "v$VERSION is already released, so there is nothing to publish."
             echo "release=false" >> "$GITHUB_OUTPUT"
           elif ! grep -q "^## \[$VERSION\] [0-9]" CHANGELOG.md; then
-            # scripts/release.py dates the section; one still marked Unreleased isn't ready.
+            # scripts/release.py dates the section; one still marked Unreleased is not ready.
             echo "CHANGELOG.md has no released section for $VERSION, \"## [$VERSION] <date>\": run scripts/release.py $VERSION on dev." >&2
             exit 1
           else
@@ -89,18 +89,18 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/heimdall-server
           ref: dev
-          path: heimdall-server
+          path: hermod-server
           submodules: recursive
       - run: sudo apt-get update && scripts/install-deps.sh
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             .
-            heimdall-server
-      - run: cargo build --locked --manifest-path heimdall-server/Cargo.toml -p heimdall-server-bin
+            hermod-server
+      - run: cargo build --locked --manifest-path hermod-server/Cargo.toml -p hermod-server-bin
       - run: scripts/check.sh
         env:
-          HEIMDALL_SERVER: ${{ github.workspace }}/heimdall-server/target/debug/heimdall-server
+          HERMOD_SERVER: ${{ github.workspace }}/hermod-server/target/debug/hermod-server
 
   windows:
     name: Format, lint and test (Windows)
@@ -115,20 +115,20 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/heimdall-server
           ref: dev
-          path: heimdall-server
+          path: hermod-server
           submodules: recursive
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             .
-            heimdall-server
+            hermod-server
       # SQLCipher builds OpenSSL: Strawberry Perl is on the runner; NASM is not.
       - uses: ilammy/setup-nasm@v1
-      - run: cargo build --locked --manifest-path heimdall-server/Cargo.toml -p heimdall-server-bin
+      - run: cargo build --locked --manifest-path hermod-server/Cargo.toml -p hermod-server-bin
       - run: scripts/check.ps1
         shell: pwsh
         env:
-          HEIMDALL_SERVER: ${{ github.workspace }}\heimdall-server\target\debug\heimdall-server.exe
+          HERMOD_SERVER: ${{ github.workspace }}\hermod-server\target\debug\hermod-server.exe
           # Each engine test starts its own server and clients. All at
           # once on the runner's few cores, a slow day starves some past
           # their waits; four at a time keeps them in time.
@@ -141,14 +141,14 @@ jobs:
     runs-on: windows-latest
     env:
       # main holds only releases, so its downloads are release builds,
-      # named X.Y.Z rather than X.Y.Z-dev.N (heimdall-build).
-      HEIMDALL_RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '0' }}
+      # named X.Y.Z rather than X.Y.Z-dev.N (hermod-build).
+      HERMOD_RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
           # The whole history: the build number counts the commits, and
-          # the tags say whether this version is out yet (heimdall-build).
+          # the tags say whether this version is out yet (hermod-build).
           fetch-depth: 0
       - uses: Swatinem/rust-cache@v2
       # SQLCipher builds OpenSSL: Strawberry Perl is on the runner; NASM is not.
@@ -164,7 +164,7 @@ jobs:
         shell: pwsh
       - uses: actions/upload-artifact@v4
         with:
-          name: heimdall-windows
+          name: hermod-windows
           path: |
             dist/*-setup.exe
             dist/*-portable.zip
@@ -178,7 +178,7 @@ jobs:
     if: needs.changes.outputs.code == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     env:
-      HEIMDALL_RELEASE: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
+      HERMOD_RELEASE: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -189,13 +189,13 @@ jobs:
       - run: scripts/package-linux.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: heimdall-linux
+          name: hermod-linux
           path: dist/*.tar.gz*
           if-no-files-found: error
 
   # Every push to dev that passes everything is published as a pre-release,
   # v<version>, such as v0.1.1-dev.57, for anyone trying the newest
-  # Heimdall. Each keeps its own tag, so a build that breaks something can
+  # Hermod. Each keeps its own tag, so a build that breaks something can
   # be stepped back from; the newest three are kept. Releases are made from
   # main (scripts/release.py, and the release job below).
   dev-build:
@@ -212,7 +212,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          pattern: heimdall-*
+          pattern: hermod-*
           path: dist
           merge-multiple: true
       - name: Publish
@@ -221,15 +221,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -eu
-          setup=$(cd dist && ls heimdall-*-windows-setup.exe)
-          version=${setup#heimdall-}
+          setup=$(cd dist && ls hermod-*-windows-setup.exe)
+          version=${setup#hermod-}
           version=${version%-windows-setup.exe}
           tag=v$version
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "$tag is out already."
             exit 0
           fi
-          # As Heidrun's: each commit since the dev build before, then the
+          # Each commit since the dev build before, then the
           # changelog's notes not released yet, and a link to every commit
           # since the latest stable release.
           stable=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
@@ -245,7 +245,7 @@ jobs:
           awk '/^## \[[0-9.]+\] Unreleased/ { on = 1; next } on && /^## \[/ { exit } on { print }' CHANGELOG.md \
             >unreleased.md
           {
-            echo "A dev build of commit $GITHUB_SHA, made from the dev branch once its checks passed. It is not a release: it may break, and what it saves may not open in an older Heimdall. Stable releases are the ones not marked pre-release."
+            echo "A dev build of commit $GITHUB_SHA, made from the dev branch once its checks passed. It is not a release: it may break, and what it saves may not open in an older Hermod. Stable releases are the ones not marked pre-release."
             echo
             echo "The Windows installer and program are not code-signed, so Windows may warn before running them. SHA256SUMS lists each download's checksum."
             echo
@@ -276,7 +276,7 @@ jobs:
           rm -f ./*.sha256
           sha256sum ./* | sed 's| \./| |' >SHA256SUMS
           gh release create "$tag" ./* --prerelease --target "$GITHUB_SHA" \
-            --title "Heimdall $version (dev build)" --notes-file ../notes.md
+            --title "Hermod $version (dev build)" --notes-file ../notes.md
           # The newest three dev builds stay.
           gh release list --limit 100 --json tagName,createdAt \
             --jq '[.[] | select(.tagName | test("-dev[.]"))] | sort_by(.createdAt) | reverse | .[3:] | .[].tagName' |
@@ -284,7 +284,7 @@ jobs:
               gh release delete "$old" --yes --cleanup-tag
             done
 
-  # A push to main whose version isn't released yet publishes it, once
+  # A push to main whose version is not released yet publishes it, once
   # everything passes: tag v<version>, the release builds, and that
   # version's section of CHANGELOG.md as the notes.
   release:
@@ -302,16 +302,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: heimdall-*
+          pattern: hermod-*
           path: dist
           merge-multiple: true
       - name: Check the downloads' version
         run: |
           set -eu
-          for f in "heimdall-$VERSION-windows-setup.exe" "heimdall-$VERSION-windows-portable.zip" \
-            "heimdall-$VERSION-linux-x86_64.tar.gz"; do
+          for f in "hermod-$VERSION-windows-setup.exe" "hermod-$VERSION-windows-portable.zip" \
+            "hermod-$VERSION-linux-x86_64.tar.gz"; do
             if [ ! -f "dist/$f" ]; then
-              echo "dist/$f is missing: the builds aren't named $VERSION." >&2
+              echo "dist/$f is missing: the builds are not named $VERSION." >&2
               ls dist >&2
               exit 1
             fi
@@ -339,10 +339,10 @@ jobs:
           rm -f ./*.sha256
           sha256sum ./* | sed 's| \./| |' >SHA256SUMS
           gh release create "v$VERSION" ./* --target "$GITHUB_SHA" --latest \
-            --title "Heimdall $VERSION" --notes-file ../notes.md
+            --title "Hermod $VERSION" --notes-file ../notes.md
 
   msrv:
-    name: Oldest supported Rust (1.91)
+    name: Oldest supported Rust (1.95)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -350,10 +350,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - run: rustup toolchain install 1.91 --profile minimal
+      - run: rustup toolchain install 1.95 --profile minimal
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && scripts/install-deps.sh
-      - run: cargo +1.91 check --locked --workspace --all-targets
+      - run: cargo +1.95 check --locked --workspace --all-targets
 
   commits:
     name: Commit messages

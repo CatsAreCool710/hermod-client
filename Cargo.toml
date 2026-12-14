@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/heimdall-core", "crates/heimdall-gui", "crates/heimdall-cli", "crates/heimdall-tui", "crates/heimdall-mobile"]
+members = ["crates/hermod-core", "crates/hermod-gui", "crates/hermod-cli", "crates/hermod-tui", "crates/hermod-mobile"]
 # The protocol submodule is its own workspace.
 exclude = ["protocol"]
 
@@ -8,6 +8,6 @@ exclude = ["protocol"]
 # The one version of everything here; see CONTRIBUTING.md.
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.95"
 publish = false
 license = "GPL-3.0-or-later"

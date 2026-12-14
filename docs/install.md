@@ -1,128 +1,133 @@
 # Installing and building
 
-Heimdall has a desktop app, `heimdall`, for Windows and Linux, and two
-terminal clients, `heimdall-cli` and `heimdall-tui`, for Linux only. This
+Hermod has a desktop app, `hermod`, for Windows and Linux, and two
+terminal clients, `hermod-cli` and `hermod-tui`, for Linux only. This
 page covers getting each one onto your computer, where each keeps what it
 saves, and building them yourself.
 
-Heimdall never checks for updates, downloads them or installs them by
+Hermod never checks for updates, downloads them or installs them by
 itself, on any system.
 
 ## Windows
 
 There are two downloads:
 
-- `heimdall-VERSION-windows-setup.exe`, an installer;
-- `heimdall-VERSION-windows-portable.zip`, a portable copy, which runs
+- `hermod-VERSION-windows-setup.exe`, an installer;
+- `hermod-VERSION-windows-portable.zip`, a portable copy, which runs
   from any folder and keeps everything beside itself.
 
-Both hold `heimdall.exe`, the two libraries that let the app speak through
+Both hold `hermod.exe`, the two libraries that let the app speak through
 your screen reader (`nvdaControllerClient64.dll` and `SAAPI64.dll`), and a
-`licenses` folder with Heimdall's license and the licenses of those two
+`licenses` folder with Hermod's license and the licenses of those two
 libraries. [Making the Windows downloads](#making-the-windows-downloads)
 says how they are made.
 
 ### The installer
 
-The installer installs Heimdall for your Windows user only. It needs no
+The installer installs Hermod for your Windows user only. It needs no
 administrator rights.
 
-1. Run `heimdall-VERSION-windows-setup.exe`. The first page is **Set up
-   Heimdall VERSION**. Choose **Next**.
-2. Choose the folder. It is `%LOCALAPPDATA%\Programs\Heimdall` to start
+1. Run `hermod-VERSION-windows-setup.exe`. The first page is **Set up
+   Hermod VERSION**. Choose **Next**.
+2. Choose the folder. It is `%LOCALAPPDATA%\Programs\Hermod` to start
    with. Choose **Next**.
 3. Choose the parts to install:
-   - **Heimdall (required)**: the app, a Start menu shortcut, and an entry
+   - **Hermod (required)**: the app, a Start menu shortcut, and an entry
      in Windows' list of installed apps. It cannot be turned off.
    - **Desktop shortcut**: off to start with.
-   - **Start Heimdall when I log in to Windows**: off to start with. You
+   - **Start Hermod when I log in to Windows**: off to start with. You
      can change it later in the app, in **File** > **Settings** >
      **Window**, or in Windows' own list of startup apps. See
      [settings](settings.md).
 4. Choose **Install**.
-5. The last page has **Start Heimdall now**. Choose **Finish**.
+5. The last page has **Start Hermod now**. Choose **Finish**.
 
-The first time the app runs, it makes `heimdall://` links open it, for
-your Windows user. See [Heimdall links](logging-in.md#heimdall-links).
+Each time an installed copy starts, it makes `hermod://` links open it,
+for your Windows user. See [Hermod links](logging-in.md#hermod-links).
 
 ### Updating
 
-To update, download the newer `heimdall-VERSION-windows-setup.exe` and run
+To update, download the newer `hermod-VERSION-windows-setup.exe` and run
 it. There is no need to uninstall first.
 
-- The first page is **Update Heimdall from** the installed version **to**
-  the new one, and names the folder Heimdall is in.
-- It does not ask for a folder or about shortcuts. It updates Heimdall
+- The first page is **Update Hermod from** the installed version **to**
+  the new one, and names the folder Hermod is in.
+- It does not ask for a folder or about shortcuts. It updates Hermod
   where it is, and leaves your shortcuts as they are: a shortcut you
   removed is not put back.
-- If Heimdall is running, Setup asks first: "Heimdall is running and has
-  to close before it can be updated. If you are talking, the turn ends.
+- If Hermod is running, Setup asks first: "Hermod is running and has
+  to close before it can be updated. If you are talking, talking stops.
   Your login, settings, keys and history are kept." **OK** closes
-  Heimdall, the same as **File** > **Quit**. **Cancel** leaves it running
+  Hermod, the same as **File** > **Quit**. **Cancel** leaves it running
   and stops Setup.
-- If Heimdall has not closed after 15 seconds, perhaps because a dialog is
-  open in it, Setup says "Heimdall is still running. Close it (File,
-  Quit), then choose Retry." Close Heimdall yourself, then choose
+- If Hermod has not closed after 15 seconds, perhaps because a dialog is
+  open in it, Setup says "Hermod is still running. Close it (File,
+  Quit), then choose Retry." Close Hermod yourself, then choose
   **Retry**.
 - Only the program files are replaced. Your settings, encryption keys,
   history, sound packs, logs and saved login are not touched, so you stay
   logged in as the same device.
 
 Running the installer of the version that is already installed says
-**Install Heimdall VERSION again**, and installs it again, which repairs
+**Install Hermod VERSION again**, and installs it again, which repairs
 the program files.
 
-Running an older installer over a newer Heimdall asks first whether to
+Running an older installer over a newer Hermod asks first whether to
 replace the newer version with the older one anyway. **No** is the
 default answer and stops Setup. Going back to an older version is not
 supported: it may not be able to open the settings, keys and history the
-newer one saved. Before an update changes how the history or the keys are
-stored, Heimdall keeps a copy; see
-[files from an earlier version](troubleshooting.md#files-from-an-earlier-version).
+newer one saved. See
+[files from another version](troubleshooting.md#files-from-another-version).
 
 A silent install (`/S`) updates in the same way, but stops instead of
-asking when Heimdall is running or when the installed version is newer.
+asking when Hermod is running or when the installed version is newer.
 
 ### Uninstalling
 
-Uninstall Heimdall from Windows' list of installed apps. The uninstaller
-asks before it closes a running Heimdall, as Setup does. It removes the
-program, its shortcuts, the `heimdall://` link handler and the startup
-entry. It keeps your data in `%APPDATA%\Heimdall` and your saved login in
+Uninstall Hermod from Windows' list of installed apps. The uninstaller
+asks before it closes a running Hermod, as Setup does. It removes the
+program, its shortcuts, the `hermod://` link handler and the startup
+entry. It keeps your data in `%APPDATA%\Hermod` and your saved login in
 Windows Credential Manager, so installing again picks up where you left
 off. To remove your data too, delete that folder after uninstalling.
 
 ### The portable copy
 
-The zip holds a `Heimdall` folder that runs from anywhere, such as a USB
-drive. Unpack it and run `heimdall.exe`.
+The zip holds a `Hermod` folder that runs from anywhere, such as a USB
+drive. Unpack it and run `hermod.exe`.
 
-What makes it portable is the `data` folder beside `heimdall.exe`:
+What makes it portable is the `data` folder beside `hermod.exe`:
 
 - Everything is saved in `data`: settings, keys, history, sound packs,
   logs, and the saved login, which is a file there instead of an entry in
   Windows Credential Manager.
-- It writes nothing to the registry, so `heimdall://` links do not open
-  it. Paste them into the app instead, with **File** > **Paste a link**
-  (Ctrl+Shift+K).
+- It writes nothing to the registry, and does not register itself for
+  `hermod://` links. When you follow a link in a browser or another
+  program, nothing opens the portable copy. If an installed copy has
+  registered itself on the computer, the link opens that copy. Otherwise,
+  nothing opens the link. To use a link, copy it, then choose **File** >
+  **Paste a link** (Ctrl+Shift+K) in the portable copy. See
+  [Hermod links](logging-in.md#hermod-links) and [links opened from a
+  browser or another
+  program](desktop-app.md#links-opened-from-a-browser-or-another-program).
 - It runs alongside an installed copy, or another portable copy, without
   the two getting in each other's way.
 
 Keep the folder private: anyone who copies it can use your account. Any
-copy of `heimdall.exe` with a `data` folder beside it is portable. Remove
+copy of `hermod.exe` with a `data` folder beside it is portable. Remove
 or rename the folder and it saves its data where an installed copy does.
 
 To update a portable copy, unpack the new zip, then move your `data`
-folder into the new `Heimdall` folder, in place of its empty one.
+folder into the new `Hermod` folder, in place of its empty one.
 
 ### Where things are saved on Windows
 
 | What | Where |
 |------|-------|
-| The program | `%LOCALAPPDATA%\Programs\Heimdall\heimdall.exe` |
-| Settings (`settings.ini`), encryption keys and history (`keys`), sound packs and logs (`logs`) | `%APPDATA%\Heimdall` |
+| The program | `%LOCALAPPDATA%\Programs\Hermod\hermod.exe` |
+| Settings (`settings.ini`), encryption keys and history (`keys`), sound packs and logs (`logs`) | `%APPDATA%\Hermod` |
 | The saved login, and the key that encrypts the key and history files | Windows Credential Manager |
-| Everything, in a portable copy | The `data` folder beside `heimdall.exe` |
+| Everything, in a portable copy | The `data` folder beside `hermod.exe` |
 
 ## Linux
 
@@ -138,7 +143,7 @@ cd packaging/arch/cli
 makepkg -si
 ```
 
-This installs the `heimdall-cli` package: `heimdall-cli`, `heimdall-tui`
+This installs the `hermod-cli` package: `hermod-cli`, `hermod-tui`
 and the systemd user units.
 
 For the desktop app and the terminal clients:
@@ -148,12 +153,12 @@ cd packaging/arch/desktop
 makepkg -si
 ```
 
-This builds two packages and installs both: `heimdall-desktop`, the app,
-with a menu entry, and `heimdall-cli`. For the app alone, run `makepkg`
+This builds two packages and installs both: `hermod-desktop`, the app,
+with a menu entry, and `hermod-cli`. For the app alone, run `makepkg`
 without `-si`, then install only its package file:
 
 ```sh
-sudo pacman -U heimdall-desktop-*.pkg.tar.zst
+sudo pacman -U hermod-desktop-*.pkg.tar.zst
 ```
 
 The first desktop build compiles wxWidgets and takes a while.
@@ -172,18 +177,18 @@ The systemd user units are installed but not turned on. See
 ### The Linux archive
 
 `scripts/package-linux.sh` builds
-`dist/heimdall-VERSION-linux-ARCH.tar.gz`, and a `.sha256` file to check
-it against. It holds `heimdall`, `heimdall-cli`, `heimdall-tui`, a menu
-entry (`heimdall.desktop`) and a short README.
+`dist/hermod-VERSION-linux-ARCH.tar.gz`, and a `.sha256` file to check
+it against. It holds `hermod`, `hermod-cli`, `hermod-tui`, a menu
+entry (`hermod.desktop`) and a short README.
 
 1. Unpack it.
 2. Run the programs from the unpacked folder, or copy them to a folder on
    your `PATH`, such as `~/.local/bin`.
-3. For a menu entry, copy `heimdall.desktop` to
-   `~/.local/share/applications`. The entry runs `heimdall`, so it must be
+3. For a menu entry, copy `hermod.desktop` to
+   `~/.local/share/applications`. The entry runs `hermod`, so it must be
    on your `PATH`.
 4. To start the app when you log in, put it where it will stay, then turn
-   on **File** > **Settings** > **Window** > **Start Heimdall when I log
+   on **File** > **Settings** > **Window** > **Start Hermod when I log
    in**. See [settings](settings.md).
 
 The desktop app needs GTK 3, ALSA (or the ALSA support of PipeWire),
@@ -204,18 +209,18 @@ sudo apt install libgtk-3-0 libasound2 libspeechd2 libssl3 \
 
 On Debian, install `libjpeg62-turbo` in place of `libjpeg-turbo8`.
 
-The first time the desktop app runs, it makes `heimdall://` links open
-it, with a file in `~/.local/share/applications`.
+Each time the desktop app starts, it makes `hermod://` links open it,
+with a file in `~/.local/share/applications`.
 
 ### Where things are saved on Linux
 
 | What | Where |
 |------|-------|
-| Settings, encryption keys and history (`keys`), sound packs and logs (`logs`) | `~/.local/share/heimdall`, or `$XDG_DATA_HOME/heimdall` |
-| The saved login | The Secret Service keyring, or, where there is none, a file only you can read in `~/.local/share/heimdall/tokens/` |
+| Settings, encryption keys and history (`keys`), sound packs and logs (`logs`) | `~/.local/share/hermod`, or `$XDG_DATA_HOME/hermod` |
+| The saved login | The Secret Service keyring, or, where there is none, a file only you can read in `~/.local/share/hermod/tokens/` |
 | The key that encrypts the key and history files | The Secret Service keyring, or, where there is none, a file only you can read beside them |
-| The terminal clients' last address and settings | `~/.local/share/heimdall/cli.json` |
-| The control socket | `$XDG_RUNTIME_DIR/heimdall/control.sock` |
+| The terminal clients' last address and settings | `~/.local/share/hermod/cli.json` |
+| The control socket | `$XDG_RUNTIME_DIR/hermod/control.sock` |
 
 ### Sound on Linux
 
@@ -225,10 +230,10 @@ and Ubuntu). It reaches PipeWire, PulseAudio, ALSA or OSS, in a text
 console as well as on a desktop. Without it, they use ALSA directly.
 
 - `--audio-driver pipewire` (or `pulse`, `alsa`, `oss`) on the terminal
-  clients, or the `HEIMDALL_AUDIO_DRIVER` environment variable, chooses
+  clients, or the `HERMOD_AUDIO_DRIVER` environment variable, chooses
   the sound system OpenAL Soft uses. Without it, the first that works is
   used.
-- The `HEIMDALL_AUDIO=alsa` environment variable skips OpenAL Soft and
+- The `HERMOD_AUDIO=alsa` environment variable skips OpenAL Soft and
   uses ALSA directly.
 
 ## Building from source
@@ -236,13 +241,13 @@ console as well as on a desktop. Without it, they use ALSA directly.
 The protocol is a git submodule, so clone with it:
 
 ```sh
-git clone --recursive https://git.example.org/heimdall-client.git
+git clone --recursive https://git.example.org/hermod-client.git
 ```
 
 Use the repository's own address in place of `git.example.org`. In a
 clone made without `--recursive`, run `git submodule update --init`.
 
-You need Rust 1.91 or newer.
+You need Rust 1.95 or newer.
 
 The apps keep each account's keys and history in database files encrypted
 with SQLCipher. On Windows, building SQLCipher compiles OpenSSL from
@@ -277,7 +282,8 @@ scripts\build-windows.ps1
 
 The script finds the Visual Studio tools, CMake, Ninja and libclang. For
 each one that is missing, it names it with the `winget` command that
-installs it. It builds `target\release\heimdall.exe`.
+installs it. It fetches the protocol submodule if it is missing, then
+builds `target\release\hermod.exe`.
 
 - `-Debug` builds faster, and the app runs slower.
 - `-Run` starts the app once it is built.
@@ -315,16 +321,16 @@ pkg-config, and Rust if there is none. Only the Arch package names are
 tested. Then:
 
 ```sh
-cargo build --release -p heimdall-gui
+cargo build --release -p hermod-gui
 ```
 
-The program is `target/release/heimdall`. For the terminal clients:
+The program is `target/release/hermod`. For the terminal clients:
 
 ```sh
-cargo build --release -p heimdall-cli -p heimdall-tui
+cargo build --release -p hermod-cli -p hermod-tui
 ```
 
-This makes `target/release/heimdall-cli` and `target/release/heimdall-tui`.
+This makes `target/release/hermod-cli` and `target/release/hermod-tui`.
 Of the dependencies above, the terminal clients need only ALSA and
 OpenSSL, and OpenAL Soft if you want it. They need no desktop.
 
@@ -343,7 +349,7 @@ scripts\test.ps1
 ```
 
 The engine tests run the client engine against a real server program from
-the heimdall-server repository, with a fake microphone and speaker. The
-scripts build that program from a clone of heimdall-server beside this
+the hermod-server repository, with a fake microphone and speaker. The
+scripts build that program from a clone of hermod-server beside this
 repository. To use a server program you already have, set
-`HEIMDALL_SERVER` to it.
+`HERMOD_SERVER` to it.
