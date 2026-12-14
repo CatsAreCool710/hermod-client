@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Jeremiah Ticket and the Hermod contributors
 """Makes Hermod's built-in sounds, and the vibration each one is felt as.
 

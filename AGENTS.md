@@ -13,7 +13,7 @@ end-to-end encrypted push-to-talk system, and very experimental.
 - `crates/hermod-cli` and `crates/hermod-tui`: the terminal client
   and the terminal UI, Linux only.
 - `crates/hermod-mobile`: the engine for hermod-android through
-  UniFFI (Apache-2.0). Commands and events cross as the control socket's
+  UniFFI. Commands and events cross as the control socket's
   JSON; voice as Opus frames through Kotlin's Mic and Speaker. Built with
   cargo-ndk; on Windows its OpenSSL needs MSYS2's perl and make.
 - `protocol/`: the hermod-protocol repository as a submodule, pinned to
