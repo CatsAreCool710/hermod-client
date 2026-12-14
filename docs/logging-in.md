@@ -65,19 +65,19 @@ or from the server's account web page; see
 ### In the terminal client
 
 ```sh
-heimdall-cli login kim@example.org
-heimdall-cli --server 127.0.0.1:7373 login kim@heimdall.test
-heimdall-cli --no-remember login kim@example.org
+hermod-cli login kim@example.org
+hermod-cli --server 127.0.0.1:7373 login kim@heimdall.test
+hermod-cli --no-remember login kim@example.org
 ```
 
-`heimdall-cli login` asks for the password without showing it, and saves
-the login. From then on `heimdall-cli` on its own, or with just your
+`hermod-cli login` asks for the password without showing it, and saves
+the login. From then on `hermod-cli` on its own, or with just your
 address, logs in with the saved login. See
 [the terminal client](terminal-client.md#logging-in).
 
 ### In the terminal UI
 
-`heimdall-tui kim@example.org` opens the login screen with the address
+`hermod-tui kim@example.org` opens the login screen with the address
 filled in; type the password, or Enter to use the saved login. See
 [the terminal UI](tui.md#the-login-screen).
 
@@ -98,11 +98,11 @@ Then one of three things happens:
   the invite used up.
 
 ```sh
-heimdall-cli account signup kim@example.org
-heimdall-cli account signup --invite
+hermod-cli account signup kim@example.org
+hermod-cli account signup --invite
 ```
 
-With `--invite`, `heimdall-cli` asks for the invite without showing it. In the terminal UI, F2 on the login screen signs up; in the desktop
+With `--invite`, `hermod-cli` asks for the invite without showing it. In the terminal UI, F2 on the login screen signs up; in the desktop
 app, Create a new account on the login window.
 
 ## Heimdall links
@@ -138,7 +138,7 @@ either. Instead:
   the link in one of these ways. If an installed copy has registered
   itself on the computer, a link you follow opens that copy instead.
 - **Terminal client:** paste a link wherever it asks for your address, or
-  use `heimdall-cli login --link`, which asks for it without showing it.
+  use `hermod-cli login --link`, which asks for it without showing it.
   Once logged in, `account paste` asks for a link without showing it. A
   login link or invite link typed on the input line shows as stars and is
   kept out of its history.
@@ -158,7 +158,7 @@ a server without them says so, and you log in with your password.
 - **On another device, with a code.** The app shows a web address and a
   short code. Open the address on any device, a phone say, log in, type
   the code and approve the app. The code works for 15 minutes.
-  - `heimdall-cli --browser login kim@example.org`; Control+C cancels.
+  - `hermod-cli --browser login kim@example.org`; Control+C cancels.
   - F3 on the terminal UI's login screen; with a desktop, the browser
     opens too. Escape cancels.
   - The desktop app offers this as "Show a code to approve on another
@@ -168,7 +168,7 @@ a server without them says so, and you log in with your password.
   the app.
 
 The app then shows on your account web page, where you can log it out.
-With `--no-remember`, `heimdall-cli` logs out when you quit.
+With `--no-remember`, `hermod-cli` logs out when you quit.
 
 ## Two-step verification
 
@@ -198,7 +198,7 @@ you have three choices:
    **File > Link a device...** (Ctrl+Shift+L). The keys go across encrypted, so the
    server cannot read them.
 2. **Recover** with your recovery key, the 12 words you wrote down:
-   in `heimdall-cli`, type `account recover` on the new device and give
+   in `hermod-cli`, type `account recover` on the new device and give
    the words when asked (they are not shown); in the terminal UI, type
    `account recover` followed by the words. The desktop app offers the
    same when it shows the code.
@@ -215,7 +215,7 @@ password was changed, the device was logged out, the account was disabled
 or deleted) is forgotten, and you log in again with your password. If the
 server cannot be reached for now, or there have been too many attempts,
 a login typed in just now fails and says why, while the terminal UI with
-a saved login and `heimdall-cli daemon` try again by themselves, waiting
+a saved login and `hermod-cli daemon` try again by themselves, waiting
 longer each time.
 
 If your server's staff suspend your account, every app is logged out
@@ -225,7 +225,7 @@ own time zone, and the last sentence is there only if the staff gave a
 reason. Until then every login is refused with the same message. Your
 saved login is kept, so after that time you start the app, or choose
 **Log in**, and you are logged in without your password. The terminal
-UI and `heimdall-cli daemon` do not try again by themselves while the
+UI and `hermod-cli daemon` do not try again by themselves while the
 account is suspended.
 
 Once you are logged in, every app keeps the session through a lost

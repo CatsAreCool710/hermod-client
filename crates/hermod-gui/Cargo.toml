@@ -1,0 +1,45 @@
+[package]
+name = "hermod-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Heimdall push-to-talk desktop app, with native controls for screen readers"
+
+[[bin]]
+name = "heimdall"
+path = "src/main.rs"
+
+[dependencies]
+# The QR code of a login link, for a phone to scan.
+qrcode = { version = "0.15.0", default-features = false, features = ["image"] }
+image = { version = "0.25", default-features = false }
+hermod-core = { path = "../hermod-core" }
+hermod-proto = { path = "../../protocol/crates/hermod-proto" }
+# No image formats, printing or stock icons: the app uses none. (On Linux
+# wxWidgets links the system's libjpeg and libtiff all the same.)
+wxdragon = { version = "0.9.25", default-features = false, features = ["wx-asserts", "wx-regex"] }
+tts = { version = "0.26.3", features = ["tolk"] }
+webbrowser = "1.2.8"
+global-hotkey = "0.11.0"
+anyhow = "1.0.105"
+tracing = "0.1.44"
+system-idle-time = "1.0.4"
+notify-rust = "4.19.0"
+auto-launch = "0.6.1"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56.0"
+
+# The notification area icon on Linux goes through Ayatana AppIndicator,
+# which current desktops show; the older tray most do not.
+[target.'cfg(target_os = "linux")'.dependencies]
+quick-xml = "0.42.0"
+wxdragon = { version = "0.9.25", default-features = false, features = ["wx-asserts", "wx-regex", "appindicator"] }
+ashpd = { version = "0.12", default-features = false, features = ["tokio"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "sync"] }
+futures-util = "0.3.34"
+
+[build-dependencies]
+pkg-config = "0.3.34"

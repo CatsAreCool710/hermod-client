@@ -13,16 +13,16 @@ AI help; see [How Heimdall is made](#how-heimdall-is-made).
 
 ## Layout
 
-- `crates/heimdall-core`: what every client shares: the engine
+- `crates/hermod-core`: what every client shares: the engine
   (connections, encryption, talking, moderation), audio, saved logins
   and the diagnostic log.
-- `crates/heimdall-gui`: the desktop app for Windows and Linux, made with
+- `crates/hermod-gui`: the desktop app for Windows and Linux, made with
   native controls (wxWidgets through wxDragon) so screen readers work with
   it out of the box. The program is called `heimdall`.
-- `crates/heimdall-cli`: the terminal client for Linux, `heimdall-cli`.
-- `crates/heimdall-tui`: the terminal UI for Linux, a full-screen app,
-  `heimdall-tui`.
-- `crates/heimdall-mobile`: the engine for the Android app
+- `crates/hermod-cli`: the terminal client for Linux, `hermod-cli`.
+- `crates/hermod-tui`: the terminal UI for Linux, a full-screen app,
+  `hermod-tui`.
+- `crates/hermod-mobile`: the engine for the Android app
   (heimdall-android), made callable from Kotlin with UniFFI.
 - `scripts/`: building and packaging on Windows and Linux, installing
   build dependencies, running the tests.
@@ -41,7 +41,7 @@ AI help; see [How Heimdall is made](#how-heimdall-is-made).
   app as well.
 - **From source,** with Rust 1.95 or later: clone with `git clone --recursive`, then
   `scripts\build-windows.ps1` on Windows, or `scripts/install-deps.sh` and
-  `cargo build --release -p heimdall-gui` on Linux.
+  `cargo build --release -p hermod-gui` on Linux.
 
 The [installation guide](docs/install.md) has the details, including the
 tools Windows builds need.
@@ -69,7 +69,7 @@ back.
 - F1 lists the keys.
 
 [The desktop app's guide](docs/desktop-app.md) describes the window, every
-menu and dialog, and their shortcuts. `heimdall-cli` and `heimdall-tui`
+menu and dialog, and their shortcuts. `hermod-cli` and `hermod-tui`
 have their own: [the terminal client](docs/terminal-client.md) and
 [the terminal UI](docs/tui.md).
 
@@ -118,10 +118,10 @@ the GNU Affero General Public License, version 3 only
 changed version, or let people use a changed one over a network, you
 must offer them its source code under the same license.
 
-The engine, `crates/heimdall-core` and `crates/heimdall-mobile`, and the
+The engine, `crates/hermod-core` and `crates/hermod-mobile`, and the
 protocol crates are under
 the Apache License, version 2.0
-([crates/heimdall-core/LICENSE](crates/heimdall-core/LICENSE)), so
+([crates/hermod-core/LICENSE](crates/hermod-core/LICENSE)), so
 anyone may build their own app on them, keeping the copyright and
 license notices.
 

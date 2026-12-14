@@ -18,7 +18,7 @@ For the lint checks, install [gitleaks](https://github.com/gitleaks/gitleaks),
 
 ## Trying the apps
 
-Start the local test server from heimdall-server (`scripts/dev.sh setup`
+Start the local test server from hermod-server (`scripts/dev.sh setup`
 and `scripts/dev.sh run` there). Then run the apps as test people, each a
 portable copy in `dev/NAME/` (ignored by git) with its own keys and
 history:
@@ -32,14 +32,14 @@ scripts/dev.sh reset kim --yes
 ```
 
 Log in as `kim@heimdall.test` with the password from
-`../heimdall-server/scripts/dev.sh accounts`. Each run rebuilds the
+`../hermod-server/scripts/dev.sh accounts`. Each run rebuilds the
 program and copies it in, keeping the data folder.
 
 ## License
 
 Contributions are under the license of what they change: the Apache
-License, version 2.0, in `crates/heimdall-core` and
-`crates/heimdall-mobile`, and the GNU Affero
+License, version 2.0, in `crates/hermod-core` and
+`crates/hermod-mobile`, and the GNU Affero
 General Public License, version 3 only, everywhere else. See the README.
 
 ## Branches
@@ -90,10 +90,10 @@ inherits; release tags are `vX.Y.Z`. Before 1.0, a breaking change or a new
 feature raises the minor version and a fix the patch version.
 `rust-version` there is the oldest Rust it builds with; CI checks it.
 
-A build names itself from git, with `heimdall-build` from the protocol
+A build names itself from git, with `hermod-build` from the protocol
 repository. A dev build is `X.Y.Z-dev.N`: N, the build number, is the
 number of commits, and X.Y.Z is the version in `Cargo.toml`, or the next
-patch version once that one is released. Only `HEIMDALL_RELEASE=1` makes a
+patch version once that one is released. Only `HERMOD_RELEASE=1` makes a
 release build, named `X.Y.Z`. Every build also records its commit, that
 commit's date, whether files had changes on top, and the protocol commit:
 `heimdall --version` and **Help > About Heimdall** show them, and crash
@@ -152,7 +152,7 @@ link to every commit since that release.
    or else with tomlkit (`pip install tomlkit`).
 2. Merge `dev` into `main` by pull request.
 3. CI on `main` sees a version with no tag and a dated changelog section,
-   runs every check, builds the downloads with `HEIMDALL_RELEASE=1`, and
+   runs every check, builds the downloads with `HERMOD_RELEASE=1`, and
    publishes tag `vX.Y.Z` with them and that section as its notes. A push
    to `main` whose version has no tag and no dated section fails, so
    nothing half-ready is published.

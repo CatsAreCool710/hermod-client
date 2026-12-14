@@ -1,0 +1,4016 @@
+//! Microphone capture, speaker playback, Opus coding and the little
+//! transmission tones.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc as std_mpsc};
+
+// No lock poisoning: a panic on the audio thread must not stop the engine.
+use parking_lot::Mutex;
+
+use anyhow::Context;
+#[cfg(not(target_os = "android"))]
+use anyhow::anyhow;
+#[cfg(not(target_os = "android"))]
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(not(target_os = "android"))]
+use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig};
+use hermod_proto::{FRAME_SAMPLES, SAMPLE_RATE};
+
+pub use crate::audio_settings::{PacketLength, Quality};
+use opusic_c::{Application, Bitrate, Channels, Decoder, Encoder, InbandFec, SampleRate, Signal};
+
+/// What a turn's voice is encoded with. Named in the turn's sealed and
+/// signed talk note, so listeners know and the server does not.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Codec {
+    /// Opus, for standard and high quality. Each packet has Opus's
+    /// own small copy of the one before it (in-band FEC), which
+    /// rebuilds one lost packet.
+    #[default]
+    Opus,
+    /// Opus, each packet followed by the whole packet before it, for
+    /// medium, low and very low quality: below about 18 kbit/s Opus
+    /// leaves its own copy out, and a lost packet would only be
+    /// smoothed over. A turn's first packet carries itself twice, so
+    /// that every packet of a turn is one size.
+    OpusTwice,
+    /// Codec2 at 1,600 bit/s, 8 kHz, for [`Quality::UltraLow`]. Each
+    /// packet is followed by the frames of the one before it.
+    #[serde(rename = "codec2_1600")]
+    Codec2,
+    /// Codec2 at 1,200 bit/s in packets twice as long, for
+    /// [`Quality::Minimal`]: half as many packets as ultra low.
+    #[serde(rename = "codec2_1200")]
+    Codec2Minimal,
+}
+
+impl Codec {
+    /// What a turn kept in the history is in. An Opus packet is kept
+    /// without the copy of the one before, so that a kept turn is
+    /// plain Opus whatever quality it was sent at.
+    pub fn kept(self) -> Codec {
+        match self {
+            Codec::OpusTwice => Codec::Opus,
+            codec => codec,
+        }
+    }
+
+    /// A packet as the history keeps it ([`Codec::kept`]).
+    pub fn kept_packet(self, packet: &[u8]) -> &[u8] {
+        match self {
+            Codec::OpusTwice => &packet[..packet.len() / 2],
+            _ => packet,
+        }
+    }
+}
+
+/// What a quality is encoded with.
+pub fn codec_of(quality: Quality) -> Codec {
+    match quality {
+        Quality::Minimal => Codec::Codec2Minimal,
+        Quality::UltraLow => Codec::Codec2,
+        Quality::VeryLow | Quality::Low | Quality::Medium => Codec::OpusTwice,
+        Quality::Standard | Quality::High => Codec::Opus,
+    }
+}
+
+/// Opus's bitrate for a quality. Constant bitrate on purpose: with
+/// variable bitrate the size of each packet follows the speech, which
+/// leaks words even when encrypted.
+fn bitrate(quality: Quality) -> u32 {
+    match quality {
+        Quality::Minimal | Quality::UltraLow | Quality::VeryLow => 8_000,
+        Quality::Low => 12_000,
+        Quality::Medium => 16_000,
+        Quality::Standard => 24_000,
+        Quality::High => 48_000,
+    }
+}
+
+/// Samples at 48 kHz in each packet. Every packet carries some 107
+/// bytes besides the voice (sealing, and the network's headers), so
+/// the less voice a packet holds, the longer it is made: 240 ms at
+/// minimal, 120 at ultra low, 60 at very low and low, 40 at medium.
+/// Standard and high go in packets of `length`: 10 ms, which are heard
+/// soonest, 20 or, at standard, 40.
+fn packet_samples(quality: Quality, length: PacketLength) -> usize {
+    (SAMPLE_RATE / 1000 * quality.packet_ms(length)) as usize
+}
+
+/// Codec2's rate, and the samples in each of its frames: 40 ms.
+const CODEC2_RATE: u32 = 8_000;
+const CODEC2_FRAME_SAMPLES: usize = 320;
+
+/// How Codec2 goes in packets. Each packet also carries the one
+/// before's frames, so one packet lost is played from the next: Codec2
+/// has no loss concealment of its own.
+#[derive(Clone, Copy)]
+struct Codec2Shape {
+    mode: codec2::Codec2Mode,
+    /// Bytes in one 40 ms frame.
+    frame_bytes: usize,
+    /// Frames in a packet.
+    frames: usize,
+}
+
+impl Codec2Shape {
+    /// 1,600 bit/s: frames of 8 bytes, three to a packet of 120 ms.
+    const ULTRA_LOW: Self = Codec2Shape {
+        mode: codec2::Codec2Mode::MODE_1600,
+        frame_bytes: 8,
+        frames: 3,
+    };
+    /// 1,200 bit/s: frames of 6 bytes, six to a packet of 240 ms.
+    const MINIMAL: Self = Codec2Shape {
+        mode: codec2::Codec2Mode::MODE_1200,
+        frame_bytes: 6,
+        frames: 6,
+    };
+
+    /// A packet's own frames, in bytes.
+    const fn bytes(self) -> usize {
+        self.frame_bytes * self.frames
+    }
+
+    /// A packet's sound, in samples at Codec2's rate.
+    const fn samples(self) -> usize {
+        CODEC2_FRAME_SAMPLES * self.frames
+    }
+}
+
+impl Codec {
+    /// How this codec's Codec2 goes in packets, if it is Codec2.
+    fn codec2(self) -> Option<Codec2Shape> {
+        match self {
+            Codec::Codec2 => Some(Codec2Shape::ULTRA_LOW),
+            Codec::Codec2Minimal => Some(Codec2Shape::MINIMAL),
+            Codec::Opus | Codec::OpusTwice => None,
+        }
+    }
+}
+/// Scales 16-bit samples to and from ours: Codec2's, OpenAL's output and
+/// saved sounds.
+pub(crate) const I16_SCALE: f32 = 32_767.0;
+/// Scales 16-bit-range samples to and from ours where the full range
+/// counts: RNNoise's and OpenAL's capture.
+pub(crate) const PCM_SCALE: f32 = 32_768.0;
+
+/// The loss Opus prepares for: each packet carries a rough copy of the
+/// one before (in-band FEC), so one lost is rebuilt from the next.
+const EXPECTED_LOSS_PERCENT: u8 = 10;
+
+/// Longest Opus packet, 120 ms: no believable packet decodes to more.
+const MAX_PACKET_SAMPLES: usize = (SAMPLE_RATE / 1000 * 120) as usize;
+
+/// How much of a voice is kept waiting to play, to ride out the
+/// network's unevenness: the least and the most. Between them it follows
+/// how unevenly sound has been arriving ([`Playout::margin`]).
+const LEAST_MARGIN_MS: usize = 20;
+const MOST_MARGIN_MS: usize = 800;
+/// Kept waiting on top of what the unevenness asks for.
+const SAFETY_MS: usize = 5;
+/// A voice that ran dry was waiting too little: the unevenness counts as
+/// at least this from then on.
+const DRY_MS: usize = 20;
+/// How far the measured unevenness moves toward a piece that came later
+/// than it allows for: one late piece alone does not make every voice
+/// wait, a connection that keeps being late does within a few pieces.
+const SPREAD_RISE: f32 = 0.25;
+/// Seconds of sound over which the measured unevenness falls by half
+/// when nothing is late.
+const SPREAD_HALVES_S: f32 = 10.0;
+/// How fast the earliest arrival a voice is measured against moves
+/// later, in ms a second, so that two devices' clocks running a little
+/// apart do not look like lateness.
+const DRIFT_MS_PER_S: f64 = 1.0;
+/// Pauses are shortened this much at a time when more of a voice waits
+/// than needs to.
+const SLICE_MS: usize = 5;
+/// How quiet counts as a pause: this much of how loud the voice gets.
+const PAUSE_OF_LOUD: f32 = 0.1;
+/// Quieter than this is a pause whatever the voice.
+const SILENT: f32 = 1e-4;
+/// Slices of a pause that always stay, so that a word's end is whole.
+const PAUSE_KEPT: usize = 2;
+/// Seconds of sound over which how loud a voice gets is forgotten by
+/// half.
+const LOUD_HALVES_S: f32 = 2.0;
+
+/// How long a packet plays: an Opus packet says, 10 to 60 ms; Codec2's
+/// are always 120, or 240 at minimal quality.
+pub fn packet_duration(codec: Codec, packet: &[u8]) -> std::time::Duration {
+    let samples = match codec.codec2() {
+        None => opusic_c::utils::get_nb_samples(codec.kept_packet(packet), SampleRate::Hz48000)
+            .unwrap_or(FRAME_SAMPLES)
+            .min(MAX_PACKET_SAMPLES),
+        Some(shape) => shape.samples() * (SAMPLE_RATE / CODEC2_RATE) as usize,
+    };
+    std::time::Duration::from_micros(samples as u64 * 1_000_000 / u64::from(SAMPLE_RATE))
+}
+
+/// How long the microphone stays on after the talk key comes up, so the
+/// last word is not clipped.
+const HANG_MS: u64 = 200;
+
+// ---------------------------------------------------------------------------
+// Resampling
+// ---------------------------------------------------------------------------
+
+/// A streaming resampler for a fixed pair of rates: rubato's FFT
+/// resampler, fed in 10 ms chunks, the rest kept for the next call.
+pub struct Resampler {
+    inner: Option<rubato::Fft<f32>>,
+    pending: Vec<f32>,
+    chunk: Vec<f32>,
+}
+
+impl Resampler {
+    pub fn new(from: u32, to: u32) -> Self {
+        let inner = (from != to && from > 0 && to > 0)
+            .then(|| {
+                rubato::Fft::<f32>::new(
+                    from as usize,
+                    to as usize,
+                    (from as usize / 100).max(64),
+                    1,
+                    rubato::FixedSync::Input,
+                )
+            })
+            .and_then(|r| {
+                r.map_err(|e| tracing::warn!("no resampler from {from} to {to} Hz: {e}"))
+                    .ok()
+            });
+        Resampler {
+            inner,
+            pending: Vec::new(),
+            chunk: Vec::new(),
+        }
+    }
+
+    pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        use rubato::Resampler as _;
+        use rubato::audioadapter_buffers::direct::InterleavedSlice;
+        let Some(r) = self.inner.as_mut() else {
+            out.extend_from_slice(input);
+            return;
+        };
+        self.pending.extend_from_slice(input);
+        loop {
+            let need = r.input_frames_next();
+            if self.pending.len() < need {
+                break;
+            }
+            let room = r.output_frames_next();
+            self.chunk.resize(room, 0.0);
+            let done = InterleavedSlice::new(&self.pending[..need], 1, need)
+                .map_err(|e| e.to_string())
+                .and_then(|input| {
+                    let mut output = InterleavedSlice::new_mut(&mut self.chunk, 1, room)
+                        .map_err(|e| e.to_string())?;
+                    r.process_into_buffer(&input, &mut output, None)
+                        .map_err(|e| e.to_string())
+                });
+            match done {
+                Ok((used, made)) => {
+                    out.extend_from_slice(&self.chunk[..made]);
+                    self.pending.drain(..used.max(1).min(self.pending.len()));
+                }
+                Err(e) => {
+                    tracing::warn!("resampling failed: {e}");
+                    self.pending.clear();
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// A whole clip at another rate, with nothing held back.
+pub fn resample_all(from: u32, to: u32, input: &[f32]) -> Vec<f32> {
+    use rubato::Resampler as _;
+    use rubato::audioadapter_buffers::direct::InterleavedSlice;
+    if from == to || input.is_empty() {
+        return input.to_vec();
+    }
+    let result = (|| -> anyhow::Result<Vec<f32>> {
+        let mut r = rubato::Fft::<f32>::new(
+            from as usize,
+            to as usize,
+            1024,
+            1,
+            rubato::FixedSync::Input,
+        )?;
+        let len = r.process_all_needed_output_len(input.len());
+        let mut out = vec![0.0; len];
+        let source = InterleavedSlice::new(input, 1, input.len())?;
+        let mut target = InterleavedSlice::new_mut(&mut out, 1, len)?;
+        let (_, made) = r.process_all_into_buffer(&source, &mut target, input.len(), None)?;
+        out.truncate(made);
+        Ok(out)
+    })();
+    result.unwrap_or_else(|e| {
+        // Heard at the wrong pitch rather than not at all.
+        tracing::warn!("could not resample a sound: {e:#}");
+        input.to_vec()
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Capture and encoding
+// ---------------------------------------------------------------------------
+
+enum Chunk {
+    /// Mono samples at the device rate.
+    Samples(MicBuf),
+    /// Talk turn n begins, at this quality, in packets this long: drop
+    /// anything left over.
+    Reset(u64, Quality, PacketLength),
+    /// Talk turn n goes on in packets this long, from its next packet.
+    /// Ignored when another turn has begun since.
+    Length(u64, PacketLength),
+    /// Talk turn n ended: encode what is left, then send the end marker.
+    /// Ignored when another turn has begun since.
+    Flush(u64),
+}
+
+/// Which talk turn the microphone sends, kept in one atomic so the
+/// microphone, the engine and the hang-time thread always agree: a late end
+/// of one turn can never switch off the turn after it.
+#[derive(Default)]
+struct TurnGate {
+    /// The last turn number handed out.
+    last: AtomicU64,
+    /// The turn being sent, or 0 for none.
+    active: AtomicU64,
+}
+
+impl TurnGate {
+    /// A new turn's number; it is not sent until [`TurnGate::open`].
+    fn next(&self) -> u64 {
+        self.last.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn open(&self, turn: u64) {
+        self.active.store(turn, Ordering::SeqCst);
+    }
+
+    fn current(&self) -> u64 {
+        self.active.load(Ordering::SeqCst)
+    }
+
+    fn is_open(&self) -> bool {
+        self.active.load(Ordering::Relaxed) != 0
+    }
+
+    /// Whether the microphone's sound is wanted: in a turn, or while VOX
+    /// listens for you to speak. Kept on this computer either way.
+    fn wanted(&self) -> bool {
+        self.is_open() || crate::audio_settings::vox_on()
+    }
+
+    /// Ends `turn` if it is still the one being sent.
+    fn close(&self, turn: u64) -> bool {
+        turn != 0
+            && self
+                .active
+                .compare_exchange(turn, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[path = "audio_openal.rs"]
+mod openal;
+
+#[cfg(target_os = "android")]
+#[path = "audio_aaudio.rs"]
+mod aaudio;
+#[cfg(target_os = "android")]
+pub use aaudio::{
+    AndroidAudio, InputPreset, InputRoute, OutputRoute, VoiceUsage, use_android_audio,
+};
+
+/// Tells the app a sound is played, or would be if it were on, so a phone
+/// can vibrate for it.
+fn told(tone: Tone) {
+    #[cfg(target_os = "android")]
+    aaudio::tone_played(tone);
+    #[cfg(not(target_os = "android"))]
+    let _ = tone;
+}
+
+/// What keeps sound going: a cpal stream, on Linux an OpenAL thread, or on
+/// Android an AAudio one.
+enum Running {
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    Cpal(#[allow(dead_code)] cpal::Stream),
+    /// No device: whoever holds the [`Pull`] takes the sound.
+    Pulled,
+    #[cfg(target_os = "linux")]
+    OpenAl(#[allow(dead_code)] openal::Worker),
+    #[cfg(target_os = "android")]
+    AAudio(#[allow(dead_code)] aaudio::Worker),
+}
+
+/// Whether to use OpenAL Soft: on Linux unless `HEIMDALL_AUDIO=alsa` (or
+/// `cpal`) says to use ALSA through cpal.
+#[cfg(target_os = "linux")]
+fn use_openal() -> bool {
+    !matches!(
+        std::env::var("HEIMDALL_AUDIO").as_deref(),
+        Ok("alsa" | "cpal")
+    )
+}
+
+/// Gets OpenAL Soft ready for a terminal program: it is kept from
+/// printing its own warnings over the screen, unless `ALSOFT_LOGLEVEL`
+/// asks for them, and `driver` (`pipewire`, `pulse`, `alsa`, `oss`)
+/// chooses its sound system. Call it first thing, before any other thread
+/// starts.
+#[cfg(target_os = "linux")]
+pub fn prepare_openal(driver: Option<&str>) {
+    // SAFETY: called before other threads exist, as documented above.
+    unsafe {
+        if std::env::var_os("ALSOFT_LOGLEVEL").is_none() {
+            std::env::set_var("ALSOFT_LOGLEVEL", "0");
+        }
+        if let Some(driver) = driver.filter(|d| !d.trim().is_empty()) {
+            std::env::set_var("ALSOFT_DRIVERS", driver.trim());
+        }
+    }
+}
+
+/// Rung when a microphone or speakers in use went away (unplugged, or
+/// turned off), so the engine opens what there is now.
+static DEVICE_GONE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Waits until a device in use goes away.
+pub(crate) async fn device_gone() {
+    DEVICE_GONE.notified().await;
+}
+
+#[cfg(not(target_os = "android"))]
+fn gone(err: &cpal::Error) {
+    if matches!(
+        err.kind(),
+        cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::DeviceChanged
+    ) {
+        DEVICE_GONE.notify_one();
+    }
+}
+
+/// Buffers for microphone sound, used again and again: the device's
+/// callback, which must not wait, takes one here instead of asking for
+/// memory, and the buffer comes back once the encoder is done with it.
+static SPARE: std::sync::LazyLock<crossbeam_queue::ArrayQueue<Vec<f32>>> =
+    std::sync::LazyLock::new(|| crossbeam_queue::ArrayQueue::new(MIC_QUEUE + 8));
+
+/// A piece of microphone sound, in a buffer that goes back to [`SPARE`]
+/// when it is dropped, wherever that is.
+struct MicBuf(Vec<f32>);
+
+impl MicBuf {
+    /// A spare buffer, filled with `samples`.
+    fn filled(samples: impl Iterator<Item = f32>) -> MicBuf {
+        let mut buf = SPARE.pop().unwrap_or_default();
+        buf.clear();
+        buf.extend(samples);
+        MicBuf(buf)
+    }
+}
+
+impl From<Vec<f32>> for MicBuf {
+    fn from(samples: Vec<f32>) -> MicBuf {
+        MicBuf(samples)
+    }
+}
+
+impl std::ops::Deref for MicBuf {
+    type Target = [f32];
+    fn deref(&self) -> &[f32] {
+        &self.0
+    }
+}
+
+impl Drop for MicBuf {
+    fn drop(&mut self) {
+        let buf = std::mem::take(&mut self.0);
+        if buf.capacity() > 0 {
+            // A full pool lets it go.
+            let _ = SPARE.push(buf);
+        }
+    }
+}
+
+/// How many pieces of microphone sound may wait for the encoder: more
+/// than a second's worth, as a device gives pieces of 5 ms or more.
+/// Past that, while the encoder is stuck, sound is
+/// dropped rather than kept without end.
+const MIC_QUEUE: usize = 256;
+
+/// Microphone input. Audio is only encoded while a talk turn is active.
+pub struct Capture {
+    _running: Running,
+    gate: Arc<TurnGate>,
+    chunks: std_mpsc::SyncSender<Chunk>,
+    pub device_name: String,
+    voice: VoiceHook,
+}
+
+/// What the microphone has to tell the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MicNews {
+    /// VOX heard you start speaking (true), or stop (false).
+    Speaking(bool),
+    /// This device could not keep up with the microphone's own
+    /// processing (echo cancellation, automatic gain, noise suppression):
+    /// true when it was turned off for the rest of the turn, as
+    /// [`crate::audio_settings::WhenTooSlow`] says.
+    TooSlow { turned_off: bool },
+}
+
+/// Where [`MicNews`] goes.
+type VoiceHook = Arc<Mutex<Option<Box<dyn Fn(MicNews) + Send>>>>;
+
+impl Capture {
+    /// Starts the default microphone. Each encoded packet of voice is sent
+    /// on `packets`; an empty packet marks the end of a talk turn.
+    #[cfg(target_os = "android")]
+    pub fn start(packets: tokio::sync::mpsc::UnboundedSender<Vec<u8>>) -> anyhow::Result<Self> {
+        let gate = Arc::new(TurnGate::default());
+        let (chunks_tx, chunks_rx) = std_mpsc::sync_channel(MIC_QUEUE);
+        let voice = VoiceHook::default();
+        std::thread::Builder::new()
+            .name("opus-encoder".into())
+            .spawn({
+                let voice = voice.clone();
+                move || encoder_thread(SAMPLE_RATE, chunks_rx, packets, voice)
+            })
+            .context("starting encoder thread")?;
+        let (worker, device_name) = aaudio::capture(gate.clone(), chunks_tx.clone())?;
+        Ok(Capture {
+            _running: Running::AAudio(worker),
+            gate,
+            chunks: chunks_tx,
+            device_name,
+            voice,
+        })
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn start(packets: tokio::sync::mpsc::UnboundedSender<Vec<u8>>) -> anyhow::Result<Self> {
+        #[cfg(target_os = "linux")]
+        if use_openal() {
+            let gate = Arc::new(TurnGate::default());
+            let (chunks_tx, chunks_rx) = std_mpsc::sync_channel(MIC_QUEUE);
+            let voice = VoiceHook::default();
+            let wanted = crate::audio_settings::get().microphone;
+            match openal::capture(gate.clone(), chunks_tx.clone(), wanted) {
+                Ok((worker, device_name)) => {
+                    std::thread::Builder::new()
+                        .name("opus-encoder".into())
+                        .spawn({
+                            let voice = voice.clone();
+                            move || encoder_thread(SAMPLE_RATE, chunks_rx, packets, voice)
+                        })
+                        .context("starting encoder thread")?;
+                    return Ok(Capture {
+                        _running: Running::OpenAl(worker),
+                        gate,
+                        chunks: chunks_tx,
+                        device_name,
+                        voice,
+                    });
+                }
+                Err(e) => tracing::info!("microphone through OpenAL: {e:#}; trying ALSA"),
+            }
+        }
+        let host = cpal::default_host();
+        let wanted = crate::audio_settings::get().microphone;
+        let chosen = wanted.as_deref().and_then(|name| {
+            let found = host.input_devices().ok()?.find(|d| device_label(d) == name);
+            if found.is_none() {
+                tracing::info!("the chosen microphone is not here; using the default");
+            }
+            found
+        });
+        let device = chosen
+            .or_else(|| host.default_input_device())
+            .ok_or_else(|| anyhow!("no microphone found"))?;
+        let device_name = device_label(&device);
+        let supported = device
+            .default_input_config()
+            .context("reading microphone settings")?;
+        let format = supported.sample_format();
+        let config: StreamConfig = supported.into();
+        let rate = config.sample_rate;
+        let channels = config.channels as usize;
+
+        let gate = Arc::new(TurnGate::default());
+        let (chunks_tx, chunks_rx) = std_mpsc::sync_channel(MIC_QUEUE);
+        let voice = VoiceHook::default();
+
+        std::thread::Builder::new()
+            .name("opus-encoder".into())
+            .spawn({
+                let voice = voice.clone();
+                move || encoder_thread(rate, chunks_rx, packets, voice)
+            })
+            .context("starting encoder thread")?;
+
+        let stream = match format {
+            SampleFormat::F32 => build_input::<f32>(&device, config, channels, &gate, &chunks_tx),
+            SampleFormat::I16 => build_input::<i16>(&device, config, channels, &gate, &chunks_tx),
+            SampleFormat::I32 => build_input::<i32>(&device, config, channels, &gate, &chunks_tx),
+            SampleFormat::U16 => build_input::<u16>(&device, config, channels, &gate, &chunks_tx),
+            other => return Err(anyhow!("microphone sample format {other} is not supported")),
+        }?;
+        stream.play().context("starting microphone")?;
+
+        Ok(Capture {
+            _running: Running::Cpal(stream),
+            gate,
+            chunks: chunks_tx,
+            device_name,
+            voice,
+        })
+    }
+
+    /// Everything the microphone has to tell: with voice activity on,
+    /// when you start speaking and when you stop, and that this device
+    /// could not keep up.
+    pub fn on_news(&self, news: impl Fn(MicNews) + Send + 'static) {
+        *self.voice.lock() = Some(Box::new(news));
+    }
+
+    /// Starts a turn, sent at `quality` in packets of `length`.
+    pub fn begin_turn(&self, quality: Quality, length: PacketLength) {
+        let turn = self.gate.next();
+        // The encoder hears of the turn before any of its samples.
+        let _ = self.chunks.send(Chunk::Reset(turn, quality, length));
+        self.gate.open(turn);
+    }
+
+    /// The turn goes on in packets of `length`, from its next packet:
+    /// the app found the connection worse or better. Nothing of what
+    /// was said is lost or sent twice.
+    pub fn packet_length(&self, length: PacketLength) {
+        let turn = self.gate.current();
+        if turn != 0 {
+            let _ = self.chunks.send(Chunk::Length(turn, length));
+        }
+    }
+
+    /// Ends the turn after a short hang time; the end marker follows the
+    /// last frame.
+    pub fn end_turn(&self) {
+        let turn = self.gate.current();
+        if turn == 0 {
+            return;
+        }
+        let (gate, chunks) = (self.gate.clone(), self.chunks.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(HANG_MS));
+            // A new turn began meanwhile: it carries on, and this one's end
+            // marker is not sent.
+            if gate.close(turn) {
+                let _ = chunks.send(Chunk::Flush(turn));
+            }
+        });
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn build_input<T>(
+    device: &cpal::Device,
+    config: StreamConfig,
+    channels: usize,
+    gate: &Arc<TurnGate>,
+    chunks: &std_mpsc::SyncSender<Chunk>,
+) -> anyhow::Result<cpal::Stream>
+where
+    T: SizedSample + Send + 'static,
+    f32: FromSample<T>,
+{
+    let gate = gate.clone();
+    let chunks = chunks.clone();
+    let stream = device.build_input_stream(
+        config,
+        move |data: &[T], _: &cpal::InputCallbackInfo| {
+            if !gate.wanted() {
+                return;
+            }
+            let mono = MicBuf::filled(data.chunks(channels).map(|frame| {
+                frame.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / channels as f32
+            }));
+            let _ = chunks.try_send(Chunk::Samples(mono));
+        },
+        |err| {
+            tracing::warn!("microphone error: {err}");
+            gone(&err);
+        },
+        None,
+    )?;
+    Ok(stream)
+}
+
+fn new_opus_encoder(quality: Quality) -> Encoder {
+    let mut enc =
+        Encoder::new(Channels::Mono, SampleRate::Hz48000, Application::Voip).expect("opus encoder");
+    // Very low keeps to the telephone's band, to 4 kHz, so its few bits
+    // go to the voice; medium to 8 kHz; high to all that was heard, 20.
+    let band = match quality {
+        Quality::VeryLow => Some(opusic_c::Bandwidth::Narrow),
+        Quality::Medium => Some(opusic_c::Bandwidth::Wide),
+        Quality::High => Some(opusic_c::Bandwidth::Full),
+        _ => None,
+    };
+    if let Some(band) = band {
+        enc.set_bandwidth(band).expect("set bandwidth");
+    }
+    enc.set_bitrate(Bitrate::Value(bitrate(quality)))
+        .expect("set bitrate");
+    enc.set_vbr(false).expect("set cbr");
+    enc.set_signal(Signal::Voice).expect("set signal");
+    enc.set_inband_fec(InbandFec::Mode1).expect("set fec");
+    enc.set_packet_loss(EXPECTED_LOSS_PERCENT)
+        .expect("set expected loss");
+    enc
+}
+
+/// The codec a turn is encoded with.
+enum VoiceEncoder {
+    Opus {
+        encoder: Encoder,
+        /// Each packet is followed by the one before it
+        /// ([`Codec::OpusTwice`]).
+        twice: bool,
+        /// The packet before, sent again with the next.
+        last: Vec<u8>,
+    },
+    Codec2(Box<Codec2Encoder>),
+}
+
+/// Codec2's encoder, with what it keeps between packets.
+struct Codec2Encoder {
+    shape: Codec2Shape,
+    codec: codec2::Codec2,
+    /// From 48 kHz to Codec2's 8.
+    down: Resampler,
+    /// Samples at 8 kHz not yet a whole packet.
+    low: Vec<f32>,
+    /// The packet before's frames, sent again with the next.
+    last: Vec<u8>,
+}
+
+impl VoiceEncoder {
+    fn new(quality: Quality) -> Self {
+        let codec = codec_of(quality);
+        match codec.codec2() {
+            None => VoiceEncoder::Opus {
+                encoder: new_opus_encoder(quality),
+                twice: codec == Codec::OpusTwice,
+                last: Vec::new(),
+            },
+            Some(shape) => VoiceEncoder::Codec2(Box::new(Codec2Encoder {
+                shape,
+                codec: codec2::Codec2::new(shape.mode),
+                down: Resampler::new(SAMPLE_RATE, CODEC2_RATE),
+                low: Vec::with_capacity(shape.samples() * 2),
+                last: Vec::new(),
+            })),
+        }
+    }
+
+    /// Encodes a packet's worth of samples at 48 kHz into `out`: one
+    /// packet, or for Codec2 as many as its resampler has made whole.
+    fn encode(&mut self, samples: &[f32], out: &mut Vec<Vec<u8>>) {
+        match self {
+            VoiceEncoder::Opus {
+                encoder,
+                twice,
+                last,
+            } => {
+                let mut packet = Vec::with_capacity(1275);
+                if let Err(e) = encoder.encode_float_to_vec(samples, &mut packet) {
+                    tracing::warn!("opus encode error: {e:?}");
+                    return;
+                }
+                if *twice {
+                    let this = packet.clone();
+                    // The first packet has none before it: itself.
+                    packet.extend_from_slice(if last.is_empty() { &this } else { last });
+                    *last = this;
+                }
+                out.push(packet);
+            }
+            VoiceEncoder::Codec2(c) => {
+                c.down.process(samples, &mut c.low);
+                c.packets(false, out);
+            }
+        }
+    }
+
+    /// The end of a turn: Codec2's last part packet, padded with silence.
+    fn finish(&mut self, out: &mut Vec<Vec<u8>>) {
+        if let VoiceEncoder::Codec2(c) = self {
+            c.packets(true, out);
+        }
+    }
+}
+
+impl Codec2Encoder {
+    /// The whole packets waiting; at the end of a turn (`end`), the rest
+    /// too, padded with silence.
+    fn packets(&mut self, end: bool, out: &mut Vec<Vec<u8>>) {
+        let samples = self.shape.samples();
+        if end && !self.low.is_empty() {
+            let whole = self.low.len().div_ceil(samples) * samples;
+            self.low.resize(whole, 0.0);
+        }
+        let mut speech = [0i16; CODEC2_FRAME_SAMPLES];
+        while self.low.len() >= samples {
+            let mut packet = vec![0u8; self.shape.bytes()];
+            let (frames, _) = self.low[..samples].as_chunks::<CODEC2_FRAME_SAMPLES>();
+            let bits = packet.chunks_exact_mut(self.shape.frame_bytes);
+            for (frame, bits) in frames.iter().zip(bits) {
+                for (s, f) in speech.iter_mut().zip(frame) {
+                    *s = (f.clamp(-1.0, 1.0) * I16_SCALE) as i16;
+                }
+                self.codec.encode(bits, &speech);
+            }
+            self.low.drain(..samples);
+            let this = packet.clone();
+            packet.extend_from_slice(&self.last);
+            self.last = this;
+            out.push(packet);
+        }
+    }
+}
+
+/// Turns microphone samples into the packets a turn sends: resampled to
+/// 48 kHz, cleaned up as the settings say, and encoded at the quality
+/// asked for, at a constant bitrate. For the desktop's own capture, and
+/// for apps that capture the microphone themselves (Android, through
+/// hermod-mobile).
+pub struct MicEncoder {
+    encoder: VoiceEncoder,
+    /// Samples at 48 kHz a packet holds.
+    frame: usize,
+    quality: Quality,
+    input_rate: u32,
+    /// What the microphone's sound goes through before it is encoded.
+    chain: MicChain,
+    pending: Vec<f32>,
+}
+
+impl MicEncoder {
+    /// For samples at `input_rate` Hz, mono, at the quality and in the
+    /// packets the settings say.
+    pub fn new(input_rate: u32) -> Self {
+        let settings = crate::audio_settings::get();
+        Self::with_quality(
+            input_rate,
+            settings
+                .quality
+                .fixed()
+                .unwrap_or(crate::audio_settings::QualityChoice::AUTO_START),
+            settings.packet_ms.fixed().unwrap_or_default(),
+        )
+    }
+
+    /// As [`MicEncoder::new`], at the quality given, in packets of
+    /// `length`. High needs a microphone that records at 44.1 or
+    /// 48 kHz: from a slower one it would only send more of the same,
+    /// so it is sent at standard.
+    pub fn with_quality(input_rate: u32, quality: Quality, length: PacketLength) -> Self {
+        let quality = if quality == Quality::High && input_rate < 44_100 {
+            Quality::Standard
+        } else {
+            quality
+        };
+        MicEncoder {
+            encoder: VoiceEncoder::new(quality),
+            frame: packet_samples(quality, length),
+            quality,
+            input_rate,
+            chain: MicChain::new(input_rate, ChainConfig::now(false)),
+            pending: Vec::with_capacity(MAX_PACKET_SAMPLES),
+        }
+    }
+
+    /// The quality it encodes at.
+    pub fn quality(&self) -> Quality {
+        self.quality
+    }
+
+    /// Packets from the next one on are `length` long, at standard and
+    /// high quality. What waits for a whole packet goes
+    /// into the first of them. Opus says each packet's length in the
+    /// packet, so a listener needs no word of it.
+    pub fn set_length(&mut self, length: PacketLength) {
+        self.frame = packet_samples(self.quality, length);
+    }
+
+    /// Takes samples; returns the packets now complete, in order.
+    pub fn push(&mut self, samples: &[f32]) -> Vec<Vec<u8>> {
+        let mut clean = Vec::with_capacity(samples.len() * 3);
+        self.chain.push(samples, &mut clean, &mut Vec::new());
+        self.encode(&clean)
+    }
+
+    /// Encodes sound already through the chain, at 48 kHz.
+    fn encode(&mut self, clean: &[f32]) -> Vec<Vec<u8>> {
+        self.pending.extend_from_slice(clean);
+        let mut packets = Vec::new();
+        while self.pending.len() >= self.frame {
+            self.encoder
+                .encode(&self.pending[..self.frame], &mut packets);
+            self.pending.drain(..self.frame);
+        }
+        packets
+    }
+
+    /// Ends a turn: what is left, padded with silence to whole packets.
+    /// Usually one packet or none; two when the denoiser held some back.
+    pub fn flush(&mut self) -> Vec<Vec<u8>> {
+        self.chain.drain(&mut self.pending);
+        let mut packets = Vec::new();
+        while !self.pending.is_empty() {
+            if self.pending.len() < self.frame {
+                self.pending.resize(self.frame, 0.0);
+            }
+            self.encoder
+                .encode(&self.pending[..self.frame], &mut packets);
+            self.pending.drain(..self.frame);
+        }
+        self.encoder.finish(&mut packets);
+        packets
+    }
+
+    /// Starts afresh for a new turn at `quality`, in packets of
+    /// `length`. The chain carries on, so echo cancellation stays
+    /// settled, unless the settings changed or it was lightened for the
+    /// turn before.
+    pub fn reset(&mut self, quality: Quality, length: PacketLength) {
+        let quality = if quality == Quality::High && self.input_rate < 44_100 {
+            Quality::Standard
+        } else {
+            quality
+        };
+        self.encoder = VoiceEncoder::new(quality);
+        self.frame = packet_samples(quality, length);
+        self.quality = quality;
+        self.pending.clear();
+        let wanted = ChainConfig::now(self.chain.config.vox);
+        if self.chain.lightened || self.chain.config != wanted {
+            self.chain = MicChain::new(self.input_rate, wanted);
+        }
+    }
+
+    /// Builds the chain again if the settings or VOX changed: between
+    /// turns only.
+    fn follow_settings(&mut self, vox: bool) {
+        let wanted = ChainConfig::now(vox);
+        if self.chain.config != wanted {
+            self.chain = MicChain::new(self.input_rate, wanted);
+        }
+    }
+
+    /// Whether any of the microphone's own processing is on.
+    fn processing(&self) -> bool {
+        self.chain.processing()
+    }
+
+    /// Drops the microphone's own processing for the rest of the turn,
+    /// on a device that cannot keep up with it.
+    fn lighten(&mut self) {
+        self.chain.lighten(&mut self.pending);
+    }
+}
+
+/// Which parts of the chain are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ChainConfig {
+    echo: bool,
+    noise: crate::audio_settings::NoiseSuppression,
+    gain: bool,
+    /// VOX listens: RNNoise runs for its reckoning of speech even with
+    /// noise suppression off.
+    vox: bool,
+}
+
+impl ChainConfig {
+    fn now(vox: bool) -> Self {
+        let s = crate::audio_settings::get();
+        ChainConfig {
+            echo: s.echo_cancellation,
+            noise: s.noise_suppression,
+            gain: s.auto_gain,
+            vox,
+        }
+    }
+}
+
+/// What the microphone goes through, in order: to 48 kHz at the
+/// microphone volume, echo taken
+/// out, then noise (RNNoise, whose reckoning of speech VOX uses, so it
+/// judges the cleaned sound, not the speakers or the room), then gain,
+/// which comes last so it does not lift the noise for the rest to fight.
+struct MicChain {
+    config: ChainConfig,
+    resampler: Resampler,
+    echo: Option<Processor>,
+    denoiser: Option<Denoiser>,
+    gain: Option<Processor>,
+    /// Its processing was dropped for a turn on a device too slow for it.
+    lightened: bool,
+}
+
+impl MicChain {
+    fn new(input_rate: u32, config: ChainConfig) -> Self {
+        use crate::audio_settings::NoiseSuppression;
+        let denoiser = if config.noise != NoiseSuppression::Off {
+            Denoiser::new(config.noise)
+        } else if config.vox {
+            Some(Denoiser::measuring())
+        } else {
+            None
+        };
+        MicChain {
+            config,
+            resampler: Resampler::new(input_rate, SAMPLE_RATE),
+            echo: Processor::with(config.echo, false),
+            denoiser,
+            gain: Processor::with(false, config.gain),
+            lightened: false,
+        }
+    }
+
+    /// The microphone's samples through the chain into `out`, and how
+    /// likely each 10 ms was speech into `speech` (when RNNoise runs).
+    fn push(&mut self, samples: &[f32], out: &mut Vec<f32>, speech: &mut Vec<f32>) {
+        let mut fresh = Vec::with_capacity(samples.len() * 3);
+        self.resampler.process(samples, &mut fresh);
+        let gain = crate::audio_settings::mic_gain();
+        if gain != 1.0 {
+            for s in &mut fresh {
+                *s = (*s * gain).clamp(-1.0, 1.0);
+            }
+        }
+        if let Some(p) = &mut self.echo {
+            fresh = p.run(&fresh);
+        }
+        if let Some(d) = &mut self.denoiser {
+            d.raw.extend_from_slice(&fresh);
+            fresh.clear();
+            d.run(&mut fresh);
+            speech.append(&mut d.heard);
+        }
+        match &mut self.gain {
+            Some(p) => out.extend(p.run(&fresh)),
+            None => out.extend_from_slice(&fresh),
+        }
+    }
+
+    /// What the denoiser held back, at a turn's end, into `out`.
+    fn drain(&mut self, out: &mut Vec<f32>) {
+        if let Some(d) = &mut self.denoiser {
+            let mut held = Vec::new();
+            d.drain(&mut held);
+            d.heard.clear();
+            match &mut self.gain {
+                Some(p) => out.extend(p.run(&held)),
+                None => out.extend(held),
+            }
+        }
+    }
+
+    fn processing(&self) -> bool {
+        use crate::audio_settings::NoiseSuppression;
+        self.echo.is_some()
+            || self.gain.is_some()
+            || self
+                .denoiser
+                .as_ref()
+                .is_some_and(|d| d.level != NoiseSuppression::Off)
+    }
+
+    /// Drops echo cancellation, noise suppression and gain until the next
+    /// turn; VOX keeps its reckoning of speech. What the denoiser held
+    /// back goes into `out`.
+    fn lighten(&mut self, out: &mut Vec<f32>) {
+        self.drain(out);
+        self.echo = None;
+        self.gain = None;
+        self.denoiser = self.config.vox.then(Denoiser::measuring);
+        self.lightened = true;
+    }
+}
+
+/// Whether encoding keeps up with the microphone: the time it takes
+/// against the time the sound lasts, over a couple of seconds at a time.
+#[derive(Default)]
+struct Pace {
+    audio: std::time::Duration,
+    work: std::time::Duration,
+}
+
+impl Pace {
+    /// Judged over this much sound.
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+    /// Busier than this, it cannot keep up for long: what it falls behind
+    /// by would wait in the queue, and the turn lag ever more.
+    const MOST: f64 = 0.85;
+
+    /// One piece of sound, and how long it took; true once a window was
+    /// too busy.
+    fn took(&mut self, audio: std::time::Duration, work: std::time::Duration) -> bool {
+        self.audio += audio;
+        self.work += work;
+        if self.audio < Self::WINDOW {
+            return false;
+        }
+        let slow = self.work.as_secs_f64() > self.audio.as_secs_f64() * Self::MOST;
+        *self = Pace::default();
+        slow
+    }
+}
+
+/// How many echo cancellers want what the speakers play: while any do,
+/// the mixer hands it over.
+static ECHO_REFERENCE: AtomicUsize = AtomicUsize::new(0);
+
+/// What the speakers played lately, at their rate, for echo cancellation
+/// to take out of the microphone: handed over by the mixer once a buffer,
+/// taken by the encoder.
+static FAR_END: Mutex<FarEnd> = Mutex::new(FarEnd {
+    rate: 0,
+    samples: std::collections::VecDeque::new(),
+});
+
+struct FarEnd {
+    rate: u32,
+    samples: std::collections::VecDeque<f32>,
+}
+
+/// At most this much of what the speakers played waits, in ms: older is
+/// too far from the microphone's sound to cancel.
+const FAR_END_MS: usize = 300;
+
+/// Echo cancellation and automatic gain, from WebRTC's audio processing
+/// (the sonora crate), on 10 ms of 48 kHz microphone at a time.
+struct Processor {
+    apm: sonora::AudioProcessing,
+    echo: bool,
+    /// Microphone not yet a whole 10 ms.
+    raw: Vec<f32>,
+    /// What the speakers played, not yet a whole 10 ms, and their rate.
+    far: Vec<f32>,
+    far_rate: u32,
+}
+
+impl Processor {
+    const FRAME: usize = SAMPLE_RATE as usize / 100;
+
+    #[cfg(test)]
+    fn new(settings: &crate::audio_settings::AudioSettings) -> Option<Self> {
+        Self::with(settings.echo_cancellation, settings.auto_gain)
+    }
+
+    /// Echo cancellation, automatic gain, both or (`None`) neither.
+    fn with(echo: bool, gain: bool) -> Option<Self> {
+        use sonora::config::{EchoCanceller, GainController2};
+        if !echo && !gain {
+            return None;
+        }
+        let config = sonora::Config {
+            echo_canceller: echo.then(EchoCanceller::default),
+            gain_controller2: gain.then(|| GainController2 {
+                adaptive_digital: Some(Default::default()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let apm = sonora::AudioProcessing::builder()
+            .config(config)
+            .capture_config(sonora::StreamConfig::new(SAMPLE_RATE, 1))
+            .render_config(sonora::StreamConfig::new(SAMPLE_RATE, 1))
+            .build();
+        // Only what is played from now on counts.
+        FAR_END.lock().samples.clear();
+        if echo {
+            ECHO_REFERENCE.fetch_add(1, Ordering::Relaxed);
+        }
+        Some(Processor {
+            apm,
+            echo,
+            raw: Vec::with_capacity(Self::FRAME * 4),
+            far: Vec::new(),
+            far_rate: 0,
+        })
+    }
+
+    /// Takes 48 kHz microphone samples; returns those processed, a whole
+    /// 10 ms at a time.
+    fn run(&mut self, input: &[f32]) -> Vec<f32> {
+        self.raw.extend_from_slice(input);
+        let mut out = Vec::with_capacity(self.raw.len());
+        let mut frame = [0.0f32; Self::FRAME];
+        while self.raw.len() >= Self::FRAME {
+            if self.echo {
+                self.render();
+            }
+            let done = self
+                .apm
+                .process_capture_f32(&[&self.raw[..Self::FRAME]], &mut [&mut frame[..]]);
+            match done {
+                Ok(()) => out.extend_from_slice(&frame),
+                Err(e) => {
+                    tracing::debug!("audio processing: {e:?}");
+                    out.extend_from_slice(&self.raw[..Self::FRAME]);
+                }
+            }
+            self.raw.drain(..Self::FRAME);
+        }
+        out
+    }
+
+    /// Gives the echo canceller what the speakers played since last time.
+    fn render(&mut self) {
+        {
+            let mut far = FAR_END.lock();
+            if far.rate != self.far_rate {
+                self.far_rate = far.rate;
+                self.far.clear();
+            }
+            self.far.extend(far.samples.drain(..));
+        }
+        if self.far_rate == 0 {
+            return;
+        }
+        let n = self.far_rate as usize / 100;
+        let config = sonora::StreamConfig::new(self.far_rate, 1);
+        let mut dest = vec![0.0f32; n];
+        while self.far.len() >= n {
+            let _ = self.apm.process_render_f32_with_config(
+                &[&self.far[..n]],
+                &config,
+                &config,
+                &mut [&mut dest[..]],
+            );
+            self.far.drain(..n);
+        }
+    }
+}
+
+impl Drop for Processor {
+    fn drop(&mut self) {
+        if self.echo {
+            ECHO_REFERENCE.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// How much of the moment before VOX heard you goes at the start of its
+/// turn, in ms.
+const VOX_PREROLL_MS: usize = 300;
+
+/// When VOX opens and closes, from how likely each 10 ms is speech: open
+/// after a few likely frames in a row, closed once it has been quiet for
+/// the hang time.
+struct VoxGate {
+    threshold: f32,
+    /// Frames of likely speech in a row before VOX opens, so a click or
+    /// a cough does not.
+    start_frames: u32,
+    hang_frames: u32,
+    likely: u32,
+    quiet: u32,
+    speaking: bool,
+    /// The settings it was made with: sensitivity and hang.
+    config: (crate::audio_settings::VoxSensitivity, u16),
+}
+
+impl VoxGate {
+    fn from_settings(sensitivity: crate::audio_settings::VoxSensitivity, hang_ms: u16) -> Self {
+        VoxGate {
+            config: (sensitivity, hang_ms),
+            ..Self::new(sensitivity.speech(), sensitivity.start_ms(), hang_ms)
+        }
+    }
+
+    fn new(threshold: f32, start_ms: u16, hang_ms: u16) -> Self {
+        VoxGate {
+            config: Default::default(),
+            threshold,
+            start_frames: (u32::from(start_ms) / 10).max(1),
+            hang_frames: (u32::from(hang_ms) / 10).max(1),
+            likely: 0,
+            quiet: 0,
+            speaking: false,
+        }
+    }
+
+    /// One frame's chance of speech; a change, if there is one.
+    fn frame(&mut self, speech: f32) -> Option<bool> {
+        let likely = speech >= self.threshold;
+        if likely {
+            self.likely += 1;
+            self.quiet = 0;
+        } else {
+            self.likely = 0;
+            self.quiet += 1;
+        }
+        if !self.speaking && self.likely >= self.start_frames {
+            self.speaking = true;
+            return Some(true);
+        }
+        if self.speaking && self.quiet >= self.hang_frames {
+            self.speaking = false;
+            return Some(false);
+        }
+        None
+    }
+}
+
+/// Takes noise out of the microphone with RNNoise, 10 ms at a time. Its
+/// output comes one frame (10 ms) after its input.
+struct Denoiser {
+    level: crate::audio_settings::NoiseSuppression,
+    state: Box<nnnoiseless::DenoiseState<'static>>,
+    /// Resampled input not yet a whole frame.
+    raw: Vec<f32>,
+    /// The frame before, as it came: what Low mixes back in, in step
+    /// with the denoised output.
+    dry: Vec<f32>,
+    /// How much of the voice High lets through now, 0 to 1; it eases
+    /// between frames so the gate does not click.
+    open: f32,
+    /// Frames since High last heard speech.
+    quiet_frames: u32,
+    /// Whether any sound came in: if none did, there is nothing held back.
+    fed: bool,
+    /// How likely each frame run was speech, by RNNoise's reckoning, for
+    /// VOX: taken by the chain.
+    heard: Vec<f32>,
+}
+
+impl Denoiser {
+    /// Speech this likely, by RNNoise's reckoning, opens High's gate.
+    const SPEECH: f32 = 0.5;
+    /// High keeps its gate open this many frames (300 ms) after speech,
+    /// so the ends of words are not cut.
+    const HANG_FRAMES: u32 = 30;
+    /// How much of the original sound Low mixes back in.
+    const LOW_DRY: f32 = 0.3;
+
+    fn new(level: crate::audio_settings::NoiseSuppression) -> Option<Self> {
+        use crate::audio_settings::NoiseSuppression;
+        if level == NoiseSuppression::Off {
+            return None;
+        }
+        Some(Denoiser {
+            level,
+            state: nnnoiseless::DenoiseState::new(),
+            raw: Vec::with_capacity(nnnoiseless::DenoiseState::FRAME_SIZE * 4),
+            dry: vec![0.0; nnnoiseless::DenoiseState::FRAME_SIZE],
+            open: 0.0,
+            quiet_frames: Self::HANG_FRAMES,
+            fed: false,
+            heard: Vec::new(),
+        })
+    }
+
+    /// Only RNNoise's reckoning of speech, for VOX: the sound passes
+    /// through as it came, one frame late like the rest.
+    fn measuring() -> Self {
+        Denoiser {
+            level: crate::audio_settings::NoiseSuppression::Off,
+            state: nnnoiseless::DenoiseState::new(),
+            raw: Vec::with_capacity(nnnoiseless::DenoiseState::FRAME_SIZE * 4),
+            dry: vec![0.0; nnnoiseless::DenoiseState::FRAME_SIZE],
+            open: 0.0,
+            quiet_frames: Self::HANG_FRAMES,
+            fed: false,
+            heard: Vec::new(),
+        }
+    }
+
+    /// Denoises every whole frame in `raw` into `out`.
+    fn run(&mut self, out: &mut Vec<f32>) {
+        use crate::audio_settings::NoiseSuppression;
+        const N: usize = nnnoiseless::DenoiseState::FRAME_SIZE;
+        let mut input = [0.0f32; N];
+        let mut output = [0.0f32; N];
+        while self.raw.len() >= N {
+            self.fed = true;
+            for (i, s) in input.iter_mut().zip(self.raw.drain(..N)) {
+                *i = s * PCM_SCALE;
+            }
+            let speech = self.state.process_frame(&mut output, &input);
+            self.heard.push(speech);
+            let start = out.len();
+            if self.level == NoiseSuppression::Off {
+                out.extend_from_slice(&self.dry);
+            } else {
+                out.extend(output.iter().map(|s| s / PCM_SCALE));
+            }
+            match self.level {
+                NoiseSuppression::Low => {
+                    for (o, d) in out[start..].iter_mut().zip(&self.dry) {
+                        *o = *o * (1.0 - Self::LOW_DRY) + d * Self::LOW_DRY;
+                    }
+                }
+                NoiseSuppression::High => {
+                    if speech >= Self::SPEECH {
+                        self.quiet_frames = 0;
+                    } else {
+                        self.quiet_frames = self.quiet_frames.saturating_add(1);
+                    }
+                    let target = if self.quiet_frames <= Self::HANG_FRAMES {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    let from = self.open;
+                    for (k, o) in out[start..].iter_mut().enumerate() {
+                        let t = (k + 1) as f32 / N as f32;
+                        *o *= from + (target - from) * t;
+                    }
+                    self.open = target;
+                }
+                _ => {}
+            }
+            // The frame just in, for Low to mix with the next output.
+            for (d, i) in self.dry.iter_mut().zip(&input) {
+                *d = i / PCM_SCALE;
+            }
+        }
+    }
+
+    /// The end of a turn: the last part frame, padded with silence, and
+    /// the frame held back, into `out`.
+    fn drain(&mut self, out: &mut Vec<f32>) {
+        const N: usize = nnnoiseless::DenoiseState::FRAME_SIZE;
+        let rest = self.raw.len();
+        if rest == 0 && !self.fed {
+            return;
+        }
+        if rest > 0 {
+            self.raw.resize(N, 0.0);
+        }
+        // One more frame of silence brings out the one held back.
+        self.raw.resize(self.raw.len() + N, 0.0);
+        self.run(out);
+        // Only what came in, and what was held back, goes out: not the
+        // padding.
+        let padding = if rest > 0 { N - rest } else { 0 };
+        out.truncate(out.len() - padding);
+        // Nothing is held back now, until more comes.
+        self.fed = false;
+    }
+}
+
+fn encoder_thread(
+    device_rate: u32,
+    chunks: std_mpsc::Receiver<Chunk>,
+    packets: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    voice: VoiceHook,
+) {
+    let mut encoder = MicEncoder::new(device_rate);
+    let mut turn = 0;
+    // Whether a turn's sound is being encoded.
+    let mut sending = false;
+    let mut vox: Option<VoxGate> = None;
+    let mut vox_checked: Option<std::time::Instant> = None;
+    // The moment before VOX heard you, through the chain at 48 kHz, sent
+    // at the start of its turn so the first word is whole. Never sent for
+    // a turn VOX did not start.
+    let preroll_most = SAMPLE_RATE as usize * VOX_PREROLL_MS / 1000;
+    let mut preroll: std::collections::VecDeque<f32> = std::collections::VecDeque::new();
+    let tell = |news: MicNews| {
+        if let Some(heard) = &*voice.lock() {
+            heard(news);
+        }
+    };
+    let mut pace = Pace::default();
+    // Lightened this turn already.
+    let mut lightened = false;
+    let mut clean = Vec::new();
+    let mut speech = Vec::new();
+
+    while let Ok(chunk) = chunks.recv() {
+        match chunk {
+            Chunk::Reset(new, quality, length) => {
+                // The turn before was not flushed: its end marker goes
+                // out now, so what came of it is not taken as this one's.
+                if sending && packets.send(Vec::new()).is_err() {
+                    return;
+                }
+                turn = new;
+                sending = true;
+                sending_changed(true);
+                encoder.reset(quality, length);
+                pace = Pace::default();
+                lightened = false;
+                let heard = vox.as_ref().is_some_and(|v| v.speaking);
+                let early: Vec<f32> = preroll.drain(..).collect();
+                if heard {
+                    for frame in encoder.encode(&early) {
+                        if packets.send(frame).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+            Chunk::Samples(samples) => {
+                // VOX's settings are looked at about once a second; the
+                // chain's too, between turns.
+                if vox_checked.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
+                    vox_checked = Some(std::time::Instant::now());
+                    let settings = crate::audio_settings::get();
+                    let wanted = settings
+                        .vox
+                        .then_some((settings.vox_sensitivity, settings.vox_hang_ms));
+                    if vox.as_ref().map(|v| v.config) != wanted {
+                        if vox.take().is_some_and(|v| v.speaking) {
+                            tell(MicNews::Speaking(false));
+                        }
+                        vox = wanted.map(|(s, h)| VoxGate::from_settings(s, h));
+                    }
+                    if !sending {
+                        encoder.follow_settings(vox.is_some());
+                    }
+                }
+                // Not talking and not listening: nothing to do.
+                if !sending && vox.is_none() {
+                    continue;
+                }
+                let started = std::time::Instant::now();
+                clean.clear();
+                speech.clear();
+                encoder.chain.push(&samples, &mut clean, &mut speech);
+                if let Some(v) = &mut vox {
+                    for &p in &speech {
+                        if let Some(heard) = v.frame(p) {
+                            tell(MicNews::Speaking(heard));
+                        }
+                    }
+                }
+                if !sending {
+                    preroll.extend(&clean);
+                    let over = preroll.len().saturating_sub(preroll_most);
+                    preroll.drain(..over);
+                    continue;
+                }
+                let frames = encoder.encode(&clean);
+                let audio = std::time::Duration::from_secs_f64(
+                    samples.len() as f64 / f64::from(device_rate),
+                );
+                if pace.took(audio, started.elapsed()) && !lightened && encoder.processing() {
+                    use crate::audio_settings::WhenTooSlow;
+                    lightened = true;
+                    match crate::audio_settings::get().when_too_slow {
+                        WhenTooSlow::TurnOff => {
+                            encoder.lighten();
+                            tracing::warn!(
+                                "the device could not keep up: microphone processing off for this turn"
+                            );
+                            tell(MicNews::TooSlow { turned_off: true });
+                        }
+                        WhenTooSlow::Warn => {
+                            tracing::warn!(
+                                "the device could not keep up with the microphone's processing"
+                            );
+                            tell(MicNews::TooSlow { turned_off: false });
+                        }
+                        WhenTooSlow::Nothing => {
+                            tracing::warn!(
+                                "the device could not keep up with the microphone's processing"
+                            );
+                        }
+                    }
+                }
+                for frame in frames {
+                    if packets.send(frame).is_err() {
+                        return;
+                    }
+                }
+            }
+            Chunk::Length(of, length) => {
+                if sending && of == turn {
+                    encoder.set_length(length);
+                }
+            }
+            Chunk::Flush(ended) if ended != turn => {}
+            Chunk::Flush(_) => {
+                sending = false;
+                sending_changed(false);
+                for frame in encoder.flush() {
+                    if packets.send(frame).is_err() {
+                        return;
+                    }
+                }
+                if packets.send(Vec::new()).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+    if sending {
+        sending_changed(false);
+    }
+}
+
+/// Tells the app your voice started or stopped going out: on Android,
+/// for audio focus and the call audio mode, which listening alone (VOX
+/// waiting) does not need.
+fn sending_changed(sending: bool) {
+    #[cfg(target_os = "android")]
+    aaudio::input_sending(sending);
+    #[cfg(not(target_os = "android"))]
+    let _ = sending;
+}
+
+// ---------------------------------------------------------------------------
+// Decoding
+// ---------------------------------------------------------------------------
+
+/// The codec an incoming turn is decoded with, and its resampler to the
+/// speakers' rate.
+enum VoiceDecoder {
+    Opus {
+        decoder: Decoder,
+        /// Each packet is followed by the one before it
+        /// ([`Codec::OpusTwice`]).
+        twice: bool,
+    },
+    Codec2(Box<codec2::Codec2>, Codec2Shape),
+}
+
+/// Decodes one incoming talk turn and converts it to the speaker's rate.
+pub struct StreamDecoder {
+    decoder: VoiceDecoder,
+    resampler: Resampler,
+    next_seq: u32,
+    /// Packets that came before one sent ahead of them, by number: held
+    /// a moment for the one missing, as the network can reorder them.
+    early: std::collections::BTreeMap<u32, Vec<u8>>,
+    /// How long the last packet was, in samples: what a lost one is
+    /// taken to have been.
+    last: usize,
+}
+
+impl StreamDecoder {
+    pub fn new(output_rate: u32, codec: Codec) -> Self {
+        let (decoder, rate) = match codec.codec2() {
+            None => (
+                VoiceDecoder::Opus {
+                    decoder: Decoder::new(Channels::Mono, SampleRate::Hz48000)
+                        .expect("opus decoder"),
+                    twice: codec == Codec::OpusTwice,
+                },
+                SAMPLE_RATE,
+            ),
+            Some(shape) => (
+                VoiceDecoder::Codec2(Box::new(codec2::Codec2::new(shape.mode)), shape),
+                CODEC2_RATE,
+            ),
+        };
+        StreamDecoder {
+            decoder,
+            resampler: Resampler::new(rate, output_rate),
+            next_seq: 0,
+            early: std::collections::BTreeMap::new(),
+            last: FRAME_SAMPLES,
+        }
+    }
+
+    /// How long packets are held for one missing before they are played
+    /// without it, in ms: well inside the wait before a voice plays. One
+    /// packet is always held, however long.
+    const REORDER_HOLD_MS: usize = 40;
+
+    /// A gap in the numbers this long or longer, in packets (ten seconds
+    /// of the shortest, 10 ms), is not filled in: the turn carries on
+    /// from the packet after it, as after a connection that was down.
+    const LONG_GAP: u32 = 1000;
+
+    /// How long one packet plays, in ms.
+    fn packet_ms(&self) -> usize {
+        match self.decoder {
+            VoiceDecoder::Opus { .. } => self.last * 1000 / SAMPLE_RATE as usize,
+            VoiceDecoder::Codec2(_, shape) => shape.samples() * 1000 / CODEC2_RATE as usize,
+        }
+    }
+
+    /// Takes a packet as it came. One in its place is decoded at once,
+    /// with any held after it; one ahead of a missing one is held, up to
+    /// [`Self::REORDER_HOLD_MS`], then played with what is missing filled
+    /// in.
+    pub fn decode(&mut self, seq: u32, packet: &[u8]) -> Vec<f32> {
+        if seq < self.next_seq || self.early.contains_key(&seq) {
+            return Vec::new(); // too late, or twice; dropped
+        }
+        let mut out = Vec::new();
+        if seq - self.next_seq >= Self::LONG_GAP {
+            // What was held is from before the gap: played first.
+            out = self.flush();
+            out.extend(self.decode_now(seq, packet));
+        } else if seq == self.next_seq {
+            out = self.decode_now(seq, packet);
+        } else {
+            self.early.insert(seq, packet.to_vec());
+            let held = self.early.len();
+            if held <= 1 || held * self.packet_ms() <= Self::REORDER_HOLD_MS {
+                return out;
+            }
+            self.release(&mut out, true);
+        }
+        self.release(&mut out, false);
+        out
+    }
+
+    /// The end of the turn: every packet held, played.
+    pub fn flush(&mut self) -> Vec<f32> {
+        let mut out = Vec::new();
+        while !self.early.is_empty() {
+            self.release(&mut out, true);
+        }
+        out
+    }
+
+    /// Plays the held packets now in their place; with `give_up`, the
+    /// first one held even though one before it is missing.
+    fn release(&mut self, out: &mut Vec<f32>, mut give_up: bool) {
+        while let Some(entry) = self.early.first_entry() {
+            if *entry.key() != self.next_seq && !give_up {
+                break;
+            }
+            give_up = false;
+            let (seq, packet) = entry.remove_entry();
+            out.extend(self.decode_now(seq, &packet));
+        }
+    }
+
+    /// Decodes a packet, filling in up to a few lost packets before it:
+    /// the one just before from the copy this one carries (Opus's in-band
+    /// FEC, or the whole packet before where it is sent again), any
+    /// others by Opus's loss concealment, or silence for Codec2. A lost packet is taken to be
+    /// as long as the last one that came: a talker changes the length
+    /// seldom ([`MicEncoder::set_length`]), so that is right but for a
+    /// packet lost just as it changed, which plays some tens of ms
+    /// short or long.
+    fn decode_now(&mut self, seq: u32, packet: &[u8]) -> Vec<f32> {
+        if seq < self.next_seq {
+            return Vec::new(); // duplicate or out of order; drop it
+        }
+        // After a long gap nothing is filled in: the numbers are the
+        // talker's own, sealed, so the gap is real, and the turn carries on.
+        let missing = match seq - self.next_seq {
+            gap if gap >= Self::LONG_GAP => 0,
+            gap => gap.min(5),
+        };
+        let pcm = match &mut self.decoder {
+            VoiceDecoder::Opus { decoder, twice } => {
+                // With the packet before sent again, the two are the
+                // halves of what came.
+                let (packet, before) = match *twice {
+                    true if !packet.len().is_multiple_of(2) => {
+                        tracing::debug!(len = packet.len(), "not a packet sent twice");
+                        return Vec::new();
+                    }
+                    true => packet.split_at(packet.len() / 2),
+                    false => (packet, &[][..]),
+                };
+                let this = opusic_c::utils::get_nb_samples(packet, SampleRate::Hz48000)
+                    .unwrap_or(self.last)
+                    .clamp(1, MAX_PACKET_SAMPLES);
+                let mut pcm = Vec::with_capacity(this * 2);
+                for n in 0..missing {
+                    let rebuilt = n + 1 == missing
+                        && match *twice {
+                            // The lost packet itself, as it was sent.
+                            true => decoder
+                                .decode_float_to_vec(before, &mut pcm, MAX_PACKET_SAMPLES, false)
+                                .is_ok(),
+                            // Opus's own copy, in this packet.
+                            false => decoder
+                                .decode_float_to_vec(packet, &mut pcm, self.last, true)
+                                .is_ok(),
+                        };
+                    if !rebuilt {
+                        let _ = decoder.decode_float_to_vec(&[], &mut pcm, self.last, false);
+                    }
+                }
+                if let Err(e) =
+                    decoder.decode_float_to_vec(packet, &mut pcm, MAX_PACKET_SAMPLES, false)
+                {
+                    tracing::debug!("opus decode error: {e:?}");
+                }
+                self.last = this;
+                pcm
+            }
+            VoiceDecoder::Codec2(codec, shape) => {
+                let shape = *shape;
+                if packet.len() != shape.bytes() && packet.len() != shape.bytes() * 2 {
+                    tracing::debug!(len = packet.len(), "not a Codec2 packet");
+                    return Vec::new();
+                }
+                let mut pcm = Vec::with_capacity(shape.samples() * (missing as usize + 1));
+                let (this, before) = packet.split_at(shape.bytes());
+                for n in 0..missing {
+                    if n + 1 == missing && !before.is_empty() {
+                        codec2_decode(codec, shape, before, &mut pcm);
+                    } else {
+                        pcm.resize(pcm.len() + shape.samples(), 0.0);
+                    }
+                }
+                codec2_decode(codec, shape, this, &mut pcm);
+                pcm
+            }
+        };
+        self.next_seq = seq.saturating_add(1);
+
+        let mut out = Vec::with_capacity(pcm.len() * 6);
+        self.resampler.process(&pcm, &mut out);
+        out
+    }
+}
+
+/// Decodes one packet's Codec2 frames into `pcm`.
+fn codec2_decode(codec: &mut codec2::Codec2, shape: Codec2Shape, bits: &[u8], pcm: &mut Vec<f32>) {
+    let mut speech = [0i16; CODEC2_FRAME_SAMPLES];
+    for frame in bits.chunks_exact(shape.frame_bytes) {
+        codec.decode(&mut speech, frame);
+        pcm.extend(speech.iter().map(|s| f32::from(*s) / I16_SCALE));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Playback
+// ---------------------------------------------------------------------------
+
+/// A sound the app plays for something that happened. Each can come from
+/// a sound pack (see [`crate::sounds`]); the built-in ones are in the
+/// chosen style (see [`crate::sound_styles`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::EnumString)]
+#[strum(serialize_all = "snake_case")]
+pub enum Tone {
+    /// Someone else started talking.
+    IncomingStart,
+    /// Someone else stopped talking.
+    IncomingEnd,
+    /// You got the floor.
+    Granted,
+    /// You let go.
+    OwnEnd,
+    /// Someone else has the floor.
+    Busy,
+    /// Logged in and connected.
+    Connected,
+    /// The connection was lost, or the server ended the session.
+    ConnectionLost,
+    /// One or more contacts came online.
+    ContactOnline,
+    /// One or more contacts went offline.
+    ContactOffline,
+    /// The server ended your turn: its time limit, an admin taking over,
+    /// or the conversation going away.
+    CutOff,
+    /// A few seconds of your turn are left.
+    TimeWarning,
+    /// Someone invited you to a channel.
+    Invitation,
+    /// Someone asked to add you as a contact.
+    ContactRequest,
+    /// A contact's keys changed.
+    KeysChanged,
+    /// A text message came.
+    Message,
+    /// A message answering one of yours came.
+    Reply,
+    /// Someone reacted to one of your messages.
+    Reaction,
+    /// Your text message went out.
+    MessageSent,
+    /// Someone nudged you.
+    Nudge,
+    /// Turns you missed wait to be played.
+    Missed,
+    /// An announcement from the server's admins.
+    Announcement,
+    /// You deafened this device.
+    Deafened,
+    /// You undeafened it.
+    Undeafened,
+    /// The conversation you talk to changed, as a radio's channel does.
+    ChannelChanged,
+}
+
+impl Tone {
+    /// A sound of your own turn, which plays even in half duplex: you got
+    /// the floor or not, a few seconds left, cut off, and let go.
+    pub fn own_turn(self) -> bool {
+        matches!(
+            self,
+            Tone::Granted | Tone::OwnEnd | Tone::Busy | Tone::TimeWarning | Tone::CutOff
+        )
+    }
+
+    /// Every sound, in the order they are listed to the user.
+    pub const ALL: [Tone; 24] = [
+        Tone::Granted,
+        Tone::OwnEnd,
+        Tone::Busy,
+        Tone::CutOff,
+        Tone::TimeWarning,
+        Tone::Deafened,
+        Tone::Undeafened,
+        Tone::ChannelChanged,
+        Tone::IncomingStart,
+        Tone::IncomingEnd,
+        Tone::Connected,
+        Tone::ConnectionLost,
+        Tone::ContactOnline,
+        Tone::ContactOffline,
+        Tone::Invitation,
+        Tone::ContactRequest,
+        Tone::KeysChanged,
+        Tone::Message,
+        Tone::Reply,
+        Tone::Reaction,
+        Tone::MessageSent,
+        Tone::Nudge,
+        Tone::Missed,
+        Tone::Announcement,
+    ];
+
+    /// Its file name in a sound pack, without the extension.
+    pub fn name(self) -> &'static str {
+        self.into()
+    }
+
+    /// When it plays, for the user.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Tone::IncomingStart => "Someone starts talking",
+            Tone::IncomingEnd => "Someone stops talking",
+            Tone::Granted => "You can talk",
+            Tone::OwnEnd => "You stop talking",
+            Tone::Busy => "You cannot talk: someone else is, or it was refused",
+            Tone::Connected => "Logged in",
+            Tone::ConnectionLost => "The connection is lost or the session ends",
+            Tone::ContactOnline => "A contact comes online",
+            Tone::ContactOffline => "A contact goes offline",
+            Tone::CutOff => {
+                "You are cut off: talk time limit, an Admin interrupts, or the conversation closes"
+            }
+            Tone::TimeWarning => "Five seconds of talk time left",
+            Tone::Invitation => "Someone invites you to a channel",
+            Tone::ContactRequest => "Someone asks to add you as a contact",
+            Tone::Reply => "Someone answers one of your messages",
+            Tone::Reaction => "Someone reacts to one of your messages",
+            Tone::Deafened => "You deafen",
+            Tone::Undeafened => "You undeafen",
+            Tone::ChannelChanged => "You select another conversation to talk to",
+            Tone::KeysChanged => "A contact's keys changed",
+            Tone::Message => "A text message arrives",
+            Tone::MessageSent => "Your text message is sent",
+            Tone::Nudge => "Someone nudges you",
+            Tone::Missed => "Missed voice messages are waiting",
+            Tone::Announcement => "An announcement from the server's Admins",
+        }
+    }
+}
+
+/// Plays sounds one after another on speakers of their own, to try out a
+/// sound pack. Returns at once.
+pub fn preview(tones: Vec<Tone>) {
+    let spawned = std::thread::Builder::new()
+        .name("sound preview".into())
+        .spawn(move || {
+            let playback = match Playback::start() {
+                Ok(p) => p,
+                Err(e) => {
+                    tracing::warn!("no speakers to preview sounds: {e:#}");
+                    return;
+                }
+            };
+            for tone in tones {
+                // Played even when turned off, to hear what it is.
+                let samples = crate::sounds::samples(tone, playback.rate);
+                let len = samples.len() as u64;
+                playback.play(samples);
+                let ms = len * 1000 / u64::from(playback.rate.max(1));
+                std::thread::sleep(std::time::Duration::from_millis(ms + 400));
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("could not preview sounds: {e}");
+    }
+}
+
+/// The most sound waiting to play, in seconds.
+const MAX_TONES_SECONDS: usize = 4;
+
+/// One incoming talk turn's audio.
+struct VoiceStream {
+    samples: VecDeque<f32>,
+    /// Holding playback until enough has arrived to ride out jitter.
+    buffering: bool,
+    /// The turn is over; drop the stream once it has played out.
+    ended: bool,
+    /// How loud its voice plays: 1.0 as it comes.
+    gain: f32,
+    /// Samples the speakers took while sound of it waited to begin: how
+    /// long it has waited, by the speakers' own clock.
+    waited: usize,
+    /// How its sound has been arriving.
+    arrival: Arrival,
+}
+
+/// How a voice's sound has been arriving.
+#[derive(Default)]
+struct Arrival {
+    /// When its first piece came.
+    first: Option<std::time::Instant>,
+    /// Samples that have come.
+    media: usize,
+    /// The earliest a piece has come, against when the first did and how
+    /// much sound came before it, in samples: what later pieces are late
+    /// against.
+    earliest: f64,
+    /// Its longest piece, in samples: a packet's worth.
+    piece: usize,
+    /// How loud it gets: a peak that falls slowly.
+    loud: f32,
+    /// Quiet slices in a row up to now.
+    pause: usize,
+}
+
+#[derive(Default)]
+struct Playout {
+    /// Incoming turns by stream id. Several can play at once (a channel and
+    /// a contact talking together); they are mixed.
+    voices: HashMap<u32, VoiceStream>,
+    /// How unevenly sound has been arriving, in samples: how much later
+    /// than the earliest a piece is expected to come.
+    spread: f32,
+    /// Samples the device has asked for since its last buffer ended, and
+    /// the most it lately asked for in one buffer.
+    asked: usize,
+    block: usize,
+    /// Samples a millisecond, at the speakers' rate.
+    per_ms: usize,
+    tones: VecDeque<f32>,
+    /// While you talk, what every voice is multiplied by, so speakers do
+    /// not carry them into your microphone; `None` when you are not.
+    ducked: Option<f32>,
+    /// Half duplex, while you talk: no sound but your own turn's.
+    hushed: bool,
+    /// What was played this buffer, for echo cancellation.
+    played: Vec<f32>,
+    /// How much the output volume takes off, 0 (at full volume) to 1:
+    /// read once a buffer.
+    output_cut: f32,
+}
+
+impl Playout {
+    fn new(rate: u32) -> Self {
+        let per_ms = (rate / 1000).max(1) as usize;
+        Playout {
+            per_ms,
+            output_cut: 1.0 - crate::audio_settings::output_gain(),
+            ..Default::default()
+        }
+    }
+
+    /// How much of a voice is kept waiting when its next piece is due,
+    /// in samples: what the device takes at once, and how much later
+    /// than expected a piece may come, with a little over.
+    fn margin(&self) -> usize {
+        let ms = self.per_ms;
+        (self.block + ms * SAFETY_MS + (self.spread * 1.25) as usize)
+            .clamp(ms * LEAST_MARGIN_MS, ms * MOST_MARGIN_MS)
+    }
+
+    /// Sound of a voice arrived at `now`. How late it is against the
+    /// voice's earlier pieces is measured, for [`Playout::margin`]; and
+    /// when more of the voice waits than the margin, as after the start
+    /// of a talk, whose first sound waited for the floor, its pauses
+    /// are shortened until no more does.
+    fn push(&mut self, stream: u32, samples: &[f32], now: std::time::Instant) {
+        if samples.is_empty() {
+            return;
+        }
+        let (margin, per_ms) = (self.margin(), self.per_ms.max(1));
+        let rate = (per_ms * 1000) as f64;
+        let Some(v) = self.voices.get_mut(&stream) else {
+            return;
+        };
+        let a = &mut v.arrival;
+        let first = *a.first.get_or_insert(now);
+        let begun = a.media > 0;
+        a.media += samples.len();
+        a.piece = a.piece.max(samples.len());
+        // When its last sample came, against when it was said.
+        let late = now.duration_since(first).as_secs_f64() * rate - a.media as f64;
+        let seconds = samples.len() as f64 / rate;
+        a.earliest = if begun {
+            late.min(a.earliest + seconds * DRIFT_MS_PER_S * per_ms as f64)
+        } else {
+            late
+        };
+        // Later than any wait covers is a break in the talk, not an
+        // uneven connection: the talker stopped sending for a while,
+        // or sound was lost for that long. It makes no voice wait, and
+        // the voice is measured afresh from here. Counted as
+        // unevenness, one packet sent 14 seconds after another would
+        // make every voice on this device wait the longest there is,
+        // for minutes.
+        let most = (per_ms * MOST_MARGIN_MS) as f32;
+        let mut behind = (late - a.earliest) as f32;
+        if behind > most {
+            a.earliest = late;
+            behind = 0.0;
+        }
+        self.spread *= 0.5f32.powf(seconds as f32 / SPREAD_HALVES_S);
+        if behind > self.spread {
+            self.spread += (behind - self.spread) * SPREAD_RISE;
+        }
+        self.spread = self.spread.min(most);
+        // How much more waits than needs to: known only while it plays.
+        let mut over = match v.buffering {
+            true => 0,
+            false => v.samples.len().saturating_sub(margin),
+        };
+        let gain = v.gain;
+        let slice = per_ms * SLICE_MS;
+        let forget = 0.5f32.powf(slice as f32 / rate as f32 / LOUD_HALVES_S);
+        for part in samples.chunks(slice) {
+            let loud = (part.iter().map(|s| s * s).sum::<f32>() / part.len() as f32).sqrt();
+            a.loud = (a.loud * forget).max(loud);
+            a.pause = match loud < (a.loud * PAUSE_OF_LOUD).max(SILENT) {
+                true => a.pause + 1,
+                false => 0,
+            };
+            if a.pause > PAUSE_KEPT && over >= part.len() {
+                over -= part.len();
+                continue;
+            }
+            v.samples.extend(part.iter().map(|s| s * gain));
+        }
+        // Cap at a few seconds so a stalled speaker cannot grow without bound.
+        let cap = per_ms * 5000;
+        let past = v.samples.len().saturating_sub(cap);
+        v.samples.drain(..past);
+    }
+
+    /// Next output sample: tones plus every playing voice.
+    fn next_sample(&mut self) -> f32 {
+        let mut voices = 0.0;
+        let mut starved = false;
+        let margin = self.margin();
+        self.asked += 1;
+        for v in self.voices.values_mut() {
+            // A voice begins once its sound has waited for the margin:
+            // its next piece is due one piece after the one that waits,
+            // and by then the margin of it is left. Or at once, when a
+            // piece and the margin wait already, as at the start of a
+            // talk, whose first pieces come together.
+            if v.buffering {
+                v.waited += usize::from(!v.samples.is_empty());
+                if v.waited > margin || v.samples.len() >= v.arrival.piece + margin || v.ended {
+                    v.buffering = false;
+                    v.waited = 0;
+                }
+            }
+            if !v.buffering {
+                match v.samples.pop_front() {
+                    Some(s) => voices += s,
+                    // Ran dry mid-turn: wait for more, and longer from now.
+                    None if !v.ended => {
+                        v.buffering = true;
+                        starved = true;
+                    }
+                    None => {}
+                }
+            }
+        }
+        if starved {
+            self.spread = (self.spread * 1.5)
+                .max((self.per_ms * DRY_MS) as f32)
+                .min((self.per_ms * MOST_MARGIN_MS) as f32);
+        }
+        let sample = (self.tones.pop_front().unwrap_or(0.0) + voices * self.ducked.unwrap_or(1.0))
+            * (1.0 - self.output_cut);
+        if ECHO_REFERENCE.load(Ordering::Relaxed) > 0 {
+            self.played.push(sample);
+        }
+        sample
+    }
+
+    /// Once a buffer: what was played goes to echo cancellation, and the
+    /// output volume is read again.
+    fn hand_over_played(&mut self) {
+        // A changed output volume counts from the next buffer.
+        self.output_cut = 1.0 - crate::audio_settings::output_gain();
+        if self.played.is_empty() {
+            return;
+        }
+        let rate = (self.per_ms * 1000) as u32;
+        let mut far = FAR_END.lock();
+        if far.rate != rate {
+            far.rate = rate;
+            far.samples.clear();
+        }
+        far.samples.extend(self.played.drain(..));
+        let most = self.per_ms * FAR_END_MS;
+        let over = far.samples.len().saturating_sub(most);
+        far.samples.drain(..over);
+    }
+
+    /// Once a buffer: voices that are over go, and what was played goes
+    /// to echo cancellation.
+    fn drop_finished(&mut self) {
+        self.hand_over_played();
+        // What the device takes at once: one large buffer after a stall
+        // is forgotten over the buffers that follow.
+        let asked = std::mem::take(&mut self.asked);
+        self.block = asked.max(self.block - self.block.div_ceil(64));
+        self.voices
+            .retain(|_, v| !(v.ended && v.samples.is_empty()));
+    }
+
+    /// Whether there is anything to play, or about to be.
+    #[cfg(target_os = "android")]
+    fn busy(&self) -> bool {
+        !self.tones.is_empty() || !self.voices.is_empty()
+    }
+
+    /// Drops everything waiting, as when the speakers cannot play it.
+    #[cfg(target_os = "android")]
+    fn clear(&mut self) {
+        self.tones.clear();
+        self.voices.clear();
+    }
+}
+
+/// Speaker output: a voice queue per incoming turn, plus tones mixed on top.
+pub struct Playback {
+    _running: Running,
+    shared: Arc<Mutex<Playout>>,
+    pub rate: u32,
+    pub device_name: String,
+}
+
+impl Playback {
+    #[cfg(target_os = "android")]
+    pub fn start() -> anyhow::Result<Self> {
+        let rate = SAMPLE_RATE;
+        let shared = Arc::new(Mutex::new(Playout::new(rate)));
+        let (worker, device_name) = aaudio::playback(shared.clone())?;
+        Ok(Playback {
+            _running: Running::AAudio(worker),
+            shared,
+            rate,
+            device_name,
+        })
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn start() -> anyhow::Result<Self> {
+        #[cfg(target_os = "linux")]
+        if use_openal() {
+            let rate = SAMPLE_RATE;
+            let shared = Arc::new(Mutex::new(Playout::new(rate)));
+            let wanted = crate::audio_settings::get().speakers;
+            match openal::playback(shared.clone(), wanted) {
+                Ok((worker, device_name)) => {
+                    return Ok(Playback {
+                        _running: Running::OpenAl(worker),
+                        shared,
+                        rate,
+                        device_name,
+                    });
+                }
+                Err(e) => tracing::info!("speakers through OpenAL: {e:#}; trying ALSA"),
+            }
+        }
+        let host = cpal::default_host();
+        let wanted = crate::audio_settings::get().speakers;
+        let chosen = wanted.as_deref().and_then(|name| {
+            let found = host
+                .output_devices()
+                .ok()?
+                .find(|d| device_label(d) == name);
+            if found.is_none() {
+                tracing::info!("the chosen speakers are not here; using the default");
+            }
+            found
+        });
+        let device = chosen
+            .or_else(|| host.default_output_device())
+            .ok_or_else(|| anyhow!("no speakers found"))?;
+        let device_name = device_label(&device);
+        let supported = device
+            .default_output_config()
+            .context("reading speaker settings")?;
+        let format = supported.sample_format();
+        let config: StreamConfig = supported.into();
+        let rate = config.sample_rate;
+        let channels = config.channels as usize;
+
+        let shared = Arc::new(Mutex::new(Playout::new(rate)));
+
+        let stream = match format {
+            SampleFormat::F32 => build_output::<f32>(&device, config, channels, &shared),
+            SampleFormat::I16 => build_output::<i16>(&device, config, channels, &shared),
+            SampleFormat::I32 => build_output::<i32>(&device, config, channels, &shared),
+            SampleFormat::U16 => build_output::<u16>(&device, config, channels, &shared),
+            other => return Err(anyhow!("speaker sample format {other} is not supported")),
+        }?;
+        stream.play().context("starting speakers")?;
+
+        Ok(Playback {
+            _running: Running::Cpal(stream),
+            shared,
+            rate,
+            device_name,
+        })
+    }
+
+    /// Speakers with no sound device, at `rate` Hz: whoever holds the
+    /// [`Pull`] takes the sound as a device would, when it asks. For
+    /// measuring how long a voice waits before it plays, and for tests,
+    /// on a machine with no speakers or where nothing should sound.
+    pub fn pulled(rate: u32) -> (Self, Pull) {
+        let shared = Arc::new(Mutex::new(Playout::new(rate)));
+        let pull = Pull(shared.clone());
+        (
+            Playback {
+                _running: Running::Pulled,
+                shared,
+                rate,
+                device_name: "no device".into(),
+            },
+            pull,
+        )
+    }
+
+    /// A new incoming talk turn: start buffering it.
+    pub fn voice_started(&self, stream: u32) {
+        let mut p = self.shared.lock();
+        p.voices.insert(
+            stream,
+            VoiceStream {
+                samples: VecDeque::new(),
+                buffering: true,
+                ended: false,
+                gain: 1.0,
+                waited: 0,
+                arrival: Arrival::default(),
+            },
+        );
+    }
+
+    pub fn push_voice(&self, stream: u32, samples: &[f32]) {
+        self.shared
+            .lock()
+            .push(stream, samples, std::time::Instant::now());
+    }
+
+    /// How loud the turn's voice plays from now on; its tones stay as
+    /// they are.
+    pub fn set_gain(&self, stream: u32, gain: f32) {
+        if let Some(v) = self.shared.lock().voices.get_mut(&stream) {
+            v.gain = gain.max(0.0);
+        }
+    }
+
+    /// While you talk, every voice plays at `gain`; `None` when you stop.
+    /// A gain of 0 drops what they say meanwhile.
+    pub fn duck(&self, gain: Option<f32>) {
+        self.shared.lock().ducked = gain.map(|g| g.clamp(0.0, 1.0));
+    }
+
+    /// The incoming talk turn ended: play what is left, then the end tone.
+    pub fn voice_ended(&self, stream: u32) {
+        told(Tone::IncomingEnd);
+        let settings = crate::audio_settings::get();
+        let tone = if settings.sound_on(Tone::IncomingEnd) {
+            let gain = settings.sounds_gain();
+            crate::sounds::samples(Tone::IncomingEnd, self.rate)
+                .into_iter()
+                .map(|s| s * gain)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut p = self.shared.lock();
+        if let Some(v) = p.voices.get_mut(&stream) {
+            v.samples.extend(tone);
+            v.ended = true;
+        }
+    }
+
+    /// The incoming turn stops now: what is waiting of it is dropped,
+    /// with no end tone.
+    pub fn voice_cut(&self, stream: u32) {
+        self.shared.lock().voices.remove(&stream);
+    }
+
+    /// Half duplex: while you talk (`on`), only your own turn's sounds
+    /// play; any other sound waiting is dropped.
+    pub fn hush(&self, on: bool) {
+        let mut p = self.shared.lock();
+        p.hushed = on;
+        if on {
+            p.tones.clear();
+        }
+    }
+
+    /// Plays a tone right away, mixed over any voice; nothing if it is
+    /// turned off, or if it is not your own turn's while hushed.
+    pub fn tone(&self, tone: Tone) {
+        told(tone);
+        if self.shared.lock().hushed && !tone.own_turn() {
+            return;
+        }
+        if crate::audio_settings::get().sound_on(tone) {
+            self.play(crate::sounds::samples(tone, self.rate));
+        }
+    }
+
+    /// Plays sound samples at the speakers' rate right away, mixed over
+    /// any voice, as loud as the sounds volume says.
+    fn play(&self, samples: Vec<f32>) {
+        let gain = crate::audio_settings::get().sounds_gain();
+        let mut p = self.shared.lock();
+        // A flood of turns starting cannot queue tones without end: past
+        // a couple of seconds of them, more are skipped.
+        if p.tones.len() < self.rate as usize * MAX_TONES_SECONDS {
+            p.tones.extend(samples.into_iter().map(|s| s * gain));
+        }
+    }
+}
+
+/// What a stretcher has ready from what it was given.
+fn stretched(stretch: &mut wsola::TimeStretch) -> Vec<f32> {
+    let mut out = Vec::new();
+    let mut buf = vec![0.0f32; stretch.min_output_buff_size() * 8];
+    while let Ok(n) = stretch.pull(&mut buf) {
+        out.extend_from_slice(&buf[..n]);
+        if n < buf.len() {
+            break;
+        }
+    }
+    out
+}
+
+/// What a sound device does for [`Playback::pulled`]: takes the next
+/// samples to play.
+#[derive(Clone)]
+pub struct Pull(Arc<Mutex<Playout>>);
+
+impl Pull {
+    /// Fills `out` with the next samples, mono, as one callback of a
+    /// sound device does: silence where nothing plays.
+    pub fn fill(&self, out: &mut [f32]) {
+        let mut p = self.0.lock();
+        for sample in out.iter_mut() {
+            *sample = p.next_sample().clamp(-1.0, 1.0);
+        }
+        p.drop_finished();
+    }
+}
+
+/// The speakers as the engine sees them: decodes each incoming stream and
+/// plays them mixed.
+pub struct Speakers {
+    playback: Playback,
+    decoders: HashMap<u32, StreamDecoder>,
+    /// Streams played faster, pitch kept (WSOLA).
+    stretched: HashMap<u32, wsola::TimeStretch>,
+}
+
+impl Speakers {
+    /// Plays a stream's decoded sound, stretched if it plays faster.
+    fn play(&mut self, stream: u32, pcm: &[f32]) {
+        match self.stretched.get_mut(&stream) {
+            Some(stretch) => {
+                stretch.push(pcm);
+                let out = stretched(stretch);
+                self.playback.push_voice(stream, &out);
+            }
+            None => self.playback.push_voice(stream, pcm),
+        }
+    }
+
+    pub fn start() -> anyhow::Result<Self> {
+        Ok(Speakers {
+            playback: Playback::start()?,
+            decoders: HashMap::new(),
+            stretched: HashMap::new(),
+        })
+    }
+
+    /// Speakers with no sound device ([`Playback::pulled`]).
+    pub fn pulled(rate: u32) -> (Self, Pull) {
+        let (playback, pull) = Playback::pulled(rate);
+        (
+            Speakers {
+                playback,
+                decoders: HashMap::new(),
+                stretched: HashMap::new(),
+            },
+            pull,
+        )
+    }
+
+    pub fn device_name(&self) -> &str {
+        &self.playback.device_name
+    }
+}
+
+impl crate::engine::Speaker for Speakers {
+    fn voice_started(&mut self, stream: u32, codec: Codec) {
+        self.decoders
+            .insert(stream, StreamDecoder::new(self.playback.rate, codec));
+        self.playback.voice_started(stream);
+    }
+
+    fn voice_frame(&mut self, stream: u32, seq: u32, payload: &[u8]) {
+        if let Some(dec) = self.decoders.get_mut(&stream) {
+            let pcm = dec.decode(seq, payload);
+            self.play(stream, &pcm);
+        }
+    }
+
+    fn voice_cut(&mut self, stream: u32) {
+        self.decoders.remove(&stream);
+        self.stretched.remove(&stream);
+        self.playback.voice_cut(stream);
+    }
+
+    fn voice_ended(&mut self, stream: u32) {
+        if let Some(mut dec) = self.decoders.remove(&stream) {
+            let pcm = dec.flush();
+            if !pcm.is_empty() {
+                self.play(stream, &pcm);
+            }
+        }
+        if let Some(mut stretch) = self.stretched.remove(&stream) {
+            stretch.set_draining();
+            let out = stretched(&mut stretch);
+            self.playback.push_voice(stream, &out);
+        }
+        self.playback.voice_ended(stream);
+    }
+
+    fn voice_speed(&mut self, stream: u32, speed: f32) {
+        let made = std::num::NonZeroU32::new(self.playback.rate)
+            .and_then(|rate| wsola::TimeStretch::new(rate, std::num::NonZeroU16::MIN).ok());
+        if let Some(mut stretch) = made {
+            stretch.set_tempo(speed);
+            self.stretched.insert(stream, stretch);
+        }
+    }
+
+    fn tone(&mut self, tone: Tone) {
+        self.playback.tone(tone);
+    }
+
+    fn voice_gain(&mut self, stream: u32, gain: f32) {
+        self.playback.set_gain(stream, gain);
+    }
+
+    fn duck(&mut self, gain: Option<f32>) {
+        self.playback.duck(gain);
+    }
+
+    fn hush(&mut self, on: bool) {
+        self.playback.hush(on);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn build_output<T>(
+    device: &cpal::Device,
+    config: StreamConfig,
+    channels: usize,
+    shared: &Arc<Mutex<Playout>>,
+) -> anyhow::Result<cpal::Stream>
+where
+    T: SizedSample + FromSample<f32> + Send + 'static,
+{
+    let shared = shared.clone();
+    let stream = device.build_output_stream(
+        config,
+        move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            let mut p = shared.lock();
+            for frame in data.chunks_mut(channels) {
+                let s = p.next_sample();
+                frame.fill(T::from_sample(s.clamp(-1.0, 1.0)));
+            }
+            p.drop_finished();
+        },
+        |err| {
+            tracing::warn!("speaker error: {err}");
+            gone(&err);
+        },
+        None,
+    )?;
+    Ok(stream)
+}
+
+/// The microphones there are, by the names [`crate::audio_settings`]
+/// keeps.
+#[cfg(target_os = "android")]
+pub fn input_devices() -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn input_devices() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    if use_openal() {
+        return openal::devices(true);
+    }
+    cpal::default_host()
+        .input_devices()
+        .map(|all| all.map(|d| device_label(&d)).collect())
+        .unwrap_or_default()
+}
+
+/// The speakers there are, by name.
+#[cfg(target_os = "android")]
+pub fn output_devices() -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn output_devices() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    if use_openal() {
+        return openal::devices(false);
+    }
+    cpal::default_host()
+        .output_devices()
+        .map(|all| all.map(|d| device_label(&d)).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "android"))]
+fn device_label(device: &cpal::Device) -> String {
+    device
+        .description()
+        .map(|d| d.name().to_string())
+        .unwrap_or_else(|_| "unknown device".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tone_is_listed_once_with_a_name_of_its_own() {
+        let every = [
+            Tone::Granted,
+            Tone::OwnEnd,
+            Tone::Busy,
+            Tone::CutOff,
+            Tone::TimeWarning,
+            Tone::Deafened,
+            Tone::Undeafened,
+            Tone::ChannelChanged,
+            Tone::IncomingStart,
+            Tone::IncomingEnd,
+            Tone::Connected,
+            Tone::ConnectionLost,
+            Tone::ContactOnline,
+            Tone::ContactOffline,
+            Tone::Invitation,
+            Tone::ContactRequest,
+            Tone::KeysChanged,
+            Tone::Message,
+            Tone::Reply,
+            Tone::Reaction,
+            Tone::MessageSent,
+            Tone::Nudge,
+            Tone::Missed,
+            Tone::Announcement,
+        ];
+        for tone in every {
+            // Every one is here, or this does not build.
+            match tone {
+                Tone::IncomingStart
+                | Tone::IncomingEnd
+                | Tone::Granted
+                | Tone::OwnEnd
+                | Tone::Busy
+                | Tone::Connected
+                | Tone::ConnectionLost
+                | Tone::ContactOnline
+                | Tone::ContactOffline
+                | Tone::CutOff
+                | Tone::TimeWarning
+                | Tone::Invitation
+                | Tone::ContactRequest
+                | Tone::KeysChanged
+                | Tone::Message
+                | Tone::Reply
+                | Tone::Reaction
+                | Tone::MessageSent
+                | Tone::Nudge
+                | Tone::Missed
+                | Tone::Announcement
+                | Tone::Deafened
+                | Tone::Undeafened
+                | Tone::ChannelChanged => {}
+            }
+        }
+        assert_eq!(Tone::ALL, every);
+        let names: std::collections::HashSet<&str> = every.iter().map(|t| t.name()).collect();
+        assert_eq!(names.len(), every.len(), "two tones share a name");
+    }
+
+    #[test]
+    fn mic_encoder_makes_whole_constant_bitrate_frames() {
+        for length in PacketLength::ALL {
+            // 250 ms at 16 kHz: whole packets, and the last one padded.
+            let mut encoder = MicEncoder::with_quality(16_000, Quality::Standard, length);
+            let tone: Vec<f32> = (0..4000).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+            let mut frames = encoder.push(&tone);
+            let rest = encoder.flush();
+            assert!(!frames.is_empty(), "at least one whole frame");
+            frames.extend(rest);
+            // Constant bitrate: every frame the same size, so packet sizes
+            // say nothing about the words.
+            assert!(frames.windows(2).all(|w| w[0].len() == w[1].len()));
+            let mut decoder = StreamDecoder::new(SAMPLE_RATE, Codec::Opus);
+            let samples = SAMPLE_RATE as usize / 1000 * length.ms() as usize;
+            for (seq, frame) in frames.iter().enumerate() {
+                assert_eq!(decoder.decode(seq as u32, frame).len(), samples);
+            }
+            encoder.reset(Quality::Standard, length);
+            assert!(encoder.flush().is_empty(), "a reset turn has nothing left");
+        }
+    }
+
+    #[test]
+    fn noise_suppression_takes_noise_out_and_keeps_every_sample() {
+        use crate::audio_settings::NoiseSuppression;
+        const N: usize = nnnoiseless::DenoiseState::FRAME_SIZE;
+        // Steady noise: pink, like a fan or rushing air, a second of it,
+        // from a fixed pseudo-random seed.
+        let mut seed = 1u32;
+        let (mut b0, mut b1, mut b2) = (0.0f32, 0.0f32, 0.0f32);
+        let hiss: Vec<f32> = (0..SAMPLE_RATE as usize)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let white = (seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
+                b0 = 0.99765 * b0 + white * 0.099_046;
+                b1 = 0.963 * b1 + white * 0.296_516_4;
+                b2 = 0.57 * b2 + white * 1.052_691_3;
+                (b0 + b1 + b2 + white * 0.1848) * 0.01
+            })
+            .collect();
+        let loudness = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32;
+        let mut quietest = f32::MAX;
+        for level in [
+            NoiseSuppression::Low,
+            NoiseSuppression::Medium,
+            NoiseSuppression::High,
+        ] {
+            let mut d = Denoiser::new(level).unwrap();
+            let mut out = Vec::new();
+            // In odd-sized pieces, as a microphone gives them.
+            for piece in hiss.chunks(333) {
+                d.raw.extend_from_slice(piece);
+                d.run(&mut out);
+            }
+            d.drain(&mut out);
+            // Every sample out, plus the one frame it comes late by.
+            assert_eq!(out.len(), hiss.len() + N, "{level:?}");
+            let after = loudness(&out[SAMPLE_RATE as usize / 2..]);
+            let before = loudness(&hiss[SAMPLE_RATE as usize / 2..]);
+            eprintln!("LEVEL {level:?}: {after} of {before}");
+            assert!(
+                after <= quietest * 1.01,
+                "{level:?} is no stronger than the one before"
+            );
+            quietest = after;
+        }
+        assert!(Denoiser::new(NoiseSuppression::Off).is_none());
+        // Nothing in, nothing out.
+        let mut d = Denoiser::new(NoiseSuppression::Medium).unwrap();
+        let mut out = Vec::new();
+        d.drain(&mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_late_end_never_stops_the_next_turn() {
+        let gate = TurnGate::default();
+        let first = gate.next();
+        gate.open(first);
+        // Let go, and press again before the hang time is up.
+        let ending = gate.current();
+        let second = gate.next();
+        gate.open(second);
+        assert!(!gate.close(ending), "the first turn's end came late");
+        assert!(gate.is_open());
+        assert!(gate.close(second));
+        assert!(!gate.is_open());
+    }
+
+    #[test]
+    fn turns_from_many_threads_end_up_with_the_last() {
+        let gate = Arc::new(TurnGate::default());
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let gate = gate.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..10_000 {
+                        let turn = gate.next();
+                        gate.open(turn);
+                        gate.close(turn.saturating_sub(1));
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let last = gate.next();
+        gate.open(last);
+        // Stale ends from every thread lose to the newest turn.
+        for stale in 1..last {
+            assert!(!gate.close(stale));
+        }
+        assert_eq!(gate.current(), last);
+    }
+
+    #[test]
+    fn the_encoder_ignores_an_old_turns_end() {
+        let (chunks, rx) = std_mpsc::channel();
+        let (packets, mut out) = tokio::sync::mpsc::unbounded_channel();
+        let encoder = std::thread::spawn(move || {
+            encoder_thread(SAMPLE_RATE, rx, packets, VoiceHook::default())
+        });
+        let short = PacketLength::Ms10;
+        chunks
+            .send(Chunk::Reset(1, Quality::Standard, short))
+            .unwrap();
+        chunks
+            .send(Chunk::Reset(2, Quality::Standard, short))
+            .unwrap();
+        chunks
+            .send(Chunk::Samples(vec![0.1; FRAME_SAMPLES].into()))
+            .unwrap();
+        // Turn 1's end, arriving after turn 2 began: no end marker.
+        chunks.send(Chunk::Flush(1)).unwrap();
+        chunks.send(Chunk::Flush(2)).unwrap();
+        drop(chunks);
+        encoder.join().unwrap();
+        let mut got = Vec::new();
+        while let Ok(p) = out.try_recv() {
+            got.push(p.is_empty());
+        }
+        // Turn 1, not flushed, is marked over as turn 2 starts, so
+        // nothing of it passes for turn 2's; then turn 2's frame and end.
+        // (How many frames depends on what the chain holds back.)
+        let ends: Vec<usize> = (0..got.len()).filter(|&i| got[i]).collect();
+        assert_eq!(ends, [0, got.len() - 1], "{got:?}");
+        assert!(got.len() >= 3, "{got:?}");
+    }
+
+    #[test]
+    fn same_rate_passes_through() {
+        let mut r = Resampler::new(48_000, 48_000);
+        let mut out = Vec::new();
+        r.process(&[0.1, 0.2, 0.3], &mut out);
+        assert_eq!(out, [0.1, 0.2, 0.3]);
+    }
+
+    #[test]
+    fn resampled_length_tracks_ratio() {
+        for (from, to) in [
+            (44_100, 48_000),
+            (48_000, 44_100),
+            (16_000, 48_000),
+            (48_000, 24_000),
+        ] {
+            let mut r = Resampler::new(from, to);
+            let mut out = Vec::new();
+            let block = vec![0.5f32; 441];
+            let blocks = 200;
+            for _ in 0..blocks {
+                r.process(&block, &mut out);
+            }
+            let expected = (441 * blocks) as f64 * to as f64 / from as f64;
+            // Up to a chunk is held back, and the filter delays a little.
+            let slack = f64::from(to) / 25.0;
+            assert!(
+                (out.len() as f64 - expected).abs() <= slack,
+                "{from}->{to}: got {} want about {expected}",
+                out.len()
+            );
+            // A constant signal stays constant once the filter has settled.
+            let settled = &out[out.len() / 2..];
+            assert!(
+                settled.iter().all(|&s| (s - 0.5).abs() < 1e-3),
+                "{from}->{to}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_whole_clip_keeps_its_length() {
+        for (from, to) in [(44_100, 48_000), (48_000, 22_050)] {
+            let clip = vec![0.25f32; from as usize / 2];
+            let out = resample_all(from, to, &clip);
+            let expected = to as usize / 2;
+            assert!(
+                out.len().abs_diff(expected) <= 2,
+                "{} vs {expected}",
+                out.len()
+            );
+        }
+    }
+
+    #[test]
+    fn opus_roundtrip_keeps_a_tone() {
+        let mut enc = new_opus_encoder(Quality::Standard);
+        let mut dec = StreamDecoder::new(48_000, Codec::Opus);
+        let tone: Vec<f32> = (0..FRAME_SAMPLES * 10)
+            .map(|i| (i as f32 / 48_000.0 * 440.0 * std::f32::consts::TAU).sin() * 0.5)
+            .collect();
+        let mut decoded = Vec::new();
+        for (seq, frame) in tone.chunks(FRAME_SAMPLES).enumerate() {
+            let mut packet = Vec::with_capacity(1275);
+            enc.encode_float_to_vec(frame, &mut packet).unwrap();
+            // Constant bitrate: 24 kbit/s over 10 ms is 30 bytes.
+            assert_eq!(packet.len(), 30);
+            decoded.extend(dec.decode(seq as u32, &packet));
+        }
+        assert_eq!(decoded.len(), tone.len());
+        let energy: f32 = decoded[FRAME_SAMPLES * 5..]
+            .iter()
+            .map(|s| s * s)
+            .sum::<f32>();
+        assert!(energy > 100.0, "decoded audio is too quiet: {energy}");
+    }
+
+    #[test]
+    fn lost_frames_are_concealed() {
+        let mut enc = new_opus_encoder(Quality::Standard);
+        let mut dec = StreamDecoder::new(48_000, Codec::Opus);
+        let silence = vec![0.0f32; FRAME_SAMPLES];
+        let mut packet = Vec::with_capacity(1275);
+        enc.encode_float_to_vec(&silence, &mut packet).unwrap();
+        assert_eq!(dec.decode(0, &packet).len(), FRAME_SAMPLES);
+        // Frames 1 and 2 never arrived.
+        assert_eq!(dec.decode_now(3, &packet).len(), FRAME_SAMPLES * 3);
+        // A late duplicate is ignored.
+        assert!(dec.decode(2, &packet).is_empty());
+    }
+
+    #[test]
+    fn packets_out_of_order_are_put_back_in_order_and_lost_ones_filled() {
+        // In packets of any length a missing one is waited for as
+        // long, 40 ms: one packet of 40 ms, two of 20, or four of 10.
+        for length in PacketLength::ALL {
+            let samples = SAMPLE_RATE as usize / 1000 * length.ms() as usize;
+            let hold = StreamDecoder::REORDER_HOLD_MS / length.ms() as usize;
+            let mut enc = new_opus_encoder(Quality::Standard);
+            let tone: Vec<f32> = (0..samples * 14)
+                .map(|i| (i as f32 / 48_000.0 * 440.0 * std::f32::consts::TAU).sin() * 0.5)
+                .collect();
+            let packets: Vec<Vec<u8>> = tone
+                .chunks(samples)
+                .map(|f| {
+                    let mut p = Vec::with_capacity(1275);
+                    enc.encode_float_to_vec(f, &mut p).unwrap();
+                    p
+                })
+                .collect();
+            let mut dec = StreamDecoder::new(48_000, Codec::Opus);
+            let mut heard = 0;
+            let mut take = |dec: &mut StreamDecoder, seq: usize| {
+                heard += dec.decode(seq as u32, &packets[seq]).len();
+                heard
+            };
+            assert_eq!(take(&mut dec, 0), samples);
+            // 2 before 1: held, then both, in order, none lost.
+            assert_eq!(take(&mut dec, 2), samples);
+            assert_eq!(take(&mut dec, 1), samples * 3);
+            // 4 never comes: those after it are held for it, 40 ms of
+            // them, then the next gives up on it.
+            take(&mut dec, 3);
+            for seq in 5..5 + hold {
+                assert_eq!(take(&mut dec, seq), samples * 4, "{length:?} {seq}");
+            }
+            let all = samples * (6 + hold);
+            assert_eq!(take(&mut dec, 5 + hold), all, "{length:?}");
+            // 4 late, after all: too late, dropped.
+            assert_eq!(take(&mut dec, 4), all);
+            // The turn ends with packets held for the one before them,
+            // two where two are within the wait: played as it ends.
+            let held = hold.min(2);
+            for seq in 7 + hold..7 + hold + held {
+                take(&mut dec, seq);
+            }
+            assert_eq!(heard, all);
+            assert_eq!(dec.flush().len(), samples * (held + 1));
+        }
+    }
+
+    #[test]
+    fn a_turn_carries_on_after_a_long_gap() {
+        let mut enc = new_opus_encoder(Quality::Standard);
+        let mut dec = StreamDecoder::new(48_000, Codec::Opus);
+        let mut packet = Vec::with_capacity(1275);
+        enc.encode_float_to_vec(&vec![0.0f32; FRAME_SAMPLES], &mut packet)
+            .unwrap();
+        assert_eq!(dec.decode(0, &packet).len(), FRAME_SAMPLES);
+        // Twelve seconds with nothing: the rest still plays, unfilled.
+        assert_eq!(dec.decode(1200, &packet).len(), FRAME_SAMPLES);
+        assert_eq!(dec.decode(1201, &packet).len(), FRAME_SAMPLES);
+        assert!(dec.decode(600, &packet).is_empty());
+    }
+
+    #[test]
+    fn streams_buffer_then_mix() {
+        // A sample a millisecond: a piece is 3, and the margin 20.
+        let mut p = Playout::new(1000);
+        let voice = |samples: &[f32]| VoiceStream {
+            samples: samples.iter().copied().collect(),
+            buffering: true,
+            ended: false,
+            gain: 1.0,
+            waited: 0,
+            arrival: Arrival {
+                piece: 3,
+                ..Default::default()
+            },
+        };
+        p.voices.insert(1, voice(&[0.1; 22]));
+        // A sample short of a piece and the margin: still buffering,
+        // silent.
+        assert_eq!(p.next_sample(), 0.0);
+        p.voices.get_mut(&1).unwrap().samples.push_back(0.1);
+        assert_eq!(p.next_sample(), 0.1);
+
+        // A second stream that has ended plays at once, without waiting.
+        p.voices.insert(
+            2,
+            VoiceStream {
+                ended: true,
+                ..voice(&[0.2])
+            },
+        );
+        assert!((p.next_sample() - 0.3).abs() < 1e-6);
+        p.drop_finished();
+        assert!(!p.voices.contains_key(&2));
+        assert!(p.voices.contains_key(&1), "stream 1 has not ended yet");
+    }
+
+    #[test]
+    fn low_quality_sends_a_third_as_many_packets_each_the_same_size() {
+        let tone: Vec<f32> = (0..SAMPLE_RATE as usize)
+            .map(|i| (i as f32 * 0.05).sin() * 0.3)
+            .collect();
+        let (short, long) = (PacketLength::Ms10, PacketLength::Ms20);
+        let normal = MicEncoder::with_quality(SAMPLE_RATE, Quality::Standard, long).push(&tone);
+        let soonest = MicEncoder::with_quality(SAMPLE_RATE, Quality::Standard, short).push(&tone);
+        // Low has one length, whatever is chosen for standard and high.
+        let low = MicEncoder::with_quality(SAMPLE_RATE, Quality::Low, short).push(&tone);
+        assert_eq!(normal.len(), 50);
+        assert_eq!(soonest.len(), 100);
+        assert_eq!(low.len(), 16, "60 ms packets: 16 whole ones in a second");
+        let size = low[0].len();
+        assert!(low.iter().all(|p| p.len() == size), "constant bitrate");
+        // 12 kbit/s in 60 ms is 90 bytes, and each packet carries the
+        // one before it too; 24 kbit/s in 20 ms is 60, and in 10 ms 30.
+        assert_eq!(size, 180);
+        assert_eq!(normal[0].len(), 60);
+        assert!(soonest.iter().all(|p| p.len() == 30), "constant bitrate");
+        assert_eq!(
+            packet_duration(Codec::Opus, &soonest[0]),
+            std::time::Duration::from_millis(10)
+        );
+        assert_eq!(
+            packet_duration(Codec::OpusTwice, &low[0]),
+            std::time::Duration::from_millis(60)
+        );
+        assert_eq!(
+            packet_duration(Codec::Opus, &normal[0]),
+            std::time::Duration::from_millis(20)
+        );
+
+        // They play at their length, and a lost one is filled in.
+        let mut dec = StreamDecoder::new(SAMPLE_RATE, Codec::OpusTwice);
+        let low_samples = SAMPLE_RATE as usize / 1000 * 60;
+        assert_eq!(dec.decode(0, &low[0]).len(), low_samples);
+        assert_eq!(dec.decode_now(2, &low[2]).len(), low_samples * 2);
+    }
+
+    #[test]
+    fn each_quality_costs_what_its_choice_says() {
+        // Besides the voice, each packet carries the app's header (kind
+        // and number, 5 bytes), its sealing (41 to 45 bytes: 44 here),
+        // and the network's: IPv4 20, UDP 8, QUIC's short header 11 and
+        // tag 16, the datagram's frame 3.
+        const NETWORK: usize = 20 + 8 + 11 + 16 + 3;
+        const BESIDES: usize = 5 + 44 + NETWORK;
+        let tone: Vec<f32> = (0..SAMPLE_RATE as usize * 3)
+            .map(|i| (i as f32 / 48_000.0 * 300.0 * std::f32::consts::TAU).sin() * 0.4)
+            .collect();
+        let mut by_length = Vec::new();
+        for length in PacketLength::ALL {
+            let mut costs = Vec::new();
+            for quality in Quality::ALL {
+                let mut packets =
+                    MicEncoder::with_quality(SAMPLE_RATE, quality, length).push(&tone);
+                let voice = packets.pop().unwrap().len();
+                assert!(
+                    packets[1..].iter().all(|p| p.len() == voice),
+                    "{quality:?}: constant"
+                );
+                let codec = codec_of(quality);
+                let each = packet_duration(codec, &packets[1]).as_secs_f64();
+                let kbits = ((voice + BESIDES) * 8) as f64 / each / 1000.0;
+                // The words give the cost in the shortest packets, and
+                // for standard and high in the longer ones too.
+                let said = match quality.packet_ms(length) {
+                    ms if ms == quality.shortest_ms() => format!("about {} kbit/s", kbits.round()),
+                    ms => format!("{} in {ms} ms packets", kbits.round()),
+                };
+                assert!(
+                    crate::audio_settings::quality_words(quality).contains(&said),
+                    "{quality:?}: {said}"
+                );
+                costs.push(kbits);
+                // What goes to the server is what the protocol says this
+                // quality sends, so a server whose highest quality this
+                // is lets it all through: it allows a quarter as much
+                // again.
+                assert_eq!(voice as u32, quality.packet_bytes(length), "{quality:?}");
+                assert_eq!((each * 1000.0).round() as u32, quality.packet_ms(length));
+                let sound = voice as f64 / each;
+                assert!(
+                    sound <= f64::from(quality.sound_a_second()),
+                    "{quality:?}: {sound}"
+                );
+            }
+            // A higher quality costs more, but for medium: it sends
+            // each packet twice, which standard in 40 ms packets
+            // undercuts.
+            let (medium, standard) = (costs[4], costs[5]);
+            assert_eq!(medium > standard, length == PacketLength::Ms40, "{costs:?}");
+            costs.remove(4);
+            assert!(costs.is_sorted(), "{costs:?}");
+            by_length.push(costs);
+        }
+        // What longer packets save is what their choice says: 20 ms
+        // ones at standard and at high, 40 ms ones at standard.
+        let (standard, high) = (4, 5);
+        let words = crate::audio_settings::packet_words(PacketLength::Ms20);
+        for quality in [standard, high] {
+            let saved = (by_length[0][quality] - by_length[1][quality]).round();
+            let said = format!("about {saved} kbit/s less");
+            assert!(words.contains(&said), "{said}, not {words}");
+        }
+        let saved = (by_length[0][standard] - by_length[2][standard]).round();
+        let said = format!("about {saved} kbit/s less at standard quality");
+        let words = crate::audio_settings::packet_words(PacketLength::Ms40);
+        assert!(words.contains(&said), "{said}, not {words}");
+    }
+
+    /// A voiced sound that does not stop: a low note and what rings
+    /// above it, swelling. (A speech coder wavers on one pure tone,
+    /// and noise suppression takes it for noise.)
+    fn voiced(i: usize) -> f32 {
+        use std::f32::consts::TAU;
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let note: f32 = (1..=8)
+            .map(|k| (t * 150.0 * k as f32 * TAU).sin() / k as f32)
+            .sum();
+        note * 0.2 * (0.7 + 0.3 * (t * 3.0 * TAU).sin())
+    }
+
+    /// A sound like a voice: two tones that swell, start and stop.
+    fn voice_like(samples: usize) -> Vec<f32> {
+        use std::f32::consts::TAU;
+        (0..samples)
+            .map(|i| {
+                let t = i as f32 / SAMPLE_RATE as f32;
+                if (t * 3.0).fract() < 0.6 {
+                    ((t * 150.0 * TAU).sin() * 0.3 + (t * 1200.0 * TAU).sin() * 0.2)
+                        * (t * 7.0).sin().abs()
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_is_said_does_not_change_a_packets_size() {
+        // Three seconds each of silence, of noise, of a voice-like sound
+        // that starts and stops, and of a sound too loud for the
+        // microphone.
+        let n = SAMPLE_RATE as usize * 3;
+        let mut seed = 0x2545_f491_u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1_u32 << 24) as f32 * 2.0 - 1.0
+        };
+        let inputs: [(&str, Vec<f32>); 4] = [
+            ("silence", vec![0.0; n]),
+            ("noise", (0..n).map(|_| noise() * 0.5).collect()),
+            ("a voice", voice_like(n)),
+            (
+                "too loud",
+                (0..n)
+                    .map(|i| if (i / 100) % 2 == 0 { 1.0 } else { -1.0 })
+                    .collect(),
+            ),
+        ];
+        for quality in Quality::ALL {
+            for length in PacketLength::ALL {
+                let sizes = |input: &[f32]| -> Vec<usize> {
+                    let mut enc = MicEncoder::with_quality(SAMPLE_RATE, quality, length);
+                    // As a microphone hands it over: in pieces of 7 ms.
+                    let mut packets = Vec::new();
+                    for piece in input.chunks(336) {
+                        packets.extend(enc.push(piece));
+                    }
+                    packets.extend(enc.flush());
+                    packets.iter().map(Vec::len).collect()
+                };
+                let silent = sizes(&inputs[0].1);
+                assert!(
+                    silent.len() >= 3000 / quality.packet_ms(length) as usize,
+                    "{quality:?} {length:?}: silence is sent whole"
+                );
+                for (name, input) in &inputs[1..] {
+                    assert_eq!(sizes(input), silent, "{quality:?} {length:?}: {name}");
+                }
+                // Opus: one size, the quality's and the length's.
+                // (Codec2's first packet has no packet before it to
+                // carry: half the size, whatever is said.)
+                if codec_of(quality).codec2().is_none() {
+                    let bytes = quality.packet_bytes(length) as usize;
+                    assert!(
+                        silent.iter().all(|s| *s == bytes),
+                        "{quality:?} {length:?}: {silent:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_talk_changes_its_packet_length_from_one_packet_to_the_next() {
+        use PacketLength::{Ms10, Ms20, Ms40};
+        let loudness = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32;
+        // (At high quality the 40 ms steps are 20 ms ones.)
+        let steps = [Ms10, Ms20, Ms40, Ms10, Ms40, Ms20];
+        for quality in [Quality::Standard, Quality::High] {
+            let mut enc = MicEncoder::with_quality(SAMPLE_RATE, quality, Ms10);
+            let mut packets: Vec<Vec<u8>> = Vec::new();
+            // The packet each step's first one is.
+            let mut starts = Vec::new();
+            let mut fed = 0;
+            // Half a second at each length, handed over in pieces of
+            // 7 ms, so every change comes with part of a packet waiting.
+            for length in steps {
+                enc.set_length(length);
+                starts.push(packets.len());
+                for _ in 0..72 {
+                    let piece: Vec<f32> = (fed..fed + 336).map(voiced).collect();
+                    fed += piece.len();
+                    packets.extend(enc.push(&piece));
+                }
+            }
+            packets.extend(enc.flush());
+
+            // Every packet is as long as was chosen when it was made,
+            // and the size that length gives. Nothing was left out and
+            // nothing sent twice: together they are what was said.
+            let samples = |p: &[u8]| {
+                (packet_duration(Codec::Opus, p).as_micros() * u128::from(SAMPLE_RATE) / 1_000_000)
+                    as usize
+            };
+            for (i, p) in packets.iter().enumerate() {
+                let length = steps[starts.iter().rposition(|at| *at <= i).unwrap()];
+                assert_eq!(
+                    packet_duration(Codec::Opus, p).as_millis(),
+                    u128::from(quality.packet_ms(length)),
+                    "{quality:?}: packet {i}"
+                );
+                assert_eq!(p.len() as u32, quality.packet_bytes(length), "packet {i}");
+            }
+            let total: usize = packets.iter().map(|p| samples(p)).sum();
+            // (The end is padded to whole packets, and by what the
+            // chain holds back.)
+            assert!(
+                (fed..fed + 480 * 6).contains(&total),
+                "{fed} fed, {total} sent"
+            );
+
+            // A listener hears all of it, with no gap where the length
+            // changed, and was told nothing: each packet says its own
+            // length.
+            let mut dec = StreamDecoder::new(SAMPLE_RATE, Codec::Opus);
+            let mut heard = Vec::new();
+            for (seq, p) in packets.iter().enumerate() {
+                heard.extend(dec.decode(seq as u32, p));
+            }
+            assert_eq!(heard.len(), total, "{quality:?}");
+            // (The first half second is left out: the microphone's
+            // own processing is still settling on the sound.)
+            let whole = loudness(&heard[24_000..fed]);
+            let said: Vec<f32> = (0..fed).map(voiced).collect();
+            let said_whole = loudness(&said[24_000..]);
+            for (n, block) in heard[24_000..fed].as_chunks::<4800>().0.iter().enumerate() {
+                // As loud, against the rest, as what was said then.
+                let then = loudness(&said[24_000 + n * 4800..][..4800]) / said_whole;
+                let now = loudness(block) / whole;
+                assert!(
+                    now > then * 0.5 && now < then * 2.0,
+                    "{quality:?}: {now} against {then}, {} ms in",
+                    500 + n * 100
+                );
+            }
+
+            // The first packet of each new length is lost. What stands
+            // in for it is as long as the packet before it, and the
+            // talk carries on: all told it is about as loud.
+            let mut dec = StreamDecoder::new(SAMPLE_RATE, Codec::Opus);
+            let mut heard = Vec::new();
+            let mut expected = 0;
+            for (seq, p) in packets.iter().enumerate() {
+                if starts[1..].contains(&seq) {
+                    expected += samples(&packets[seq - 1]);
+                    continue;
+                }
+                expected += samples(p);
+                heard.extend(dec.decode(seq as u32, p));
+            }
+            heard.extend(dec.flush());
+            assert_eq!(heard.len(), expected, "{quality:?}");
+            let lossy = loudness(&heard[24_000..expected.min(fed) - 4800]);
+            assert!(
+                lossy > whole * 0.8 && lossy < whole * 1.2,
+                "{quality:?}: {lossy} after losses, {whole} without"
+            );
+        }
+    }
+
+    #[test]
+    fn the_encoder_changes_a_talks_packets_and_not_another_talks() {
+        let (chunks, rx) = std_mpsc::sync_channel(64);
+        let (packets, mut out) = tokio::sync::mpsc::unbounded_channel();
+        let encoder = std::thread::spawn(move || {
+            encoder_thread(SAMPLE_RATE, rx, packets, VoiceHook::default());
+        });
+        let half_second = || Chunk::Samples(vec![0.1; SAMPLE_RATE as usize / 2].into());
+        chunks
+            .send(Chunk::Reset(1, Quality::Standard, PacketLength::Ms10))
+            .unwrap();
+        chunks.send(half_second()).unwrap();
+        // The talk before's change, come late: not this talk's.
+        chunks.send(Chunk::Length(0, PacketLength::Ms20)).unwrap();
+        chunks.send(half_second()).unwrap();
+        chunks.send(Chunk::Length(1, PacketLength::Ms20)).unwrap();
+        chunks.send(half_second()).unwrap();
+        chunks.send(Chunk::Flush(1)).unwrap();
+        // After the talk: nothing to change.
+        chunks.send(Chunk::Length(1, PacketLength::Ms10)).unwrap();
+        drop(chunks);
+        encoder.join().unwrap();
+        let mut lengths = Vec::new();
+        while let Ok(p) = out.try_recv() {
+            if !p.is_empty() {
+                lengths.push(packet_duration(Codec::Opus, &p).as_millis());
+            }
+        }
+        // A second in 10 ms packets, then half a second in 20 ms ones.
+        // (The last may be padding the chain held back.)
+        assert!(lengths.len() >= 125, "{lengths:?}");
+        assert!(lengths[..100].iter().all(|ms| *ms == 10), "{lengths:?}");
+        assert!(lengths[100..].iter().all(|ms| *ms == 20), "{lengths:?}");
+    }
+
+    #[test]
+    fn the_lowest_qualities_are_codec2_and_a_lost_packet_plays_from_the_next() {
+        let tone: Vec<f32> = (0..SAMPLE_RATE as usize * 2).map(voiced).collect();
+        for (quality, codec, shape, ms, count) in [
+            (
+                Quality::UltraLow,
+                Codec::Codec2,
+                Codec2Shape::ULTRA_LOW,
+                120,
+                16..=18,
+            ),
+            (
+                Quality::Minimal,
+                Codec::Codec2Minimal,
+                Codec2Shape::MINIMAL,
+                240,
+                8..=10,
+            ),
+        ] {
+            assert_eq!(codec_of(quality), codec);
+            assert_eq!(quality.packet_ms(PacketLength::Ms10), ms);
+            assert_eq!(
+                quality.packet_bytes(PacketLength::Ms10) as usize,
+                shape.bytes() * 2
+            );
+            let mut encoder = MicEncoder::with_quality(SAMPLE_RATE, quality, PacketLength::Ms10);
+            let mut packets = encoder.push(&tone);
+            packets.extend(encoder.flush());
+            // The first has no packet before it, the rest carry the
+            // one before too.
+            assert!(count.contains(&packets.len()), "{} packets", packets.len());
+            assert_eq!(packets[0].len(), shape.bytes());
+            assert!(packets[1..].iter().all(|p| p.len() == shape.bytes() * 2));
+            assert_eq!(packets[2][shape.bytes()..], packets[1][..shape.bytes()]);
+            assert_eq!(
+                packet_duration(codec, &packets[3]),
+                std::time::Duration::from_millis(u64::from(ms))
+            );
+
+            // Decoded at Codec2's own rate, so no resampling, and packet
+            // 5 lost is played from packet 6's copy.
+            let samples = shape.samples();
+            let loudness = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32;
+            let mut whole = StreamDecoder::new(CODEC2_RATE, codec);
+            let mut lossy = StreamDecoder::new(CODEC2_RATE, codec);
+            let mut heard = Vec::new();
+            for (seq, p) in packets.iter().enumerate().take(7) {
+                heard.push(whole.decode(seq as u32, p));
+                if seq != 5 {
+                    let got = lossy.decode_now(seq as u32, p);
+                    let want = if seq == 6 { samples * 2 } else { samples };
+                    assert_eq!(got.len(), want);
+                    if seq == 6 {
+                        // About as loud as with nothing lost.
+                        let (lost, whole) = (loudness(&got[..samples]), loudness(&heard[5]));
+                        assert!(
+                            lost > whole * 0.5 && lost < whole * 2.0,
+                            "{quality:?}: {lost} for {whole}"
+                        );
+                    }
+                }
+            }
+            assert!(loudness(&heard[4]) > 0.0003, "the sound comes through");
+            // Something not a Codec2 packet is dropped.
+            assert!(lossy.decode(7, &[1, 2, 3]).is_empty());
+        }
+    }
+
+    #[test]
+    fn below_standard_a_lost_packet_is_played_whole_from_the_next() {
+        let voice = voice_like(3 * SAMPLE_RATE as usize);
+        for quality in [Quality::VeryLow, Quality::Low, Quality::Medium] {
+            assert_eq!(codec_of(quality), Codec::OpusTwice);
+            let mut encoder = MicEncoder::with_quality(SAMPLE_RATE, quality, PacketLength::Ms10);
+            let mut packets = encoder.push(&voice);
+            packets.extend(encoder.flush());
+            let bytes = quality.packet_bytes(PacketLength::Ms10) as usize;
+            // Every packet is one size, the first too: it carries
+            // itself twice. Each of the rest ends in the one before.
+            assert!(packets.iter().all(|p| p.len() == bytes), "{quality:?}");
+            assert_eq!(packets[0][..bytes / 2], packets[0][bytes / 2..]);
+            for pair in packets.windows(2) {
+                assert_eq!(pair[1][bytes / 2..], pair[0][..bytes / 2], "{quality:?}");
+            }
+            assert_eq!(
+                packet_duration(Codec::OpusTwice, &packets[1]).as_millis(),
+                u128::from(quality.packet_ms(PacketLength::Ms10))
+            );
+            // What the history keeps is the packet alone: plain Opus.
+            assert_eq!(Codec::OpusTwice.kept(), Codec::Opus);
+            assert_eq!(
+                Codec::OpusTwice.kept_packet(&packets[3]),
+                &packets[3][..bytes / 2]
+            );
+
+            // With every tenth packet lost, what is heard is sample
+            // for sample what is heard with none lost: the decoder is
+            // given the lost packet itself, from the next one's copy.
+            let mut whole = StreamDecoder::new(SAMPLE_RATE, Codec::OpusTwice);
+            let mut lossy = StreamDecoder::new(SAMPLE_RATE, Codec::OpusTwice);
+            let (mut all, mut with_loss) = (Vec::new(), Vec::new());
+            for (seq, p) in packets.iter().enumerate() {
+                all.extend(whole.decode_now(seq as u32, p));
+                if seq % 10 != 5 || seq + 1 == packets.len() {
+                    with_loss.extend(lossy.decode_now(seq as u32, p));
+                }
+            }
+            assert!(packets.len() > 40, "{quality:?}");
+            assert_eq!(all.len(), with_loss.len(), "{quality:?}");
+            assert!(
+                all == with_loss,
+                "{quality:?}: a lost packet is not heard whole"
+            );
+            // Two in a row lost: the second is rebuilt, the first is
+            // smoothed over, and the length is kept.
+            let mut two = StreamDecoder::new(SAMPLE_RATE, Codec::OpusTwice);
+            let mut heard = 0;
+            for (seq, p) in packets.iter().enumerate().take(12) {
+                if seq != 5 && seq != 6 {
+                    heard += two.decode_now(seq as u32, p).len();
+                }
+            }
+            let each = packet_samples(quality, PacketLength::Ms10);
+            assert_eq!(heard, each * 12, "{quality:?}");
+            // An odd number of bytes is no such packet.
+            assert!(two.decode_now(12, &packets[12][1..]).is_empty());
+        }
+    }
+
+    #[test]
+    fn echo_cancellation_and_gain_keep_every_sample_and_lift_a_quiet_voice() {
+        let settings = crate::audio_settings::AudioSettings {
+            echo_cancellation: true,
+            auto_gain: true,
+            ..Default::default()
+        };
+        let mut p = Processor::new(&settings).expect("on");
+        // Tests run side by side: others may hold their own.
+        assert!(ECHO_REFERENCE.load(Ordering::Relaxed) >= 1);
+        // A quiet voice-like tone, two seconds, in uneven pieces.
+        let quiet: Vec<f32> = (0..SAMPLE_RATE as usize * 2)
+            .map(|i| (i as f32 / 48_000.0 * 220.0 * std::f32::consts::TAU).sin() * 0.02)
+            .collect();
+        let mut out = Vec::new();
+        for piece in quiet.chunks(777) {
+            out.extend(p.run(piece));
+        }
+        assert_eq!(out.len(), quiet.len() / Processor::FRAME * Processor::FRAME);
+        let loudness = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32;
+        let tail = out.len() / 2;
+        assert!(
+            loudness(&out[tail..]) > loudness(&quiet[tail..]),
+            "automatic gain lifts it"
+        );
+        drop(p);
+        // Both off: nothing is done.
+        assert!(Processor::new(&Default::default()).is_none());
+    }
+
+    #[test]
+    fn a_device_too_busy_to_keep_up_is_noticed() {
+        let ms = std::time::Duration::from_millis;
+        let mut pace = Pace::default();
+        // Busy, but keeping up.
+        for _ in 0..99 {
+            assert!(!pace.took(ms(20), ms(10)));
+        }
+        assert!(!pace.took(ms(20), ms(10)));
+        // Falling behind.
+        for _ in 0..99 {
+            assert!(!pace.took(ms(20), ms(19)));
+        }
+        assert!(pace.took(ms(20), ms(19)));
+        // Lightening keeps what was heard.
+        let settings = crate::audio_settings::AudioSettings {
+            noise_suppression: crate::audio_settings::NoiseSuppression::High,
+            ..Default::default()
+        };
+        let mut enc = MicEncoder::with_quality(SAMPLE_RATE, Quality::Standard, PacketLength::Ms10);
+        enc.chain.denoiser = Denoiser::new(settings.noise_suppression);
+        enc.push(&vec![0.1; 700]);
+        assert!(enc.processing());
+        enc.lighten();
+        assert!(!enc.processing());
+        assert!(enc.pending.len() >= 700 - nnnoiseless::DenoiseState::FRAME_SIZE);
+    }
+
+    #[test]
+    fn vox_opens_on_speech_not_a_click_and_closes_after_the_hang() {
+        let mut g = VoxGate::new(0.75, 30, 500);
+        // A click: two likely frames.
+        assert_eq!(g.frame(0.9), None);
+        assert_eq!(g.frame(0.9), None);
+        assert_eq!(g.frame(0.1), None);
+        // Speech.
+        assert_eq!(g.frame(0.9), None);
+        assert_eq!(g.frame(0.8), None);
+        assert_eq!(g.frame(0.95), Some(true));
+        // A pause shorter than the hang keeps it open.
+        for _ in 0..40 {
+            assert_eq!(g.frame(0.2), None);
+        }
+        assert_eq!(g.frame(0.9), None);
+        for _ in 0..49 {
+            assert_eq!(g.frame(0.0), None);
+        }
+        assert_eq!(g.frame(0.0), Some(false));
+        assert_eq!(g.frame(0.0), None);
+    }
+
+    #[test]
+    fn lower_vox_sensitivity_needs_surer_and_longer_speech() {
+        use crate::audio_settings::VoxSensitivity;
+        let frames_to_open = |s: VoxSensitivity, speech: f32| {
+            let mut g = VoxGate::new(s.speech(), s.start_ms(), 1000);
+            (1..=30).find(|_| g.frame(speech) == Some(true))
+        };
+        // A laugh or a knock: fairly likely speech for 80 ms.
+        assert_eq!(frames_to_open(VoxSensitivity::Lowest, 0.96), None);
+        assert_eq!(frames_to_open(VoxSensitivity::Medium, 0.96), Some(4));
+        assert_eq!(frames_to_open(VoxSensitivity::VeryHigh, 0.6), Some(3));
+        assert_eq!(frames_to_open(VoxSensitivity::Lowest, 0.99), Some(15));
+        let mut sure = VoxSensitivity::ALL.map(|s| (s.speech(), s.start_ms()));
+        sure.reverse();
+        assert!(sure.is_sorted(), "each step lower is at least as sure");
+        assert_eq!(
+            VoxSensitivity::named("very low"),
+            Some(VoxSensitivity::VeryLow)
+        );
+    }
+
+    #[test]
+    fn a_turn_played_faster_is_shorter() {
+        let rate = std::num::NonZeroU32::new(SAMPLE_RATE).unwrap();
+        let mut stretch = wsola::TimeStretch::new(rate, std::num::NonZeroU16::MIN).unwrap();
+        stretch.set_tempo(1.5);
+        let voice: Vec<f32> = (0..SAMPLE_RATE as usize)
+            .map(|i| (i as f32 / 48_000.0 * 180.0 * std::f32::consts::TAU).sin() * 0.3)
+            .collect();
+        let mut out = Vec::new();
+        // As it comes: a packet at a time.
+        for packet in voice.chunks(FRAME_SAMPLES) {
+            stretch.push(packet);
+            out.extend(stretched(&mut stretch));
+        }
+        stretch.set_draining();
+        out.extend(stretched(&mut stretch));
+        let want = SAMPLE_RATE as usize * 2 / 3;
+        assert!(
+            out.len().abs_diff(want) < SAMPLE_RATE as usize / 20,
+            "{}",
+            out.len()
+        );
+    }
+
+    #[test]
+    fn high_quality_needs_a_microphone_that_records_it() {
+        let (short, long) = (PacketLength::Ms10, PacketLength::Ms20);
+        assert_eq!(
+            MicEncoder::with_quality(16_000, Quality::High, short).quality(),
+            Quality::Standard
+        );
+        let tone = vec![0.1f32; SAMPLE_RATE as usize / 10];
+        // 48 kbit/s in 20 ms is 120 bytes, and in 10 ms 60.
+        for (length, bytes) in [(long, 120), (short, 60)] {
+            let mut high = MicEncoder::with_quality(SAMPLE_RATE, Quality::High, length);
+            assert_eq!(high.quality(), Quality::High);
+            assert_eq!(high.push(&tone)[0].len(), bytes);
+        }
+    }
+
+    /// What the encoder made of a packet: Opus's configuration number,
+    /// which says the mode, the band and the length (RFC 6716, 3.1).
+    fn opus_config(packet: &[u8]) -> u8 {
+        packet[0] >> 3
+    }
+
+    #[test]
+    fn short_packets_keep_the_copy_of_the_one_before() {
+        // The copy that rebuilds a lost packet is SILK's, so the encoder
+        // must stay in a mode with SILK in it: configurations 0 to 15,
+        // not CELT alone (16 to 31), at either length. And it never
+        // leaves gaps for silence (DTX): every packet is whole, so their
+        // sizes say nothing.
+        let tone: Vec<f32> = (0..SAMPLE_RATE as usize)
+            .map(|i| (i as f32 * 0.05).sin() * 0.3)
+            .collect();
+        let mut quiet = tone.clone();
+        quiet.extend(std::iter::repeat_n(0.0, SAMPLE_RATE as usize * 2));
+        for quality in [Quality::Standard, Quality::High] {
+            for length in PacketLength::ALL {
+                let packets = MicEncoder::with_quality(SAMPLE_RATE, quality, length).push(&quiet);
+                let ms = quality.packet_ms(length) as usize;
+                assert_eq!(packets.len(), 3000 / ms, "{quality:?} {length:?}");
+                let bytes = quality.packet_bytes(length) as usize;
+                for p in &packets {
+                    assert_eq!(p.len(), bytes, "{quality:?} {length:?}: no DTX");
+                    assert!(
+                        opus_config(p) < 16,
+                        "{quality:?} {length:?}: configuration {}",
+                        opus_config(p)
+                    );
+                    assert_eq!(
+                        packet_duration(Codec::Opus, p),
+                        std::time::Duration::from_millis(ms as u64)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_lost_packet_is_rebuilt_from_the_next() {
+        let sound: Vec<f32> = (0..SAMPLE_RATE as usize * 3).map(voiced).collect();
+        let loudness = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32;
+        for quality in [Quality::Standard, Quality::High] {
+            for length in PacketLength::ALL {
+                let packets = MicEncoder::with_quality(SAMPLE_RATE, quality, length).push(&sound);
+                let samples = packet_samples(quality, length);
+                // One packet lost, at each of thirty places: what stands
+                // in for it, from the next packet's copy, against the
+                // same packet when it came. How close depends on the
+                // place and on the build of Opus, so the middle of the
+                // thirty is what counts.
+                let mut rebuilt: Vec<f32> = (20..50)
+                    .map(|lost| {
+                        let mut dec = StreamDecoder::new(SAMPLE_RATE, Codec::Opus);
+                        let mut all = StreamDecoder::new(SAMPLE_RATE, Codec::Opus);
+                        for (seq, p) in packets.iter().enumerate().take(lost) {
+                            dec.decode(seq as u32, p);
+                            all.decode(seq as u32, p);
+                        }
+                        let came = all.decode(lost as u32, &packets[lost]);
+                        let both = dec.decode_now(lost as u32 + 1, &packets[lost + 1]);
+                        assert_eq!(both.len(), samples * 2);
+                        loudness(&both[..samples]) / loudness(&came)
+                    })
+                    .collect();
+                rebuilt.sort_by(f32::total_cmp);
+                assert!(
+                    rebuilt[rebuilt.len() / 2] > 0.5,
+                    "{quality:?} {length:?}: rebuilt {rebuilt:?} of the packet that came"
+                );
+            }
+        }
+    }
+
+    /// A playout at 1,000 samples a second, a sample a millisecond, with
+    /// voice 1 started, and the time its first piece comes.
+    fn playout() -> (Playout, std::time::Instant) {
+        let mut p = Playout::new(1000);
+        p.voices.insert(
+            1,
+            VoiceStream {
+                samples: VecDeque::new(),
+                buffering: true,
+                ended: false,
+                gain: 1.0,
+                waited: 0,
+                arrival: Arrival::default(),
+            },
+        );
+        (p, std::time::Instant::now())
+    }
+
+    fn ms(n: u64) -> std::time::Duration {
+        std::time::Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_voice_plays_once_a_little_more_than_one_piece_of_it_waits() {
+        let (mut p, start) = playout();
+        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+        p.push(1, &[0.5; 20], start);
+        // One piece alone: the next would come just as it ran out.
+        assert_eq!(p.next_sample(), 0.0);
+        assert!(p.voices[&1].buffering);
+        p.push(1, &[0.5; 20], start + ms(20));
+        assert!(p.next_sample() > 0.0);
+    }
+
+    #[test]
+    fn a_long_piece_plays_once_it_has_waited_for_the_margin() {
+        // A packet of 120 ms: the next is due 120 ms after it. Waiting
+        // for that one too would be 100 ms more than the margin.
+        let (mut p, start) = playout();
+        p.push(1, &[0.5; 120], start);
+        for _ in 0..LEAST_MARGIN_MS {
+            assert_eq!(p.next_sample(), 0.0);
+        }
+        assert!(p.next_sample() > 0.0);
+        // The next piece comes when it is due, with the margin left.
+        for _ in 1..120 - LEAST_MARGIN_MS {
+            assert!(p.next_sample() > 0.0);
+        }
+        assert_eq!(p.voices[&1].samples.len(), LEAST_MARGIN_MS);
+        p.push(1, &[0.5; 120], start + ms(120));
+        for _ in 0..120 {
+            assert!(p.next_sample() > 0.0);
+        }
+        assert!(!p.voices[&1].buffering);
+        // The speakers taking nothing is not the voice waiting.
+        let (mut p, start) = playout();
+        for _ in 0..100 {
+            assert_eq!(p.next_sample(), 0.0);
+        }
+        p.push(1, &[0.5; 120], start);
+        assert_eq!(p.next_sample(), 0.0);
+    }
+
+    #[test]
+    fn a_voice_that_runs_dry_waits_again_and_for_more() {
+        let (mut p, start) = playout();
+        p.push(1, &[0.5; 20], start);
+        p.push(1, &[0.5; 20], start);
+        for _ in 0..40 {
+            assert!(p.next_sample() > 0.0);
+        }
+        // Nothing more came in time.
+        assert_eq!(p.next_sample(), 0.0);
+        assert!(p.voices[&1].buffering, "waits again");
+        let after = p.margin();
+        assert!(after > LEAST_MARGIN_MS, "{after}");
+        // Sound that comes evenly brings the wait back down, over time.
+        for n in 1..=3000 {
+            p.push(1, &[0.5; 20], start + ms(20 + 20 * n));
+            for _ in 0..20 {
+                p.next_sample();
+            }
+        }
+        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+    }
+
+    #[test]
+    fn a_connection_that_keeps_being_late_makes_voices_wait_for_more() {
+        let (mut p, start) = playout();
+        // Every piece on time but one, 300 ms late: little changes.
+        for n in 0..50u64 {
+            let late = if n == 25 { 300 } else { 0 };
+            p.push(1, &[0.5; 20], start + ms(20 * n + late));
+        }
+        let once = p.margin();
+        assert!(once < 150, "{once}");
+        // Every fifth piece 100 ms late: the wait covers it.
+        for n in 50..150u64 {
+            let late = if n % 5 == 0 { 100 } else { 0 };
+            p.push(1, &[0.5; 20], start + ms(20 * n + late));
+        }
+        let often = p.margin();
+        assert!((100..=160).contains(&often), "{often}");
+        // What a device takes at once waits too.
+        for _ in 0..40 {
+            p.next_sample();
+        }
+        p.drop_finished();
+        assert!(p.margin() >= often + 40);
+    }
+
+    #[test]
+    fn a_break_in_a_talk_makes_no_voice_wait() {
+        let (mut p, start) = playout();
+        // One piece, nothing for 14 seconds, then the talk goes on
+        // evenly: a break, which no wait would have covered.
+        p.push(1, &[0.5; 20], start);
+        for n in 0..50u64 {
+            p.push(1, &[0.5; 20], start + ms(14_000 + 20 * n));
+        }
+        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+        // A piece 300 ms late after the break still counts, as before.
+        p.push(1, &[0.5; 20], start + ms(14_000 + 20 * 50 + 300));
+        let late = p.margin();
+        assert!((LEAST_MARGIN_MS + 50..150).contains(&late), "{late}");
+        // Breaks again and again do not add up.
+        for n in 1..20u64 {
+            p.push(1, &[0.5; 20], start + ms(20_000 + 2_000 * n));
+        }
+        assert!(p.margin() <= late, "{}", p.margin());
+    }
+
+    #[test]
+    fn the_start_of_a_talk_that_waited_for_the_floor_is_not_late() {
+        let (mut p, start) = playout();
+        // 200 ms of it at once, as it was held; the rest as it is said.
+        for _ in 0..10 {
+            p.push(1, &[0.5; 20], start);
+        }
+        for n in 1..100 {
+            p.push(1, &[0.5; 20], start + ms(20 * n));
+        }
+        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+    }
+
+    #[test]
+    fn pauses_are_shortened_when_more_of_a_voice_waits_than_needs_to() {
+        let (mut p, start) = playout();
+        // 200 ms at once, then playing.
+        for _ in 0..10 {
+            p.push(1, &[0.5; 20], start);
+        }
+        p.next_sample();
+        let waiting = |p: &Playout| p.voices[&1].samples.len();
+        assert_eq!(waiting(&p), 199);
+        // More of the voice itself: all of it is kept.
+        p.push(1, &[0.5; 20], start + ms(1));
+        assert_eq!(waiting(&p), 219);
+        // A pause: its first slices stay, the rest go, until only the
+        // margin and what was kept wait.
+        p.push(1, &[0.0; 20], start + ms(21));
+        assert_eq!(waiting(&p), 219 + PAUSE_KEPT * SLICE_MS);
+        for n in 2..60 {
+            p.push(1, &[0.0; 20], start + ms(1 + 20 * n));
+            for _ in 0..20 {
+                p.next_sample();
+            }
+        }
+        let left = waiting(&p);
+        assert!(left <= LEAST_MARGIN_MS + SLICE_MS, "{left}");
+        assert!(!p.voices[&1].buffering, "it never ran dry");
+        // With no more waiting than needs to, a pause stays as it is.
+        p.push(1, &[0.0; 20], start + ms(1 + 20 * 60));
+        assert_eq!(waiting(&p), left + 20);
+    }
+
+    #[test]
+    fn while_you_talk_voices_are_lowered_but_sounds_are_not() {
+        let mut p = Playout::default();
+        p.voices.insert(
+            1,
+            VoiceStream {
+                samples: [0.4, 0.4, 0.4].into_iter().collect(),
+                buffering: false,
+                ended: false,
+                gain: 1.0,
+                waited: 0,
+                arrival: Arrival::default(),
+            },
+        );
+        p.tones.extend([0.2, 0.2, 0.2]);
+        assert!((p.next_sample() - 0.6).abs() < 1e-6);
+        p.ducked = Some(0.25);
+        assert!((p.next_sample() - (0.2 + 0.1)).abs() < 1e-6);
+        // Silent: the voice is gone, and so is what it said meanwhile.
+        p.ducked = Some(0.0);
+        assert!((p.next_sample() - 0.2).abs() < 1e-6);
+        assert!(p.voices[&1].samples.is_empty());
+    }
+
+    #[test]
+    fn vox_judges_the_chains_sound_and_listening_alone_changes_nothing() {
+        use crate::audio_settings::NoiseSuppression;
+        const N: usize = nnnoiseless::DenoiseState::FRAME_SIZE;
+        let config = ChainConfig {
+            echo: false,
+            noise: NoiseSuppression::Off,
+            gain: false,
+            vox: true,
+        };
+        let mut chain = MicChain::new(SAMPLE_RATE, config);
+        assert!(!chain.processing(), "listening is not processing");
+        let tone: Vec<f32> = (0..4_800).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+        let (mut out, mut speech) = (Vec::new(), Vec::new());
+        for piece in tone.chunks(333) {
+            chain.push(piece, &mut out, &mut speech);
+        }
+        // A reckoning each 10 ms, and the sound as it came, a frame late.
+        assert_eq!(speech.len(), tone.len() / N);
+        assert_eq!(&out[N..], &tone[..out.len() - N]);
+        chain.drain(&mut out);
+        assert_eq!(out.len(), tone.len() + N);
+        // Lightened, VOX still hears.
+        chain.lighten(&mut out);
+        speech.clear();
+        chain.push(&tone, &mut out, &mut speech);
+        assert_eq!(speech.len(), tone.len() / N);
+        // Without VOX or noise suppression, RNNoise does not run.
+        let mut plain = MicChain::new(
+            SAMPLE_RATE,
+            ChainConfig {
+                vox: false,
+                ..config
+            },
+        );
+        speech.clear();
+        plain.push(&tone, &mut out, &mut speech);
+        assert!(speech.is_empty());
+    }
+
+    #[test]
+    fn a_denoised_turn_sends_every_sample() {
+        use crate::audio_settings::NoiseSuppression;
+        // 50 ms at 48 kHz, and the 10 ms RNNoise holds back: 60 ms, so
+        // three 20 ms packets, or six 10 ms ones.
+        for (length, whole) in [(PacketLength::Ms20, 3), (PacketLength::Ms10, 6)] {
+            let mut encoder = MicEncoder::with_quality(SAMPLE_RATE, Quality::Standard, length);
+            encoder.chain.denoiser = Denoiser::new(NoiseSuppression::Medium);
+            let tone: Vec<f32> = (0..2_400).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+            let mut frames = encoder.push(&tone);
+            frames.extend(encoder.flush());
+            assert_eq!(frames.len(), whole);
+            encoder.reset(Quality::Standard, length);
+            assert!(encoder.flush().is_empty(), "a reset turn has nothing left");
+        }
+    }
+}

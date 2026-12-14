@@ -87,7 +87,7 @@ unexpectedly. A crash report is in the log folder. Reconnecting.", and
 connects again. If it happens three times within two minutes,
 the session ends and says why.
 
-`heimdall-cli daemon` also prints what happens; under systemd, follow it
+`hermod-cli daemon` also prints what happens; under systemd, follow it
 with `journalctl --user -u heimdall -f`.
 
 ## Finding the server
@@ -462,33 +462,33 @@ This computer does not have the account's keys. Link it from another
 device, recover with your recovery key, or start over; see
 [on a new device](logging-in.md#on-a-new-device). When Heimdall runs in the
 background, do that in the program running it: stop the background
-Heimdall, then run `heimdall-cli` on its own.
+Heimdall, then run `hermod-cli` on its own.
 
 ## The terminal client and the background service
 
 ### "Heimdall is not running here"
 
-A one-shot command found no Heimdall to control. Start one: `heimdall-cli
-daemon`, `systemctl --user start heimdall.service`, or `heimdall-cli` on
+A one-shot command found no Heimdall to control. Start one: `hermod-cli
+daemon`, `systemctl --user start heimdall.service`, or `hermod-cli` on
 its own to log in.
 
 ### "That can only be done in the program running Heimdall"
 
 Linking devices, new keys, recovery, changing the password and logging
 out devices are not done through the control socket or one-shot commands.
-Stop the background Heimdall and run `heimdall-cli` on its own:
+Stop the background Heimdall and run `hermod-cli` on its own:
 
 ```sh
 systemctl --user stop heimdall.socket heimdall.service
-heimdall-cli
+hermod-cli
 ```
 
 ### The service does not restart
 
-`heimdall-cli daemon` ends with exit status 3 when starting it again would
+`hermod-cli daemon` ends with exit status 3 when starting it again would
 not help: it has no login, the login is no longer valid, the account was
 refused (disabled or awaiting approval), or another Heimdall already runs. systemd then leaves it
-stopped. Log in with `heimdall-cli login`, and the next use of the socket
+stopped. Log in with `hermod-cli login`, and the next use of the socket
 starts it again. `journalctl --user -u heimdall` says why it stopped.
 
 ### Heimdall starts again after I stop it

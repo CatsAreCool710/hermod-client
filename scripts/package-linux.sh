@@ -11,16 +11,16 @@ cd "$(dirname "$0")/.."
 [ -f protocol/Cargo.toml ] || git submodule update --init
 target=${CARGO_TARGET_DIR:-target}
 
-cargo build --locked --release -p heimdall-gui -p heimdall-cli -p heimdall-tui
-# The version the build was named, such as 0.1.1-dev.57 (heimdall-build).
-version=$("$target/release/heimdall-cli" -V | cut -d' ' -f2)
+cargo build --locked --release -p hermod-gui -p hermod-cli -p hermod-tui
+# The version the build was named, such as 0.1.1-dev.57 (hermod-build).
+version=$("$target/release/hermod-cli" -V | cut -d' ' -f2)
 name=heimdall-$version-linux-$(uname -m)
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 root=$stage/$name
 mkdir -p "$root"
-install -m 755 "$target/release/heimdall" "$target/release/heimdall-cli" "$target/release/heimdall-tui" "$root/"
+install -m 755 "$target/release/heimdall" "$target/release/hermod-cli" "$target/release/hermod-tui" "$root/"
 install -m 644 packaging/linux/heimdall.desktop packaging/linux/README-linux.txt "$root/"
 cp README.md CHANGELOG.md LICENSE "$root/"
 

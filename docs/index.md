@@ -7,9 +7,9 @@ documentation for the apps:
 
 - `heimdall`, the desktop app for Windows and Linux, made with native
   controls so screen readers work with it;
-- `heimdall-cli`, the terminal client for Linux, which prints plain
+- `hermod-cli`, the terminal client for Linux, which prints plain
   lines;
-- `heimdall-tui`, the terminal UI for Linux, a full-screen app.
+- `hermod-tui`, the terminal UI for Linux, a full-screen app.
 
 Heimdall is very experimental. Its encryption and login code have not
 had an independent security audit. Read the "Very experimental" section
@@ -39,10 +39,10 @@ of the
   holds, choosing what is sent and reading it first, taking a report
   back, passing a report on to another server, and what the server's
   staff do with reports.
-- [The terminal client](terminal-client.md): `heimdall-cli`, its commands,
+- [The terminal client](terminal-client.md): `hermod-cli`, its commands,
   one-shot commands, messages and history, and running it in the
   background.
-- [The terminal UI](tui.md): `heimdall-tui`, its screen and keys.
+- [The terminal UI](tui.md): `hermod-tui`, its screen and keys.
 - [Scripting and the control socket](scripting.md): controlling Heimdall
   from scripts and other programs.
 - [Settings, profiles and who can hear](settings.md): the Account and
@@ -59,5 +59,5 @@ of the
   `protocol/`: [how the encryption works](../protocol/docs/encryption.md),
   [what the server can and cannot see](../protocol/docs/privacy.md) and
   [logging in](../protocol/docs/login.md).
-- Running a server is documented in the heimdall-server repository.
+- Running a server is documented in the hermod-server repository.
 - Contributing: [CONTRIBUTING.md](../CONTRIBUTING.md).

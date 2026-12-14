@@ -4,7 +4,7 @@
 #   cd packaging/arch/desktop && makepkg -si
 #
 # installs both: heimdall-desktop (the app, with a menu entry that opens
-# heimdall:// links) and heimdall-cli (heimdall-cli, heimdall-tui and
+# heimdall:// links) and hermod-cli (hermod-cli, hermod-tui and
 # the systemd user units). For the app alone, install only the
 # heimdall-desktop package file it makes: makepkg, then
 #   sudo pacman -U heimdall-desktop-*.pkg.tar.zst
@@ -12,7 +12,7 @@
 # build. The first build compiles wxWidgets and takes a while.
 
 pkgbase=heimdall
-pkgname=('heimdall-desktop' 'heimdall-cli')
+pkgname=('heimdall-desktop' 'hermod-cli')
 pkgver=0.1.0
 pkgrel=1
 arch=('x86_64' 'aarch64')
@@ -27,14 +27,14 @@ pkgdesc="Privacy-first push-to-talk app: channels and contacts, end-to-end encry
 build() {
     cd "$_root"
     export CARGO_TARGET_DIR="$srcdir/target"
-    cargo build --frozen --release -p heimdall-gui -p heimdall-cli -p heimdall-tui
+    cargo build --frozen --release -p hermod-gui -p hermod-cli -p hermod-tui
 }
 
 package_heimdall-desktop() {
     pkgdesc="Privacy-first push-to-talk app: channels and contacts, end-to-end encrypted, screen reader friendly"
     depends=('gtk3' 'alsa-lib' 'speech-dispatcher' 'openssl' 'sdl3' 'mesa' 'glu' 'libsm'
              'libice' 'libjpeg-turbo' 'libtiff' 'libayatana-appindicator' 'gcc-libs' 'glibc')
-    optdepends=('heimdall-cli: terminal clients, a background service and scripting from a shell'
+    optdepends=('hermod-cli: terminal clients, a background service and scripting from a shell'
                 'openal: sound through PipeWire or PulseAudio'
                 'orca: screen reader'
                 'gnome-keyring: stay logged in (any Secret Service provider works)')
@@ -46,11 +46,11 @@ package_heimdall-desktop() {
     _package_docs heimdall-desktop
 }
 
-package_heimdall-cli() {
+package_hermod-cli() {
     pkgdesc="$_cli_pkgdesc"
     depends=("${_cli_depends[@]}")
     optdepends=("${_cli_optdepends[@]}")
     conflicts=('heimdall-client')
-    install=../heimdall-cli.install
+    install=../hermod-cli.install
     _package_cli
 }

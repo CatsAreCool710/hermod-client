@@ -29,7 +29,7 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path 
 # build script does not create.
 New-Item -ItemType Directory -Force (Join-Path $target "$profileName\build\examples") | Out-Null
 
-$cargoArgs = @('build', '--locked', '-p', 'heimdall-gui')
+$cargoArgs = @('build', '--locked', '-p', 'hermod-gui')
 if (-not $Debug) { $cargoArgs += '--release' }
 Write-Host "Building ($profileName). The first build compiles wxWidgets and takes a while."
 & cargo @cargoArgs

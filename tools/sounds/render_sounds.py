@@ -29,8 +29,8 @@ all of them reach with their peaks below -1 dBFS. The script reads each file bac
 any is off by more than half a decibel.
 
 Needs numpy, scipy, soundfile and pyloudnorm (pip install numpy scipy soundfile pyloudnorm). Run from the top of the
-repository; it writes each set as a folder of OGG Vorbis files in heimdall-core's sounds folder,
-named for the engine's sounds, and heimdall-core's sound_styles/built_in.rs, which embeds them
+repository; it writes each set as a folder of OGG Vorbis files in hermod-core's sounds folder,
+named for the engine's sounds, and hermod-core's sound_styles/built_in.rs, which embeds them
 with their vibrations. Its randomness is seeded, so running it again writes the same sounds:
 
     python tools/sounds/render_sounds.py
@@ -47,7 +47,7 @@ from scipy import signal
 
 RATE = 48_000
 
-# Every sound, by the engine's name for it (heimdall-core's Tone::name).
+# Every sound, by the engine's name for it (hermod-core's Tone::name).
 TALKING = [
     "granted", "own_end", "busy", "incoming_start", "incoming_end", "cut_off", "time_warning",
     "missed", "deafened", "undeafened", "channel_changed",
@@ -508,8 +508,8 @@ def check_unlike(heard):
 
 
 # Where it writes, from the top of the repository.
-SOUNDS_DIR = pathlib.Path("crates/heimdall-core/sounds")
-TABLE = pathlib.Path("crates/heimdall-core/src/sound_styles/built_in.rs")
+SOUNDS_DIR = pathlib.Path("crates/hermod-core/sounds")
+TABLE = pathlib.Path("crates/hermod-core/src/sound_styles/built_in.rs")
 # The longest a sound may be: the engine holds a few seconds of sound at most.
 MAX_SECONDS = 1.5
 # "You can talk" plays as you start: no longer than this, or it talks over you.

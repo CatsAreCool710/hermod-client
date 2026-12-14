@@ -11,8 +11,8 @@
 #
 # Each run builds the program and copies it into dev/NAME/, keeping its
 # data folder. Log in as NAME@heimdall.test against the local test server
-# from heimdall-server's scripts/dev.sh; its accounts and passwords:
-#   ../heimdall-server/scripts/dev.sh accounts
+# from hermod-server's scripts/dev.sh; its accounts and passwords:
+#   ../hermod-server/scripts/dev.sh accounts
 # HEIMDALL_DEV_DIR picks another folder than dev/. Works in Git Bash.
 set -eu
 cd "$(dirname "$0")/.."
@@ -76,7 +76,7 @@ gui)
     [ -n "${2:-}" ] || usage 1
     name=$2
     shift 2
-    prepare heimdall-gui heimdall "$name"
+    prepare hermod-gui heimdall "$name"
     exec "$DEV/$name/heimdall" "$@"
     ;;
 tui | cli)

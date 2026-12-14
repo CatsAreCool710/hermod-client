@@ -156,7 +156,7 @@ The app then shows "This will be sent:" and the report, line for line
 as above, and asks "Type yes to send it. Anything else cancels, and
 nothing is sent." Any other answer gives "The report was not sent."
 
-In `heimdall-tui`, Control+R on an item of the history starts
+In `hermod-tui`, Control+R on an item of the history starts
 `history report` for that item.
 
 To hear a voice message before you report it, type `history play N`
@@ -506,9 +506,9 @@ In the terminal clients:
 | `server delete-report N` | Deletes report N and what it holds, after asking. |
 
 The apps do not play a report's recordings, and do not download them.
-On the server, `heimdall-server report show ID --save-audio FOLDER`
+On the server, `hermod-server report show ID --save-audio FOLDER`
 saves them as Ogg Opus files. When more reports are waiting than fit in
-one answer, the list ends with how many more there are; `heimdall-server
+one answer, the list ends with how many more there are; `hermod-server
 report list` on the server shows all of them.
 
 The staff's actions on reports go into a record on the server:
@@ -641,8 +641,8 @@ open it until you lift the suspension. Nothing in it is deleted." and
 "Lobby can be opened again." For an invite-only channel the answers
 start with "That invite-only channel".
 
-Operators can do the same on the server with `heimdall-server channel
-suspend NAME` and `heimdall-server channel unsuspend NAME`.
+Operators can do the same on the server with `hermod-server channel
+suspend NAME` and `hermod-server channel unsuspend NAME`.
 
 ## What your server keeps
 

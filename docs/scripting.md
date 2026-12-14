@@ -7,7 +7,7 @@ everything the app announces: a foot pedal script, say, or a status light.
 Only your own user account can open it.
 
 Whichever program runs Heimdall serves the socket: the desktop app, the
-terminal UI, `heimdall-cli`, or `heimdall-cli daemon`. Only one program
+terminal UI, `hermod-cli`, or `hermod-cli daemon`. Only one program
 serves it at a time; if another Heimdall already does, the desktop app
 says so once and scripts reach that one. In the desktop app, scripting can
 be turned off with **File > Settings > Scripting > Let scripts and other
@@ -114,7 +114,7 @@ command: start and log in as usual, and missed voice messages come as always.
 ```
 
 The full list of commands and events is the `Command` and `Event` types
-in `crates/heimdall-core/src/engine.rs`. They are still changing as
+in `crates/hermod-core/src/engine.rs`. They are still changing as
 Heimdall develops: do not rely on them staying the same between versions.
 
 ## What the socket takes
@@ -183,20 +183,20 @@ programs, so people know when they are talking to one.
 
 ## From a shell on Linux
 
-`heimdall-cli` one-shot commands work through the socket, whichever
+`hermod-cli` one-shot commands work through the socket, whichever
 Heimdall serves it:
 
 ```sh
-heimdall-cli talk Lobby
+hermod-cli talk Lobby
 sleep 3
-heimdall-cli stop
+hermod-cli stop
 ```
 
-`heimdall-cli talk status` says whether you are talking and where talking
+`hermod-cli talk status` says whether you are talking and where talking
 goes, one `name: value` line each:
 
 ```sh
-if heimdall-cli talk status | grep -q '^talking: no$'; then
+if hermod-cli talk status | grep -q '^talking: no$'; then
     echo "Not talking."
 fi
 ```
@@ -206,7 +206,7 @@ See [talk commands](terminal-client.md#talk-commands), and
 for binding keys under Wayland.
 
 See [one-shot commands](terminal-client.md#one-shot-commands). With the
-systemd user socket enabled, the first use starts `heimdall-cli daemon`
+systemd user socket enabled, the first use starts `hermod-cli daemon`
 by itself; see [running in the background](terminal-client.md#running-in-the-background).
 
 ## From PowerShell on Windows

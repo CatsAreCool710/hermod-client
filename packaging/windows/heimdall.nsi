@@ -8,7 +8,7 @@
 ;   /DSOURCE=<folder>         where heimdall.exe and its DLLs are
 ;   /DLICENSE=<file>          Heimdall's own license (LICENSE)
 ;   /DLICENSES=<folder>       where the DLLs' licenses are
-;                             (crates\heimdall-gui\windows)
+;                             (crates\hermod-gui\windows)
 ;   /DOUTFILE=<file>          the installer to write
 ;
 ; Settings, keys, history and logs live in %APPDATA%\Heimdall and are kept

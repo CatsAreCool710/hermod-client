@@ -63,7 +63,7 @@ it off. It is off by default.
 takes. `settings` alone, `settings ls` and `settings show` do the same.
 `settings get NAME` shows one; `settings set NAME VALUE` changes it.
 `setting` and `set` work in place of `settings`.
-In `heimdall-tui`, F9 (or `settings` on its own) shows them in a pane:
+In `hermod-tui`, F9 (or `settings` on its own) shows them in a pane:
 Enter on one puts `settings set NAME ` on the command line.
 
 | Name | Whose | Takes |

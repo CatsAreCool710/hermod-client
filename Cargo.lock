@@ -2587,21 +2587,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "heimdall-build"
+name = "hermod-build"
 version = "0.1.0"
 dependencies = [
  "vergen-gitcl",
 ]
 
 [[package]]
-name = "heimdall-cli"
+name = "hermod-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
  "ctrlc",
- "heimdall-core",
- "heimdall-proto",
+ "hermod-core",
+ "hermod-proto",
  "parking_lot 0.12.5",
  "rpassword",
  "rustix",
@@ -2610,7 +2610,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "heimdall-core"
+name = "hermod-core"
 version = "0.1.0"
 dependencies = [
  "alto",
@@ -2625,10 +2625,10 @@ dependencies = [
  "emojis",
  "futures-util",
  "gethostname",
- "heimdall-build",
- "heimdall-e2ee",
- "heimdall-opaque",
- "heimdall-proto",
+ "hermod-build",
+ "hermod-e2ee",
+ "hermod-opaque",
+ "hermod-proto",
  "hex",
  "hmac 0.13.0",
  "hound",
@@ -2681,7 +2681,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "heimdall-e2ee"
+name = "hermod-e2ee"
 version = "0.1.0"
 dependencies = [
  "aes-siv",
@@ -2691,7 +2691,7 @@ dependencies = [
  "chacha20poly1305",
  "crypto_box",
  "ed25519-dalek",
- "heimdall-proto",
+ "hermod-proto",
  "openmls",
  "openmls_basic_credential",
  "openmls_rust_crypto",
@@ -2710,7 +2710,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "heimdall-gui"
+name = "hermod-gui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2718,8 +2718,8 @@ dependencies = [
  "auto-launch",
  "futures-util",
  "global-hotkey",
- "heimdall-core",
- "heimdall-proto",
+ "hermod-core",
+ "hermod-proto",
  "image",
  "notify-rust",
  "pkg-config",
@@ -2735,12 +2735,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "heimdall-mobile"
+name = "hermod-mobile"
 version = "0.1.0"
 dependencies = [
- "heimdall-core",
- "heimdall-e2ee",
- "heimdall-proto",
+ "hermod-core",
+ "hermod-e2ee",
+ "hermod-proto",
  "jni 0.22.4",
  "parking_lot 0.12.5",
  "rustls-platform-verifier",
@@ -2753,7 +2753,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "heimdall-opaque"
+name = "hermod-opaque"
 version = "0.1.0"
 dependencies = [
  "argon2",
@@ -2765,7 +2765,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "heimdall-proto"
+name = "hermod-proto"
 version = "0.1.0"
 dependencies = [
  "base16ct",
@@ -2793,14 +2793,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "heimdall-tui"
+name = "hermod-tui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
  "crossterm",
- "heimdall-core",
- "heimdall-proto",
+ "hermod-core",
+ "hermod-proto",
  "ratatui",
  "textwrap",
  "tui-input",

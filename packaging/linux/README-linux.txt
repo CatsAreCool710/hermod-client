@@ -2,7 +2,7 @@ Heimdall for Linux
 ==================
 
 heimdall      the desktop app (GTK; works with the Orca screen reader)
-heimdall-cli  the terminal client
+hermod-cli  the terminal client
 
 Run either from this folder, or copy them somewhere on your PATH, such as
 ~/.local/bin. Opening the desktop app once registers it for heimdall://

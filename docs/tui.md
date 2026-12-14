@@ -1,17 +1,17 @@
 # The terminal UI
 
-`heimdall-tui` is the terminal UI, a full-screen app for Linux, for a
+`hermod-tui` is the terminal UI, a full-screen app for Linux, for a
 console, a terminal, a small single-board computer or a remote shell. It
 needs no desktop. It shows your conversations, the selected one's history and an activity log, and takes the
-same commands as `heimdall-cli` on its command line.
+same commands as `hermod-cli` on its command line.
 
 ## Starting it
 
 ```sh
-heimdall-tui
-heimdall-tui kim@example.org
-heimdall-tui --server 127.0.0.1:7373 --address kim@heimdall.test
-heimdall-tui --plain
+hermod-tui
+hermod-tui kim@example.org
+hermod-tui --server 127.0.0.1:7373 --address kim@heimdall.test
+hermod-tui --plain
 ```
 
 | Option | Meaning |
@@ -25,7 +25,7 @@ heimdall-tui --plain
 | `-V`, `--version` | The version. `--version` adds the build. |
 
 Started without an address while another Heimdall program already runs on
-this computer (the desktop app, `heimdall-cli`, or `heimdall-cli daemon`),
+this computer (the desktop app, `hermod-cli`, or `hermod-cli daemon`),
 it controls that one through the control socket and skips logging in;
 that program keeps the login. Otherwise, or given an address, it shows the
 login screen, runs Heimdall itself and, once logged in, serves the control
@@ -88,7 +88,7 @@ Top to bottom, one full-width pane above another, with no borders:
    messages heard, sent or missed, as saved on this computer.
 4. **The activity log:** everything announced, newest last; the last
    2,000 lines are kept.
-5. **The command line**, which takes the same commands as `heimdall-cli`
+5. **The command line**, which takes the same commands as `hermod-cli`
    (see [command groups](terminal-client.md#command-groups)).
 
 The terminal's cursor sits on the focused row, so screen readers follow

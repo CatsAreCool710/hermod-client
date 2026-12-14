@@ -1,6 +1,6 @@
 # The terminal client
 
-`heimdall-cli` is Heimdall for a Linux console or terminal. It prints
+`hermod-cli` is Heimdall for a Linux console or terminal. It prints
 everything as plain lines, so a console or terminal screen reader reads it
 as it comes, and takes commands on one input line. It runs on Linux only;
 on Windows, use the desktop app.
@@ -9,33 +9,33 @@ It can be used three ways:
 
 - **interactively**, typing commands and talking with F1;
 - **as one-shot commands** from a shell or script, such as
-  `heimdall-cli talk Lobby`, which control the Heimdall that is already
+  `hermod-cli talk Lobby`, which control the Heimdall that is already
   running, then exit;
-- **in the background**, with `heimdall-cli daemon`, as a systemd user
+- **in the background**, with `hermod-cli daemon`, as a systemd user
   service, for scripts and other terminals.
 
-The terminal UI, `heimdall-tui`, takes the same commands; see
+The terminal UI, `hermod-tui`, takes the same commands; see
 [the terminal UI](tui.md).
 
 ## Starting it
 
 ```sh
-heimdall-cli
-heimdall-cli kim@example.org
-heimdall-cli login kim@example.org
+hermod-cli
+hermod-cli kim@example.org
+hermod-cli login kim@example.org
 ```
 
-- `heimdall-cli` on its own controls the Heimdall already running on this
-  computer (the daemon, the terminal UI, another `heimdall-cli` or the
+- `hermod-cli` on its own controls the Heimdall already running on this
+  computer (the daemon, the terminal UI, another `hermod-cli` or the
   desktop app), through the control socket, with no login of its own. It
   opens its input line once that Heimdall says it is connected, and throws
   away what was typed before. If no Heimdall is running, it logs in itself
   with the saved login, or asks for one.
-- `heimdall-cli ADDRESS` logs in itself as that address.
-- `heimdall-cli login [ADDRESS]` always logs in itself, with the password
+- `hermod-cli ADDRESS` logs in itself as that address.
+- `hermod-cli login [ADDRESS]` always logs in itself, with the password
   (or a link, or the browser), and saves the login (the background
   service uses it too). If Heimdall is already running in the background,
-  the login is saved for it and `heimdall-cli login` exits: restart the background Heimdall if it was
+  the login is saved for it and `hermod-cli login` exits: restart the background Heimdall if it was
   logged in before. Otherwise it stays as the interactive client.
 
 ### Options
@@ -56,11 +56,11 @@ Options go before the command.
 ## Logging in
 
 ```sh
-heimdall-cli login kim@example.org
-heimdall-cli login --link
-heimdall-cli --browser login kim@example.org
-heimdall-cli account signup kim@example.org
-heimdall-cli account signup --invite
+hermod-cli login kim@example.org
+hermod-cli login --link
+hermod-cli --browser login kim@example.org
+hermod-cli account signup kim@example.org
+hermod-cli account signup --invite
 ```
 
 - `login` asks for the password without showing it, then saves the login:
@@ -72,7 +72,7 @@ heimdall-cli account signup --invite
   password, so it is never taken on the command line.
 - `--browser` prints a web address and a short code. Open the address in
   any browser, on a phone if you like, log in there with your password or
-  a passkey, and type the code; `heimdall-cli` logs in by itself once you
+  a passkey, and type the code; `hermod-cli` logs in by itself once you
   approve it. The code works for 15 minutes; Control+C cancels.
 - `account signup [ADDRESS]` (or `account sign-up`) creates a new account, then logs in and
   saves the login. It asks for the address if not given, the password twice
@@ -256,7 +256,7 @@ alone lists the sound packs.
 | `channel create private NAME` | Creates an invite-only channel, on your server only. If your server's public list has a public channel with that name, or with a name that looks like it, the app asks first: "There is already a public channel called test on this server. Use the name anyway? Type yes to go ahead." |
 | `channel create open NAME`, `channel create private open NAME` | Creates a channel that is open to other servers. `private` and `open` go in either order. `channel create #NAME` does the same, and `channel create &NAME` creates one on your server only. See [channels on your server only](other-servers.md#channels-on-your-server-only). |
 | `channel limits` | Says how many channels of each kind you have created on your server and still have, and how many you can have: "Private channels: 2 of 25 used." and "Public channels: 1 used, with no limit." Private channels are the invite-only ones. Where you cannot create a kind, it says "Public channels: you cannot create them on this server." At the limit it says "Private channels: 25 of 25 used. That is the most this server allows one account. Deleting one frees a slot." Channels you joined, and channels on other servers, are not counted. |
-| `channel join NAME` or `channel join LINK` | Joins a channel by name or link. `channel add` works in place of `channel join`. A link is asked about first, with what the channel is and who made it: "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels. Type yes to go ahead." Run as one command, `heimdall-cli --yes channel join LINK` answers yes for a link to a public channel. A link to an invite-only channel carries a ticket and is not taken on the command line: start `heimdall-cli`, type `account paste`, and paste it there. A channel on another server is typed by its address, as in `channel join #Lobby@example.org`. On your own server, `channel join Lobby` finds a channel of either kind, `channel join &Lobby` only one that is on your server only, and `channel join #Lobby` only one that is open to other servers. Where a command takes a channel in your lists, type its name, its number in `list`, or its address; the start of the name is enough. |
+| `channel join NAME` or `channel join LINK` | Joins a channel by name or link. `channel add` works in place of `channel join`. A link is asked about first, with what the channel is and who made it: "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels. Type yes to go ahead." Run as one command, `hermod-cli --yes channel join LINK` answers yes for a link to a public channel. A link to an invite-only channel carries a ticket and is not taken on the command line: start `hermod-cli`, type `account paste`, and paste it there. A channel on another server is typed by its address, as in `channel join #Lobby@example.org`. On your own server, `channel join Lobby` finds a channel of either kind, `channel join &Lobby` only one that is on your server only, and `channel join #Lobby` only one that is open to other servers. Where a command takes a channel in your lists, type its name, its number in `list`, or its address; the start of the name is enough. |
 | `channel browse`, `channel browse DOMAIN` | Lists the channels on your server's public list, or on another server's: its public channels, and the invite-only channels their Owners put there. A line reads "Lobby: public", "General: invite only. For the choir" or "Den: invite only, takes no requests to join". `channel public-list` does the same as `channel browse`. See [the public list](#the-public-list-and-asking-to-join). |
 | `channel ask NAME` | Asks the Admins and Owners of an invite-only channel on the public list to let you in. For one on another server, type its address, as in `channel ask #General@example.net`. They see your address and that you asked. |
 | `channel leave [CHANNEL]` | Leaves it, and tells its server that you are no longer a member, so your place is free for someone else. Leaving an invite-only channel asks first: rejoining needs a new invite. |
@@ -576,7 +576,7 @@ do what the roles below it may; `help` lists what yours allows.
 | `server set NAME VALUE` | Owners | Changes one of the server's settings. `name` is the server's name, shown when people log in; `off` for none. `signups` is `closed`, `approval` or `open`. `talk-limit` is the talk time limit, up to `10m`. `text-days`, `text-count`, `voice-hours` and `voice-count` set the history the server keeps. `member-invites` is `on` or `off` (or `yes` or `no`), and `invite-days` and `invites-per-member` go with it. `announcement-days` says how long announcements are kept for people who are offline. `public-channels` and `private-channels` say who may make them: `everyone`, `staff` for the server's Moderators, Admins and Owners, `admins` for its Admins and Owners only, or `nobody`. `channels-per-account` is the most public channels one account can have. `private-channels-per-account` is the most invite-only channels one account can have, 25 on a new server. `public-members-per-channel` is the most members of a public channel, 1,000 on a new server. `private-members-per-channel` is the most members of an invite-only channel, 100 on a new server. Each of these four is 0 for no limit. `auto-join` is the public channels everyone joins once, separated by commas, or `none`; none by default. |
 | `server restart 5m [REASON]` | Owners | Restarts the server in five minutes (or `1h30m`, `90s`; a bare number is minutes), warning everyone now, ten minutes, one minute and ten seconds before. The reason is optional. |
 | `server restart off` (or `server restart cancel`) | Owners | Cancels the planned restart; everyone is told that too. |
-| `server pair [MINUTES]` | Owners | Makes a pairing ticket and prints it, this once, on a line that starts "Pairing ticket:". Two servers that have federation on use one to put each other on their allow lists. The ticket lasts 30 minutes, or the number of minutes you give, from 1 to 1440. Give it to the other server's operator in a way you trust: they run `heimdall-server federation pair use` there and enter it. It pairs one server. Your device makes the ticket, and the server keeps only its hash. |
+| `server pair [MINUTES]` | Owners | Makes a pairing ticket and prints it, this once, on a line that starts "Pairing ticket:". Two servers that have federation on use one to put each other on their allow lists. The ticket lasts 30 minutes, or the number of minutes you give, from 1 to 1440. Give it to the other server's operator in a way you trust: they run `hermod-server federation pair use` there and enter it. It pairs one server. Your device makes the ticket, and the server keeps only its hash. |
 | `server talk-limit 90s` | Owners | Sets the server-wide talk time limit, up to ten minutes (or `2m`; a bare number is seconds). Channels can set a shorter one. |
 | `server set voice-quality low` (or `server set quality low`) | Owners | Sets the highest voice quality anyone talks at on the server: `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`, which is the default. Channels and people choose within it. Everyone in a conversation there hears "The highest voice quality on example.org is now low." |
 | `server set voice-packets 20` (or `server set packets 20`) | Owners | Sets the shortest voice packets anyone sends on the server: `10`, which is the default, `20` or `40`. Longer packets are heard later and take less data, for the talker and for each person listening: with `20`, 10 ms later and about 43 kbit/s less at standard and high quality. With `40`, standard quality goes in 40 ms packets and high quality in 20 ms ones. Everyone in a conversation there hears "The shortest voice packets on example.org are now 20 ms." |
@@ -643,20 +643,20 @@ while it is on the line, and is never kept in the input history.
 
 Any command can follow the program's name instead. It then controls the
 Heimdall already running here (the daemon, the terminal UI, another
-`heimdall-cli` or the desktop app), prints only the result, and exits.
+`hermod-cli` or the desktop app), prints only the result, and exits.
 
 ```sh
-heimdall-cli talk Lobby
-heimdall-cli stop
-heimdall-cli go Lobby
-heimdall-cli talk on
-heimdall-cli talk off
-heimdall-cli talk status
-heimdall-cli msg Sam: running late
-heimdall-cli status away at lunch
-heimdall-cli --yes contact remove sam@example.org
-heimdall-cli account devices
-heimdall-cli server invite create
+hermod-cli talk Lobby
+hermod-cli stop
+hermod-cli go Lobby
+hermod-cli talk on
+hermod-cli talk off
+hermod-cli talk status
+hermod-cli msg Sam: running late
+hermod-cli status away at lunch
+hermod-cli --yes contact remove sam@example.org
+hermod-cli account devices
+hermod-cli server invite create
 ```
 
 It ends with exit status 1 if it could not: Heimdall is not running or not
@@ -669,10 +669,10 @@ status.
 Recovery key words, login links, invite links, contact links and links
 to invite-only channels are never accepted as one-shot commands, because
 the shell's history and other programs would see them. For a contact
-link or a link to an invite-only channel, `heimdall-cli` says "A contact
+link or a link to an invite-only channel, `hermod-cli` says "A contact
 link or a link to an invite-only channel carries a ticket, and on the
 command line the shell's history and other programs can see it. Start
-heimdall-cli, type account paste, and paste it when asked, where it is
+hermod-cli, type account paste, and paste it when asked, where it is
 not shown." Linking a device, new keys, recovery, changing the password,
 logging out a device and logging out are done in the program running
 Heimdall. `account paste` asks for its link without showing it.
@@ -682,27 +682,27 @@ Heimdall. `account paste` asks for its link without showing it.
 A key your desktop binds can run one-shot commands, so it talks from any
 app. Under Wayland this is the way when the desktop app's global
 push-to-talk key is not available (see [the desktop app](desktop-app.md#talking)). Bind
-`heimdall-cli talk on` to the key going down and `heimdall-cli talk off`
-to it coming up, to hold it to talk; or `heimdall-cli talk toggle` alone,
-to press once to start and again to stop. `heimdall-cli talk reply`
+`hermod-cli talk on` to the key going down and `hermod-cli talk off`
+to it coming up, to hold it to talk; or `hermod-cli talk toggle` alone,
+to press once to start and again to stop. `hermod-cli talk reply`
 answers whoever talked last.
 
 In a tiling window manager such as sway, in its configuration file:
 
 ```text
-bindsym --no-repeat Control+Mod1+t exec heimdall-cli talk on
-bindsym --release Control+Mod1+t exec heimdall-cli talk off
+bindsym --no-repeat Control+Mod1+t exec hermod-cli talk on
+bindsym --release Control+Mod1+t exec hermod-cli talk off
 ```
 
 In Hyprland, `bind` runs on the press and `bindr` on the release:
 
 ```text
-bind = CTRL ALT, T, exec, heimdall-cli talk on
-bindr = CTRL ALT, T, exec, heimdall-cli talk off
+bind = CTRL ALT, T, exec, hermod-cli talk on
+bindr = CTRL ALT, T, exec, hermod-cli talk off
 ```
 
 Desktops whose keyboard settings run a command only on the press, as KDE
-Plasma and GNOME do, take `heimdall-cli talk toggle`. Talking goes to the
+Plasma and GNOME do, take `hermod-cli talk toggle`. Talking goes to the
 conversation selected in the program running Heimdall, or in reply mode to
 whoever talked last.
 
@@ -722,14 +722,14 @@ starts, with the folder the crash report is in.
 ## Running in the background
 
 ```sh
-heimdall-cli daemon
-heimdall-cli daemon kim@example.org
+hermod-cli daemon
+hermod-cli daemon kim@example.org
 ```
 
-The daemon runs Heimdall with no terminal or desktop. `heimdall-cli
+The daemon runs Heimdall with no terminal or desktop. `hermod-cli
 daemon ADDRESS` runs it as that address, and so does `--address`.
 Without one it uses the last address used. It logs in with the
-saved login, so log in once with `heimdall-cli login` first. With a
+saved login, so log in once with `hermod-cli login` first. With a
 terminal it asks for the password if there is no saved login. It
 serves the control socket and prints what happens. It keeps trying for
 as long as it runs. It tries again when the server cannot be reached as
@@ -747,22 +747,22 @@ already runs.
 
 ### As a systemd user service
 
-`crates/heimdall-cli/systemd` has a user service and socket for it. The
+`crates/hermod-cli/systemd` has a user service and socket for it. The
 Arch packages install them to `/usr/lib/systemd/user`; otherwise copy both
-files to `~/.config/systemd/user/`. If `heimdall-cli` is not in `/usr/bin`
+files to `~/.config/systemd/user/`. If `hermod-cli` is not in `/usr/bin`
 or `/usr/local/bin`, change `ExecStart` in your copy of `heimdall.service`
-to its full path, such as `%h/.cargo/bin/heimdall-cli daemon`.
+to its full path, such as `%h/.cargo/bin/hermod-cli daemon`.
 
 Nothing is enabled for you. As your own user, not root:
 
 ```sh
-heimdall-cli login kim@example.org
+hermod-cli login kim@example.org
 systemctl --user daemon-reload
 systemctl --user enable --now heimdall.socket
 ```
 
 Heimdall then starts the first time anything uses the socket, such as
-`heimdall-cli talk Lobby`. To start it whenever you log in, enable the
+`hermod-cli talk Lobby`. To start it whenever you log in, enable the
 service too:
 
 ```sh
@@ -770,7 +770,7 @@ systemctl --user enable heimdall.service
 ```
 
 The service is restarted after a failure, but not after exit status 3:
-log in again with `heimdall-cli login`, and the next use of the socket
+log in again with `hermod-cli login`, and the next use of the socket
 starts it. To stop Heimdall and keep it stopped, stop the socket too, or
 the next program to use the socket starts it again:
 
@@ -790,8 +790,8 @@ Follow its output with `journalctl --user -u heimdall -f`.
 
 ### Controlling the background Heimdall
 
-While the daemon runs, `heimdall-cli` on its own, `heimdall-tui` without an
+While the daemon runs, `hermod-cli` on its own, `hermod-tui` without an
 address, and one-shot commands all control it through the control socket.
 Linking devices, new keys, recovery, changing the password and logging out
 other devices cannot be done that way: stop the background Heimdall, then
-run `heimdall-cli` on its own to do them.
+run `hermod-cli` on its own to do them.

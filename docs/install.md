@@ -108,8 +108,8 @@ From a clone made with `git clone --recursive`:
   makepkg -si
   ```
 
-  This installs the `heimdall-cli` package: `heimdall-cli`,
-  `heimdall-tui` and the systemd user units.
+  This installs the `hermod-cli` package: `hermod-cli`,
+  `hermod-tui` and the systemd user units.
 - **The desktop app and the terminal clients**:
 
   ```sh
@@ -118,7 +118,7 @@ From a clone made with `git clone --recursive`:
   ```
 
   This builds both packages: `heimdall-desktop` (the app, with a menu
-  entry that opens `heimdall://` links) and `heimdall-cli`. For the app
+  entry that opens `heimdall://` links) and `hermod-cli`. For the app
   alone, run `makepkg` and install just its package file:
 
   ```sh
@@ -136,7 +136,7 @@ The systemd user units are installed but not enabled; see
 ### The Linux archive
 
 `scripts/package-linux.sh` builds `dist/heimdall-VERSION-linux-ARCH.tar.gz`
-with the desktop app, `heimdall-cli`, a menu entry and a short README. Run
+with the desktop app, `hermod-cli`, a menu entry and a short README. Run
 either program from the unpacked folder, or copy them somewhere on your
 `PATH`, such as `~/.local/bin`. For a menu entry, copy `heimdall.desktop`
 to `~/.local/share/applications`. To start it when you log in, turn on
@@ -242,16 +242,16 @@ libjpeg, libtiff, Ayatana AppIndicator, clang, cmake, ninja and pkg-config, and 
 there is none. Then:
 
 ```sh
-cargo build --release -p heimdall-gui
+cargo build --release -p hermod-gui
 ```
 
 The program is `target/release/heimdall`. The terminal clients:
 
 ```sh
-cargo build --release -p heimdall-cli -p heimdall-tui
+cargo build --release -p hermod-cli -p hermod-tui
 ```
 
-make `target/release/heimdall-cli` and `target/release/heimdall-tui`. Of
+make `target/release/hermod-cli` and `target/release/hermod-tui`. Of
 those dependencies they need only ALSA and OpenSSL (and OpenAL, if you
 want it), and no desktop.
 
@@ -278,6 +278,6 @@ scripts\test.ps1
 ```
 
 The engine tests run the client engine against a real server program from
-the heimdall-server repository, with a fake microphone and speaker. The
+the hermod-server repository, with a fake microphone and speaker. The
 scripts expect that repository cloned next to this one, or
 `HEIMDALL_SERVER` set to a server program.

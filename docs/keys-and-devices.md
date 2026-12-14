@@ -55,7 +55,7 @@ Each command acts on the selected conversation unless you name one.
 Marking verified and accepting new keys are done in the program running
 Heimdall, not through the control socket, so a script cannot vouch for
 anyone. With Heimdall running in the background, stop it, run
-`heimdall-cli` on its own for these, then start it again.
+`hermod-cli` on its own for these, then start it again.
 
 Verifying is optional. If a contact's keys change later, perhaps because
 they started over:
@@ -83,7 +83,7 @@ else over them afterward: clipboard history may keep a copy.
   stops working. The words are shown once, in the program running
   Heimdall.
 - `account recover` restores the account, with its lists, on a device
-  that is not linked yet. In `heimdall-cli`, type it alone and it asks for
+  that is not linked yet. In `hermod-cli`, type it alone and it asks for
   your recovery key's words without showing them. In the terminal UI,
   type `account recover` followed by the words; that line is not saved in
   the command history. Recovery key words are never accepted as a

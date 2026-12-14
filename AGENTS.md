@@ -6,13 +6,13 @@ end-to-end encrypted push-to-talk system, and very experimental.
 
 ## Layout
 
-- `crates/heimdall-core`: the engine every app shares: connection, MLS
+- `crates/hermod-core`: the engine every app shares: connection, MLS
   and SFrame, audio, history (SQLCipher), the control socket, links.
-- `crates/heimdall-gui`: the desktop app (`heimdall`, wxDragon), for
+- `crates/hermod-gui`: the desktop app (`heimdall`, wxDragon), for
   Windows and Linux.
-- `crates/heimdall-cli` and `crates/heimdall-tui`: the terminal client
+- `crates/hermod-cli` and `crates/hermod-tui`: the terminal client
   and the terminal UI, Linux only.
-- `crates/heimdall-mobile`: the engine for heimdall-android through
+- `crates/hermod-mobile`: the engine for heimdall-android through
   UniFFI (Apache-2.0). Commands and events cross as the control socket's
   JSON; voice as Opus frames through Kotlin's Mic and Speaker. Built with
   cargo-ndk; on Windows its OpenSSL needs MSYS2's perl and make.
@@ -26,12 +26,12 @@ end-to-end encrypted push-to-talk system, and very experimental.
 |------|---------|
 | Set up a clone | `scripts/setup-dev.sh` (Linux packages: `scripts/install-deps.sh`) |
 | Everything CI checks | `scripts/check.sh` (on Windows it runs `check.ps1`) |
-| Tests only | `scripts/test.sh`; the engine tests build heimdall-server next to this repository |
+| Tests only | `scripts/test.sh`; the engine tests build hermod-server next to this repository |
 | The apps as test people | `scripts/dev.sh gui NAME`, `tui NAME`, `cli NAME` |
 
 Each test person is a portable copy in `dev/NAME/` (ignored by git) with
 its own keys. Log in as `NAME@heimdall.test` against the test server from
-heimdall-server's `scripts/dev.sh`.
+hermod-server's `scripts/dev.sh`.
 
 Windows builds need Strawberry Perl and NASM for SQLCipher's OpenSSL (see
 the README). Agents build and test; do not start the desktop app unless the

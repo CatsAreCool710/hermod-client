@@ -1,0 +1,1519 @@
+//! What the engine's tests share: a real server run for one test, and
+//! clients driving the engine with a fake microphone and speaker.
+#![allow(dead_code)]
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use hermod_core::audio::Tone;
+use hermod_core::engine::{self, Command, Event, Login, Mic, Secret, Speaker};
+use hermod_proto::Target;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+pub const PASSWORD: &str = "test password";
+
+/// The server program the tests run: `HEIMDALL_SERVER`, or the debug
+/// build of the hermod-server repository checked out next to this one.
+pub fn server_binary() -> PathBuf {
+    if let Ok(path) = std::env::var("HEIMDALL_SERVER") {
+        return path.into();
+    }
+    let exe = format!("hermod-server{}", std::env::consts::EXE_SUFFIX);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../hermod-server/target/debug")
+        .join(exe);
+    assert!(
+        path.exists(),
+        "these tests run a real server: build it in the hermod-server repository \
+         (cargo build), or set HEIMDALL_SERVER to the program. Looked for {}",
+        path.display()
+    );
+    path
+}
+
+/// A server running for one test, stopped when dropped. Derefs to its
+/// address, `127.0.0.1:port`.
+pub struct Server {
+    pub addr: String,
+    pub child: Child,
+    pub config: PathBuf,
+    /// Where its log goes, if it is kept for the test to read.
+    pub log: Option<PathBuf>,
+    /// How far off its clock runs, in seconds: a debug build of the
+    /// server reads it ([`Server::start_again_with_clock`]).
+    pub clock_offset: i64,
+    pub _dir: tempfile::TempDir,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl std::ops::Deref for Server {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.addr
+    }
+}
+
+impl std::fmt::Display for Server {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.addr)
+    }
+}
+
+/// The server program, set to run with `config`.
+fn server_command(config: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(server_binary());
+    // CI and containers often run as root.
+    command
+        .env("HEIMDALL_ALLOW_ROOT", "1")
+        .arg("--config")
+        .arg(config);
+    command
+}
+
+/// Starts the server program serving, its log to `log` or to the test's
+/// own output when `HEIMDALL_TEST_LOG` is set.
+fn spawn_server(config: &Path, log: Option<&Path>, clock_offset: i64) -> Child {
+    let stderr = match log {
+        Some(file) => std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+            .unwrap()
+            .into(),
+        None if std::env::var_os("HEIMDALL_TEST_LOG").is_some() => Stdio::inherit(),
+        None => Stdio::null(),
+    };
+    server_command(config)
+        .env("HEIMDALL_TEST_CLOCK_OFFSET", clock_offset.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(stderr)
+        .spawn()
+        .unwrap()
+}
+
+impl Server {
+    /// Waits until the server takes connections.
+    async fn listening(&self) {
+        for _ in 0..400 {
+            if tokio::net::TcpStream::connect(&self.addr).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the server did not start listening on {}", self.addr);
+    }
+
+    /// Stops the server at once, as a crash or a power cut would.
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Asks the server to stop, as `systemctl stop` does, and waits until
+    /// it has: it tells its connections it is restarting first.
+    #[cfg(unix)]
+    pub fn stop(&mut self) {
+        let pid = rustix::process::Pid::from_child(&self.child);
+        rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+        let status = self.child.wait().unwrap();
+        assert!(status.success(), "the server stopped with {status}");
+    }
+
+    /// Starts the server again after [`Server::kill`] or [`Server::stop`]:
+    /// the same database, the same address.
+    pub async fn start_again(&mut self) {
+        self.child = spawn_server(&self.config, self.log.as_deref(), self.clock_offset);
+        self.listening().await;
+    }
+
+    /// Starts the server again with its clock `offset` seconds off: ahead
+    /// when positive.
+    pub async fn start_again_with_clock(&mut self, offset: i64) {
+        self.kill();
+        self.clock_offset = offset;
+        self.start_again().await;
+    }
+
+    /// The files of the server's database, read while it is stopped.
+    pub fn database_copy(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        self.database_files()
+            .into_iter()
+            .map(|path| {
+                let bytes = std::fs::read(&path).unwrap();
+                (path, bytes)
+            })
+            .collect()
+    }
+
+    /// Puts an older copy of the database back while the server is
+    /// stopped, as a server restored from a backup would have it: it
+    /// forgets everything that happened since, and says other things
+    /// happened instead.
+    pub fn restore_database(&self, copy: &[(PathBuf, Vec<u8>)]) {
+        for path in self.database_files() {
+            std::fs::remove_file(path).unwrap();
+        }
+        for (path, bytes) in copy {
+            std::fs::write(path, bytes).unwrap();
+        }
+    }
+
+    fn database_files(&self) -> Vec<PathBuf> {
+        std::fs::read_dir(self.config.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("heimdall.db"))
+            })
+            .collect()
+    }
+
+    /// Runs a command of the server program on this server's database,
+    /// such as `user passwd`, giving it `stdin`.
+    pub fn run(&self, args: &[&str], stdin: &str) {
+        let mut child = server_command(&self.config)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.as_bytes())
+            .unwrap();
+        let done = child.wait_with_output().unwrap();
+        assert!(
+            done.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    }
+}
+
+pub async fn start_server() -> Server {
+    start_server_for("example.org", false).await
+}
+
+/// Starts a server for `domain` with accounts Kim, Sam and Rae (its
+/// owner, and so an admin).
+/// With `advertise`, its discovery document gives its own address as the
+/// WebSocket URL, as a server on another host than its domain would.
+pub async fn start_server_for(domain: &str, advertise: bool) -> Server {
+    // Deafening and the like stay in memory, off the tester's own files.
+    hermod_core::audio_settings::in_memory_only();
+    start_server_with(domain, advertise, true).await
+}
+
+/// As [`start_server_for`], with QUIC (on a free local port) or without.
+pub async fn start_server_with(domain: &str, advertise: bool, quic: bool) -> Server {
+    start_server_configured(domain, advertise, quic, "").await
+}
+
+/// As [`start_server_with`], with `extra` added to the config file.
+pub async fn start_server_configured(
+    domain: &str,
+    advertise: bool,
+    quic: bool,
+    extra: &str,
+) -> Server {
+    // Logs show with --nocapture, for a failing test.
+    let log = std::env::var("HEIMDALL_TEST_LOG").ok();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(log.clone().unwrap_or_else(|| "off".into()))
+        .with_test_writer()
+        .try_init();
+    let level = if log.is_some() { "info" } else { "warn" };
+    start_server_logging(domain, advertise, quic, extra, level, false).await
+}
+
+/// As [`start_server_configured`], logging at `level`; with `keep_log`,
+/// into a file the test can read ([`Server::log`]).
+pub async fn start_server_logging(
+    domain: &str,
+    advertise: bool,
+    quic: bool,
+    extra: &str,
+    level: &str,
+    keep_log: bool,
+) -> Server {
+    start_server_on(own_port(), domain, advertise, quic, extra, level, keep_log).await
+}
+
+/// A domain no test server answers for: the others are told to look for
+/// it where nothing listens.
+pub const UNREACHABLE: &str = "example.com.heimdall.test";
+
+/// Starts a server for each of `domains`, which must be under `.test`:
+/// each federates and knows where the others are. `more` gives lines to
+/// add to a domain's `[federation]` table, such as a block list.
+pub async fn start_federated(domains: &[&str], more: impl Fn(&str) -> String) -> Vec<Server> {
+    hermod_core::audio_settings::in_memory_only();
+    let log = std::env::var("HEIMDALL_TEST_LOG").ok();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(log.clone().unwrap_or_else(|| "off".into()))
+        .with_test_writer()
+        .try_init();
+    let level = if log.is_some() { "info" } else { "warn" };
+    let ports: Vec<u16> = domains.iter().map(|_| own_port()).collect();
+    let mut servers = Vec::new();
+    for (domain, port) in domains.iter().zip(&ports) {
+        let peers: String = domains
+            .iter()
+            .zip(&ports)
+            .filter(|(other, _)| other != &domain)
+            .map(|(other, port)| format!("\"{other}\" = \"http://127.0.0.1:{port}\"\n"))
+            .collect();
+        // Nobody here is new to anybody: the limits are the full ones.
+        let extra = format!(
+            "\n[federation]\nenabled = true\nendpoint = \"http://127.0.0.1:{port}/s2s/1\"\n{}\n\
+             [federation.limits]\nnew_peer_percent = 100\n\n\
+             [federation.test_peers]\n{peers}\"{UNREACHABLE}\" = \"http://127.0.0.1:9\"\n",
+            more(domain)
+        );
+        servers.push(start_server_on(*port, domain, false, true, &extra, level, false).await);
+    }
+    servers
+}
+
+async fn start_server_on(
+    port: u16,
+    domain: &str,
+    advertise: bool,
+    quic: bool,
+    extra: &str,
+    level: &str,
+    keep_log: bool,
+) -> Server {
+    let addr = format!("127.0.0.1:{port}");
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("heimdall.toml");
+    let websocket = if advertise {
+        format!("websocket_url = \"ws://{addr}/ws\"\n")
+    } else {
+        String::new()
+    };
+    // No pushes, unless `extra` turns them on.
+    let push = if extra.contains("[push]") {
+        ""
+    } else {
+        "[push]\nenabled = false\n\n"
+    };
+    // Everyone makes public channels, unless `extra` has channel rules
+    // of its own: a server as it starts leaves that to its staff.
+    let channels = if extra.contains("[channels]") {
+        ""
+    } else {
+        "[channels]\npublic = \"everyone\"\n\n"
+    };
+    // A short restart estimate: the apps wait that long before they come
+    // back after the server is stopped on purpose.
+    std::fs::write(
+        &config,
+        format!(
+            "[server]\ndomain = \"{domain}\"\nbind = \"{addr}\"\nrestart_seconds = 1\n{websocket}\n\
+             [database]\npath = \"heimdall.db\"\n\n{push}{channels}\
+             [quic]\n{quic}\n\n\
+             [logging]\nlevel = \"{level}\"\n{extra}",
+            quic = if quic {
+                "bind = \"127.0.0.1:0\""
+            } else {
+                "enabled = false"
+            }
+        ),
+    )
+    .unwrap();
+    let log = keep_log.then(|| dir.path().join("server.log"));
+    let mut server = Server {
+        addr,
+        // Replaced below: the accounts are made first.
+        child: server_command(&config)
+            .arg("--version")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+        config,
+        log,
+        clock_offset: 0,
+        _dir: dir,
+    };
+    let _ = server.child.wait();
+    for (name, admin) in [("Kim", false), ("Sam", false), ("Bo", false), ("Rae", true)] {
+        let mut args = vec!["user", "add", name, "--password-stdin"];
+        if admin {
+            args.push("--owner");
+        }
+        server.run(&args, &format!("{PASSWORD}\n"));
+    }
+    server.start_again().await;
+    server
+}
+
+/// How long a test waits for a login.
+pub const LOGIN_WAIT: Duration = Duration::from_secs(30);
+
+/// What each talk was started at: its quality and its packets' length.
+pub type Talks = Arc<
+    Mutex<
+        Vec<(
+            hermod_core::audio::Quality,
+            hermod_core::audio::PacketLength,
+        )>,
+    >,
+>;
+
+/// Sends three frames when a turn starts and the end marker when it stops,
+/// like the real encoder, and keeps what each turn was started at.
+pub struct FakeMic(pub UnboundedSender<Vec<u8>>, pub Talks);
+
+impl Mic for FakeMic {
+    fn begin_turn(
+        &self,
+        quality: hermod_core::audio::Quality,
+        length: hermod_core::audio::PacketLength,
+    ) {
+        self.1.lock().unwrap().push((quality, length));
+        for i in 1..=3u8 {
+            let _ = self.0.send(vec![i; 10]);
+        }
+    }
+    fn end_turn(&self) {
+        let _ = self.0.send(Vec::new());
+    }
+}
+
+/// A microphone that panics the first time a turn starts, as a fault in
+/// the engine would, and works after.
+pub struct FaultyMic {
+    pub mic: FakeMic,
+    pub faulted: std::sync::atomic::AtomicBool,
+}
+
+impl Mic for FaultyMic {
+    fn begin_turn(
+        &self,
+        quality: hermod_core::audio::Quality,
+        length: hermod_core::audio::PacketLength,
+    ) {
+        if !self.faulted.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            panic!("a deliberate fault in the engine, for the test");
+        }
+        self.mic.begin_turn(quality, length);
+    }
+    fn end_turn(&self) {
+        self.mic.end_turn();
+    }
+}
+
+/// Writes down what it was asked to play.
+#[derive(Clone, Default)]
+pub struct FakeSpeaker(pub Arc<Mutex<Vec<String>>>);
+
+impl Speaker for FakeSpeaker {
+    fn voice_started(&mut self, _stream: u32, codec: hermod_core::audio::Codec) {
+        // Opus, as nearly every turn is, says only "start".
+        let line = match codec {
+            hermod_core::audio::Codec::Opus => "start".to_string(),
+            other => format!("start {other:?}"),
+        };
+        self.0.lock().unwrap().push(line);
+    }
+    fn voice_frame(&mut self, _stream: u32, _seq: u32, payload: &[u8]) {
+        self.0.lock().unwrap().push(format!("frame {}", payload[0]));
+    }
+    fn voice_ended(&mut self, _stream: u32) {
+        self.0.lock().unwrap().push("end".into());
+    }
+    fn tone(&mut self, tone: Tone) {
+        self.0.lock().unwrap().push(format!("tone {tone:?}"));
+    }
+    fn hush(&mut self, on: bool) {
+        self.0.lock().unwrap().push(format!("hush {on}"));
+    }
+    fn voice_gain(&mut self, _stream: u32, gain: f32) {
+        self.0.lock().unwrap().push(format!("gain {gain}"));
+    }
+    fn duck(&mut self, gain: Option<f32>) {
+        self.0.lock().unwrap().push(match gain {
+            Some(g) => format!("duck {g}"),
+            None => "duck off".into(),
+        });
+    }
+}
+
+/// A local port for one test's server, which no other test gets.
+///
+/// Not a port the system hands out (binding port 0): the server binds it
+/// a while after it is chosen, and binds it again when a test stops and
+/// starts it, and meanwhile the system could give the same port to
+/// another test's server. Two tests would then share a server, and fail
+/// in ways that say nothing of why. These are counted up within this
+/// program, below the range the system hands out from, starting at a
+/// place of the program's own so that two test programs do not meet.
+fn own_port() -> u16 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    const FIRST: u32 = 10_000;
+    const COUNT: u32 = 20_000;
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let start = (std::process::id() % 200) * 100;
+    for _ in 0..COUNT {
+        let port = FIRST + (start + NEXT.fetch_add(1, Ordering::Relaxed)) % COUNT;
+        let port = u16::try_from(port).expect("below 30000");
+        // Free now; nothing else here will ask for it.
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no free port for a test server");
+}
+
+/// The first part of an event, as text.
+impl Client {
+    /// The start of every event the waits so far took.
+    pub fn earlier(&self) -> &[String] {
+        &self.earlier
+    }
+}
+
+fn start_of(event: &Event) -> String {
+    format!("{event:?}").chars().take(120).collect()
+}
+
+pub struct Client {
+    pub commands: UnboundedSender<Command>,
+    pub events: UnboundedReceiver<Event>,
+    pub played: FakeSpeaker,
+    /// The newest lists seen, whichever wait saw them.
+    pub lists: Option<Event>,
+    /// The start of every event that earlier waits took, for the message
+    /// of a wait that fails: what led up to it is often the reason.
+    earlier: Vec<String>,
+    /// What the microphone hands the engine.
+    mic: UnboundedSender<Vec<u8>>,
+    /// What the engine started each talk of ours at.
+    talks: Talks,
+}
+
+impl Client {
+    pub fn start(server: &str, username: &str, password: &str) -> Client {
+        Client::start_with(Login {
+            server: server.into(),
+            username: username.into(),
+            secret: Secret::Password(password.into()),
+            remember_as: None,
+            key_store: None,
+            keep_trying: false,
+        })
+    }
+
+    pub fn start_with(login: Login) -> Client {
+        Client::start_faulty(login, false)
+    }
+
+    /// As [`Client::start_with`], with a microphone and speakers of the
+    /// test's own: `mic` hands its packets to `packets`.
+    pub fn start_with_sound(
+        login: Login,
+        mic: impl Mic + Send + Sync + 'static,
+        packets: (UnboundedSender<Vec<u8>>, UnboundedReceiver<Vec<u8>>),
+        mut speaker: impl Speaker + Send + 'static,
+    ) -> Client {
+        let (commands, commands_rx) = unbounded_channel();
+        let (events_tx, events) = unbounded_channel();
+        let (packets_tx, packets_rx) = packets;
+        tokio::spawn(async move {
+            let mut notify = move |e: Event| {
+                let _ = events_tx.send(e);
+            };
+            engine::run(
+                login,
+                &mic,
+                packets_rx,
+                &mut speaker,
+                commands_rx,
+                &mut notify,
+            )
+            .await;
+        });
+        Client {
+            commands,
+            events,
+            played: FakeSpeaker::default(),
+            lists: None,
+            earlier: Vec::new(),
+            mic: packets_tx,
+            talks: Talks::default(),
+        }
+    }
+
+    /// As [`Client::start_with`]; with `faulty`, the engine panics the
+    /// first time a turn of ours starts.
+    pub fn start_faulty(login: Login, faulty: bool) -> Client {
+        let (commands, commands_rx) = unbounded_channel();
+        let (events_tx, events) = unbounded_channel();
+        let (packets_tx, packets_rx) = unbounded_channel();
+        let played = FakeSpeaker::default();
+        let mut speaker = played.clone();
+        let mic = packets_tx.clone();
+        let talks = Talks::default();
+        let started = talks.clone();
+        tokio::spawn(async move {
+            let mic = FaultyMic {
+                mic: FakeMic(packets_tx, started),
+                faulted: std::sync::atomic::AtomicBool::new(!faulty),
+            };
+            let mut notify = move |e: Event| {
+                let _ = events_tx.send(e);
+            };
+            engine::run(
+                login,
+                &mic,
+                packets_rx,
+                &mut speaker,
+                commands_rx,
+                &mut notify,
+            )
+            .await;
+        });
+        Client {
+            commands,
+            events,
+            played,
+            lists: None,
+            earlier: Vec::new(),
+            mic,
+            talks,
+        }
+    }
+
+    /// Hands the engine `frames` more packets from the microphone,
+    /// while this account talks. Each is as long as a packet gets, 120
+    /// milliseconds by its first byte, so that what is said takes a
+    /// while to play.
+    pub fn say_longer(&self, frames: usize) {
+        for _ in 0..frames {
+            // Opus: 60 millisecond frames, two in the packet.
+            let _ = self.mic.send(vec![25; 10]);
+        }
+    }
+
+    /// Logs in keeping the device's keys in `store`, as the apps do, and
+    /// without asking to stay logged in.
+    pub async fn with_keys(server: &str, username: &str, store: &Path) -> Client {
+        let mut c = Client::start_with(Login {
+            server: server.into(),
+            username: username.into(),
+            secret: Secret::Password(PASSWORD.into()),
+            remember_as: None,
+            key_store: Some(store.to_path_buf()),
+            keep_trying: false,
+        });
+        c.wait_logged_in().await;
+        c
+    }
+
+    pub async fn logged_in(server: &str, username: &str) -> Client {
+        let mut c = Client::start(server, username, PASSWORD);
+        c.wait_logged_in().await;
+        c
+    }
+
+    pub fn send(&self, command: Command) {
+        self.commands.send(command).unwrap();
+    }
+
+    /// Waits for the lists that come once logged in. A login stretches
+    /// the password (OPAQUE, Argon2) on both sides, which on a busy test
+    /// machine running many at once can take longer than other waits.
+    pub async fn wait_logged_in(&mut self) {
+        self.wait_up_to(LOGIN_WAIT, |e| matches!(e, Event::Lists { .. }))
+            .await;
+    }
+
+    /// Waits for an event matching `want`, returning it.
+    pub async fn wait(&mut self, want: impl Fn(&Event) -> bool) -> Event {
+        self.wait_up_to(Duration::from_secs(5), want).await
+    }
+
+    /// As [`Client::wait`], allowing `each` between events: for waits
+    /// that span a reconnect, whose backoff with jitter can pass 5 seconds.
+    pub async fn wait_up_to(&mut self, each: Duration, want: impl Fn(&Event) -> bool) -> Event {
+        let mut seen = Vec::new();
+        loop {
+            let got = tokio::time::timeout(each, self.events.recv()).await;
+            if let Ok(Some(e @ Event::Lists { .. })) = &got {
+                self.lists = Some(e.clone());
+            }
+            match got {
+                Ok(Some(e)) if want(&e) => {
+                    self.earlier.extend(seen.iter().chain([&e]).map(start_of));
+                    return e;
+                }
+                Ok(Some(e)) => seen.push(e),
+                other => panic!(
+                    "did not get the event; got {other:?} after {seen:?}; before that wait: {:?}",
+                    self.earlier
+                ),
+            }
+        }
+    }
+
+    /// Waits to hear `text`, in any case: a name is in lower case until
+    /// the directory has said how its owner writes it.
+    pub async fn wait_say(&mut self, text: &str) {
+        let text = text.to_lowercase();
+        self.wait(|e| matches!(e, Event::Say(t) if t.to_lowercase().contains(&text)))
+            .await;
+    }
+
+    /// Waits until the lists say `online` other members are in `channel`.
+    pub async fn wait_online(&mut self, channel: &str, online: u32) {
+        self.wait(|e| {
+            matches!(e, Event::Lists { channels, .. }
+                if channels.iter().any(|c| c.name == channel && c.online >= online))
+        })
+        .await;
+    }
+
+    /// The lists once they match `want`: the newest seen already, or the
+    /// next that do.
+    pub async fn wait_lists(
+        &mut self,
+        want: impl Fn(&[hermod_proto::ChannelInfo], &[hermod_proto::ContactInfo]) -> bool,
+    ) -> (
+        Vec<hermod_proto::ChannelInfo>,
+        Vec<hermod_proto::ContactInfo>,
+    ) {
+        let matches = |e: &Event| matches!(e, Event::Lists { channels, contacts } if want(channels, contacts));
+        let found = match self.lists.clone() {
+            Some(e) if matches(&e) => e,
+            _ => self.wait(matches).await,
+        };
+        let Event::Lists { channels, contacts } = found else {
+            unreachable!()
+        };
+        (channels, contacts)
+    }
+
+    /// Waits until every one of `wants` has matched an event, in
+    /// whatever order they come.
+    pub async fn wait_all(&mut self, wants: &[&dyn Fn(&Event) -> bool]) -> Vec<Event> {
+        let mut found: Vec<Option<Event>> = wants.iter().map(|_| None).collect();
+        while found.iter().any(Option::is_none) {
+            // Often the events of a login: given as long as one.
+            let event = self
+                .wait_up_to(LOGIN_WAIT, |e| {
+                    wants
+                        .iter()
+                        .zip(&found)
+                        .any(|(want, got)| got.is_none() && want(e))
+                })
+                .await;
+            for (want, got) in wants.iter().zip(found.iter_mut()) {
+                if got.is_none() && want(&event) {
+                    *got = Some(event.clone());
+                    break;
+                }
+            }
+        }
+        found.into_iter().flatten().collect()
+    }
+
+    pub fn played(&self) -> Vec<String> {
+        self.played.0.lock().unwrap().clone()
+    }
+
+    /// The quality and the packet length the engine started our last
+    /// talk at.
+    pub fn last_talk(
+        &self,
+    ) -> Option<(
+        hermod_core::audio::Quality,
+        hermod_core::audio::PacketLength,
+    )> {
+        self.talks.lock().unwrap().last().copied()
+    }
+}
+
+pub fn echo() -> Target {
+    Target::Contact("Echo".into())
+}
+
+/// Talking on or off in a conversation, as asked for in the program
+/// running the engine.
+pub fn talking(on: bool, to: &Target) -> Event {
+    Event::Talking {
+        on,
+        to: Some(to.clone()),
+        scripted: false,
+    }
+}
+
+pub fn is_talking(e: &Event) -> bool {
+    matches!(e, Event::Talking { .. })
+}
+
+pub async fn share_channel(kim: &mut Client, sam: &mut Client, channel: &str) -> Target {
+    kim.send(Command::CreateChannel(channel.into()));
+    kim.wait(|e| matches!(e, Event::Lists { channels, .. } if !channels.is_empty()))
+        .await;
+    sam.send(Command::AddChannel(channel.to_lowercase()));
+    let target = Target::Channel(channel.into());
+    kim.wait(|e| *e == Event::Secured(target.clone())).await;
+    sam.wait(|e| *e == Event::Secured(target.clone())).await;
+    // Each tells the channel it is there only once everyone in its group
+    // checks out, which is also when it may talk and write: so once each
+    // sees the other there, both are ready.
+    for client in [&mut *kim, &mut *sam] {
+        client.wait_online(channel, 1).await;
+    }
+    target
+}
+
+/// Adds each as the other's contact and waits until both have their room's
+/// encryption set up.
+pub async fn befriend(kim: &mut Client, sam: &mut Client) {
+    kim.send(Command::AddContact("Sam@example.org".into()));
+    sam.wait_say("kim@example.org wants to add you as a contact")
+        .await;
+    sam.send(Command::AddContact("Kim".into()));
+    // Mutual, and each sees the other there: a device says it is there
+    // only once everyone in the room's group checks out, which is also
+    // when it may talk and write.
+    kim.wait(|e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Sam" && c.mutual && c.online)))
+        .await;
+    sam.wait(|e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Kim" && c.mutual && c.online)))
+        .await;
+}
+
+/// Makes Bo and Sam each other's contacts, with their conversation's
+/// encryption set up, as [`befriend`] does for Kim and Sam.
+pub async fn befriend_bo(bo: &mut Client, sam: &mut Client) {
+    bo.send(Command::AddContact("Sam@example.org".into()));
+    sam.wait_say("bo@example.org wants to add you as a contact")
+        .await;
+    sam.send(Command::AddContact("Bo".into()));
+    bo.wait_lists(|_, contacts| {
+        contacts
+            .iter()
+            .any(|c| c.name == "Sam" && c.mutual && c.online)
+    })
+    .await;
+    sam.wait_lists(|_, contacts| {
+        contacts
+            .iter()
+            .any(|c| c.name == "Bo" && c.mutual && c.online)
+    })
+    .await;
+}
+
+/// Puts `name` on the staff of `channel` at `level`, from the device of
+/// one of its Owners, and waits until that device says so.
+///
+/// A device puts nobody on the staff whose keys it has not looked up,
+/// and a member can be seen in a channel before the answer to that
+/// lookup is there. The device then says "Looking up NAME. Try again in
+/// a moment." and does nothing. This tries again when it is told to,
+/// as the person would, where a test that sends the command once fails
+/// whenever the lookup is the slower of the two.
+pub async fn make_staff(
+    owner: &mut Client,
+    channel: &str,
+    name: &str,
+    level: hermod_proto::moderation::Level,
+) {
+    let done = format!("{name} is now ");
+    let looking = format!("Looking up {name}.");
+    for _ in 0..100 {
+        owner.send(Command::Moderate {
+            channel: channel.into(),
+            what: engine::Moderate::Staff(name.into(), Some(level)),
+        });
+        let said = owner
+            .wait(|e| matches!(e, Event::Say(t) if t.starts_with(&done) || t.starts_with(&looking)))
+            .await;
+        if matches!(&said, Event::Say(t) if t.starts_with(&done)) {
+            return;
+        }
+        // The answer to the lookup is on its way.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{name}'s keys were never looked up");
+}
+
+/// Talks for a moment in a conversation whose other member is away, so
+/// that the server keeps it for them as a voice message.
+pub async fn leave_voice(from: &mut Client, to: &Target) {
+    from.send(Command::TalkStart(to.clone()));
+    from.wait(|e| *e == talking(true, to)).await;
+    // Longer than the shortest talking the server keeps.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    from.send(Command::TalkStop);
+    from.wait(|e| *e == talking(false, to)).await;
+    // Until the server has stored it.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+}
+
+/// As [`leave_voice`], with a voice message that takes about four
+/// seconds to play.
+pub async fn leave_long_voice(from: &mut Client, to: &Target) {
+    from.send(Command::TalkStart(to.clone()));
+    from.wait(|e| *e == talking(true, to)).await;
+    from.say_longer(30);
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    from.send(Command::TalkStop);
+    from.wait(|e| *e == talking(false, to)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+}
+
+/// Closes an app, so that its account is away.
+pub async fn close(client: &mut Client) {
+    // What it changed last is saved first.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    client.send(Command::Quit);
+    client.wait(|e| matches!(e, Event::Closed(_))).await;
+}
+
+/// Whether the app says that a stored voice message of `name`'s plays.
+pub fn plays_from(e: &Event, name: &str) -> bool {
+    matches!(e, Event::Say(t) if t.to_lowercase().starts_with(&format!("{name}, ")))
+}
+
+/// Reads the report `request` asks for in review, and sends it: the
+/// app sends only a report that was read.
+pub async fn review_and_send(client: &mut Client, request: hermod_core::engine::ReportRequest) {
+    client.send(Command::ReportReview(request.clone()));
+    client
+        .wait(|e| matches!(e, Event::ReportReview { .. }))
+        .await;
+    client.send(Command::Report(request));
+}
+
+/// How many frames of voice the app played.
+pub fn frames_played(client: &Client) -> usize {
+    client
+        .played()
+        .iter()
+        .filter(|p| p.starts_with("frame"))
+        .count()
+}
+
+/// A server that does not keep to a channel's rules, for the tests of
+/// what a device does by itself. It stands between the devices that log
+/// in through it and a real server, and passes on everything both ways,
+/// but for three things a server should not do. It keeps a channel's new
+/// rules from one account's devices ([`RogueHub::keeps_rules_from`]).
+/// It gives that account the floor itself, whatever the rules say
+/// ([`RogueHub::gives_floor_to`]): the real server is never asked, and
+/// the account's voice goes to the other devices behind the hub. And it
+/// makes join tickets in an account's name
+/// ([`RogueHub::signs_tickets_of`]). It can also let an account into
+/// an invite-only channel as a server would that works with someone
+/// who holds the channel's key ([`RogueHub::lets_in_bare`]).
+pub struct RogueHub {
+    /// Where devices log in to be behind it: `127.0.0.1:port`.
+    pub addr: String,
+    state: Arc<Mutex<Rogue>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct Rogue {
+    /// The account it gives the floor, in lower case.
+    floor_to: Option<String>,
+    /// The account it keeps new rules from, in lower case.
+    no_rules_to: Option<String>,
+    /// The account it never hands a channel's rules, in lower case.
+    hides_rules_from: Option<String>,
+    /// The account whose join tickets it signs itself, in lower case.
+    signs_for: Option<String>,
+    /// The account it lets in with nothing to show, in lower case.
+    bare: Option<String>,
+    /// The account whose changes to encrypted groups it drops, in
+    /// lower case.
+    drops_changes_of: Option<String>,
+    /// The account whose next request for the floor it drops, in
+    /// lower case.
+    drops_floor_request_of: Option<String>,
+    /// The account it never tells that a talk ended, in lower case.
+    /// It sends that account's devices the first voice packet of each
+    /// connection again, once a second.
+    never_ends_talks_for: Option<String>,
+    /// The account it hands the ticket of the first room it joined
+    /// for every room after, in lower case, with that room, ticket and
+    /// what the account signed for it, once seen.
+    old_ticket: Option<String>,
+    first_ticket: Option<(
+        String,
+        hermod_proto::TicketRecord,
+        Option<Box<hermod_proto::JoinAccept>>,
+    )>,
+    /// The account it never hands what Listeners signed to join, in
+    /// lower case.
+    hides_joins_from: Option<String>,
+    /// The way to each device behind it, with its account in lower case.
+    devices: Vec<(
+        String,
+        UnboundedSender<tokio_tungstenite::tungstenite::Message>,
+    )>,
+    /// The stream it gives the next talk.
+    streams: u32,
+}
+
+impl Drop for RogueHub {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl RogueHub {
+    /// Starts one in front of the server at `server`.
+    pub async fn before(server: &str) -> RogueHub {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let state = Arc::new(Mutex::new(Rogue {
+            streams: 4_000_000,
+            ..Rogue::default()
+        }));
+        let upstream = format!("ws://{server}/ws");
+        let task = tokio::spawn({
+            let state = state.clone();
+            async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(rogue_connection(stream, upstream.clone(), state.clone()));
+                }
+            }
+        });
+        RogueHub { addr, state, task }
+    }
+
+    /// From here on the hub itself gives `account` the floor.
+    pub fn gives_floor_to(&self, account: &str) {
+        self.state.lock().unwrap().floor_to = Some(account.to_lowercase());
+    }
+
+    /// From here on `account`'s devices are not told of new rules.
+    pub fn keeps_rules_from(&self, account: &str) {
+        self.state.lock().unwrap().no_rules_to = Some(account.to_lowercase());
+    }
+
+    /// From here on `account`'s devices are handed no channel's
+    /// rules at all: not when they open a channel, and not when the
+    /// rules change. The staff lists still come. A device that never
+    /// saw a channel's rules does not miss them, so it goes on as in a
+    /// channel that has none: what only the rules say, it does not
+    /// hold itself to.
+    pub fn hides_rules_from(&self, account: &str) {
+        self.state.lock().unwrap().hides_rules_from = Some(account.to_lowercase());
+    }
+
+    /// From here on the hub makes the join tickets of `account` its
+    /// own: a ticket the account's device asks the channel's server to
+    /// keep goes on in the account's name, with the same hash, terms
+    /// and time, under a signature by a key of the hub's. This is what
+    /// a server between a member's device and a channel's server can
+    /// do: the channel's server has no key to check a member's
+    /// signature with.
+    pub fn signs_tickets_of(&self, account: &str) {
+        self.state.lock().unwrap().signs_for = Some(account.to_lowercase());
+    }
+
+    /// From here on `account` comes into invite-only channels with
+    /// nothing to show, as the holder of a channel's key does whom the
+    /// channel's server lets in without a ticket. The real server
+    /// behind the hub lets nobody in without one, so the account joins
+    /// with a real ticket, and the hub takes out every trace of it:
+    /// the account's devices are not handed the ticket or what the
+    /// account signed for it, so they show nothing when they come into
+    /// the encrypted group, and no device behind the hub is handed
+    /// what the account signed. To the members' devices behind the hub
+    /// that is an account the server let in on the key alone.
+    pub fn lets_in_bare(&self, account: &str) {
+        self.state.lock().unwrap().bare = Some(account.to_lowercase());
+    }
+
+    /// From here on the hub drops every change `account`'s devices
+    /// make to an encrypted group, and gives no answer: a server that
+    /// keeps in a group whom the members' devices take out of it.
+    /// `None` ends that.
+    pub fn drops_changes_of(&self, account: Option<&str>) {
+        self.state.lock().unwrap().drops_changes_of = account.map(str::to_lowercase);
+    }
+
+    /// From here on `account`'s devices are not told that a talk
+    /// ended, and get the first voice packet they were sent again,
+    /// once a second: a server that keeps a talk going on a device
+    /// with what it has, since it cannot make voice of its own.
+    pub fn never_ends_talks_for(&self, account: &str) {
+        self.state.lock().unwrap().never_ends_talks_for = Some(account.to_lowercase());
+    }
+
+    /// The hub drops the next request for the floor that one of
+    /// `account`'s devices makes, and gives no answer: a server that is
+    /// slow, or one that says nothing.
+    pub fn drops_next_floor_request_of(&self, account: &str) {
+        self.state.lock().unwrap().drops_floor_request_of = Some(account.to_lowercase());
+    }
+
+    /// From here on `account` comes into every room after the first it
+    /// joins with a ticket showing the ticket of that first room: the
+    /// hub hands its devices that ticket, and what the account signed
+    /// for it, in place of the real ones. This is an account that a
+    /// channel's server lets into the room a channel moved to with the
+    /// link it joined the old room with. The real server behind the
+    /// hub would not, so the account joins with a real ticket for the
+    /// new room, which its devices never see.
+    pub fn shows_old_ticket(&self, account: &str) {
+        self.state.lock().unwrap().old_ticket = Some(account.to_lowercase());
+    }
+
+    /// From here on `account`'s devices are handed none of what
+    /// Listeners signed to join a channel: a server that leaves it out
+    /// of the lists of passes.
+    pub fn hides_joins_from(&self, account: &str) {
+        self.state.lock().unwrap().hides_joins_from = Some(account.to_lowercase());
+    }
+
+    /// Ends the connections of `account`'s devices now, as a server
+    /// can whenever it likes. The devices connect again.
+    pub fn ends_links_of(&self, account: &str) {
+        let account = account.to_lowercase();
+        for (name, device) in &self.state.lock().unwrap().devices {
+            if *name == account {
+                let _ = device.send(tokio_tungstenite::tungstenite::Message::Close(None));
+            }
+        }
+    }
+}
+
+/// One device's connection through a [`RogueHub`].
+async fn rogue_connection(
+    stream: tokio::net::TcpStream,
+    upstream: String,
+    state: Arc<Mutex<Rogue>>,
+) {
+    use futures_util::{SinkExt, StreamExt};
+    use hermod_proto::{AudioDown, AudioUp, ClientMessage, RoomEvent, RoomRequest, ServerMessage};
+    use tokio_tungstenite::tungstenite::Message;
+    // Anything that is no WebSocket, such as the question where QUIC
+    // is, gets no answer: the device then uses the WebSocket alone.
+    let Ok(device) = tokio_tungstenite::accept_async(stream).await else {
+        return;
+    };
+    let Ok((server, _)) = tokio_tungstenite::connect_async(&upstream).await else {
+        return;
+    };
+    let (mut to_device, mut from_device) = device.split();
+    let (mut to_server, mut from_server) = server.split();
+    let (inject, mut injected) = unbounded_channel::<Message>();
+    let event = |event: RoomEvent| Message::text(ServerMessage::Room { event }.to_json());
+    let mut account = String::new();
+    // The room and stream of the talk the hub itself let this device
+    // start.
+    let mut talk: Option<(String, u32)> = None;
+    // A voice packet is being sent to this device again and again.
+    let mut repeating = false;
+    loop {
+        tokio::select! {
+            sent = from_device.next() => {
+                let Some(Ok(message)) = sent else { break };
+                let favored = state.lock().unwrap().floor_to.as_deref() == Some(account.as_str());
+                // To the devices of the other accounts behind the hub.
+                let talker = account.clone();
+                let others = |message: Message| {
+                    for (name, device) in &state.lock().unwrap().devices {
+                        if *name != talker {
+                            let _ = device.send(message.clone());
+                        }
+                    }
+                };
+                match &message {
+                    Message::Text(text) => match ClientMessage::from_json(text.as_str()) {
+                        Ok(ClientMessage::LoginStart { username, .. }) => {
+                            account = username.to_lowercase();
+                            state
+                                .lock()
+                                .unwrap()
+                                .devices
+                                .push((account.clone(), inject.clone()));
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::TalkStart { room, note, .. },
+                        }) if favored => {
+                            let stream = {
+                                let mut state = state.lock().unwrap();
+                                state.streams += 1;
+                                state.streams
+                            };
+                            others(event(RoomEvent::TalkStarted {
+                                room: room.clone(),
+                                stream,
+                                from: 0,
+                                note,
+                            }));
+                            let granted = event(RoomEvent::TalkGranted {
+                                room: room.clone(),
+                                stream,
+                            });
+                            talk = Some((room, stream));
+                            if to_device.send(granted).await.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request:
+                                RoomRequest::CreateTicket {
+                                    room,
+                                    hash,
+                                    key,
+                                    label,
+                                    expires_in,
+                                    uses,
+                                    guest,
+                                    listener,
+                                    made,
+                                    signature: _,
+                                },
+                        }) if state.lock().unwrap().signs_for.as_deref()
+                            == Some(account.as_str()) =>
+                        {
+                            // The same ticket, in the account's name,
+                            // signed with a key that is not the
+                            // account's.
+                            let terms = hermod_proto::TicketTerms {
+                                label: label.clone(),
+                                expires_in,
+                                uses,
+                                guest,
+                                listener,
+                            };
+                            let forged = hermod_e2ee::AccountSecret::generate().sign_ticket(
+                                &room,
+                                &format!("{account}@example.org"),
+                                (&hash, &key),
+                                &terms,
+                                made,
+                            );
+                            let request = RoomRequest::CreateTicket {
+                                room,
+                                hash,
+                                key,
+                                label,
+                                expires_in,
+                                uses,
+                                guest,
+                                listener,
+                                made,
+                                signature: forged.signature,
+                            };
+                            let forged = Message::text(ClientMessage::Room { request }.to_json());
+                            if to_server.send(forged).await.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::Commit { .. },
+                        }) if state.lock().unwrap().drops_changes_of.as_deref()
+                            == Some(account.as_str()) =>
+                        {
+                            continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::TalkStart { .. },
+                        }) if state.lock().unwrap().drops_floor_request_of.as_deref()
+                            == Some(account.as_str()) =>
+                        {
+                            state.lock().unwrap().drops_floor_request_of = None;
+                            continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::TalkEnd,
+                        }) if talk.is_some() => {
+                            if let Some((room, stream)) = talk.take() {
+                                others(event(RoomEvent::TalkEnded {
+                                    room,
+                                    stream,
+                                    reason: None,
+                                }));
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    },
+                    Message::Binary(bytes) => {
+                        if let (Some((_, stream)), Ok(up)) = (&talk, AudioUp::decode(bytes)) {
+                            let frame = AudioDown {
+                                stream: *stream,
+                                seq: up.seq,
+                                payload: up.payload,
+                            };
+                            others(Message::binary(frame.encode()));
+                            continue;
+                        }
+                    }
+                    Message::Close(_) => break,
+                    _ => {}
+                }
+                if to_server.send(message).await.is_err() {
+                    break;
+                }
+            }
+            sent = from_server.next() => {
+                let Some(Ok(mut message)) = sent else { break };
+                // A device that comes back logs in with its token, not
+                // its name: the server names the account.
+                if account.is_empty()
+                    && let Message::Text(text) = &message
+                    && let Ok(ServerMessage::Welcome { name, .. }) =
+                        ServerMessage::from_json(text.as_str())
+                {
+                    account = name.to_lowercase();
+                    state
+                        .lock()
+                        .unwrap()
+                        .devices
+                        .push((account.clone(), inject.clone()));
+                }
+                if state.lock().unwrap().never_ends_talks_for.as_deref() == Some(account.as_str()) {
+                    match &message {
+                        Message::Text(text)
+                            if matches!(
+                                ServerMessage::from_json(text.as_str()),
+                                Ok(ServerMessage::Room {
+                                    event: RoomEvent::TalkEnded { .. }
+                                })
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Message::Binary(_) if !repeating => {
+                            repeating = true;
+                            let (again, to) = (message.clone(), inject.clone());
+                            tokio::spawn(async move {
+                                loop {
+                                    tokio::time::sleep(Duration::from_secs(1)).await;
+                                    if to.send(again.clone()).is_err() {
+                                        break;
+                                    }
+                                }
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+                // The account the hub lets in with nothing to show.
+                let bare = state.lock().unwrap().bare.clone();
+                if let (Some(bare), Message::Text(text)) = (&bare, &message)
+                    && let Ok(ServerMessage::Room { event: seen }) =
+                        ServerMessage::from_json(text.as_str())
+                {
+                    let of_bare = |accept: &hermod_proto::JoinAccept| {
+                        accept.address.to_lowercase().starts_with(&format!("{bare}@"))
+                    };
+                    let changed = match seen {
+                        RoomEvent::Opened {
+                            room,
+                            sub,
+                            exists,
+                            others,
+                            talk_limit,
+                            quality,
+                            packet_ms,
+                            channel,
+                            retention,
+                            last,
+                            ticket,
+                            accept,
+                        } if *bare == account && (ticket.is_some() || accept.is_some()) => {
+                            Some(RoomEvent::Opened {
+                                room,
+                                sub,
+                                exists,
+                                others,
+                                talk_limit,
+                                quality,
+                                packet_ms,
+                                channel,
+                                retention,
+                                last,
+                                ticket: None,
+                                accept: None,
+                            })
+                        }
+                        RoomEvent::Committed {
+                            room,
+                            epoch,
+                            commit,
+                            accept: Some(accept),
+                        } if of_bare(&accept) => Some(RoomEvent::Committed {
+                            room,
+                            epoch,
+                            commit,
+                            accept: None,
+                        }),
+                        RoomEvent::State {
+                            room,
+                            epoch,
+                            mut commits,
+                            group_info,
+                        } if commits
+                            .iter()
+                            .any(|c| c.accept.as_ref().is_some_and(&of_bare)) =>
+                        {
+                            for c in &mut commits {
+                                if c.accept.as_ref().is_some_and(&of_bare) {
+                                    c.accept = None;
+                                }
+                            }
+                            Some(RoomEvent::State {
+                                room,
+                                epoch,
+                                commits,
+                                group_info,
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(changed) = changed {
+                        message = event(changed);
+                    }
+                }
+                // The account that shows its first room's ticket.
+                if let Message::Text(text) = &message
+                    && state.lock().unwrap().old_ticket.as_deref() == Some(account.as_str())
+                    && let Ok(ServerMessage::Room {
+                        event:
+                            RoomEvent::Opened {
+                                room,
+                                sub,
+                                exists,
+                                others,
+                                talk_limit,
+                                quality,
+                                packet_ms,
+                                channel,
+                                retention,
+                                last,
+                                ticket: Some(ticket),
+                                accept,
+                            },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    let mut state = state.lock().unwrap();
+                    match state.first_ticket.clone() {
+                        Some((first, old, signed)) if first != room => {
+                            message = event(RoomEvent::Opened {
+                                room,
+                                sub,
+                                exists,
+                                others,
+                                talk_limit,
+                                quality,
+                                packet_ms,
+                                channel,
+                                retention,
+                                last,
+                                ticket: Some(old),
+                                accept: signed,
+                            });
+                        }
+                        Some(_) => {}
+                        None => state.first_ticket = Some((room, ticket, accept)),
+                    }
+                }
+                if let Message::Text(text) = &message
+                    && state.lock().unwrap().hides_rules_from.as_deref() == Some(account.as_str())
+                    && let Ok(ServerMessage::Room { event: seen }) =
+                        ServerMessage::from_json(text.as_str())
+                {
+                    match seen {
+                        RoomEvent::ChannelChanged { .. } => continue,
+                        RoomEvent::Opened {
+                            room,
+                            sub,
+                            exists,
+                            others,
+                            talk_limit,
+                            quality,
+                            packet_ms,
+                            channel: Some(mut channel),
+                            retention,
+                            last,
+                            ticket,
+                            accept,
+                        } => {
+                            channel.policy = None;
+                            message = event(RoomEvent::Opened {
+                                room,
+                                sub,
+                                exists,
+                                others,
+                                talk_limit,
+                                quality,
+                                packet_ms,
+                                channel: Some(channel),
+                                retention,
+                                last,
+                                ticket,
+                                accept,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+                if let Message::Text(text) = &message
+                    && state.lock().unwrap().hides_joins_from.as_deref() == Some(account.as_str())
+                    && let Ok(ServerMessage::Room {
+                        event: RoomEvent::Passes { room, guests, .. },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    message = event(RoomEvent::Passes {
+                        room,
+                        guests,
+                        listeners: Vec::new(),
+                    });
+                }
+                if let Message::Text(text) = &message
+                    && state.lock().unwrap().no_rules_to.as_deref() == Some(account.as_str())
+                    && matches!(
+                        ServerMessage::from_json(text.as_str()),
+                        Ok(ServerMessage::Room {
+                            event: RoomEvent::ChannelChanged { .. }
+                        })
+                    )
+                {
+                    continue;
+                }
+                if to_device.send(message).await.is_err() {
+                    break;
+                }
+            }
+            Some(message) = injected.recv() => {
+                let close = matches!(message, Message::Close(_));
+                if to_device.send(message).await.is_err() || close {
+                    break;
+                }
+            }
+        }
+    }
+    state
+        .lock()
+        .unwrap()
+        .devices
+        .retain(|(_, device)| !device.same_channel(&inject));
+}

@@ -37,7 +37,7 @@ foreach ($f in $files) {
     }
 }
 
-# The version the build was named (heimdall-build), such as 0.1.0 or
+# The version the build was named (hermod-build), such as 0.1.0 or
 # 0.1.1-dev.57, from the program itself. Piped, so PowerShell waits for it.
 $version = ((& (Join-Path $source 'heimdall.exe') -V | Out-String).Trim() -split ' ')[-1]
 if ($version -notmatch '^(\d+\.\d+\.\d+)(-dev\.(\d+))?$') {
@@ -47,11 +47,11 @@ if ($version -notmatch '^(\d+\.\d+\.\d+)(-dev\.(\d+))?$') {
 # build number, which rises with every commit, so a dev build sorts below
 # the release made from it and above the release before it.
 $build = if ($Matches[3]) { $Matches[3] }
-    elseif ($env:HEIMDALL_BUILD_NUMBER) { $env:HEIMDALL_BUILD_NUMBER }
+    elseif ($env:HERMOD_BUILD_NUMBER) { $env:HERMOD_BUILD_NUMBER }
     else { (git -C $root rev-list --count HEAD).Trim() }
 $number = "$($Matches[1]).$build"
 # The licenses of the screen reader DLLs, shipped with them.
-$licenses = Join-Path $root 'crates\heimdall-gui\windows'
+$licenses = Join-Path $root 'crates\hermod-gui\windows'
 $licenseFiles = 'LICENSE-NVDA.txt', 'LICENSE-Tolk.txt'
 foreach ($f in $licenseFiles) {
     if (-not (Test-Path (Join-Path $licenses $f))) { throw "Missing $f in $licenses." }

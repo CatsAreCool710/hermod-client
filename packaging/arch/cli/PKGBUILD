@@ -1,19 +1,19 @@
 # Arch Linux package for Heimdall's terminal clients only, built from this
-# checkout: heimdall-cli, heimdall-tui and the systemd user units. It needs
+# checkout: hermod-cli, hermod-tui and the systemd user units. It needs
 # no desktop and does not build the desktop app.
 #
 #   cd packaging/arch/cli && makepkg -si
 #
 # For the desktop app as well, use ../desktop instead.
 
-pkgname=heimdall-cli
+pkgname=hermod-cli
 pkgver=0.1.0.r33.g72d9728
 pkgrel=1
 arch=('x86_64' 'aarch64')
 license=('AGPL-3.0-only')
 makedepends=('cargo' 'git' 'clang' 'cmake' 'pkgconf')
 conflicts=('heimdall-client')
-install=../heimdall-cli.install
+install=../hermod-cli.install
 options=('!lto')
 
 source "$startdir/../common.sh"
@@ -25,7 +25,7 @@ optdepends=("${_cli_optdepends[@]}")
 build() {
     cd "$_root"
     export CARGO_TARGET_DIR="$srcdir/target"
-    cargo build --frozen --release -p heimdall-cli -p heimdall-tui
+    cargo build --frozen --release -p hermod-cli -p hermod-tui
 }
 
 package() {
