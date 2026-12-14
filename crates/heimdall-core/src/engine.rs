@@ -618,7 +618,11 @@ pub enum Command {
     /// Send a report to this account's server's admins: what the
     /// request names, copied out as plain text and plain recordings.
     /// Never a signed message: a report proves nothing about who said
-    /// what.
+    /// what. Only the report last read in review
+    /// ([`Command::ReportReview`]) for the same request goes, as it was
+    /// read, also after the connection was lost and made again. A
+    /// request with no such report is not sent: its report is made and
+    /// given back in words ([`Event::ReportReview`]), as for a review.
     Report(ReportRequest),
     /// List the reports that were not sent, which this device keeps as
     /// drafts, read one again before sending it, or delete one
@@ -2773,17 +2777,6 @@ struct Session<'a, M: Mic, S: Speaker> {
     sent_reports: Vec<String>,
     /// As server staff: the reports last sent by the server.
     staff_reports: Vec<heimdall_proto::Report>,
-    /// The reports on their way to the server, by id: whom or what each
-    /// is about, as said.
-    reports_out: HashMap<String, String>,
-    /// What goes besides a report once the server says that it has
-    /// it, by the report's id: the copy for a channel's staff, and
-    /// whom to block.
-    reports_after: HashMap<String, reporting::After>,
-    /// The report the person last read in review, with the request it
-    /// was made from. Sending that request sends this report, and not
-    /// one made again from what the device holds by then.
-    reviewed: Option<(reporting::ReportRequest, reporting::Made)>,
     /// The servers whose staff keep this account out of public
     /// channels, and when that was last said: it is said once for the
     /// channels closed together, not once for each.
@@ -3316,6 +3309,19 @@ struct Kept {
     /// pass signed before that is not the last word on the account
     /// ([`passes::pass_is_over`]).
     rejoined: HashMap<String, Vec<(String, u64)>>,
+    /// The reports on their way to the server, by id: whom or what each
+    /// is about, as said.
+    reports_out: HashMap<String, String>,
+    /// What goes besides a report once the server says that it has
+    /// it, by the report's id: the copy for a channel's staff, and
+    /// whom to block. Kept across connections: the server can end one
+    /// between taking the report and saying so.
+    reports_after: HashMap<String, reporting::After>,
+    /// The report the person last read in review, with the request it
+    /// was made from. Sending that request sends this report, and not
+    /// one made again from what the device holds by then. Kept across
+    /// connections: the server can end one while the person reads.
+    reviewed: Option<(reporting::ReportRequest, reporting::Made)>,
 }
 
 impl Kept {
@@ -3340,6 +3346,9 @@ impl Kept {
             joins: HashMap::new(),
             moved_from: HashMap::new(),
             rejoined: HashMap::new(),
+            reports_out: HashMap::new(),
+            reports_after: HashMap::new(),
+            reviewed: None,
         }
     }
 
@@ -4164,9 +4173,6 @@ async fn session<M: Mic, S: Speaker>(
         signed_at: std::cell::Cell::new(0),
         sent_reports: Vec::new(),
         staff_reports: Vec::new(),
-        reports_out: HashMap::new(),
-        reports_after: HashMap::new(),
-        reviewed: None,
         restricted_said: HashMap::new(),
         suspended_said: HashSet::new(),
         full_said: HashSet::new(),

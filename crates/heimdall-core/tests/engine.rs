@@ -1166,7 +1166,7 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     // His server takes one report a day from an account this new, and
     // refuses his second. No copy of a report that his server did not
     // take goes to the channel's staff.
-    sam.send(Command::Report(request(true)));
+    review_and_send(&mut sam, request(true)).await;
     sam.wait_say("You have sent many reports recently.").await;
     // With the reporter's name, if the reporter chooses that. Rae,
     // who is a member still, sends one. It is a second report to the
@@ -1181,13 +1181,17 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
         .find(|i| matches!(&i.kind, ItemKind::Text { text } if text == "get lost"))
         .expect("what Bo wrote is in Rae's history")
         .id;
-    root.send(Command::Report(ReportRequest {
-        items: vec![ReportPick {
-            item: roots,
-            audio: true,
-        }],
-        ..request(true)
-    }));
+    review_and_send(
+        &mut root,
+        ReportRequest {
+            items: vec![ReportPick {
+                item: roots,
+                audio: true,
+            }],
+            ..request(true)
+        },
+    )
+    .await;
     root.wait_say("Report sent to").await;
     kim.wait(|e| matches!(e, Event::ChannelReportArrived { channel } if channel == "Lobby"))
         .await;
@@ -1226,17 +1230,44 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     sam.wait_say("Takes no reports to its admins.").await;
     // Sending it anyway sends nothing to them.
     sam.send(Command::Report(request(false)));
-    sam.wait_say("The report was not sent: Lobby does not take reports to its admins.")
+    sam.wait_say("Lobby does not take reports to its admins. Send the report without that.")
         .await;
     kim.send(moderate(Moderate::Reports(true)));
     sam.wait_lists(|channels, _| channels.iter().any(|c| c.name == "Lobby" && !c.no_reports))
         .await;
 }
 
+/// A report goes only as it was read, and also when the connection was
+/// lost and made again in between. Before, a report that was not read
+/// went at once, and one read before the connection was lost was made
+/// again from what the device held by then, and went unread.
 #[tokio::test(flavor = "multi_thread")]
-async fn invite_only_channels_and_their_sealed_welcome() {
-    let server = start_server().await;
+async fn a_report_goes_only_as_it_was_read_also_after_a_reconnect() {
+    use heimdall_core::engine::{ReportRequest, ReportWho};
+    let mut server = start_server_with("example.org", false, false).await;
     let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    befriend(&mut kim, &mut sam).await;
+    let request = ReportRequest {
+        note: "spam".into(),
+        ..ReportRequest::about(
+            ReportWho::Person("Kim".into()),
+            Some(Target::Contact("Kim".into())),
+        )
+    };
+    // Not read yet: it is shown, and nothing is sent.
+    sam.send(Command::Report(request.clone()));
+    sam.wait(|e| matches!(e, Event::ReportReview { .. })).await;
+    // The connection is lost and made again while Sam reads it. Send
+    // sends what Sam read.
+    server.kill();
+    sam.wait(|e| *e == Event::Reconnecting).await;
+    server.start_again().await;
+    sam.wait_up_to(Duration::from_secs(30), is_resumed).await;
+    sam.send(Command::Report(request));
+    sam.wait_say("Report sent to").await;
+}
+
 /// A channel name that starts with "-", or one of the reserved names in
 /// any case and spelling, is refused with a clear message, before
 /// anything goes to the server.
@@ -1256,6 +1287,10 @@ async fn a_reserved_or_dashed_channel_name_is_refused() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn invite_only_channels_and_their_sealed_welcome() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
     befriend(&mut kim, &mut sam).await;
 
@@ -1508,7 +1543,8 @@ async fn a_report_goes_as_it_was_read_in_review() {
         reports[0].items
     );
     // A report that was not read in review is made from what the
-    // device holds, and the item is no longer there.
+    // device holds and shown, not sent, and the item is no longer
+    // there.
     sam.send(Command::Report(request));
     sam.wait_say("An item you chose is no longer in this device's history.")
         .await;
@@ -1550,7 +1586,7 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
         block: true,
         ..about("Kim", "a private note")
     };
-    sam.send(Command::Report(first.clone()));
+    review_and_send(&mut sam, first.clone()).await;
     quit(sam).await;
     let mut sam = login();
     // Someone who is no contact goes by the name in their address.
@@ -1619,7 +1655,7 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
     server.run(&["user", "no-reports", "Sam"], "");
     const REFUSED: &str = "Your server does not take reports from your account.";
     let second = about("Bo", "about Bo");
-    sam.send(Command::Report(second.clone()));
+    review_and_send(&mut sam, second.clone()).await;
     sam.wait_say(&format!(
         "The report about Bo was not sent: {REFUSED} {KEPT}"
     ))
@@ -1639,7 +1675,7 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
         sam.earlier()
     );
     // Sent again as it was, it keeps its place in the list.
-    sam.send(Command::Report(second.clone()));
+    review_and_send(&mut sam, second.clone()).await;
     sam.wait_say(&format!("was not sent: {REFUSED} {KEPT}"))
         .await;
     let drafts = drafts_of(&mut sam).await;
@@ -3878,10 +3914,14 @@ async fn a_reports_number_stays_its_own_when_the_connection_comes_back() {
     root.wait(|e| matches!(e, Event::Admin { .. })).await;
     // One report each: a new account may send few in a row.
     for (from, who) in [(&mut sam, "Kim"), (&mut kim, "Bo")] {
-        from.send(Command::Report(ReportRequest {
-            note: format!("About {who}."),
-            ..ReportRequest::about(ReportWho::Person(who.into()), None)
-        }));
+        review_and_send(
+            from,
+            ReportRequest {
+                note: format!("About {who}."),
+                ..ReportRequest::about(ReportWho::Person(who.into()), None)
+            },
+        )
+        .await;
         from.wait_say("Report sent to").await;
     }
     // What Rae's app is told: the open reports by id, each with the

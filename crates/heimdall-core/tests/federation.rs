@@ -1725,14 +1725,15 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
         sam.wait_say(said).await;
     }
 
-    sam.send(Command::Report(request));
+    review_and_send(&mut sam, request).await;
     sam.wait_say(&format!("Report sent to {ORG}'s admins."))
         .await;
     // An account made in the last day sends one report a day.
-    sam.send(Command::Report(ReportRequest::about(
-        ReportWho::Person("Bo".into()),
-        None,
-    )));
+    review_and_send(
+        &mut sam,
+        ReportRequest::about(ReportWho::Person("Bo".into()), None),
+    )
+    .await;
     sam.wait_say("You have sent many reports recently. Try again later.")
         .await;
 

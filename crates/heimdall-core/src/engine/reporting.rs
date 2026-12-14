@@ -17,7 +17,8 @@
 //! Sending takes two steps, so that nothing is sent that was not read
 //! first: [`Command::ReportReview`] makes the report and gives it back
 //! in words ([`Event::ReportReview`]), and [`Command::Report`] with the
-//! same request sends it.
+//! same request sends it, exactly as it was read. A request that was
+//! not read is reviewed first, and not sent.
 
 use heimdall_proto::moderation::Admin;
 use heimdall_proto::report::{CHANNEL_REPORT, ChannelReport, MAX_CHANNEL_REPORT, MAX_REPORT_AUDIO};
@@ -1134,11 +1135,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match self.make_report(&request, id) {
             Ok(made) => {
                 let text = made.review.clone();
-                self.reviewed = Some((request.clone(), made));
+                self.kept.reviewed = Some((request.clone(), made));
                 self.emit(Event::ReportReview { request, text });
             }
             Err(problem) => {
-                self.reviewed = None;
+                self.kept.reviewed = None;
                 self.say(problem);
             }
         }
@@ -1167,65 +1168,47 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return Vec::new();
             }
         };
-        let mut id = self.report_id(&request);
-        // The report as the person read it, if they read this one.
-        let made = match self.reviewed.take() {
-            Some((reviewed, made)) if reviewed == request => {
-                id = made.report.id.clone();
-                Ok(made)
+        // The report as the person read it. One they did not read is
+        // not sent: it is made and shown to them, to send from there.
+        let made = match self.kept.reviewed.take() {
+            Some((reviewed, made)) if reviewed == request => made,
+            _ => {
+                self.review_report(request);
+                return Vec::new();
             }
-            _ => self.make_report(&request, id.clone()),
         };
-        match made {
-            Ok(made) => {
-                let out = vec![account(ClientMessage::Report {
-                    report: made.report,
-                })];
-                // What goes besides the report waits until the server
-                // says that it has the report: nobody is blocked, and
-                // no copy goes to a channel's staff, for a report that
-                // was refused. The draft keeps both choices until then.
-                let block = match &request.about {
-                    ReportWho::Person(who) if request.block => Some(who.clone()),
-                    _ => None,
-                };
-                if made.staff.is_some() || block.is_some() {
-                    self.reports_after.insert(
-                        id.clone(),
-                        After {
-                            staff: made.staff,
-                            block,
-                        },
-                    );
-                }
-                self.keep_draft(
-                    &id,
-                    Draft {
-                        request,
-                        about: about.clone(),
-                        subject,
-                        reason: String::new(),
-                    },
-                );
-                self.reports_out.insert(id, about);
-                out
-            }
-            Err(problem) => {
-                let reason = sentence(&problem);
-                self.say(format!("The report was not sent: {reason} {KEPT_AS_DRAFT}"));
-                self.keep_draft(
-                    &id,
-                    Draft {
-                        request,
-                        about,
-                        subject,
-                        reason,
-                    },
-                );
-                self.drafts_changed(false);
-                Vec::new()
-            }
+        let id = made.report.id.clone();
+        let out = vec![account(ClientMessage::Report {
+            report: made.report,
+        })];
+        // What goes besides the report waits until the server
+        // says that it has the report: nobody is blocked, and
+        // no copy goes to a channel's staff, for a report that
+        // was refused. The draft keeps both choices until then.
+        let block = match &request.about {
+            ReportWho::Person(who) if request.block => Some(who.clone()),
+            _ => None,
+        };
+        if made.staff.is_some() || block.is_some() {
+            self.kept.reports_after.insert(
+                id.clone(),
+                After {
+                    staff: made.staff,
+                    block,
+                },
+            );
         }
+        self.keep_draft(
+            &id,
+            Draft {
+                request,
+                about: about.clone(),
+                subject,
+                reason: String::new(),
+            },
+        );
+        self.kept.reports_out.insert(id, about);
+        out
     }
 
     /// The server keeps a report this device sent: by itself, or
@@ -1235,7 +1218,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// What the person chose besides the report is done now: the copy
     /// for the channel's staff goes, and the person is blocked.
     pub(super) fn report_sent(&mut self, id: &str, added: bool) -> Vec<Out> {
-        let about = self.reports_out.remove(id);
+        let about = self.kept.reports_out.remove(id);
         let own = self.domain.clone();
         self.say(report_sent_words(&own, about.as_deref(), added));
         let drafts = self.drafts();
@@ -1253,7 +1236,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.drafts_changed(false);
         }
         let mut out = Vec::new();
-        if let Some(after) = self.reports_after.remove(id) {
+        if let Some(after) = self.kept.reports_after.remove(id) {
             if let Some(copy) = after.staff {
                 out.extend(self.send_staff_copy(copy));
             }
@@ -1268,10 +1251,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// a draft, with why. A refusal of a report this device has no
     /// draft of says nothing.
     pub(super) fn report_refused(&mut self, id: &str, reason: &str) {
-        let waited = self.reports_out.remove(id);
+        let waited = self.kept.reports_out.remove(id);
         // Nobody is blocked and no copy goes for a report that was
         // not taken.
-        self.reports_after.remove(id);
+        self.kept.reports_after.remove(id);
         let Some((_, mut draft)) = self.drafts().into_iter().find(|(kept, _)| kept.uid == id)
         else {
             if waited.is_some() {
@@ -1294,7 +1277,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// ones this account has on this device.
     pub(super) fn unanswered_drafts(&mut self) {
         for (kept, mut draft) in self.drafts() {
-            if !draft.reason.is_empty() || self.reports_out.contains_key(&kept.uid) {
+            if !draft.reason.is_empty() || self.kept.reports_out.contains_key(&kept.uid) {
                 continue;
             }
             draft.reason = NO_ANSWER.into();
@@ -1331,8 +1314,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         for (kept, other) in self.drafts() {
             if kept.uid != id && other.subject == draft.subject {
                 let _ = self.history.remove_report_draft(&kept.uid);
-                self.reports_out.remove(&kept.uid);
-                self.reports_after.remove(&kept.uid);
+                self.kept.reports_out.remove(&kept.uid);
+                self.kept.reports_after.remove(&kept.uid);
             }
         }
         let kept = serde_json::to_vec(&draft)
@@ -1392,8 +1375,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.say("The draft could not be deleted.");
                     return;
                 }
-                self.reports_out.remove(&kept.uid);
-                self.reports_after.remove(&kept.uid);
+                self.kept.reports_out.remove(&kept.uid);
+                self.kept.reports_after.remove(&kept.uid);
                 self.say(format!("Deleted draft {number}."));
                 self.drafts_changed(false);
             }

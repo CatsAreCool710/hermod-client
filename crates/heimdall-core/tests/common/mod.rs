@@ -892,6 +892,16 @@ pub fn plays_from(e: &Event, name: &str) -> bool {
     matches!(e, Event::Say(t) if t.to_lowercase().starts_with(&format!("{name}, ")))
 }
 
+/// Reads the report `request` asks for in review, and sends it: the
+/// app sends only a report that was read.
+pub async fn review_and_send(client: &mut Client, request: heimdall_core::engine::ReportRequest) {
+    client.send(Command::ReportReview(request.clone()));
+    client
+        .wait(|e| matches!(e, Event::ReportReview { .. }))
+        .await;
+    client.send(Command::Report(request));
+}
+
 /// How many frames of voice the app played.
 pub fn frames_played(client: &Client) -> usize {
     client
