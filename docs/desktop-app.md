@@ -1021,22 +1021,21 @@ channel always keeps an Owner.
 channel, for its Admins and Owners. Moderators have **Kick someone...**
 only.
 
-A kick removes someone, and the channel's server then refuses the
-invite link that person joined with. The members' apps cannot see that
-a link was used before. So after a kick alone, the channel's server is
-what keeps that person out. A server whose operator works with that
-person could let them in again.
+A kick removes someone, and the members' apps remember it: they take
+that person back in only with an invite link made after the kick, even
+if the channel's server lets them in with an older one. An app that
+joined the channel after the kick does not know of it, and counts on the
+members who do.
 
-**Kick and change key...** does not rely on the server. It kicks the
-person, and then changes the channel's key. The new key is encrypted
-for the members who are left, so the kicked person's app never gets
-it. The invite link they joined with belongs to the old key, and the
-members' apps take nobody in with it. The person comes back only if a
-member sends them a new invite link.
+**Kick and change key...** also changes the channel's key. The new key
+is encrypted for the members who are left, so the kicked person's app
+never gets it, and every invite link made before stops working, for
+everyone. The person comes back only if a member sends them a new
+invite link.
 
-Use it when you kick someone and do not trust the server that hosts
-the channel. On a server you trust, **Kick someone...** does the same
-with no change of key.
+Use it when you want every old invite link to the channel to stop
+working too. Otherwise **Kick someone...** keeps the person out with no
+change of key.
 
 The app asks who, and then asks: "Kick Sam from Den and change the
 channel's key? Sam is removed and needs a new invite link to come

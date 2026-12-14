@@ -554,11 +554,12 @@ cannot see that a link was used before, so after a kick alone the
 channel's server is what keeps that person out.
 
 `channel kick-and-change-key NAME`, for the Admins and Owners of an
-invite-only channel, does not rely on the server. It kicks the person and
-then changes the channel's key. The new key is encrypted for the members
-who are left. The invite link the person joined with belongs to the old
-key, and the members' programs take nobody in with it. Use it when you
-kick someone and do not trust the server that hosts the channel.
+invite-only channel, kicks the person and then changes the channel's
+key. The new key is encrypted for the members who are left, and every
+invite link made for the old key stops working, for everyone. A kick
+alone already keeps the person out: the members' programs remember it,
+and take them back only with a link made after it. Use this when you
+want every old link to stop working too.
 
 It asks first: "Kick sam from Den and change the channel's key? sam is
 removed and needs a new invite link to come back. The device of every

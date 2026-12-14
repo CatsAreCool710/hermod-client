@@ -216,9 +216,9 @@ Then these buttons, each only for the levels shown, and **Done**:
   link: the members' apps remember the kick, so the link they joined with
   before does not let them back in, even if the server tries.
 - **Kick and change key...** (Admins, invite-only channels): kicks
-  someone and changes the channel's key at once, after asking, so the
-  server that hosts the channel cannot let them back in. See [kick and
-  change key](desktop-app.md#kick-and-change-key).
+  someone and changes the channel's key at once, after asking, so every
+  old invite link stops working too. See [kick and change
+  key](desktop-app.md#kick-and-change-key).
 - **Ban someone...** (Admins): removes someone and stops them rejoining.
   Type `@example.net` to ban everyone on that server. In an invite-only
   channel, the channel's key changes, so old links stop working.
