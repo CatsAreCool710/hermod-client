@@ -782,6 +782,33 @@ fn heard_frames(client: &Client) -> bool {
         .all(|frame| played.iter().any(|p| p == frame))
 }
 
+/// Waits until `client` has played every frame of a talk, for five
+/// seconds at most. "done" is said when the talk's end arrives, which
+/// is on the stream, while its sound comes as datagrams and plays from
+/// the device's jitter buffer: on a busy machine the last of it plays
+/// a little after. Sound that never comes still fails.
+async fn wait_heard_frames(client: &Client) {
+    for _ in 0..50 {
+        if heard_frames(client) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the talk was not heard: {:?}", client.played());
+}
+
+/// Waits until `client` has played `more` voice frames than `before`, for
+/// five seconds at most.
+async fn wait_frames_past(client: &Client, before: usize) {
+    for _ in 0..50 {
+        if frames_played(client) > before {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no more voice was played: {:?}", client.played());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn people_on_two_servers_talk_to_each_other() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
@@ -866,8 +893,8 @@ async fn people_on_three_servers_talk_in_a_channel() {
     kim.send(Command::TalkStop);
     sam.wait_say("done").await;
     bo.wait_say("done").await;
-    assert!(heard_frames(&sam), "{:?}", sam.played());
-    assert!(heard_frames(&bo), "{:?}", bo.played());
+    wait_heard_frames(&sam).await;
+    wait_heard_frames(&bo).await;
 
     // Sam, on the channel's server, talks: both other servers hear.
     sam.send(Command::TalkStart(here.clone()));
@@ -879,13 +906,15 @@ async fn people_on_three_servers_talk_in_a_channel() {
     sam.send(Command::TalkStop);
     kim.wait_say("done").await;
     bo.wait_say("done").await;
-    assert!(heard_frames(&kim), "{:?}", kim.played());
+    wait_heard_frames(&kim).await;
 
     // Bo hears only Echo, so misses Kim's next voice message. His own
-    // server kept it for him, and he plays it from there.
+    // server kept it for him, and he plays it from there. Only voice is
+    // counted: the end of Sam's talk, its stream's end and its tone, may
+    // still be playing out of Bo's jitter buffer on a busy machine.
     bo.send(Command::Solo(Some(echo())));
     bo.wait_say("Solo: only Echo").await;
-    let before = bo.played().len();
+    let before = frames_played(&bo);
     kim.send(Command::TalkStart(there.clone()));
     tokio::time::sleep(Duration::from_millis(800)).await;
     kim.send(Command::TalkStop);
@@ -893,13 +922,13 @@ async fn people_on_three_servers_talk_in_a_channel() {
         |e| matches!(e, Event::Missed(counts) if counts.iter().any(|(t, n)| *t == there && *n >= 1)),
     )
     .await;
-    assert_eq!(bo.played().len(), before);
+    assert_eq!(frames_played(&bo), before, "{:?}", bo.played());
     bo.send(Command::Solo(None));
     bo.send(Command::PlayMissed(there.clone()));
     bo.wait_say("Downloading").await;
     bo.wait(|e| matches!(e, Event::Missed(counts) if counts.iter().all(|(t, _)| *t != there)))
         .await;
-    assert!(bo.played().len() > before, "{:?}", bo.played());
+    wait_frames_past(&bo, before).await;
 }
 
 /// Blocking a whole server is kept on the account's devices, so it
