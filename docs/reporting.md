@@ -321,10 +321,15 @@ menu, or type channel reports in General." Reports that arrive within
 
 The device that takes a report from your account's inbox keeps it,
 encrypted like the history. Your other devices do not get it. A device
-keeps at most 100 reports for one channel. Past that, it deletes the
-oldest report about the person whom the most reports are about, so
-that many reports about one person do not push out a report about
-someone else. Clearing the channel's history leaves them. Leaving the channel
+keeps at most 10 reports about one person for one channel. Past that,
+it deletes the oldest report about that person. It keeps at most 100
+reports for one channel in all. Past that, it deletes the newest
+report about whoever the fewest reports are about, and that is often
+the report that just came. So many reports about one person do not
+push out a report about someone else, and many reports about many
+people do not push out the reports that came before them. Delete the
+reports you have read to make room. Clearing the channel's history
+leaves them. Leaving the channel
 deletes them. A report that arrives after you were taken off the
 staff is not kept.
 

@@ -521,9 +521,13 @@ fn aad(room: &str, uid: &str, column: &str) -> Vec<u8> {
 }
 
 /// Most reports kept for one channel's staff on this device. Past it,
-/// the oldest report about the person whom the most reports are about
-/// is deleted.
+/// the newest report about whoever the fewest reports are about is
+/// deleted ([`History::trim_channel_reports`]).
 pub const MAX_CHANNEL_REPORTS: i64 = 100;
+
+/// Most reports kept about one person for one channel's staff on this
+/// device. Past it, the oldest about that person is deleted.
+pub const MAX_CHANNEL_REPORTS_EACH: usize = 10;
 
 /// Most reports kept as drafts on this device: past it, the oldest are
 /// deleted.
@@ -1463,8 +1467,8 @@ impl History {
     }
 
     /// Keeps a report sent to this account as one of a channel's staff.
-    /// False if it is kept already. Past [`MAX_CHANNEL_REPORTS`] for the
-    /// room, a report makes room ([`History::trim_channel_reports`]).
+    /// False if it is kept already, or if it is not kept for want of
+    /// room ([`History::trim_channel_reports`]).
     pub fn add_channel_report(
         &mut self,
         room: &str,
@@ -1487,30 +1491,38 @@ impl History {
         )?
         .rows_affected()
             > 0;
-        if added {
-            self.trim_channel_reports(room)?;
+        if !added {
+            return Ok(false);
         }
-        Ok(added)
+        self.trim_channel_reports(room)?;
+        let kept: i64 = block(
+            sqlx::query_scalar("SELECT COUNT(*) FROM channel_reports WHERE room = ? AND uid = ?")
+                .bind(room)
+                .bind(&report.id)
+                .fetch_one(&mut self.conn),
+        )?;
+        Ok(kept > 0)
     }
 
     /// Deletes reports to a channel's staff until the room holds no
-    /// more than [`MAX_CHANNEL_REPORTS`]: each time the oldest report
-    /// about the person whom the most reports are about.
+    /// more than [`MAX_CHANNEL_REPORTS_EACH`] about one person and no
+    /// more than [`MAX_CHANNEL_REPORTS`] in all. Past the first, the
+    /// oldest report about that person goes. Past the second, the
+    /// newest report about whoever the fewest reports are about goes.
     ///
     /// These reports are unsigned, so anyone who knows a member of the
     /// staff can send any number of them. Deleting the oldest of all
     /// would let such a flood push out every report that came before
-    /// it. This way a flood about one person, or about a few, uses up
-    /// its own place first, and a report about someone else stays. A
-    /// flood that names a different person each time still pushes the
-    /// oldest out: nothing unsigned can be held against that.
+    /// it, and deleting from the most-reported person first would let
+    /// a flood about many people push out the reports about the one
+    /// person several members reported. This way a flood about one
+    /// person uses up only that person's place, and a flood about many
+    /// people pushes out none of the reports that came before it: the
+    /// staff see it, and delete it.
     fn trim_channel_reports(&mut self, room: &str) -> anyhow::Result<()> {
         loop {
             // Oldest first.
             let kept = self.channel_reports(room)?;
-            if kept.len() as i64 <= MAX_CHANNEL_REPORTS {
-                return Ok(());
-            }
             let mut about: std::collections::HashMap<String, Vec<i64>> =
                 std::collections::HashMap::new();
             for k in &kept {
@@ -1519,16 +1531,26 @@ impl History {
                     .or_default()
                     .push(k.id);
             }
-            // The most reports; among equals, the one whose oldest
-            // report is the oldest of them.
-            let Some(oldest) = about
+            let gone = if let Some(ids) = about
                 .values()
-                .max_by_key(|ids| (ids.len(), std::cmp::Reverse(ids[0])))
-                .map(|ids| ids[0])
-            else {
+                .find(|ids| ids.len() > MAX_CHANNEL_REPORTS_EACH)
+            {
+                ids[0]
+            } else if kept.len() as i64 > MAX_CHANNEL_REPORTS {
+                // The fewest reports; among equals, the one whose
+                // newest report is the newest of them.
+                let Some(newest) = about
+                    .values()
+                    .min_by_key(|ids| (ids.len(), std::cmp::Reverse(ids[ids.len() - 1])))
+                    .map(|ids| ids[ids.len() - 1])
+                else {
+                    return Ok(());
+                };
+                newest
+            } else {
                 return Ok(());
             };
-            self.remove_channel_report(oldest)?;
+            self.remove_channel_report(gone)?;
         }
     }
 
@@ -1752,7 +1774,7 @@ mod tests {
     async fn reports_to_a_channels_staff_are_kept_once_and_only_so_many() {
         use heimdall_proto::report::{CHANNEL_REPORT, ChannelReport};
         let mut h = open().await;
-        let ids: Vec<String> = (0..200)
+        let ids: Vec<String> = (0..400)
             .map(|_| uuid::Uuid::now_v7().as_hyphenated().to_string())
             .collect();
         let report = |n: usize| ChannelReport {
@@ -1780,28 +1802,48 @@ mod tests {
         )
         .unwrap();
         assert!(!String::from_utf8_lossy(&body).contains("note 1"));
-        // Only so many are kept. Past that, the oldest about the person
-        // whom the most are about goes.
-        for n in 10..10 + MAX_CHANNEL_REPORTS as usize {
+        // Only so many about one person are kept: past that, the
+        // oldest about them goes.
+        for n in 10..40 {
             assert!(h.add_channel_report("room-a", &report(n), 20).unwrap());
         }
         let kept = h.channel_reports("room-a").unwrap();
-        assert_eq!(kept.len(), MAX_CHANNEL_REPORTS as usize);
+        assert_eq!(kept.len(), MAX_CHANNEL_REPORTS_EACH);
         assert!(kept.iter().all(|k| k.report.note != "note 1"));
+        assert_eq!(kept[0].report.note, "note 30");
         // A report about someone else is not pushed out by more about
         // the first person, however many come after it.
-        let other = ChannelReport {
-            about: "sam@example.net".into(),
-            ..report(150)
+        let about = |n: usize, who: &str| ChannelReport {
+            about: who.into(),
+            ..report(n)
         };
-        assert!(h.add_channel_report("room-a", &other, 21).unwrap());
-        for n in 151..190 {
+        let sam = about(40, "sam@example.net");
+        assert!(h.add_channel_report("room-a", &sam, 21).unwrap());
+        for n in 41..60 {
             assert!(h.add_channel_report("room-a", &report(n), 22).unwrap());
         }
         let kept = h.channel_reports("room-a").unwrap();
+        assert!(kept.iter().any(|k| k.report == sam));
+        // Nor by a flood about many people: the reports that came
+        // before it stay, and the flood pushes out its own. Before,
+        // the most-reported person's went first.
+        for n in 60..60 + 2 * MAX_CHANNEL_REPORTS as usize {
+            h.add_channel_report("room-a", &about(n, &format!("p{n}@example.net")), 23)
+                .unwrap();
+        }
+        let kept = h.channel_reports("room-a").unwrap();
         assert_eq!(kept.len(), MAX_CHANNEL_REPORTS as usize);
-        assert!(kept.iter().any(|k| k.report == other));
-        assert!(kept.iter().all(|k| k.report.note != "note 10"));
+        assert!(kept.iter().any(|k| k.report == sam));
+        assert_eq!(
+            kept.iter()
+                .filter(|k| k.report.about == "kim@example.org")
+                .count(),
+            MAX_CHANNEL_REPORTS_EACH
+        );
+        // Once full, a new report about someone with none is not
+        // kept, and says so.
+        let late = about(399, "late@example.net");
+        assert!(!h.add_channel_report("room-a", &late, 24).unwrap());
         // Clearing the history leaves them. A moved channel takes them
         // along, and one that is gone takes them with it.
         h.clear(None).unwrap();
