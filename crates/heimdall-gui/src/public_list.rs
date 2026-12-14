@@ -41,7 +41,7 @@ fn chosen(ask: bool, channel: Option<&ListedChannel>, domain: Option<&str>) -> C
     match (ask, channel.invite_only, channel.requests) {
         (false, false, _) => Chosen::Join(address(name, domain)),
         (false, true, true) => Chosen::Say(format!(
-            "{name} is invite only. Choose Ask to join, and its admins can let you in."
+            "{name} is invite only. Choose Ask to join, and its Admins can let you in."
         )),
         (_, true, false) => Chosen::Say(format!(
             "{name} is invite only and takes no requests to join. You need an invitation or an invite link from a member."
@@ -112,7 +112,7 @@ pub fn show(app: &crate::Shared, domain: Option<&str>, channels: &[ListedChannel
             Chosen::Join(channel) => app.borrow().send(Command::AddChannel(channel)),
             Chosen::Ask(channel) => {
                 let question = format!(
-                    "Ask to join {}? Its admins see your address and that you asked. If one of them lets you in, you get an invitation.",
+                    "Ask to join {}? Its Admins see your address and that you asked. If one of them lets you in, you get an invitation.",
                     heimdall_core::engine::channel_words(&channel)
                 );
                 if crate::confirm(&frame, &question, "Ask to join") {

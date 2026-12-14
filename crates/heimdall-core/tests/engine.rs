@@ -755,7 +755,7 @@ async fn admins_get_the_admin_state_and_status_is_echoed() {
             },
         },
     )));
-    kim.wait_say("Only server owners can do that").await;
+    kim.wait_say("Only server Owners can do that").await;
 
     let away = Status {
         availability: Availability::Away,
@@ -792,7 +792,7 @@ async fn staff_warn_suspend_and_keep_an_account_out_of_public_channels() {
         who: who.into(),
         act,
     };
-    const KEPT_OUT: &str = "An admin of example.org keeps your account out of public channels.";
+    const KEPT_OUT: &str = "An Admin of example.org keeps your account out of public channels.";
 
     // A warning is said once, as from the admins, and nothing else
     // changes.
@@ -803,7 +803,7 @@ async fn staff_warn_suspend_and_keep_an_account_out_of_public_channels() {
         },
     ));
     root.wait_say("Warned Sam.").await;
-    sam.wait_say("Warning from example.org's admins: Stop shouting in Lobby.")
+    sam.wait_say("Warning from example.org's Admins: Stop shouting in Lobby.")
         .await;
     sam.wait(
         |e| matches!(e, Event::AdminWarning { text, .. } if text == "Stop shouting in Lobby."),
@@ -861,7 +861,7 @@ async fn staff_warn_suspend_and_keep_an_account_out_of_public_channels() {
         "{reason}"
     );
     assert!(
-        reason.ends_with(". The admins said: Spam in Lobby."),
+        reason.ends_with(". The Admins said: Spam in Lobby."),
         "{reason}"
     );
     let token_login = || Login {
@@ -889,7 +889,7 @@ async fn staff_warn_suspend_and_keep_an_account_out_of_public_channels() {
         };
         assert!(reason.contains("is suspended until "), "{reason}");
         assert!(
-            reason.ends_with("The admins said: Spam in Lobby."),
+            reason.ends_with("The Admins said: Spam in Lobby."),
             "{reason}"
         );
     }
@@ -1085,7 +1085,7 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     // list sends it to.
     let last = text.lines().last().unwrap_or_default();
     assert!(
-        last.starts_with("Also to Lobby's admins, ")
+        last.starts_with("Also to Lobby's Admins, ")
             && last.ends_with(", without your name: the words, and no recordings.")
             && last.contains("Kim@example.org")
             && last.contains("Rae@example.org")
@@ -1128,7 +1128,7 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     assert!(listed(&mut bo, 0).await.is_empty());
     // Sam is not on the staff, and reads none.
     sam.send(reports(ChannelReportAct::List));
-    sam.wait_say("Only Lobby's admins read the reports sent to them.")
+    sam.wait_say("Only Lobby's Admins read the reports sent to them.")
         .await;
 
     // A copy waits for Rae, who is a moderator no longer by the time
@@ -1152,7 +1152,7 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     let mut root = Client::with_keys(&server, "Rae", &root_store).await;
     root.wait(|e| *e == Event::Secured(lobby.clone())).await;
     root.send(reports(ChannelReportAct::List));
-    root.wait_say("Only Lobby's admins read the reports sent to them.")
+    root.wait_say("Only Lobby's Admins read the reports sent to them.")
         .await;
     assert!(
         !root
@@ -1224,13 +1224,13 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     sam.wait_lists(|channels, _| channels.iter().any(|c| c.name == "Lobby" && c.no_reports))
         .await;
     sam.send(Command::ReportReview(request(false)));
-    sam.wait_say("Lobby does not take reports to its admins.")
+    sam.wait_say("Lobby does not take reports to its Admins.")
         .await;
     sam.send(moderate(Moderate::Show));
-    sam.wait_say("Takes no reports to its admins.").await;
+    sam.wait_say("Takes no reports to its Admins.").await;
     // Sending it anyway sends nothing to them.
     sam.send(Command::Report(request(false)));
-    sam.wait_say("Lobby does not take reports to its admins. Send the report without that.")
+    sam.wait_say("Lobby does not take reports to its Admins. Send the report without that.")
         .await;
     kim.send(moderate(Moderate::Reports(true)));
     sam.wait_lists(|channels, _| channels.iter().any(|c| c.name == "Lobby" && !c.no_reports))
@@ -1941,7 +1941,7 @@ async fn admins_changing_the_rules_at_once_both_count() {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        assert!(both, "both admins' changes should stand: {last}");
+        assert!(both, "both Admins' changes should stand: {last}");
     }
 }
 
@@ -4661,7 +4661,7 @@ async fn staff_suspend_a_channel_for_everyone_until_they_lift_it() {
         .await;
     let suspended = |channel: &str| {
         format!(
-            "An admin of example.org suspended {channel}. Nobody can open it until the suspension is lifted. It stays in your channels, with its history."
+            "An Admin of example.org suspended {channel}. Nobody can open it until the suspension is lifted. It stays in your channels, with its history."
         )
     };
     let act =
@@ -5084,12 +5084,12 @@ async fn an_invite_link_lets_in_as_many_people_as_it_says() {
     // channel does not stay in Bo's list.
     assert!(invite_links(&mut kim, "Den").await.is_empty());
     bo.send(Command::JoinLink(link.clone()));
-    bo.wait_say("This invite link has been used up. Ask one of the admins of Den for a new one.")
+    bo.wait_say("This invite link has been used up. Ask one of the Admins of Den for a new one.")
         .await;
 
     // The key alone, with no ticket, lets nobody in either.
     bo.send(Command::JoinLink(format!("{address}#{key}")));
-    bo.wait_say("This invite link is not complete, and lets nobody in. Ask one of the admins of Den for a new one.")
+    bo.wait_say("This invite link is not complete, and lets nobody in. Ask one of the Admins of Den for a new one.")
         .await;
 
     // One that has ended says so.
@@ -5106,7 +5106,7 @@ async fn an_invite_link_lets_in_as_many_people_as_it_says() {
     .await;
     tokio::time::sleep(Duration::from_millis(2100)).await;
     bo.send(Command::JoinLink(short));
-    bo.wait_say("This invite link has expired. Ask one of the admins of Den for a new one.")
+    bo.wait_say("This invite link has expired. Ask one of the Admins of Den for a new one.")
         .await;
 
     // A member opens the channel again without a ticket: Sam's is spent.
@@ -5183,7 +5183,7 @@ async fn invite_links_are_listed_and_revoked() {
     sam.wait_say("Revoked that invite link to Den. Nobody can join with it now. Those who joined with it stay.")
         .await;
     bo.send(Command::JoinLink(sams));
-    bo.wait_say("This invite link no longer works. Ask one of the admins of Den for a new one.")
+    bo.wait_say("This invite link no longer works. Ask one of the Admins of Den for a new one.")
         .await;
 
     // Revoking all ends Kim's, and one more made since. Sam stays in.
@@ -5394,7 +5394,7 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     assert_eq!(lines, ["Den: invite only. For the choir"]);
     // Its name does not let anyone in, and is not free for a new channel.
     sam.send(Command::AddChannel("Den".into()));
-    sam.wait_say("Den is an invite-only channel. Ask to join it, and its admins can let you in.")
+    sam.wait_say("Den is an invite-only channel. Ask to join it, and its Admins can let you in.")
         .await;
     sam.send(Command::CreateChannel("Den".into()));
     sam.wait_say(
@@ -5406,7 +5406,7 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     // answer to a request Sam made comes through all the same.
     sam.send(Command::SetInvitesFrom(engine::InvitesFrom::Contacts));
     sam.send(Command::AskToJoin("Den".into()));
-    sam.wait_say("Asked to join Den. Its admins see your address and that you asked. If one of them lets you in, you get an invitation to it.")
+    sam.wait_say("Asked to join Den. Its Admins see your address and that you asked. If one of them lets you in, you get an invitation to it.")
         .await;
     kim.wait_say("Sam asks to join Den.").await;
     kim.wait(|e| {
@@ -5415,7 +5415,7 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     })
     .await;
     sam.send(Command::AskToJoin("Den".into()));
-    sam.wait_say("You have asked to join Den already. Its admins have not answered.")
+    sam.wait_say("You have asked to join Den already. Its Admins have not answered.")
         .await;
     let (waiting, lines) = join_requests(&mut kim, "Den").await;
     assert_eq!(waiting, ["sam@example.org"]);
@@ -7374,7 +7374,7 @@ async fn a_member_kicked_from_an_invite_only_channel_needs_a_new_link() {
     sam.send(Command::JoinLink(first));
     sam.wait_say("Den is already in your channels. Trying it again with this invite.")
         .await;
-    sam.wait_say("This invite link has been used up. Ask one of the admins of Den for a new one.")
+    sam.wait_say("This invite link has been used up. Ask one of the Admins of Den for a new one.")
         .await;
 
     // A new link does, and he stays. The channel never left his list:
@@ -7540,7 +7540,7 @@ async fn a_listener_by_link_stays_one_when_the_channel_changes_its_key() {
         };
         tokio::time::timeout(Duration::from_secs(30), listed)
             .await
-            .expect("Bo's device does not show Sam as a listener");
+            .expect("Bo's device does not show Sam as a Listener");
     }
     // By what Sam signed for the link, in the room the channel is in.
     sam_listens(&mut bo, &den).await;
@@ -7574,7 +7574,7 @@ async fn a_listener_by_link_stays_one_when_the_channel_changes_its_key() {
     // he signed for the room the channel left, and does not talk.
     sam.send(Command::TalkStart(den.clone()));
     sam.wait_say(
-        "You are a listener in Den: you hear and read there, and cannot talk, write or react.",
+        "You are a Listener in Den: you hear and read there, and cannot talk, write or react.",
     )
     .await;
 }
@@ -7633,7 +7633,7 @@ async fn a_listener_by_link_stays_one_when_the_server_ends_the_connection() {
         };
         tokio::time::timeout(Duration::from_secs(30), listed)
             .await
-            .expect("Bo's device does not show Sam as a listener");
+            .expect("Bo's device does not show Sam as a Listener");
     }
     sam_listens(&mut bo, &den).await;
 
@@ -7657,7 +7657,7 @@ async fn a_listener_by_link_stays_one_when_the_server_ends_the_connection() {
 async fn a_listener_hears_and_reads_and_does_not_talk_or_write() {
     use engine::LinkTerms;
     const LISTENER: &str =
-        "You are a listener in Den: you hear and read there, and cannot talk, write or react.";
+        "You are a Listener in Den: you hear and read there, and cannot talk, write or react.";
     let server = start_server().await;
     let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
@@ -7718,7 +7718,7 @@ async fn a_listener_hears_and_reads_and_does_not_talk_or_write() {
         .find(|h| h.address == "sam@example.org")
         .expect("Sam can hear");
     assert!(sam_row.listener, "{hearers:?}");
-    assert!(sam_row.line().contains(", listener,"), "{}", sam_row.line());
+    assert!(sam_row.line().contains(", Listener,"), "{}", sam_row.line());
     assert!(
         hearers
             .iter()
@@ -7754,9 +7754,9 @@ async fn a_listener_hears_and_reads_and_does_not_talk_or_write() {
     bo.wait_say("Only Den's Owners, Admins and Moderators can do that.")
         .await;
     kim.send(moderate(Moderate::Listener("Kim".into(), true)));
-    kim.wait_say("nobody on the staff is a listener").await;
+    kim.wait_say("nobody on the staff is a Listener").await;
     kim.send(moderate(Moderate::Listener("Bo".into(), false)));
-    kim.wait_say("Bo is not a listener in Den.").await;
+    kim.wait_say("Bo is not a Listener in Den.").await;
 
     // Kim makes Sam a full member: he talks and writes.
     kim.send(moderate(Moderate::Listener("Sam".into(), false)));
@@ -7781,21 +7781,21 @@ async fn a_listener_hears_and_reads_and_does_not_talk_or_write() {
         !kim.earlier()
             .iter()
             .any(|e| e.to_lowercase().contains("nudge")),
-        "a listener's nudge came through"
+        "a Listener's nudge came through"
     );
 
     // Kim makes Bo a listener in the channel's rules, and a member
     // again.
     kim.send(moderate(Moderate::Listener("Bo".into(), true)));
     kim.wait_say(
-        "Bo is now a listener in Den: they hear and read there, and cannot talk, write or react.",
+        "Bo is now a Listener in Den: they hear and read there, and cannot talk, write or react.",
     )
     .await;
     bo.wait(|e| matches!(e, Event::Say(t) if t == LISTENER))
         .await;
     bo.wait_lists(listens("Den", true)).await;
     kim.send(moderate(Moderate::Listener("Bo".into(), true)));
-    kim.wait_say("Bo is a listener in Den already.").await;
+    kim.wait_say("Bo is a Listener in Den already.").await;
     bo.send(Command::TalkStart(den.clone()));
     bo.wait(|e| matches!(e, Event::Say(t) if t == LISTENER))
         .await;

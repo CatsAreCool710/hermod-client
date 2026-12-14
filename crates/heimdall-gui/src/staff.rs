@@ -75,9 +75,14 @@ fn level_choice(level: Option<Level>) -> &'static str {
 /// A row of a channel's staff: "Kim (kim@example.org): owner".
 pub(crate) fn staff_row(m: &StaffMember) -> String {
     if m.name == m.address {
-        format!("{}: {}", m.address, m.level.name())
+        format!("{}: {}", m.address, commands::level_word(m.level))
     } else {
-        format!("{} ({}): {}", m.name, m.address, m.level.name())
+        format!(
+            "{} ({}): {}",
+            m.name,
+            m.address,
+            commands::level_word(m.level)
+        )
     }
 }
 
@@ -105,7 +110,7 @@ pub(crate) fn account_row(a: &AccountInfo) -> String {
     let mut row = a.name.clone();
     if let Some(role) = a.role {
         row += ", ";
-        row += role.name();
+        row += commands::role_word(role);
     }
     if a.bot {
         row += ", bot";
@@ -123,7 +128,7 @@ pub(crate) fn account_row(a: &AccountInfo) -> String {
         row += ", kept out of public channels";
     }
     if a.local_locked {
-        row += ", local to this server, set by the admins";
+        row += ", local to this server, set by the Admins";
     } else if a.local {
         row += ", local to this server";
     }
@@ -244,7 +249,7 @@ pub(crate) fn act_on_account(
             if let Some(text) = ask(
                 parent,
                 &format!(
-                    "The warning for {said}. Their apps show it once, as from the server's admins. Write it yourself: do not quote a report in it."
+                    "The warning for {said}. Their apps show it once, as from the server's Admins. Write it yourself: do not quote a report in it."
                 ),
                 "Warn",
             ) {
@@ -401,9 +406,9 @@ pub(crate) fn account_actions(
 pub(crate) fn new_reports_words(new: usize) -> Option<String> {
     match new {
         0 => None,
-        1 => Some("A new report is waiting for the server's admins: see Admin, Reports.".into()),
+        1 => Some("A new report is waiting for the server's Admins: see Admin, Reports.".into()),
         n => Some(format!(
-            "{n} new reports are waiting for the server's admins: see Admin, Reports."
+            "{n} new reports are waiting for the server's Admins: see Admin, Reports."
         )),
     }
 }
@@ -663,7 +668,7 @@ impl ReportDraft {
 
     /// The dialog's title: "Report Kim to example.org's admins".
     pub(crate) fn title(&self, own: &str) -> String {
-        format!("Report {} to {own}'s admins", self.name)
+        format!("Report {} to {own}'s Admins", self.name)
     }
 
     /// What the dialog says before anything else.
@@ -1067,14 +1072,14 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
     let note = text_box(
         &dialog,
         &sizer,
-        "&Note for the admins (optional)",
+        "&Note for the Admins (optional)",
         NOTE_HEIGHT,
         TextCtrlStyle::empty(),
     );
     note.change_value(&draft.note);
     let passing = draft.other.clone().map(|other| {
         let pass = CheckBox::builder(&dialog)
-            .with_label(&format!("&Let {own} pass this on to {other}'s admins"))
+            .with_label(&format!("&Let {own} pass this on to {other}'s Admins"))
             .build();
         pass.set_value(draft.pass);
         sizer.add(&pass, 0, SizerFlag::All, gap);
@@ -1092,12 +1097,12 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
     });
     let to_staff = staff_channel.as_ref().map(|channel| {
         let also = CheckBox::builder(&dialog)
-            .with_label(&format!("&Also send to {channel}'s admins"))
+            .with_label(&format!("&Also send to {channel}'s Admins"))
             .build();
         also.set_value(draft.to_staff);
         sizer.add(&also, 0, SizerFlag::All, gap);
         let named = CheckBox::builder(&dialog)
-            .with_label(&format!("Include my name &for {channel}'s admins"))
+            .with_label(&format!("Include my name &for {channel}'s Admins"))
             .build();
         named.set_value(draft.staff_named);
         sizer.add(&named, 0, SizerFlag::All, gap);
@@ -1322,7 +1327,7 @@ pub(crate) fn sent_reports_dialog(app: &Shared) {
     text(
         &dialog,
         &sizer,
-        "The reports your server holds from you, newest first. One that reads received can be taken back: what it held is deleted from the server. One that reads looked at was resolved by the admins; you are not told what they did.",
+        "The reports your server holds from you, newest first. One that reads received can be taken back: what it held is deleted from the server. One that reads looked at was resolved by the Admins; you are not told what they did.",
     );
     let list = labelled_list(&dialog, &sizer, "&Reports", 160);
     let row = button_row(&dialog, &sizer);
@@ -1352,14 +1357,14 @@ pub(crate) fn sent_reports_dialog(app: &Shared) {
             if state != ReportState::Open {
                 tell(
                     &app,
-                    "Only a report the admins have not resolved can be taken back.",
+                    "Only a report the Admins have not resolved can be taken back.",
                     false,
                 );
                 return;
             }
             if confirm(
                 &dialog,
-                "Take this report back? What it held is deleted from your server, and its admins no longer see it.",
+                "Take this report back? What it held is deleted from your server, and its Admins no longer see it.",
                 "Withdraw",
             ) {
                 let a = app.borrow();
@@ -1388,7 +1393,7 @@ pub(crate) fn channel_reports_dialog(app: &Shared) {
     };
     if c.level.is_none() {
         app.borrow_mut().say(&format!(
-            "Only {}'s admins read the reports sent to them.",
+            "Only {}'s Admins read the reports sent to them.",
             c.name
         ));
         return;
@@ -1400,7 +1405,7 @@ pub(crate) fn channel_reports_dialog(app: &Shared) {
         &dialog,
         &sizer,
         &format!(
-            "What members sent to {channel}'s admins, oldest first. Each is what its reporter copied: it is not signed, so it is not proof of what was said or of who sent it. They are kept on this device only. Act with what the channel gives you: kick, ban, or delete an item."
+            "What members sent to {channel}'s Admins, oldest first. Each is what its reporter copied: it is not signed, so it is not proof of what was said or of who sent it. They are kept on this device only. Act with what the channel gives you: kick, ban, or delete an item."
         ),
     );
     let list = labelled_list(&dialog, &sizer, "&Reports", 160);
@@ -1462,7 +1467,7 @@ pub(crate) fn channel_reports_dialog(app: &Shared) {
             if confirm(
                 &dialog,
                 &format!(
-                    "Delete report {} from this device? Whoever sent it is not told, and the other admins keep their copies.",
+                    "Delete report {} from this device? Whoever sent it is not told, and the other Admins keep their copies.",
                     report.number
                 ),
                 "Delete",
@@ -1603,11 +1608,11 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         // Who only listens, and who stays past a guest pass.
         let row = button_row(&dialog, &sizer);
         actions.push((
-            button(&dialog, &row, "Make s&omeone a listener..."),
+            button(&dialog, &row, "Make s&omeone a Listener..."),
             crate::ID_CH_LISTENER,
         ));
         actions.push((
-            button(&dialog, &row, "Make a listener a full member..."),
+            button(&dialog, &row, "Make a Listener a full member..."),
             crate::ID_CH_UNLISTENER,
         ));
         if c.private {
@@ -1634,7 +1639,7 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
             crate::ID_CH_WELCOME,
         ));
         actions.push((
-            button(&dialog, &row, "R&eports to the admins..."),
+            button(&dialog, &row, "R&eports to the Admins..."),
             crate::ID_CH_TAKE_REPORTS,
         ));
         if c.private {
@@ -1992,7 +1997,7 @@ pub(crate) fn pass_on_question(report: &Report, number: u32, own: &str) -> Resul
     }
     let with = |on: bool| if on { "with" } else { "without" };
     Ok(format!(
-        "Pass report {number} on to the admins of {other}, {} the reporter's name and {} their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back.",
+        "Pass report {number} on to the Admins of {other}, {} the reporter's name and {} their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back.",
         with(report.forward_with_name),
         with(report.forward_note)
     ))
@@ -2007,7 +2012,7 @@ pub(crate) fn reports_dialog(app: &Shared) {
     text(
         &dialog,
         &sizer,
-        "What people showed the server's admins, oldest first. What a report holds is what its reporter copied out, not proof of what was said: messages are end-to-end encrypted, so the server never saw them. Recordings stay on the server, where heimdall-server report show saves them as files.",
+        "What people showed the server's Admins, oldest first. What a report holds is what its reporter copied out, not proof of what was said: messages are end-to-end encrypted, so the server never saw them. Recordings stay on the server, where heimdall-server report show saves them as files.",
     );
     let list = labelled_list(&dialog, &sizer, "&Reports", 180);
     let row = button_row(&dialog, &sizer);
@@ -2479,13 +2484,13 @@ mod tests {
             name: "Kim".into(),
             level: Level::Owner,
         };
-        assert_eq!(staff_row(&kim), "Kim (kim@example.org): owner");
+        assert_eq!(staff_row(&kim), "Kim (kim@example.org): Owner");
         let sam = StaffMember {
             name: "sam@example.org".into(),
             address: "sam@example.org".into(),
             level: Level::Moderator,
         };
-        assert_eq!(staff_row(&sam), "sam@example.org: moderator");
+        assert_eq!(staff_row(&sam), "sam@example.org: Moderator");
         let account = AccountInfo {
             name: "ana".into(),
             role: Some(ServerRole::Admin),
@@ -2496,7 +2501,7 @@ mod tests {
             local: false,
             local_locked: false,
         };
-        assert_eq!(account_row(&account), "ana, admin, disabled");
+        assert_eq!(account_row(&account), "ana, Admin, disabled");
         let kept_out = AccountInfo {
             name: "sam".into(),
             role: None,
@@ -2521,7 +2526,7 @@ mod tests {
         };
         assert_eq!(
             account_row(&locked),
-            "sam, local to this server, set by the admins"
+            "sam, local to this server, set by the Admins"
         );
         let suspended = AccountInfo {
             suspended_until: Some(4_102_444_800),
@@ -2867,7 +2872,7 @@ mod tests {
         );
         assert_eq!(
             draft.title("example.org"),
-            "Report Kim to example.org's admins"
+            "Report Kim to example.org's Admins"
         );
         // In a conversation of two, the person may tell who reported.
         assert!(draft.intro().starts_with(
@@ -2961,7 +2966,7 @@ mod tests {
         );
         assert_eq!(
             channel.title("example.org"),
-            "Report the channel Lobby to example.org's admins"
+            "Report the channel Lobby to example.org's Admins"
         );
         assert!(channel.request().welcome);
         assert!(
@@ -3000,7 +3005,7 @@ mod tests {
         let own = "example.org";
         assert_eq!(
             pass_on_question(&report, 3, own).unwrap(),
-            "Pass report 3 on to the admins of example.net, without the reporter's name and with their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back."
+            "Pass report 3 on to the Admins of example.net, without the reporter's name and with their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back."
         );
         let kept = Report {
             forward: false,

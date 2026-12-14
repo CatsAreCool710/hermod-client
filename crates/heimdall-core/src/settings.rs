@@ -66,7 +66,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: "local-account",
-        about: "Make this account local to your server. Other servers are told nothing about it, not even that it exists. It cannot add contacts on other servers or be in a channel that other servers can reach; contacts on other servers stay in your list and cannot be reached. Your server's admins can set this for you, and then only they can change it.",
+        about: "Make this account local to your server. Other servers are told nothing about it, not even that it exists. It cannot add contacts on other servers or be in a channel that other servers can reach; contacts on other servers stay in your list and cannot be reached. Your server's Admins can set this for you, and then only they can change it.",
         values: "on or off",
         account: true,
     },

@@ -115,7 +115,7 @@ impl Hearer {
             None => self.address.clone(),
         };
         if self.listener {
-            text.push_str(", listener");
+            text.push_str(", Listener");
         }
         if let Some(until) = self.guest_until {
             text.push_str(&format!(", {}", super::guest_words(until)));
@@ -401,7 +401,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     pub(super) fn ask_bot(&mut self, about: Option<String>) -> Vec<Out> {
         let about = about.map(|a| a.trim().to_string());
         if about.as_ref().is_some_and(|a| a.is_empty()) {
-            self.say("Describe what the bot does and who runs it, for the server's admins.");
+            self.say("Describe what the bot does and who runs it, for the server's Admins.");
             return Vec::new();
         }
         vec![super::account(ClientMessage::BotRequest {

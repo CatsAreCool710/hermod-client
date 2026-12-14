@@ -478,7 +478,7 @@ pub(crate) fn signup_dialog(
     let note = field(
         &dialog,
         &sizer,
-        "&Note to the admins (if sign-ups need approval)",
+        "&Note to the Admins (if sign-ups need approval)",
         TextCtrlStyle::empty(),
     );
     let server = field(
@@ -2056,7 +2056,7 @@ mod tests {
                 SignupField::Invite,
             ),
             (
-                "sign-ups are closed on this server; ask an admin for an account or an invitation",
+                "sign-ups are closed on this server; ask an Admin for an account or an invitation",
                 SignupField::Invite,
             ),
             (
@@ -2064,7 +2064,7 @@ mod tests {
                 SignupField::Invite,
             ),
             (
-                "sign-ups are closed on this server; ask an admin for an account or an invite",
+                "sign-ups are closed on this server; ask an Admin for an account or an invite",
                 SignupField::Invite,
             ),
             ("The username kim is taken", SignupField::Address),

@@ -220,7 +220,7 @@ pub fn ticket_refused_words(channel: &str, why: TicketRefusal, invited: bool) ->
             "This {what} did not check out: it does not say what the channel's server has for it, or this device's clock is more than 5 minutes off."
         ),
     };
-    format!("{problem} Ask one of the admins of {channel} for a new one.")
+    format!("{problem} Ask one of the Admins of {channel} for a new one.")
 }
 
 /// A join ticket this account joined an invite-only channel with, kept
@@ -372,7 +372,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !self.is_private(channel) {
             if terms.guest.is_some() || terms.listener {
                 self.say(format!(
-                    "{} is a public channel: anyone can join it, so a link to it makes nobody a guest or a listener.",
+                    "{} is a public channel: anyone can join it, so a link to it makes nobody a guest or a Listener.",
                     super::channel_words(channel)
                 ));
                 return Vec::new();
@@ -673,7 +673,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // its history, and opens with a new invite.
             if self.ticket_said.insert(id.to_string()) {
                 self.say(format!(
-                    "{shown} did not open: this account is no longer one of its members. Ask one of its admins for a new invite link, and join with it."
+                    "{shown} did not open: this account is no longer one of its members. Ask one of its Admins for a new invite link, and join with it."
                 ));
             }
             // What the account showed to come into the channel's group
@@ -824,15 +824,15 @@ mod tests {
     fn a_refused_invite_says_why_and_whom_to_ask() {
         assert_eq!(
             ticket_refused_words("Den", TicketRefusal::Expired, false),
-            "This invite link has expired. Ask one of the admins of Den for a new one."
+            "This invite link has expired. Ask one of the Admins of Den for a new one."
         );
         assert_eq!(
             ticket_refused_words("Den", TicketRefusal::UsedUp, false),
-            "This invite link has been used up. Ask one of the admins of Den for a new one."
+            "This invite link has been used up. Ask one of the Admins of Den for a new one."
         );
         assert_eq!(
             ticket_refused_words("Den on example.net", TicketRefusal::Unknown, true),
-            "This invite no longer works. Ask one of the admins of Den on example.net for a new one."
+            "This invite no longer works. Ask one of the Admins of Den on example.net for a new one."
         );
         assert!(
             ticket_refused_words("Den", TicketRefusal::Needed, false)

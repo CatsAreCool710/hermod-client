@@ -1706,7 +1706,7 @@ mod tests {
                 heimdall_core::engine::ReportWho::Channel("Lobby".into()),
                 None,
             ),
-            text: "To: the admins of example.org".into(),
+            text: "To: the Admins of example.org".into(),
         });
         assert_eq!(
             review["ReportReview"]["request"]["about"],
@@ -1714,7 +1714,7 @@ mod tests {
         );
         assert_eq!(
             review["ReportReview"]["text"],
-            "To: the admins of example.org"
+            "To: the Admins of example.org"
         );
         // The reports that were not sent, which the device keeps.
         let drafts = json(&Event::ReportDrafts {

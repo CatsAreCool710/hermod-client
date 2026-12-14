@@ -1413,7 +1413,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if unlisted > 0 {
             self.say(format!(
-                "{name} has {} listeners, which is the most a channel can have. {unlisted} who joined with a listen-only link could not be put on the list as the channel changes its key: only the channel's server holds them to listening from now on.",
+                "{name} has {} Listeners, which is the most a channel can have. {unlisted} who joined with a listen-only link could not be put on the list as the channel changes its key: only the channel's server holds them to listening from now on.",
                 heimdall_proto::moderation::MAX_LISTENERS
             ));
         }

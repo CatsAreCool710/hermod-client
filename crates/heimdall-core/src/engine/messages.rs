@@ -470,7 +470,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         self.speaker.tone(Tone::Announcement);
         let own = self.domain.clone();
-        self.say(format!("Warning from {own}'s admins: {text}"));
+        self.say(format!("Warning from {own}'s Admins: {text}"));
         self.emit(Event::AdminWarning { text, at });
     }
 

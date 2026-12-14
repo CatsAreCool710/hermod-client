@@ -112,7 +112,7 @@ pub fn guest_pass_words(channel: &str, until: u64) -> String {
 /// What a Listener is told who tries to talk, write or react.
 pub fn listener_words(channel: &str) -> String {
     format!(
-        "You are a listener in {channel}: you hear and read there, and cannot talk, write or react."
+        "You are a Listener in {channel}: you hear and read there, and cannot talk, write or react."
     )
 }
 
@@ -398,7 +398,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             if self.talk_to == Some(super::Source::Room(id.to_string()))
                 && self.talk != super::Talk::Idle
             {
-                self.cut_off(Some("you are a listener there now".into()));
+                self.cut_off(Some("you are a Listener there now".into()));
             }
             self.say(listener_words(&shown));
         } else {
@@ -498,7 +498,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // Said here: not again when the channel does not open.
         self.ticket_said.insert(id.to_string());
         self.say(format!(
-            "Your guest pass for {} ended. It stays in your channels, with its history. To join again, ask one of its admins for a new invite link.",
+            "Your guest pass for {} ended. It stays in your channels, with its history. To join again, ask one of its Admins for a new invite link.",
             channel_words(&name)
         ));
         self.lists_changed();
@@ -608,30 +608,30 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 .any(|a| same_address(&a.address, &address))
             {
                 self.say(format!(
-                    "{name} is on {channel}'s staff, and nobody on the staff is a listener. Take them off the staff first."
+                    "{name} is on {channel}'s staff, and nobody on the staff is a Listener. Take them off the staff first."
                 ));
                 return Vec::new();
             }
             if listed {
-                self.say(format!("{name} is a listener in {channel} already."));
+                self.say(format!("{name} is a Listener in {channel} already."));
                 return Vec::new();
             }
             if self.channel_rules(id).is_some_and(|rules| {
                 rules.listeners.len() >= heimdall_proto::moderation::MAX_LISTENERS
             }) {
                 self.say(format!(
-                    "{channel} has {} listeners, which is the most a channel can have.",
+                    "{channel} has {} Listeners, which is the most a channel can have.",
                     heimdall_proto::moderation::MAX_LISTENERS
                 ));
                 return Vec::new();
             }
             self.say(format!(
-                "{name} is now a listener in {channel}: they hear and read there, and cannot talk, write or react."
+                "{name} is now a Listener in {channel}: they hear and read there, and cannot talk, write or react."
             ));
             return self.publish(id, RuleChange::Listener(address, true));
         }
         if !listed && !by_ticket {
-            self.say(format!("{name} is not a listener in {channel}."));
+            self.say(format!("{name} is not a Listener in {channel}."));
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -762,7 +762,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if unnamed > 0 {
             parts.push(format!(
-                "{unnamed} more {} listed as listeners and {} no device in the channel now.",
+                "{unnamed} more {} listed as Listeners and {} no device in the channel now.",
                 if unnamed == 1 {
                     "account is"
                 } else {
@@ -776,7 +776,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if self.listens_only(id) {
             parts.push(
-                "You are a listener: you hear and read, and cannot talk, write or react.".into(),
+                "You are a Listener: you hear and read, and cannot talk, write or react.".into(),
             );
         }
         parts
@@ -1276,7 +1276,7 @@ mod tests {
         assert!(guest_words(far).starts_with("guest until "));
         assert_eq!(
             listener_words("General"),
-            "You are a listener in General: you hear and read there, and cannot talk, write or react."
+            "You are a Listener in General: you hear and read there, and cannot talk, write or react."
         );
     }
 }

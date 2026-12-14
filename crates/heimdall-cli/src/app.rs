@@ -118,7 +118,7 @@ enum Mode {
 
 /// Creates a new account on a Heimdall server, then logs in and saves the
 /// login, as heimdall-cli login does. The password is asked for twice,
-/// without being shown. A server may need an invite, or have an admin
+/// without being shown. A server may need an invite, or have an Admin
 /// approve the account first.
 #[derive(Parser, Debug)]
 #[command(name = "heimdall-cli account signup", disable_help_subcommand = true)]
@@ -1972,7 +1972,7 @@ fn ask_signup(
         break first;
     };
     let note =
-        match line.read("Note to the admins (if sign-ups need approval), or Enter for none: ") {
+        match line.read("Note to the Admins (if sign-ups need approval), or Enter for none: ") {
             Ok(note) => note.trim().to_string(),
             Err(_) => return Next::Quit,
         };

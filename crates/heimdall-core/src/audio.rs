@@ -1967,7 +1967,7 @@ impl Tone {
             Tone::ContactOnline => "A contact comes online",
             Tone::ContactOffline => "A contact goes offline",
             Tone::CutOff => {
-                "You are cut off: talk time limit, an admin interrupts, or the conversation closes"
+                "You are cut off: talk time limit, an Admin interrupts, or the conversation closes"
             }
             Tone::TimeWarning => "Five seconds of talk time left",
             Tone::Invitation => "Someone invites you to a channel",
@@ -1982,7 +1982,7 @@ impl Tone {
             Tone::MessageSent => "Your text message is sent",
             Tone::Nudge => "Someone nudges you",
             Tone::Missed => "Missed voice messages are waiting",
-            Tone::Announcement => "An announcement from the server's admins",
+            Tone::Announcement => "An announcement from the server's Admins",
         }
     }
 }

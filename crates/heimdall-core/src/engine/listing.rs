@@ -288,10 +288,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         self.say(match result {
             AskResult::Sent => format!(
-                "Asked to join {shown}. Its admins see your address and that you asked. If one of them lets you in, you get an invitation to it."
+                "Asked to join {shown}. Its Admins see your address and that you asked. If one of them lets you in, you get an invitation to it."
             ),
             AskResult::Waiting => {
-                format!("You have asked to join {shown} already. Its admins have not answered.")
+                format!("You have asked to join {shown} already. Its Admins have not answered.")
             }
             AskResult::NotListed => {
                 format!("There is no invite-only channel called {shown} on the public list.")

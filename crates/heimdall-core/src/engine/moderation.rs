@@ -1195,10 +1195,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Moderate::Welcome(text) => self.set_welcome(channel, &id, text, &admin, &challenge),
             Moderate::Reports(taken) => {
                 self.say(if taken {
-                    format!("Members of {channel} can send reports to its admins.")
+                    format!("Members of {channel} can send reports to its Admins.")
                 } else {
                     format!(
-                        "{channel} no longer takes reports to its admins. Members can still report to their own server."
+                        "{channel} no longer takes reports to its Admins. Members can still report to their own server."
                     )
                 });
                 self.publish(&id, RuleChange::Reports(taken))
@@ -1770,7 +1770,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             parts.push(format!("Welcome message: {text}"));
         }
         if info.rules.as_ref().is_some_and(|r| r.no_reports) {
-            parts.push("Takes no reports to its admins.".into());
+            parts.push("Takes no reports to its Admins.".into());
         }
         if self.is_private(channel) {
             let invites = if info.rules.as_ref().is_some_and(|r| r.no_member_invites) {

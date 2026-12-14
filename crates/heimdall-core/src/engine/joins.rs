@@ -177,7 +177,7 @@ pub(super) fn verdict(room: &str, joined: &Joined, makers: &Makers<'_>) -> Verdi
         return Verdict::Refuse("a guest made the link, and guests cannot invite");
     }
     if (makers.listener)(&record.by) && !record.listener {
-        return Verdict::Refuse("a listener made the link, and it is not listen-only");
+        return Verdict::Refuse("a Listener made the link, and it is not listen-only");
     }
     Verdict::Keep
 }

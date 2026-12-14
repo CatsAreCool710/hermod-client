@@ -30,7 +30,7 @@ pub fn local_cannot_reach(domain: &str, whom: &str) -> String {
 pub fn local_account_words(domain: &str, on: bool, locked: bool) -> String {
     match (on, locked) {
         (true, true) => format!(
-            "This account is local to {domain}. The admins of {domain} set this, and only they can change it."
+            "This account is local to {domain}. The Admins of {domain} set this, and only they can change it."
         ),
         (true, false) => format!("This account is local to {domain}."),
         (false, _) => "This account can reach other servers.".to_string(),
@@ -200,7 +200,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let (was, locked) = self.local_account.unwrap_or((false, false));
         if locked {
             self.say(format!(
-                "The admins of {domain} made this account local to the server. Only they can change that."
+                "The Admins of {domain} made this account local to the server. Only they can change that."
             ));
             return Vec::new();
         }
@@ -278,7 +278,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if changed && (was, was_locked) != (on, locked) {
             self.say(match (on, locked) {
                 (true, true) => format!(
-                    "The admins of {domain} made this account local to the server. It cannot reach other servers, and your contacts on other servers cannot be reached. Only the admins can change this."
+                    "The Admins of {domain} made this account local to the server. It cannot reach other servers, and your contacts on other servers cannot be reached. Only the Admins can change this."
                 ),
                 (true, false) if was => {
                     format!("You can change whether this account is local to {domain} again.")
@@ -363,7 +363,7 @@ mod tests {
         );
         assert_eq!(
             local_account_words("example.org", true, true),
-            "This account is local to example.org. The admins of example.org set this, and only they can change it."
+            "This account is local to example.org. The Admins of example.org set this, and only they can change it."
         );
         // Not local: whether the admins had set it does not matter.
         for locked in [false, true] {

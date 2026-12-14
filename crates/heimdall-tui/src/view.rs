@@ -560,7 +560,7 @@ mod tests {
             rows[5],
             format!("Invite code or link (optional): {}", "*".repeat(16))
         );
-        assert_eq!(rows[6], "Note to the admins (optional):");
+        assert_eq!(rows[6], "Note to the Admins (optional):");
         assert_eq!(cursor, Position::new(12, 2));
         assert!(!rows.iter().any(|r| r.contains("abcdefgh")));
     }

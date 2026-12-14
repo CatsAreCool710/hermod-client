@@ -1680,7 +1680,7 @@ pub fn suspended_words(domain: &str, until: i64, reason: &str) -> String {
     );
     let reason = one_line(reason, heimdall_proto::MAX_REASON_CHARS);
     if !reason.is_empty() {
-        words.push_str(&format!(" The admins said: {reason}"));
+        words.push_str(&format!(" The Admins said: {reason}"));
     }
     words
 }
@@ -1689,9 +1689,9 @@ pub fn suspended_words(domain: &str, until: i64, reason: &str) -> String {
 /// public channels: `server`'s staff, for an account on `own`.
 pub fn restricted_words(server: &str, own: &str) -> String {
     if server.is_empty() || server.eq_ignore_ascii_case(own) {
-        format!("An admin of {own} keeps your account out of public channels.")
+        format!("An Admin of {own} keeps your account out of public channels.")
     } else {
-        format!("An admin of {server} keeps your account out of public channels there.")
+        format!("An Admin of {server} keeps your account out of public channels there.")
     }
 }
 
@@ -1729,7 +1729,7 @@ fn members_words(members: u32) -> String {
 
 pub fn channel_suspended_words(channel: &str, server: &str) -> String {
     format!(
-        "An admin of {server} suspended {channel}. Nobody can open it until the suspension is lifted. It stays in your channels, with its history."
+        "An Admin of {server} suspended {channel}. Nobody can open it until the suspension is lifted. It stays in your channels, with its history."
     )
 }
 
@@ -6297,7 +6297,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.display(&target)
                 };
                 self.say(format!(
-                    "{by} took {who} out of the encryption of {name}, though nothing says they should be out. They join again by themselves. If it keeps happening, an admin can ban {by}."
+                    "{by} took {who} out of the encryption of {name}, though nothing says they should be out. They join again by themselves. If it keeps happening, an Admin can ban {by}."
                 ));
             }
         }
@@ -10135,7 +10135,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     address: address.clone(),
                 });
                 self.end = Some(format!(
-                    "Your account {address} is created and is waiting for an admin to approve it. Log in once they have."
+                    "Your account {address} is created and is waiting for an Admin to approve it. Log in once they have."
                 ));
             }
             ServerMessage::PasswordChallenge {
@@ -10285,7 +10285,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     )
                 } else {
                     format!(
-                        "{shown} is an invite-only channel. Ask to join it, and its admins can let you in."
+                        "{shown} is an invite-only channel. Ask to join it, and its Admins can let you in."
                     )
                 });
             }
@@ -11570,7 +11570,7 @@ mod tests {
         }
         for m in [
             "this account is disabled",
-            "this account is waiting for an admin to approve it",
+            "this account is waiting for an Admin to approve it",
             "This server uses protocol version 9 and your app uses 8. Update the app or the server.",
         ] {
             assert_eq!(refusal(m), Refusal::Blocked, "{m}");

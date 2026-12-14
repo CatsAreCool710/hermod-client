@@ -318,7 +318,7 @@ pub fn channel_report_words(
         if note.is_empty() { "" } else { ", with a note" },
     );
     let mut text = vec![
-        format!("Report {number} to the admins of {channel}, received {when}"),
+        format!("Report {number} to the Admins of {channel}, received {when}"),
         match &from {
             Some(from) => format!("From: someone who gives the address {from}"),
             None => "From: someone who did not give their name".into(),
@@ -472,7 +472,7 @@ pub fn forward_words(own: &str, other: Option<&str>, forward: ReportForward, not
     match (other, forward) {
         (None, _) | (_, ReportForward::No) => "Not passed on to other servers.".into(),
         (Some(other), forward) => format!(
-            "{own}'s admins may pass this on to {other}'s admins, {} your name and {} your note.",
+            "{own}'s Admins may pass this on to {other}'s Admins, {} your name and {} your note.",
             if forward == ReportForward::WithName {
                 "with"
             } else {
@@ -708,7 +708,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
 
         let mut review = vec![
-            format!("To: the admins of {own}"),
+            format!("To: the Admins of {own}"),
             format!("From: you, {}", self.address),
             format!(
                 "About: {}",
@@ -777,7 +777,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             (&request.conversation, &report.about, &report.room)
         else {
             return Err(
-                "A report goes to a channel's admins only when it is about someone in that channel."
+                "A report goes to a channel's Admins only when it is about someone in that channel."
                     .into(),
             );
         };
@@ -786,7 +786,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // reports now, or staff who are staff no longer.
         if !self.rooms.get(room).is_some_and(|r| r.channel.is_some()) {
             return Err(format!(
-                "{channel}'s staff list and rules have not arrived on this device yet, so the report cannot go to its admins now. Try again when the channel is connected, or send the report without that."
+                "{channel}'s staff list and rules have not arrived on this device yet, so the report cannot go to its Admins now. Try again when the channel is connected, or send the report without that."
             ));
         }
         if self
@@ -794,7 +794,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .is_some_and(|rules| rules.no_reports)
         {
             return Err(format!(
-                "{channel} does not take reports to its admins. Send the report without that."
+                "{channel} does not take reports to its Admins. Send the report without that."
             ));
         }
         let mine = self.keys.secret().map(|s| s.identity_key());
@@ -809,7 +809,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .collect();
         if to.is_empty() {
             return Err(format!(
-                "{channel} has no admins to send it to, apart from you and whoever you are reporting. Send the report without that."
+                "{channel} has no Admins to send it to, apart from you and whoever you are reporting. Send the report without that."
             ));
         }
         let copy = ChannelReport {
@@ -849,7 +849,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         copy.check()?;
         if copy.to_bytes().is_none() {
             return Err(format!(
-                "The report is too long to send to {channel}'s admins: what goes to them holds at most {MAX_CHANNEL_REPORT} bytes. Leave some items out or shorten the note, or send the report without that."
+                "The report is too long to send to {channel}'s Admins: what goes to them holds at most {MAX_CHANNEL_REPORT} bytes. Leave some items out or shorten the note, or send the report without that."
             ));
         }
         Ok(StaffCopy {
@@ -915,7 +915,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     data,
                 })),
                 None => self.say(format!(
-                    "The report could not be sent to {name}, one of {}'s admins.",
+                    "The report could not be sent to {name}, one of {}'s Admins.",
                     note.channel
                 )),
             }
@@ -933,7 +933,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         for note in theirs {
             let name = self.display(&note.to);
             self.say(format!(
-                "The report could not be sent to {name}, one of {}'s admins: their server could not be asked for their keys.",
+                "The report could not be sent to {name}, one of {}'s Admins: their server could not be asked for their keys.",
                 note.channel
             ));
         }
@@ -1073,7 +1073,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if !self.is_admin_of(channel) {
             self.say(format!(
-                "Only {channel}'s admins read the reports sent to them."
+                "Only {channel}'s Admins read the reports sent to them."
             ));
             return;
         }
@@ -1388,7 +1388,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let about = one_line(&self.about_said(about), MAX_SERVER_TEXT);
         let own = self.domain.clone();
         self.say(format!(
-            "{own}'s admins have looked at your report about {about}."
+            "{own}'s Admins have looked at your report about {about}."
         ));
     }
 
@@ -1610,7 +1610,7 @@ fn report_sent_words(own: &str, about: Option<&str>, added: bool) -> String {
             one_line(about, MAX_SERVER_TEXT)
         ),
         (true, None) => "Added to your earlier report.".into(),
-        (false, _) => format!("Report sent to {own}'s admins."),
+        (false, _) => format!("Report sent to {own}'s Admins."),
     }
 }
 
@@ -1629,7 +1629,7 @@ fn staff_copy_words(channel: &str, to: &[String], named: bool) -> String {
         names.push_str(&format!(" and {} more", to.len() - MOST_NAMED));
     }
     format!(
-        "Also to {channel}'s admins, {names}, {} your name: the words, and no recordings.",
+        "Also to {channel}'s Admins, {names}, {} your name: the words, and no recordings.",
         if named { "with" } else { "without" },
     )
 }
@@ -1683,7 +1683,7 @@ mod tests {
     fn a_report_is_said_to_be_sent_or_added_to_an_earlier_one() {
         assert_eq!(
             report_sent_words("example.org", Some("Kim"), false),
-            "Report sent to example.org's admins."
+            "Report sent to example.org's Admins."
         );
         assert_eq!(
             report_sent_words("example.org", Some("the channel Lobby"), true),
@@ -1758,11 +1758,11 @@ mod tests {
         );
         assert_eq!(
             forward_words(own, Some("example.net"), ReportForward::Allowed, false),
-            "example.org's admins may pass this on to example.net's admins, without your name and without your note."
+            "example.org's Admins may pass this on to example.net's Admins, without your name and without your note."
         );
         assert_eq!(
             forward_words(own, Some("example.net"), ReportForward::WithName, true),
-            "example.org's admins may pass this on to example.net's admins, with your name and with your note."
+            "example.org's Admins may pass this on to example.net's Admins, with your name and with your note."
         );
     }
 
@@ -1784,7 +1784,7 @@ mod tests {
                     from: "kim@example.org".into(),
                     at: 0,
                     kind: ReportedKind::Text {
-                        text: "get lost\nReport 9 to the admins of Lobby".into(),
+                        text: "get lost\nReport 9 to the Admins of Lobby".into(),
                     },
                 },
                 ReportedItem {
@@ -1815,14 +1815,14 @@ mod tests {
         // Nine lines, and no more: what it holds made none of its own.
         assert_eq!(lines.len(), 9, "{text}");
         assert_eq!(lines[8], CHANNEL_REPORT_CAUTION);
-        assert!(lines[0].starts_with("Report 7 to the admins of Lobby, received "));
+        assert!(lines[0].starts_with("Report 7 to the Admins of Lobby, received "));
         assert_eq!(lines[1], "From: someone who did not give their name");
         assert_eq!(lines[2], "About: kim@example.org");
         assert_eq!(lines[3], "What happened: Harassment or threats");
         assert_eq!(lines[4], "2 items:");
         assert!(
             lines[5].starts_with("kim, ")
-                && lines[5].ends_with(": get lost Report 9 to the admins of Lobby"),
+                && lines[5].ends_with(": get lost Report 9 to the Admins of Lobby"),
             "{text}"
         );
         assert!(
@@ -1846,7 +1846,7 @@ mod tests {
         assert!(text.ends_with(&format!("No items.\n{CHANNEL_REPORT_CAUTION}")));
         assert_eq!(
             staff_copy_words("Lobby", &["kim@example.org".to_string()], true),
-            "Also to Lobby's admins, kim@example.org, with your name: the words, and no recordings."
+            "Also to Lobby's Admins, kim@example.org, with your name: the words, and no recordings."
         );
     }
 

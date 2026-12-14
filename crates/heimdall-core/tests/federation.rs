@@ -641,7 +641,7 @@ async fn an_account_is_kept_out_of_public_channels_across_servers() {
         .wait_say("Kim is kept out of public channels")
         .await;
     kim.wait_say(&format!(
-        "An admin of {NET} keeps your account out of public channels."
+        "An Admin of {NET} keeps your account out of public channels."
     ))
     .await;
     sam.wait_online("Lobby", 0).await;
@@ -672,7 +672,7 @@ async fn an_account_is_kept_out_of_public_channels_across_servers() {
         ))
         .await;
     kim.wait_say(&format!(
-        "An admin of {ORG} keeps your account out of public channels there."
+        "An Admin of {ORG} keeps your account out of public channels there."
     ))
     .await;
     sam.wait_online("Lobby", 0).await;
@@ -1227,7 +1227,7 @@ async fn a_channels_staff_on_another_server() {
     // so and asks the server nothing.
     kim.send(from_afar(Moderate::MakePublic));
     kim.wait_say(&format!(
-        "Only an owner whose account is on {ORG} can make #Lobby@{ORG} public: the channel is on that server."
+        "Only an Owner whose account is on {ORG} can make #Lobby@{ORG} public: the channel is on that server."
     ))
     .await;
     sam.send(Command::Moderate {
@@ -1653,7 +1653,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     // He reads it first, exactly as it goes. Nothing is sent by that.
     let text = review(&mut sam, &request).await;
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines[0], format!("To: the admins of {ORG}"));
+    assert_eq!(lines[0], format!("To: the Admins of {ORG}"));
     assert!(
         lines[1].eq_ignore_ascii_case(&format!("From: you, sam@{ORG}")),
         "{text}"
@@ -1685,7 +1685,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     assert_eq!(
         lines[11],
         format!(
-            "{ORG}'s admins may pass this on to {NET}'s admins, without your name and without your note."
+            "{ORG}'s Admins may pass this on to {NET}'s Admins, without your name and without your note."
         )
     );
     assert_eq!(lines.len(), 12, "{text}");
@@ -1726,7 +1726,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     }
 
     review_and_send(&mut sam, request).await;
-    sam.wait_say(&format!("Report sent to {ORG}'s admins."))
+    sam.wait_say(&format!("Report sent to {ORG}'s Admins."))
         .await;
     // An account made in the last day sends one report a day.
     review_and_send(
@@ -1850,7 +1850,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     });
     root.wait_say("Report 1 is resolved: acted on.").await;
     sam.wait_say(&format!(
-        "{ORG}'s admins have looked at your report about Kim"
+        "{ORG}'s Admins have looked at your report about Kim"
     ))
     .await;
     sam.send(Command::SentReports);
@@ -1888,7 +1888,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     assert!(text.contains("No items."), "{text}");
     assert!(text.ends_with("Not passed on to other servers."), "{text}");
     bo.send(Command::Report(about_lobby));
-    bo.wait_say(&format!("Report sent to {ORG}'s admins."))
+    bo.wait_say(&format!("Report sent to {ORG}'s Admins."))
         .await;
     let waiting = reports_of(&mut root, 1).await;
     assert!(
@@ -2038,7 +2038,7 @@ async fn an_invite_link_brings_someone_on_another_server_in_once() {
     kim.wait(|e| *e == Event::Secured(there.clone())).await;
     bo.send(Command::JoinLink(link));
     bo.wait_say(&format!(
-        "This invite link has been used up. Ask one of the admins of Den on {ORG} for a new one."
+        "This invite link has been used up. Ask one of the Admins of Den on {ORG} for a new one."
     ))
     .await;
 
@@ -2123,7 +2123,7 @@ async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
     let there = chan("Den", ORG);
     kim.send(Command::AddChannel(there.clone()));
     kim.wait_say(&format!(
-        "Den on {ORG} is an invite-only channel. Ask to join it, and its admins can let you in."
+        "Den on {ORG} is an invite-only channel. Ask to join it, and its Admins can let you in."
     ))
     .await;
     kim.send(Command::AskToJoin(there.clone()));
@@ -2140,7 +2140,7 @@ async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
     assert_eq!(waiting[0].address.to_lowercase(), at("kim", NET));
     kim.send(Command::AskToJoin(there.clone()));
     kim.wait_say(&format!(
-        "You have asked to join Den on {ORG} already. Its admins have not answered."
+        "You have asked to join Den on {ORG} already. Its Admins have not answered."
     ))
     .await;
     // The asker's keys were asked for when the request came.
@@ -2567,7 +2567,7 @@ async fn an_account_local_to_its_server_reaches_no_other_server() {
     root.wait_say(&format!("Sam is local to {ORG} now.")).await;
     sam.wait(|e| *e == told(true, true)).await;
     sam.wait_say(&format!(
-        "The admins of {ORG} made this account local to the server. It cannot reach other servers, and your contacts on other servers cannot be reached. Only the admins can change this."
+        "The Admins of {ORG} made this account local to the server. It cannot reach other servers, and your contacts on other servers cannot be reached. Only the Admins can change this."
     ))
     .await;
     sam.wait_lists(|channels, contacts| {
@@ -2579,7 +2579,7 @@ async fn an_account_local_to_its_server_reaches_no_other_server() {
     .await;
     sam.send(local(false));
     sam.wait_say(&format!(
-        "The admins of {ORG} made this account local to the server. Only they can change that."
+        "The Admins of {ORG} made this account local to the server. Only they can change that."
     ))
     .await;
     write(&sam, &lobby, "anyone");
@@ -2821,7 +2821,7 @@ async fn a_guest_and_a_listener_on_another_server() {
     sam.wait(|e| *e == Event::Secured(den.clone())).await;
     let there = Target::Channel(chan("Den", ORG));
     let listener = format!(
-        "You are a listener in Den on {ORG}: you hear and read there, and cannot talk, write or react."
+        "You are a Listener in Den on {ORG}: you hear and read there, and cannot talk, write or react."
     );
     let link = |terms: LinkTerms| Command::CreateChannelLink {
         channel: "Den".into(),
@@ -2898,7 +2898,7 @@ async fn a_guest_and_a_listener_on_another_server() {
     kim.send(Command::TalkStop);
     assert!(
         !sam.earlier().iter().any(|e| e.contains("hello")),
-        "a listener's message came through"
+        "a Listener's message came through"
     );
 
     // Bo joins for a few seconds. The channel's server puts him out

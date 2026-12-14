@@ -2437,7 +2437,7 @@ impl App {
             return;
         };
         if !self.web {
-            self.say("This server has no web pages. Manage your account from File, Account here: password, security, devices and invites; admins use the Admin menu.");
+            self.say("This server has no web pages. Manage your account from File, Account here: password, security, devices and invites; Admins use the Admin menu.");
             return;
         }
         let url = account.trim_end_matches("/account").to_string() + page;
@@ -3531,16 +3531,16 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         }
         ID_CH_LISTENER => person(
             &format!(
-                "Who to make a listener in {channel}? Their name, or name@server. They hear and read there, and cannot talk, write or react."
+                "Who to make a Listener in {channel}? Their name, or name@server. They hear and read there, and cannot talk, write or react."
             ),
-            "Make someone a listener",
+            "Make someone a Listener",
         )
         .map(|who| Moderate::Listener(who, true)),
         ID_CH_UNLISTENER => person(
             &format!(
-                "Which listener to make a full member of {channel} again? Their name, or name@server. They can talk, write and react there."
+                "Which Listener to make a full member of {channel} again? Their name, or name@server. They can talk, write and react there."
             ),
-            "Make a listener a full member",
+            "Make a Listener a full member",
         )
         .map(|who| Moderate::Listener(who, false)),
         ID_CH_KEEP_GUEST => person(
@@ -3592,12 +3592,12 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         ID_CH_TAKE_REPORTS => choose(
             frame,
             &format!(
-                "A member who reports someone in {channel} to their server can send the same words to {channel}'s admins too. Whether {channel} takes these reports:"
+                "A member who reports someone in {channel} to their server can send the same words to {channel}'s Admins too. Whether {channel} takes these reports:"
             ),
-            "Reports to the admins",
+            "Reports to the Admins",
             &[
-                format!("Members can send reports to {channel}'s admins"),
-                format!("{channel} takes no reports to its admins"),
+                format!("Members can send reports to {channel}'s Admins"),
+                format!("{channel} takes no reports to its Admins"),
             ],
             0,
         )
@@ -3968,11 +3968,11 @@ fn conversation_menu(app: &Shared) {
         menu = menu.append_item(
             ID_REPORT_PERSON,
             if matches!(item, Item::Contact(_)) {
-                "Report to the server'&s admins..."
+                "Report to the server'&s Admins..."
             } else {
-                "Report someone to the server'&s admins..."
+                "Report someone to the server'&s Admins..."
             },
-            "Show the server's admins what someone did",
+            "Show the server's Admins what someone did",
         );
     }
     if let Item::Channel(c) = &item {
@@ -3993,8 +3993,8 @@ fn conversation_menu(app: &Shared) {
     if matches!(item, Item::Channel(_)) {
         menu = menu.append_item(
             ID_REPORT_CHANNEL,
-            "Report this &channel to the server's admins...",
-            "Show the server's admins what this channel is",
+            "Report this &channel to the server's Admins...",
+            "Show the server's Admins what this channel is",
         );
     }
     if let Item::Channel(c) = &item
@@ -4003,7 +4003,7 @@ fn conversation_menu(app: &Shared) {
         menu = menu.append_item(
             ID_CH_REPORTS,
             &format!("Reports a&bout {}...", c.name),
-            "The reports members sent to this channel's admins",
+            "The reports members sent to this channel's Admins",
         );
     }
     menu = menu.append_separator().append_item(
@@ -4092,7 +4092,7 @@ fn history_menu(app: &Shared) {
         menu = menu.append_item(
             ID_H_REPORT,
             &label,
-            "Show this to your server's admins: you choose what is sent, and read it first",
+            "Show this to your server's Admins: you choose what is sent, and read it first",
         );
     }
     if item.seq > 0 && (item.own || staff) {
@@ -4984,12 +4984,12 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_item(
             ID_REPORT_PERSON,
             "&Report someone...",
-            "Show the server's admins what someone in the selected channel did",
+            "Show the server's Admins what someone in the selected channel did",
         )
         .append_item(
             ID_REPORT_CHANNEL,
             "Report this c&hannel...",
-            "Show the server's admins what the selected channel is",
+            "Show the server's Admins what the selected channel is",
         );
     if channel_level.is_some() {
         channel = channel
@@ -5002,7 +5002,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             .append_item(
                 ID_CH_REPORTS,
                 "Re&ports about this channel...",
-                "The reports members sent to the selected channel's admins",
+                "The reports members sent to the selected channel's Admins",
             );
     }
     let channel = channel.build();
@@ -5208,7 +5208,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             .append_item(
                 ID_ADMIN_REPORTS,
                 "&Reports...",
-                "What people showed the server's admins, to read and resolve",
+                "What people showed the server's Admins, to read and resolve",
             )
             .append_item(
                 ID_ADMIN_CHANNELS,
