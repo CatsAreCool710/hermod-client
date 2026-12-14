@@ -1049,6 +1049,72 @@ fn item_words(
     words
 }
 
+/// Whether `name` is a reserved name, such as Admin or R00T, for an
+/// account or, with `channel`, a channel: compared as the server compares
+/// names, so a form can refuse it before anything is sent.
+#[uniffi::export]
+pub fn reserved_name(name: String, channel: bool) -> bool {
+    hermod_proto::reserved_name(&name, channel)
+}
+
+/// Whether two addresses are the same account, as the engine and the
+/// server compare them: names in any letter case (PRECIS), domains
+/// ignoring ASCII case. For finding a contact by what someone typed.
+#[uniffi::export]
+pub fn same_address(a: String, b: String) -> bool {
+    hermod_proto::same_address(&a, &b)
+}
+
+/// What the app says when this account's password was changed from it
+/// (the `PasswordChanged` event).
+#[uniffi::export]
+pub fn password_changed_words() -> String {
+    engine::PASSWORD_CHANGED.into()
+}
+
+/// One choice of **Keep my history for**.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct KeepChoiceInfo {
+    /// What it is, for the user.
+    pub label: String,
+    /// The retention it sets, as JSON, for the `SetKeep` command.
+    pub keep: String,
+}
+
+/// The choices of **Keep my history for**, shortest first, within
+/// `most_json`, the `most` of a `Keep` event: the most the server keeps.
+/// The last, as long as the server allows, is the default. None for JSON
+/// that is not a retention.
+#[uniffi::export]
+pub fn keep_choices(most_json: String) -> Vec<KeepChoiceInfo> {
+    let Ok(most) = serde_json::from_str::<hermod_proto::Retention>(&most_json) else {
+        return Vec::new();
+    };
+    engine::keep_choices(most)
+        .into_iter()
+        .map(|c| KeepChoiceInfo {
+            label: c.label.into(),
+            keep: serde_json::to_string(&c.keep).unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// What **Keep my history for** is set to, for the user, from the `keep`
+/// of a `Keep` event; with `changed`, the sentence to say. Empty for JSON
+/// that is not a retention.
+#[uniffi::export]
+pub fn keep_words(keep_json: String, changed: bool) -> String {
+    serde_json::from_str::<hermod_proto::Retention>(&keep_json)
+        .map(|keep| {
+            if changed {
+                engine::keep_changed(&keep)
+            } else {
+                engine::keep_label(&keep)
+            }
+        })
+        .unwrap_or_default()
+}
+
 /// A history item's line again, as the JSON an event gave it: its time
 /// reads differently as days pass ("14:02", then "Mon 14:02"). Empty
 /// for JSON that is not an item.
@@ -1170,6 +1236,56 @@ mod tests {
             (dir, safe)
         });
         (guard, dir.path(), safe.clone())
+    }
+
+    #[test]
+    fn names_are_checked_and_matched_as_the_engine_does() {
+        assert!(reserved_name("Admin".into(), false));
+        assert!(reserved_name("R00T".into(), false));
+        assert!(reserved_name("hermod".into(), true));
+        assert!(!reserved_name("Kim".into(), false));
+        assert!(!reserved_name("Lobby".into(), true));
+        assert!(same_address(
+            "KIM@Example.org".into(),
+            "kim@example.org".into()
+        ));
+        // Not ASCII alone: any letter case.
+        assert!(same_address(
+            "ÅNA@example.org".into(),
+            "åna@example.org".into()
+        ));
+        assert!(!same_address(
+            "kim@example.org".into(),
+            "kim@example.net".into()
+        ));
+    }
+
+    #[test]
+    fn keep_my_history_for_offers_what_the_server_keeps() {
+        let week = r#"{"text_days":7,"text_count":1000,"voice_hours":24,"voice_count":100}"#;
+        let labels: Vec<String> = keep_choices(week.into())
+            .into_iter()
+            .map(|c| c.label)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Keep no history",
+                "A day of messages, an hour of voice",
+                "A week of messages, a day of voice",
+                "As long as the server allows"
+            ]
+        );
+        assert!(keep_choices("not json".into()).is_empty());
+        let none = &keep_choices(week.into())[0];
+        assert_eq!(
+            keep_words(none.keep.clone(), true),
+            "Keep my history for is now: Keep no history."
+        );
+        assert_eq!(
+            password_changed_words(),
+            "Password changed. Your other devices are logged out."
+        );
     }
 
     #[test]
