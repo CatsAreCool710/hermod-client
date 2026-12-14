@@ -213,7 +213,8 @@ Then these buttons, each only for the levels shown, and **Done**:
   **Staff**, after asking. They stay a member.
 - **Kick someone...** (Moderators): asks who. From a public channel they
   can rejoin at once. From an invite-only channel they need a new invite
-  link.
+  link: the members' apps remember the kick, so the link they joined with
+  before does not let them back in, even if the server tries.
 - **Kick and change key...** (Admins, invite-only channels): kicks
   someone and changes the channel's key at once, after asking, so the
   server that hosts the channel cannot let them back in. See [kick and

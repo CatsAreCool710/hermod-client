@@ -47,10 +47,11 @@
 //! ticket it shows.
 
 use hermod_e2ee::Joined;
+use hermod_proto::due::{UsedBacking, used_backing};
 use hermod_proto::moderation::{Admin, Policy};
-use hermod_proto::{JoinAccept, JoinNote, RoomRequest, same_address};
+use hermod_proto::{JoinAccept, JoinNote, same_address};
 
-use super::{Mic, Out, Session, Speaker, Target, channel_words, room};
+use super::{Mic, Out, Session, Speaker, Target, channel_words};
 
 /// The most accounts the vault remembers as turned down in one room.
 /// Each is still in the room's group, so there are no more of them
@@ -104,19 +105,26 @@ pub(super) struct Makers<'a> {
     /// over. Such a member is in the group only until the change that
     /// takes it out goes through.
     pub(super) belongs: &'a dyn Fn(&hermod_e2ee::Member) -> bool,
+    /// The kicks of the newcomer's account this account remembers.
+    pub(super) kicks: &'a [hermod_proto::due::ChannelAction],
+    /// The newest list of the newcomer's account's devices this device
+    /// has taken.
+    pub(super) newest: Option<&'a hermod_proto::DeviceList>,
+    /// The time by this device's clock.
+    pub(super) now: u64,
 }
 
-/// Whether the account of `joined` had a device in the group just
-/// before, whatever identity key it shows now: an account that changed
-/// its keys comes back into its own channels. That its key changed is
-/// not passed over: the pins say so in each channel, warn before the
-/// next talk, and hold the audio of a member who was verified
-/// ([`super::pins`]).
-fn had_place(joined: &Joined) -> bool {
-    joined
-        .before
-        .iter()
-        .any(|m| same_address(&m.address, &joined.member.address))
+/// Why a device that came in on backing already used is turned down at
+/// once, in words for the user. None for a device missing from the
+/// newest list this device has: it may be one the account just added,
+/// so the account is looked up again before anyone is taken out for
+/// that ([`Session::removals_backed`]).
+fn used_words(used: UsedBacking) -> Option<&'static str> {
+    match used {
+        UsedBacking::GuestEnded => Some("the guest pass they joined with is over"),
+        UsedBacking::Kicked => Some("they were kicked after the link they showed was made"),
+        UsedBacking::OffList => None,
+    }
 }
 
 /// Judges `joined`, a device that came into the group of the
@@ -124,7 +132,25 @@ fn had_place(joined: &Joined) -> bool {
 /// change itself carries. Nothing a server hands on is asked: a server
 /// could leave it out.
 pub(super) fn verdict(room: &str, joined: &Joined, makers: &Makers<'_>) -> Verdict {
-    if had_place(joined) {
+    // Backing already used counts against anyone: a guest whose pass is
+    // over, an account kicked after its link was made.
+    let m = &joined.member;
+    if let Some(why) = used_backing(
+        (&m.address, &m.device, &m.device_key),
+        &JoinNote::from_bytes(&joined.note),
+        makers.now,
+        makers.kicks,
+        makers.newest,
+    )
+    .and_then(used_words)
+    {
+        return Verdict::Refuse(why);
+    }
+    // An account that changed its keys comes back into its own
+    // channels. That its key changed is not passed over: the pins say
+    // so in each channel, warn before the next talk, and hold the audio
+    // of a member who was verified ([`super::pins`]).
+    if joined.had_place() {
         return Verdict::Unjudged;
     }
     // The staff are members by the signed staff list, with the key it
@@ -219,6 +245,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             let staff = self.channel_admins(&name);
             let rules = self.channel_rules(id);
             let policy = self.policy(id);
+            let kicks = self.kicks_of(id, &joined.member.address);
+            let newest = self.newest_list(&joined.member.address);
             let verdict = verdict(
                 id,
                 &joined,
@@ -228,6 +256,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     guest: &|address| self.guest_until(id, address).is_some(),
                     listener: &|address| self.is_listener(id, address),
                     belongs: &|m| policy.belongs(m),
+                    kicks: &kicks,
+                    newest: newest.as_ref(),
+                    now: super::unix_now(),
                 },
             );
             // What the newcomer signed, from the change itself: kept
@@ -416,9 +447,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             v.move_passes.remove(&gone);
             v.refused_joins.remove(&gone);
         });
-        out.push(room(RoomRequest::LeaveChannel {
-            room: id.to_string(),
-        }));
+        out.push(self.send_leave(id));
         out
     }
 }
@@ -532,6 +561,9 @@ mod tests {
                     guest: &|_| false,
                     listener: &|_| false,
                     belongs: &|_| true,
+                    kicks: &[],
+                    newest: None,
+                    now: 0,
                 },
             )
         }
@@ -775,6 +807,9 @@ mod tests {
                     guest: &|_| false,
                     listener: &|_| false,
                     belongs,
+                    kicks: &[],
+                    newest: None,
+                    now: 0,
                 },
             )
         };
@@ -844,6 +879,9 @@ mod tests {
                     guest: &|a| guest && a == "kim@example.org",
                     listener: &|a| listener && a == "kim@example.org",
                     belongs: &|_| true,
+                    kicks: &[],
+                    newest: None,
+                    now: 0,
                 },
             )
         };

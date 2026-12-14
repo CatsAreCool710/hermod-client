@@ -198,7 +198,7 @@ impl RuleChange {
 
 /// How often changes are made again on top of other admins' newer rules
 /// before giving up.
-const MAX_RULE_RETRIES: u32 = 5;
+const MAX_RULE_RETRIES: u32 = 3;
 
 /// This device's rule changes for one channel that the server has not
 /// taken yet. Only one set is in flight at a time, so a change is never
@@ -411,6 +411,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let secret = self.acting_admin(id)?;
         let challenge = self.challenge.as_ref()?;
         Some(self.staff_signature(&secret, challenge, id, action))
+    }
+
+    /// `admin`'s signed `kind` of action on the account at `address` in
+    /// room `id`, bound to the group and epoch this device is at: the
+    /// server checks it, and every member's device checks it again
+    /// ([`hermod_proto::due::SignedChannelAction`]). None while this
+    /// device is not in the room's group.
+    pub(super) fn channel_action(
+        &mut self,
+        id: &str,
+        admin: &AccountSecret,
+        address: &str,
+        kind: hermod_proto::due::ActionKind,
+    ) -> Option<hermod_proto::due::SignedChannelAction> {
+        let (group, epoch) = self.keys.group_epoch(id)?;
+        Some(admin.sign_channel_action(id, (&group, epoch), address, kind, self.sign_time()))
     }
 
     /// `admin`'s signature on `action` in room `id`, as its server
@@ -1017,7 +1033,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             && let Some(server) = name.trim().strip_prefix('@')
         {
             let ban = matches!(what, Moderate::Ban(_));
-            return self.ban_server(channel, &id, server, ban, mine, (&admin, &challenge));
+            return self.ban_server(channel, &id, server, ban, mine, &admin);
         }
         let me = self.address.clone();
         match what {
@@ -1065,7 +1081,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                             .flatten()
                             .any(|who| hermod_proto::same_address(who, &address))
                     });
-                let mut out = self.put_out(&id, &address, &admin, &challenge);
+                let mut out = self.put_out(&id, &address, &admin);
                 // Kept until the move is made: the new key is sealed
                 // for the group, and they must be out of it first.
                 let (room, who) = (id.clone(), address.clone());
@@ -1103,7 +1119,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                             .flatten()
                             .any(|who| hermod_proto::same_address(who, &address))
                     });
-                let mut out = self.put_out(&id, &address, &admin, &challenge);
+                let mut out = self.put_out(&id, &address, &admin);
                 if out.is_empty() {
                     self.say(format!("{name} is not in {channel} right now."));
                 } else if there {
@@ -1121,7 +1137,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Moderate::Ban(name) => {
                 let address = self.contact_address(&name);
                 let mut out = self.publish(&id, RuleChange::Ban(address.clone()));
-                out.extend(self.put_out(&id, &address, &admin, &challenge));
+                out.extend(self.put_out(&id, &address, &admin));
                 out.extend(self.tidy(&id));
                 if self.is_private(channel) {
                     // They may still hold the key: the channel moves on.
@@ -1160,7 +1176,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Vec::new()
             }
             what @ (Moderate::AllowServer(_) | Moderate::RemoveServer(_) | Moderate::AnyServer) => {
-                self.set_servers(channel, &id, what, mine, (&admin, &challenge))
+                self.set_servers(channel, &id, what, mine, &admin)
             }
             Moderate::Close => {
                 self.say(format!("Deleting {channel} for everyone."));
@@ -1303,7 +1319,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         server: &str,
         ban: bool,
         mine: Level,
-        (admin, challenge): (&AccountSecret, &[u8]),
+        admin: &AccountSecret,
     ) -> Vec<Out> {
         let Ok(domain) = hermod_proto::validate_domain(server) else {
             self.say(format!(
@@ -1355,7 +1371,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         people.dedup();
         let mut out = self.publish(id, RuleChange::Ban(entry));
         for address in people {
-            out.extend(self.put_out(id, &address, admin, challenge));
+            out.extend(self.put_out(id, &address, admin));
         }
         out.extend(self.tidy(id));
         if self.is_private(channel) {
@@ -1378,7 +1394,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         id: &str,
         what: Moderate,
         mine: Level,
-        (admin, challenge): (&AccountSecret, &[u8]),
+        admin: &AccountSecret,
     ) -> Vec<Out> {
         let listed = self
             .channel_rules(id)
@@ -1516,7 +1532,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         });
         let mut out = self.publish(id, change);
         for address in people {
-            out.extend(self.put_out(id, &address, admin, challenge));
+            out.extend(self.put_out(id, &address, admin));
         }
         out.extend(self.tidy(id));
         if gone && self.is_private(channel) {
@@ -1615,18 +1631,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// Asks the server to put the account at `address` out of the room,
-    /// every connection of it, and takes its devices out of the group.
-    /// In an invite-only channel the server ends the membership too,
-    /// connected or not, so the request goes whether or not the
-    /// account has the channel open. In a public channel it goes only
-    /// for an account that is there.
-    fn put_out(
-        &mut self,
-        id: &str,
-        address: &str,
-        admin: &AccountSecret,
-        challenge: &[u8],
-    ) -> Vec<Out> {
+    /// every connection of it, with a kick signed for the members: the
+    /// server makes it a due, and a member's device takes the account's
+    /// devices out of the group on it. In an invite-only channel the
+    /// server ends the membership too, connected or not, so the request
+    /// goes whether or not the account has the channel open. In a
+    /// public channel it goes only for an account that is there.
+    fn put_out(&mut self, id: &str, address: &str, admin: &AccountSecret) -> Vec<Out> {
         let here = self.rooms.get(id).is_some_and(|r| {
             r.subs
                 .values()
@@ -1637,34 +1648,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Some(Target::Channel(name)) => self.is_private(name),
             _ => false,
         };
-        let mut out = Vec::new();
-        if here || private {
-            let action = format!("kick {}", hermod_proto::account_key(address));
-            out.push(room(RoomRequest::Kick {
-                room: id.to_string(),
-                account: address.to_string(),
-                signature: self.staff_signature(admin, challenge, id, &action),
-            }));
-        }
-        let Some(key) = self.rooms.get(id).map(|r| r.key.clone()) else {
-            return out;
-        };
-        let policy = self.policy(id);
         let had = self.keys.members(id).iter().any(|m| m.address == address);
-        if had {
-            match self
-                .keys
-                .tidy(&key, &|m| m.address != address && policy.belongs(m))
-            {
-                Ok(Some(c)) => out.push(Self::commit_message(id, c)),
-                Ok(None) => {}
-                Err(e) => self.group_failed(id, e),
-            }
-        }
-        if out.is_empty() && !had {
+        if !(here || private || had) {
             return Vec::new();
         }
-        out
+        let kind = hermod_proto::due::ActionKind::Kick;
+        let Some(action) = self.channel_action(id, admin, address, kind) else {
+            self.say("Still connecting for conversations. Try again in a moment.");
+            return Vec::new();
+        };
+        vec![room(RoomRequest::Kick {
+            room: id.to_string(),
+            action,
+        })]
     }
 
     fn show_rules(&mut self, channel: &str, id: &str) -> Vec<Out> {

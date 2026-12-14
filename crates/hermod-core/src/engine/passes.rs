@@ -301,7 +301,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// The identity keys this device knows the account at `address`
     /// by: the one its server lists, and those pinned for a contact.
-    fn identity_keys(&self, address: &str) -> Vec<Vec<u8>> {
+    pub(super) fn identity_keys(&self, address: &str) -> Vec<Vec<u8>> {
         let mut keys: Vec<Vec<u8>> = self
             .directory
             .iter()
@@ -409,24 +409,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.lists_changed();
     }
 
-    /// The server that hosts channel `id` says the guest passes of
-    /// `who` ended, and hands on what each of them signed for the pass
-    /// (`accepted`). A guest is taken out of the channel's group, as
-    /// someone the rules ban is, only on the guest's own signature:
-    /// it checks out against a key this device knows the account by,
-    /// its time is over by this device's clock, and the rules do not
-    /// say that an admin made the guest a member since. So the server's
-    /// word puts nobody out of the group who did not sign for a pass
-    /// that is over. Nobody on the channel's staff goes, nor does this
-    /// account.
-    pub(super) fn guests_ended(
-        &mut self,
-        id: &str,
-        who: Vec<String>,
-        accepted: Vec<JoinAccept>,
-    ) -> Vec<Out> {
+    /// A member's device took the guests `who` out of channel `id`'s
+    /// group, on what each of them signed for the pass (`accepted`), and
+    /// the server says so ([`super::dues`]): the lists show them as
+    /// guests no more. One whose signature does not check out against a
+    /// key this device knows the account by, whose time is not over by
+    /// this device's clock, or whom the rules say an admin made a member
+    /// since, is not taken for gone. Nobody on the channel's staff is,
+    /// nor this account.
+    pub(super) fn guests_ended(&mut self, id: &str, who: Vec<String>, accepted: Vec<JoinAccept>) {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
-            return Vec::new();
+            return;
         };
         let staff = self.channel_admins(&name);
         let rules = self.channel_rules(id);
@@ -463,7 +456,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             p.guests.retain(|g| !same_address(&g.address, &address));
         }
-        let any = !out_of_group.is_empty();
         for (address, signed) in out_of_group {
             if let Some(joins) = self.kept.joins.get_mut(id) {
                 joins.retain(|l| !same_address(&l.address, &address));
@@ -473,10 +465,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
         }
         self.lists_changed();
-        if !any {
-            return Vec::new();
-        }
-        self.tidy(id)
     }
 
     /// This account's own guest pass for channel `id` ended, and the
@@ -647,15 +635,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // them to it until one of the staff says otherwise, and so
             // does every member's device, by what they signed: the
             // signed rules say, with the time, that it holds no more.
-            let action = hermod_proto::listener_clear_action(&address);
-            let Some(signature) = self.admin_signature(id, &action) else {
+            let kind = hermod_proto::due::ActionKind::ClearListener;
+            let Some(action) = self
+                .acting_admin(id)
+                .and_then(|admin| self.channel_action(id, &admin, &address, kind))
+            else {
                 self.say("Still connecting for conversations. Try again in a moment.");
                 return Vec::new();
             };
             out.push(room(RoomRequest::ClearListener {
                 room: id.to_string(),
-                who: address.clone(),
-                signature,
+                action,
             }));
         }
         self.say(format!(
@@ -679,8 +669,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(format!("{name} is not a guest in {channel}."));
             return Vec::new();
         }
-        let action = hermod_proto::guest_keep_action(&address);
-        let Some(signature) = self.admin_signature(id, &action) else {
+        let kind = hermod_proto::due::ActionKind::KeepGuest;
+        let Some(action) = self
+            .acting_admin(id)
+            .and_then(|admin| self.channel_action(id, &admin, &address, kind))
+        else {
             self.say("Still connecting for conversations. Try again in a moment.");
             return Vec::new();
         };
@@ -689,8 +682,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         ));
         let mut out = vec![room(RoomRequest::KeepGuest {
             room: id.to_string(),
-            who: address.clone(),
-            signature,
+            action,
         })];
         // And in the signed rules, with the time: what the guest
         // signed for the pass takes them out of no device's group
@@ -797,7 +789,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 /// are compared and when they signed for it, says the pass is not the
 /// last word: an account that joined again after it is not put out by
 /// the old pass played again.
-fn pass_is_over(
+pub(super) fn pass_is_over(
     accept: &JoinAccept,
     rooms: &[String],
     keys: &[Vec<u8>],

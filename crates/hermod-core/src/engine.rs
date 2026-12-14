@@ -44,6 +44,7 @@ use crate::transport::{self, Frame, QuicDoc};
 mod channels;
 mod connect;
 mod contact_links;
+mod dues;
 mod joins;
 mod links;
 pub mod listen;
@@ -2358,6 +2359,13 @@ struct Vault {
     /// connection.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     refused_joins: std::collections::BTreeMap<String, std::collections::BTreeSet<joins::Refused>>,
+    /// For each channel's room: the kicks its staff signed, for as long
+    /// as a ticket made before one can last. A device of a kicked
+    /// account that comes back with such a ticket is turned down, so a
+    /// server that hosts the channel cannot let it back in with its old
+    /// ticket ([`hermod_proto::due::used_backing`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    kicks: std::collections::BTreeMap<String, Vec<hermod_proto::due::ChannelAction>>,
     /// The listed invite-only channels this account asked to join and
     /// has no answer about yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2622,6 +2630,9 @@ struct Listing {
     /// The devices that are the account's: certified by its identity key
     /// and on its newest signed device list.
     devices: Vec<DeviceCert>,
+    /// That list, as the account signed it, when it is as new as any
+    /// seen: the backing that takes a device off it out of groups.
+    list: Option<hermod_proto::SignedDeviceList>,
 }
 
 /// How long a device goes before it renews its own keys in a group, so
@@ -3087,6 +3098,24 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// device of this account may clear the vault's before this one
     /// has seen the account go.
     refused_joins: HashMap<String, HashSet<joins::Refused>>,
+    /// The changes the server asked this device to carry out in each
+    /// room, by their numbers, until it does or refuses
+    /// ([`dues`]).
+    dues: HashMap<String, std::collections::BTreeMap<u64, hermod_proto::due::Due>>,
+    /// The keys this server signs with, as `welcome` gave them: what its
+    /// closures of its own accounts are checked against.
+    server_keys: Vec<hermod_proto::federation::ServerKey>,
+    /// Other servers' keys, as their accounts' directory entries gave
+    /// them, by domain in lower case.
+    domain_keys: HashMap<String, Vec<hermod_proto::federation::ServerKey>>,
+    /// Accounts their own servers closed, by address as addresses are
+    /// compared, with the closure, which checked out.
+    closures: HashMap<String, hermod_proto::due::ServerAccountClosure>,
+    /// The rooms whose leave this device sent and has not forgotten yet:
+    /// the vault's list of channels then needs no second one.
+    left_sent: HashSet<String>,
+    /// This account's own newest device list, as signed.
+    own_list: Option<hermod_proto::SignedDeviceList>,
     /// The channels a move to a new key is due for, and when this
     /// device makes each unless another has: see
     /// [`Session::key_move_due`].
@@ -4344,6 +4373,12 @@ async fn session<M: Mic, S: Speaker>(
         join_accepts: HashMap::new(),
         ticket_joins: HashMap::new(),
         refused_joins: HashMap::new(),
+        dues: HashMap::new(),
+        server_keys: Vec::new(),
+        domain_keys: HashMap::new(),
+        closures: HashMap::new(),
+        left_sent: HashSet::new(),
+        own_list: None,
         key_moves: HashMap::new(),
         key_move_at: None,
         pair_tickets: Vec::new(),
@@ -5514,6 +5549,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .collect();
         let mut out = Vec::new();
         for id in gone {
+            // A channel this account left, here or on another of its
+            // devices: this device's leave goes first, while it is still
+            // in the group to sign it.
+            // Once: the room is forgotten here, so a later join and
+            // leave starts afresh.
+            if !self.left_sent.remove(&id)
+                && self
+                    .rooms
+                    .get(&id)
+                    .is_some_and(|r| matches!(r.conversation, Target::Channel(_)))
+            {
+                out.push(self.send_leave(&id));
+            }
             self.rooms.remove(&id);
             self.keys.forget(&id);
             self.room_gone(&id);
@@ -5880,11 +5928,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     fn commit_message(id: &str, c: hermod_e2ee::Commit) -> Out {
+        Self::commit_carrying(id, c, Vec::new())
+    }
+
+    /// The commit `c` for room `id`, which carries out the server's
+    /// dues `dues`.
+    fn commit_carrying(id: &str, c: hermod_e2ee::Commit, dues: Vec<u64>) -> Out {
         room(RoomRequest::Commit {
             room: id.to_string(),
             epoch: c.epoch,
             commit: c.commit,
             group_info: c.group_info,
+            dues,
         })
     }
 
@@ -5936,6 +5991,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         let became = clean && !r.clean;
         let changed = r.clean != clean;
+        let committing = !out.is_empty();
         if changed {
             tracing::debug!(room = %r.conversation_name(), clean, "room membership checked");
             r.clean = clean;
@@ -5960,11 +6016,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 out.extend(self.try_move(id));
             }
         }
+        // What the server asked of this device, once no change of its
+        // own waits.
+        if !committing {
+            out.extend(self.carry(id));
+        }
         out
     }
 
-    /// Takes out who should not be there; also says whether everyone left
-    /// checks out.
+    /// Takes out who should not be there, on backing every member checks
+    /// ([`dues`]); also says whether everyone left checks out. Someone
+    /// who does not belong and whom nothing backs taking out (a guest
+    /// whose pass ended, before the server's due comes) stays, and the
+    /// room stays quiet meanwhile.
     fn tidy_room(&mut self, id: &str) -> (Vec<Out>, bool) {
         // A room this device does not follow is left as it is: nothing
         // goes to it, and nobody counts as hearing it.
@@ -5977,10 +6041,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(key) = self.rooms.get(id).map(|r| r.key.clone()) else {
             return (Vec::new(), false);
         };
-        let policy = self.policy(id);
-        match self.keys.tidy(&key, &|m| policy.belongs(m)) {
+        // Old places of this device's own, and places whose credentials
+        // do not check out, first: no other account's.
+        match self.keys.tidy(&key, &|_| true) {
             Ok(Some(c)) => (vec![Self::commit_message(id, c)], false),
             Ok(None) => {
+                if let Some(commit) = self.remove_backed(id, &key) {
+                    return (vec![commit], false);
+                }
+                let policy = self.policy(id);
                 // Whoever's guest pass ended is out of the group now,
                 // and so is whoever joined with no ticket that checks
                 // out.
@@ -6333,10 +6402,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// device. This device has followed the commit already, as every
     /// member does: a group whose members each decided for themselves
     /// which commits to take would split for good. What it checks is
-    /// whether the removal was called for, from what every member can
-    /// see: the one taken out no longer belongs (see [`Policy::belongs`]),
-    /// or one of the channel's admins did it. If not, the user hears who
-    /// did it; the one taken out joins again by itself.
+    /// whether the removal was called for, by the backing the commit
+    /// itself carries ([`hermod_e2ee::Removal::verdict`], [`dues`]). If
+    /// not, the user hears who did it; the one taken out joins again by
+    /// itself.
     fn audit_removals(&mut self) -> Vec<Out> {
         let mut out = Vec::new();
         self.removals.extend(self.keys.take_removals());
@@ -6346,26 +6415,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 continue;
             }
             let target = removal.target.address.clone();
-            // The directory's newest word on them first: they may have
-            // dropped that device, or changed keys, a moment ago.
-            let fresh = target == self.address
-                || (self
-                    .looked_up
-                    .get(&target)
-                    .is_some_and(|at| at.elapsed() < RECHECK_AFTER)
-                    && self.directory.contains_key(&target)
-                    && !self.refreshing.contains(&target));
-            if !fresh {
-                if self.refreshing.insert(target.clone()) {
-                    out.extend(self.lookup(&target, true));
+            let called_for = match (&removal.verdict, &removal.backing) {
+                (hermod_e2ee::Verdict::Called, _) => true,
+                (hermod_e2ee::Verdict::Check, Some(backing)) => {
+                    // What this device needs to judge it first: rules as
+                    // new as the backing names, or the keys of the
+                    // account's own server.
+                    if let Some(wait) = self.judge_later(&removal.room, backing) {
+                        out.extend(wait);
+                        self.removals.push(removal);
+                        continue;
+                    }
+                    let checks = self.checks(&removal.room, &[&removal.target]);
+                    checks.holds(&removal.target, backing)
                 }
-                self.removals.push(removal);
-                continue;
-            }
-            let called_for = !self.policy(&removal.room).belongs(&removal.target)
-                || self
-                    .admin_keys(&removal.room)
-                    .contains(&removal.by.identity_key);
+                _ => false,
+            };
             if called_for {
                 continue;
             }
@@ -6837,6 +6902,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             name: name.clone(),
             identity: identity.filter(IdentityInfo::verify),
             devices,
+            list: None,
         };
         let mut out = Vec::new();
         // Only certificates the account's key signed count, and only for
@@ -6847,6 +6913,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let Some(key) = &key {
             out.extend(self.check_member_keys(&address, key));
         }
+        let signed = device_list.clone();
         let list = self.their_device_list(&address, key.as_deref(), device_list, &mut out);
         let devices = listing
             .devices
@@ -6854,8 +6921,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .filter(|d| key.as_ref().is_some_and(|k| d.verify(k)) && d.address == address)
             .filter(|d| list.as_ref().is_some_and(|l| l.has(&d.device, &d.key)))
             .collect();
-        self.directory
-            .insert(address.clone(), Listing { devices, ..listing });
+        let list = list.and(signed);
+        self.directory.insert(
+            address.clone(),
+            Listing {
+                devices,
+                list,
+                ..listing
+            },
+        );
         if let (Some(key), Some(sealed)) = (&key, &profile) {
             self.profile_listed(&address, key, sealed);
         }
@@ -6954,6 +7028,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     ) -> Vec<Out> {
         self.devices = devices;
         let key = self.identity.as_ref().map(|i| i.identity_key.clone());
+        let signed = list.clone();
         let list = list
             .zip(key)
             .and_then(|(list, key)| list.open(&key))
@@ -6964,7 +7039,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .map_or(0, |l| l.version)
             .max(self.own_list_version());
         match list {
-            Some(list) if list.version >= seen => self.device_list = Some(list),
+            Some(list) if list.version >= seen => {
+                self.device_list = Some(list);
+                self.own_list = signed;
+            }
             Some(list) => {
                 tracing::warn!(
                     version = list.version,
@@ -9960,8 +10038,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 keep,
                 now: server_now,
                 server_name,
+                server_keys,
                 ..
             } => {
+                self.server_keys = server_keys;
+                // Leaves signed just before the app last stopped.
+                out.extend(self.send_unsent_leaves());
                 let server_name = server_name.map(|n| one_line(&n, MAX_SERVER_TEXT));
                 self.compare_clocks(server_now);
                 if let Some(why) = self.wrong_account(&name, &address, &domain) {
@@ -10426,9 +10508,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 device_list,
                 profile,
                 bot,
+                closed,
+                server_keys,
                 problem: None,
             } => {
                 let address = self.contact_address(&name);
+                if let Some(closure) = closed.filter(|_| identity.is_none()) {
+                    self.closure_listed(&address, closure, server_keys);
+                }
                 let changed = if bot {
                     self.bots.insert(address)
                 } else {
@@ -10721,11 +10808,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 guests,
                 listeners,
             } => self.passes_arrived(&id, guests, listeners),
-            RoomEvent::GuestsEnded {
+            RoomEvent::Due {
                 room: id,
-                who,
-                accepted,
-            } => out.extend(self.guests_ended(&id, who, accepted)),
+                id: n,
+                carry,
+                due,
+            } => out.extend(self.due_arrived(&id, n, carry, due)),
             RoomEvent::GuestEnded { room: id } => self.guest_ended(&id),
             RoomEvent::KeyMoveDue { room: id } => self.key_move_due(&id),
             RoomEvent::ListenOnly { room: id } => self.listen_only(&id),

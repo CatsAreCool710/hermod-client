@@ -1098,6 +1098,12 @@ struct Rogue {
     )>,
     /// The stream it gives the next talk.
     streams: u32,
+    /// The dues devices refused, with whose device, as passed on: the
+    /// account in lower case, the due's number and why.
+    refusals: Vec<(String, u64, hermod_proto::due::DueRefusal)>,
+    /// The dues the commits devices sent through the hub said they
+    /// carried out, with whose device: the account in lower case.
+    carried: Vec<(String, u64)>,
 }
 
 impl Drop for RogueHub {
@@ -1195,14 +1201,14 @@ impl RogueHub {
         self.state.lock().unwrap().drops_floor_request_of = Some(account.to_lowercase());
     }
 
-    /// From here on `account` comes into every room after the first it
-    /// joins with a ticket showing the ticket of that first room: the
-    /// hub hands its devices that ticket, and what the account signed
-    /// for it, in place of the real ones. This is an account that a
-    /// channel's server lets into the room a channel moved to with the
-    /// link it joined the old room with. The real server behind the
-    /// hub would not, so the account joins with a real ticket for the
-    /// new room, which its devices never see.
+    /// From here on, whenever `account` comes into a room with a ticket
+    /// after the first time, it shows the ticket it first joined with:
+    /// the hub hands its devices that ticket, and what the account
+    /// signed for it, in place of the real ones. This is an account
+    /// that a channel's server lets back in with the link it joined
+    /// with before, after a kick, or into the room a channel moved to.
+    /// The real server behind the hub would not, so the account joins
+    /// with a real ticket, which its devices never see.
     pub fn shows_old_ticket(&self, account: &str) {
         self.state.lock().unwrap().old_ticket = Some(account.to_lowercase());
     }
@@ -1220,6 +1226,47 @@ impl RogueHub {
     /// the account took off.
     pub fn hands_old_entry_of(&self, account: &str) {
         self.state.lock().unwrap().old_entry_of = Some(account.to_lowercase());
+    }
+
+    /// Tells `account`'s devices `event`, as if the server had.
+    pub fn tell(&self, account: &str, event: hermod_proto::RoomEvent) {
+        let account = account.to_lowercase();
+        let message = tokio_tungstenite::tungstenite::Message::text(
+            hermod_proto::ServerMessage::Room { event }.to_json(),
+        );
+        for (name, device) in &self.state.lock().unwrap().devices {
+            if *name == account {
+                let _ = device.send(message.clone());
+            }
+        }
+    }
+
+    /// The dues `account`'s devices said they carried out, in the
+    /// commits they sent through the hub, by their numbers.
+    pub fn carried_by(&self, account: &str) -> Vec<u64> {
+        let account = account.to_lowercase();
+        self.state
+            .lock()
+            .unwrap()
+            .carried
+            .iter()
+            .filter(|(a, _)| *a == account)
+            .map(|(_, n)| *n)
+            .collect()
+    }
+
+    /// The dues `account`'s devices refused through the hub, by their
+    /// numbers, with why.
+    pub fn refused_by(&self, account: &str) -> Vec<(u64, hermod_proto::due::DueRefusal)> {
+        let account = account.to_lowercase();
+        self.state
+            .lock()
+            .unwrap()
+            .refusals
+            .iter()
+            .filter(|(a, _, _)| *a == account)
+            .map(|(_, n, why)| (*n, *why))
+            .collect()
     }
 
     /// The newest version of `whose` device list the real server has
@@ -1388,6 +1435,23 @@ async fn rogue_connection(
                         {
                             state.lock().unwrap().drops_floor_request_of = None;
                             continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::Commit { dues, .. },
+                        }) if !dues.is_empty() => {
+                            let mut state = state.lock().unwrap();
+                            for n in dues {
+                                state.carried.push((account.clone(), n));
+                            }
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::DueRefused { id, reason, .. },
+                        }) => {
+                            state
+                                .lock()
+                                .unwrap()
+                                .refusals
+                                .push((account.clone(), id, reason));
                         }
                         Ok(ClientMessage::Room {
                             request: RoomRequest::TalkEnd,
@@ -1564,7 +1628,7 @@ async fn rogue_connection(
                 {
                     let mut state = state.lock().unwrap();
                     match state.first_ticket.clone() {
-                        Some((first, old, signed)) if first != room => {
+                        Some((first, old, signed)) if first != room || old != ticket => {
                             message = event(RoomEvent::Opened {
                                 room,
                                 sub,

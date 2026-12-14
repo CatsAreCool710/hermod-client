@@ -1042,14 +1042,14 @@ pub(super) enum Trust {
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Tells the server of the channel in room `id` that this account
     /// leaves it for good, if the room is one this device has: the
-    /// server forgets the membership, and the place is free.
-    pub(super) fn leave_for_good(&self, id: &str) -> Vec<Out> {
+    /// server forgets the membership, and the place is free. What this
+    /// device signs to leave the group goes with it, so that a member's
+    /// device takes its place out at once.
+    pub(super) fn leave_for_good(&mut self, id: &str) -> Vec<Out> {
         if !self.rooms.contains_key(id) {
             return Vec::new();
         }
-        vec![room(RoomRequest::LeaveChannel {
-            room: id.to_string(),
-        })]
+        vec![self.send_leave(id)]
     }
 }
 

@@ -266,8 +266,11 @@ A device you log out must log in, and be linked, again to be used. The
 server's account web page shows the same list, with the apps you
 approved, and logs them out too.
 
-Logging a device out stops it logging in, but it still holds the keys it
-had. For a lost or stolen device, change your keys too.
+Logging a device out stops it logging in, and takes it out of every
+channel's encryption: your app signs a new list of your devices without
+it, and the members' apps take it out. It still holds the keys it had,
+so it can read what it was sent before. For a lost or stolen device,
+change your keys too.
 
 ## A lost or stolen device: changing keys
 

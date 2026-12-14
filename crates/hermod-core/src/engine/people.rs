@@ -607,6 +607,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let members = self.keys.members(id);
         let now = audience::accounts(&members, &self.address);
         let before = self.group_accounts.insert(id.to_string(), now.clone());
+        // Who can hear is in the lists.
+        if before.as_ref() != Some(&now) {
+            self.lists_changed();
+        }
         // Nobody to compare with until spoken there: the first group seen.
         if !self.spoke.contains_key(id) && matches!(conversation, Target::Channel(_)) {
             let listeners: BTreeSet<String> =

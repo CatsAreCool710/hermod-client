@@ -7530,23 +7530,21 @@ async fn whom_a_device_turned_down_stays_out_when_it_connects_again() {
     );
 }
 
-/// A kick with a change of key holds against the channel's server,
-/// which lets the kicked account into the new room with the link it
-/// joined the old one with: the members' devices see a ticket that
-/// nobody signed for this room, and take the account out. After a
-/// kick alone the channel stays in its room, which that link names,
-/// and only the channel's server stands in the account's way.
+/// A kick holds against the channel's server, which lets the kicked
+/// account back in with the link it joined with before: the members'
+/// devices remember the kick, see that the link was made before it,
+/// and take the account out.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_kick_with_a_change_of_key_holds_against_an_old_link() {
-    kicked_with_a_change_of_key(false).await;
+async fn a_kick_holds_against_an_old_link() {
+    kicked_and_let_back_in(false).await;
 }
 
-/// The same, for a server that lets the kicked account into the new
-/// room with nothing to show at all, as one that was handed the key
-/// alone: the members' devices take the account out.
+/// The same, for a server that lets the kicked account back in with
+/// nothing to show at all, as one that was handed the key alone: the
+/// members' devices take the account out.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_kick_with_a_change_of_key_holds_against_the_key_alone() {
-    kicked_with_a_change_of_key(true).await;
+async fn a_kick_holds_against_the_key_alone() {
+    kicked_and_let_back_in(true).await;
 }
 
 /// A kick with a change of key is refused where a new key keeps nobody
@@ -7623,14 +7621,13 @@ async fn a_kick_with_a_change_of_key_is_refused_where_it_keeps_nobody_out() {
     );
 }
 
-/// Kim kicks Sam from an invite-only channel and changes its key at
-/// once. Sam's device was out of the encrypted group when the new key
-/// was sealed, so it cannot follow. Then the channel's server
-/// ([`RogueHub`]) works with Sam and lets him into the new room: with
-/// the ticket of the room the channel left, or with none (`bare`).
-/// The members' devices say so and take him out, and he hears and
-/// reads nothing in the new room.
-async fn kicked_with_a_change_of_key(bare: bool) {
+/// Kim kicks Sam from an invite-only channel, and the members' devices
+/// take his device out of the encrypted group. Then the channel's
+/// server ([`RogueHub`]) works with Sam and lets him back in: with the
+/// ticket he joined with before the kick, or with none (`bare`). The
+/// members' devices say so and take him out, and he hears and reads
+/// nothing said after.
+async fn kicked_and_let_back_in(bare: bool) {
     let server = start_server().await;
     let hub = RogueHub::before(&server).await;
     let mut kim = Client::logged_in(&hub.addr, "Kim").await;
@@ -7666,37 +7663,28 @@ async fn kicked_with_a_change_of_key(bare: bool) {
     }
     kim.wait_up_to(Duration::from_secs(30), hearing(2)).await;
 
-    // Kim kicks Sam and changes the key. Bo's device follows; Sam's
-    // is told that he was kicked, and is given no new key.
+    // Kim kicks Sam, in a later second than the link he joined with was
+    // made: a kick counts against links made before it, to the second.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
     kim.send(Command::Moderate {
         channel: "Den".into(),
-        what: Moderate::KickRekey("Sam".into()),
+        what: Moderate::Kick("Sam".into()),
     });
-    kim.wait_say("Kicked Sam from Den. The channel's key changes: every member's device moves to the new key, and Sam cannot come back with the old key or an old invite link. They need a new invite link.")
-        .await;
     sam.wait_say("You were kicked from Den.").await;
-    for member in [&mut kim, &mut bo] {
-        member
-            .wait_up_to(
-                Duration::from_secs(30),
-                |e| matches!(e, Event::Say(t) if t.starts_with("Den changed its key")),
-            )
-            .await;
-    }
+    // Kim's and Bo's devices no longer count him.
     for member in [&mut kim, &mut bo] {
         member.wait_up_to(Duration::from_secs(30), hearing(1)).await;
     }
 
-    // The server lets Sam into the new room. What his device shows
-    // the members is the ticket of the room the channel left, or
-    // nothing. The real server behind the hub lets nobody in so, and
-    // Sam's device needs the new key, so Kim's link stands in for
-    // what the server and Sam would do between them.
+    // The server lets Sam back in. What his device shows the members is
+    // the ticket he joined with before the kick, or nothing. The real
+    // server behind the hub lets nobody in so, so Kim's link stands in
+    // for what the server and Sam would do between them.
     let expected = if bare {
         hub.lets_in_bare("Sam");
         "sam came into den with no invite link to show, and is not on its staff. this device takes them out of the channel's encrypted group."
     } else {
-        "sam joined den with an invite link that did not check out: nobody in the channel signed the link. this device takes them out of the channel's encrypted group."
+        "sam joined den with an invite link that did not check out: they were kicked after the link they showed was made. this device takes them out of the channel's encrypted group."
     };
     let refused = |e: &Event| matches!(e, Event::Say(said) if said.to_lowercase() == expected);
     let again = link(&mut kim).await;
@@ -7724,7 +7712,7 @@ async fn kicked_with_a_change_of_key(bare: bool) {
     }
 
     // Whatever Sam's device tried, it is not among those who can hear,
-    // and it reads nothing that is said in the new room.
+    // and it reads nothing that is said after.
     send_when_taken(&mut kim, &den, "for members").await;
     let got = bo
         .wait_up_to(
@@ -8789,4 +8777,383 @@ async fn an_admin_moves_a_channel_to_a_new_key() {
         !said.iter().any(|t| t.starts_with("Could not change")),
         "{said:?}"
     );
+}
+
+/// Joins `joiner` to invite-only channel `channel` with a plain invite
+/// link of `admin`'s.
+async fn join_with_link(admin: &mut Client, joiner: &mut Client, channel: &str) {
+    let (link, _) = invite_link(admin, channel, engine::LinkTerms::default()).await;
+    joiner.send(Command::JoinLink(link));
+    joiner
+        .wait(|e| *e == Event::Secured(Target::Channel(channel.into())))
+        .await;
+}
+
+/// Asks `client` who can hear `channel` until `ok` says the answer is
+/// right, for a minute at most: changes the server raises from its
+/// command line are looked for every 30 seconds.
+async fn hearers_until(
+    client: &mut Client,
+    channel: &Target,
+    ok: impl Fn(&[engine::Hearer]) -> bool,
+) {
+    let mut hearers = Vec::new();
+    for _ in 0..300 {
+        hearers = hearers_of(client, channel).await;
+        if ok(&hearers) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!("{hearers:?}");
+}
+
+/// Waits until `address` is among those `client` counts as hearing
+/// `channel`, or is not (`wanted`).
+async fn hears(client: &mut Client, channel: &Target, address: &str, wanted: bool) {
+    hearers_until(client, channel, |hearers| {
+        hearers.iter().any(|h| h.address == address) == wanted
+    })
+    .await;
+}
+
+/// A guest pass ends while only a plain member of the channel is
+/// online: no Admin or Owner. The server asks that member's device,
+/// which takes the guest out on what the guest signed, and the guest's
+/// device gets no key after that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_pass_ends_with_only_a_plain_member_online() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    join_with_link(&mut kim, &mut bo, "Den").await;
+    let (pass, _) = invite_link(
+        &mut kim,
+        "Den",
+        engine::LinkTerms {
+            uses: Some(1),
+            guest: Some(8),
+            ..engine::LinkTerms::default()
+        },
+    )
+    .await;
+    sam.send(Command::JoinLink(pass));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    hears(&mut bo, &den, "sam@example.org", true).await;
+    // Kim, the channel's Owner, goes away.
+    close(&mut kim).await;
+
+    sam.wait_up_to(
+        Duration::from_secs(30),
+        |e| matches!(e, Event::Say(t) if t.starts_with("Your guest pass for Den ended.")),
+    )
+    .await;
+    // Bo's device took Sam out, as the server asked.
+    hears(&mut bo, &den, "sam@example.org", false).await;
+    for _ in 0..300 {
+        if !hub.carried_by("Bo").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!hub.carried_by("Bo").is_empty());
+    send_when_taken(&mut bo, &den, "after the pass").await;
+    drop(kim);
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    let got = kim
+        .wait_up_to(
+            Duration::from_secs(30),
+            |e| matches!(e, Event::Item { item, .. } if !item.own && text_of(e).as_deref() == Some("after the pass")),
+        )
+        .await;
+    assert_eq!(text_of(&got).as_deref(), Some("after the pass"));
+    while let Ok(Some(e)) =
+        tokio::time::timeout(Duration::from_millis(1500), sam.events.recv()).await
+    {
+        assert_ne!(text_of(&e).as_deref(), Some("after the pass"), "{e:?}");
+    }
+}
+
+/// Waits until `client` counts `wanted` devices of `address` in
+/// `channel`.
+async fn devices_of(client: &mut Client, channel: &Target, address: &str, wanted: u32) {
+    hearers_until(client, channel, |hearers| {
+        hearers
+            .iter()
+            .find(|h| h.address == address)
+            .map_or(0, |h| h.devices)
+            == wanted
+    })
+    .await;
+}
+
+/// Kim loses her phone and forgets it from her laptop. The laptop
+/// signs a list of her devices without the phone, and the phone's
+/// places are taken out of every channel it was in, though it never
+/// comes back to leave.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_device_is_cut_from_every_channel_by_the_accounts_other_device() {
+    let server = start_server().await;
+    let mut laptop = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let lobby = share_channel(&mut laptop, &mut sam, "Lobby").await;
+    laptop.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    laptop.wait(|e| *e == Event::Secured(den.clone())).await;
+    join_with_link(&mut laptop, &mut sam, "Den").await;
+
+    let mut phone = Client::start(&server, "Kim", PASSWORD);
+    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    else {
+        unreachable!()
+    };
+    laptop.wait(|e| *e == Event::LinkRequested).await;
+    laptop.send(Command::LinkDevice(code));
+    phone.wait(|e| *e == Event::Linked).await;
+    phone
+        .wait_all(&[&|e| *e == Event::Secured(lobby.clone()), &|e| {
+            *e == Event::Secured(den.clone())
+        }])
+        .await;
+    for channel in [&lobby, &den] {
+        devices_of(&mut sam, channel, "kim@example.org", 2).await;
+    }
+    // The phone is lost: it never connects again.
+    drop(phone);
+    laptop.send(Command::Send(ClientMessage::ListDevices));
+    let Event::Devices(devices) = laptop
+        .wait(|e| matches!(e, Event::Devices(d) if d.len() == 2))
+        .await
+    else {
+        unreachable!()
+    };
+    let lost = devices.iter().find(|d| !d.this_device).unwrap().id;
+    laptop.send(Command::Send(ClientMessage::ForgetDevice {
+        device: Some(lost),
+    }));
+    for channel in [&lobby, &den] {
+        devices_of(&mut sam, channel, "kim@example.org", 1).await;
+    }
+}
+
+/// The server's staff delete Sam's account. The server signs that it
+/// closed it, and the members' devices take Sam's devices out of every
+/// channel he was in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_account_leaves_every_group() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    join_with_link(&mut kim, &mut sam, "Den").await;
+    for channel in [&lobby, &den] {
+        hears(&mut kim, channel, "sam@example.org", true).await;
+    }
+    close(&mut sam).await;
+    server.run(&["user", "delete", "Sam"], "");
+    for channel in [&lobby, &den] {
+        hears(&mut kim, channel, "sam@example.org", false).await;
+    }
+}
+
+/// Sam leaves a channel for good. What his device signs to leave goes
+/// to the members, and the first of their devices the server asks
+/// takes his place out at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leave_removes_the_place_at_once() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    join_with_link(&mut kim, &mut sam, "Den").await;
+    hears(&mut kim, &den, "sam@example.org", true).await;
+    sam.send(Command::Remove(den.clone()));
+    sam.wait_lists(|channels, _| !channels.iter().any(|c| c.name == "Den"))
+        .await;
+    hears(&mut kim, &den, "sam@example.org", false).await;
+}
+
+/// The server ([`RogueHub`]) asks Kim's device to carry out changes it
+/// made up: a kick nobody on the staff signed, a closure no server
+/// signed, a leave Sam's device did not sign, and a device list Sam's
+/// account did not sign. Kim's device refuses each, and takes nobody
+/// out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_sending_false_dues_removes_nobody() {
+    use hermod_proto::due::{ActionKind, ClosureKind, Due, ServerAccountClosure, SignedLeave};
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    hears(&mut kim, &lobby, "sam@example.org", true).await;
+    let room = RoomKey::for_channel("Lobby", "example.org", hermod_proto::Reach::Local).id();
+    let stranger = hermod_e2ee::AccountSecret::generate();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let sam_address = "sam@example.org";
+    let dues = [
+        Due::Kicked {
+            action: Box::new(stranger.sign_channel_action(
+                &room,
+                (b"group", 1),
+                sam_address,
+                ActionKind::Kick,
+                now,
+            )),
+        },
+        Due::Closed {
+            closure: ServerAccountClosure {
+                account: sam_address.into(),
+                kind: ClosureKind::Deleted,
+                at: now,
+                key: "made-up".into(),
+                signature: vec![7; 64],
+            },
+        },
+        Due::Left {
+            leave: SignedLeave {
+                room: room.clone(),
+                group: b"group".to_vec(),
+                leaf: 1,
+                at: now,
+                signature: vec![7; 64],
+            },
+        },
+        Due::Devices {
+            address: sam_address.into(),
+            list: stranger.sign_device_list(sam_address, 99, Vec::new()),
+        },
+    ];
+    for (n, due) in dues.into_iter().enumerate() {
+        hub.tell(
+            "Kim",
+            hermod_proto::RoomEvent::Due {
+                room: room.clone(),
+                id: 9_000 + n as u64,
+                carry: true,
+                due,
+            },
+        );
+    }
+    for _ in 0..300 {
+        if hub
+            .refused_by("Kim")
+            .iter()
+            .filter(|(n, _)| *n >= 9_000)
+            .count()
+            >= 4
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Only the made-up ones: the server's own may be refused too.
+    let mut refused = hub.refused_by("Kim");
+    refused.retain(|(n, _)| *n >= 9_000);
+    refused.sort_by_key(|(n, _)| *n);
+    assert_eq!(
+        refused.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        [9_000, 9_001, 9_002, 9_003],
+        "{refused:?}"
+    );
+    // Nobody went: Sam still hears, and hears what Kim says.
+    let hearers = hearers_of(&mut kim, &lobby).await;
+    assert!(
+        hearers.iter().any(|h| h.address == sam_address),
+        "{hearers:?}"
+    );
+    send_when_taken(&mut kim, &lobby, "still here").await;
+    let got = sam
+        .wait_up_to(
+            Duration::from_secs(30),
+            |e| matches!(e, Event::Item { item, .. } if !item.own && text_of(e).as_deref() == Some("still here")),
+        )
+        .await;
+    assert_eq!(text_of(&got).as_deref(), Some("still here"));
+}
+
+/// Kim kicks Sam from an invite-only channel while the server drops her
+/// device's changes, so his device stays in the encrypted group. He
+/// comes back on a new device, with a new invite link, and puts the old
+/// one away. An hour later Kim's device carries the kick out: it takes
+/// out the old device, which was there before the kick, and not the new
+/// one, which came in after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kick_carried_out_an_hour_late_spares_a_device_that_came_back() {
+    let mut server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let kim_store = dir.path().join("kim.db");
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &kim_store).await;
+    let mut laptop = Client::logged_in(&hub.addr, "Sam").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    join_with_link(&mut kim, &mut laptop, "Den").await;
+    devices_of(&mut kim, &den, "sam@example.org", 1).await;
+
+    // The kick goes through; Kim's change to the group does not.
+    hub.drops_changes_of(Some("Kim"));
+    kim.send(Command::Moderate {
+        channel: "Den".into(),
+        what: Moderate::Kick("Sam".into()),
+    });
+    laptop.wait_say("You were kicked from Den.").await;
+    // Sam links a phone, which comes in with a new link, and puts the
+    // laptop away.
+    let mut phone = Client::start_with(Login {
+        server: hub.addr.clone(),
+        username: "Sam".into(),
+        secret: Secret::Password(PASSWORD.into()),
+        remember_as: None,
+        key_store: Some(dir.path().join("phone.db")),
+        keep_trying: false,
+    });
+    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    else {
+        unreachable!()
+    };
+    laptop.wait(|e| *e == Event::LinkRequested).await;
+    laptop.send(Command::LinkDevice(code));
+    phone.wait(|e| *e == Event::Linked).await;
+    phone
+        .wait_lists(|channels, _| channels.iter().any(|c| c.name == "Den"))
+        .await;
+    join_with_link(&mut kim, &mut phone, "Den").await;
+    devices_of(&mut kim, &den, "sam@example.org", 2).await;
+    close(&mut laptop).await;
+    drop(laptop);
+    close(&mut kim).await;
+    drop(kim);
+
+    // An hour on, Kim's device is back, and nothing is dropped.
+    server.start_again_with_clock(3600).await;
+    hub.drops_changes_of(None);
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &kim_store).await;
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    devices_of(&mut kim, &den, "sam@example.org", 1).await;
+    send_when_taken(&mut kim, &den, "welcome back").await;
+    let got = phone
+        .wait_up_to(
+            Duration::from_secs(30),
+            |e| matches!(e, Event::Item { item, .. } if !item.own && text_of(e).as_deref() == Some("welcome back")),
+        )
+        .await;
+    assert_eq!(text_of(&got).as_deref(), Some("welcome back"));
 }
