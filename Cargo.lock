@@ -2745,7 +2745,6 @@ name = "hermod-mobile"
 version = "0.1.0"
 dependencies = [
  "hermod-core",
- "hermod-e2ee",
  "hermod-proto",
  "jni 0.22.4",
  "parking_lot 0.12.5",

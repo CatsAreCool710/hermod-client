@@ -24,9 +24,6 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 #[cfg(target_os = "android")]
 mod android;
-mod checks;
-
-pub use checks::{check_storage, check_tls};
 
 uniffi::setup_scaffolding!();
 
@@ -38,9 +35,6 @@ pub enum MobileError {
     /// The app's credential store failed.
     #[error("{0}")]
     KeySafe(String),
-    /// A self-check found a problem (see `checks`).
-    #[error("{0}")]
-    Check(String),
     /// A browser login could not start or finish: what to show.
     #[error("{0}")]
     Login(String),
@@ -52,15 +46,10 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for MobileError {
     }
 }
 
-/// This build's version, and the build in full for bug reports.
+/// This build's version.
 #[uniffi::export]
 pub fn version() -> String {
     hermod_core::VERSION.to_string()
-}
-
-#[uniffi::export]
-pub fn build_info() -> String {
-    hermod_core::BUILD_INFO.to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -1417,20 +1406,6 @@ mod tests {
         assert_eq!(key.down(true, false), TalkAction::Start);
         assert_eq!(key.down(true, true), TalkAction::Stop);
         assert_eq!(double_tap_ms(), 200);
-    }
-
-    #[test]
-    fn storage_check_uses_the_apps_safe() {
-        let (_one, dir, safe) = app();
-        let said = check_storage().unwrap();
-        assert!(said.starts_with("The encrypted history works"), "{said}");
-        // The key went to the safe, never to a file, and is gone again.
-        assert!(safe.0.lock().is_empty());
-        let keys = dir.join("keys");
-        let left: Vec<_> = std::fs::read_dir(&keys)
-            .map(|d| d.flatten().map(|e| e.file_name()).collect())
-            .unwrap_or_default();
-        assert!(left.is_empty(), "{left:?}");
     }
 
     #[test]
