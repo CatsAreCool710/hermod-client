@@ -162,7 +162,7 @@ pub enum LoginSecret {
     /// The device token saved for `username` when it last logged in
     /// with `remember_as` ([`has_saved_login`]).
     Saved,
-    /// A `heimdall://login?...` link from the account page; its address
+    /// A `hermod://login?...` link from the account page; its address
     /// and server are used when `username` and `server` are empty.
     Link {
         link: String,
@@ -344,7 +344,7 @@ impl BrowserLogin {
     }
 }
 
-/// What a `heimdall://login?...` link is for, to show before using it
+/// What a `hermod://login?...` link is for, to show before using it
 /// ([`LoginSecret::Link`]). Its token stays in the engine.
 #[derive(uniffi::Record)]
 pub struct LoginLinkInfo {
@@ -1354,7 +1354,7 @@ mod tests {
     #[test]
     fn login_links_are_read() {
         assert!(parse_login_link("https://example.org".into()).is_none());
-        let link = "heimdall://login?address=kim%40example.org&server=wss%3A%2F%2Fheimdall.example.org&token=abc";
+        let link = "hermod://login?address=kim%40example.org&server=wss%3A%2F%2Fheimdall.example.org&token=abc";
         let info = parse_login_link(link.into()).expect("a login link");
         assert_eq!(info.address, "kim@example.org");
         let login = engine::Login::try_from(LoginInfo {

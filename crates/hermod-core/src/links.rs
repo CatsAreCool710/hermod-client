@@ -1,11 +1,11 @@
-//! Staying logged in, and opening `heimdall://` links: login links,
+//! Staying logged in, and opening `hermod://` links: login links,
 //! server invitations and channel links ([`parse_link`]).
 //!
 //! A device token from the server is kept in the system's credential store
 //! (Windows Credential Manager, the Secret Service on Linux, the Keychain on
 //! macOS), never in a plain settings file.
 //!
-//! `heimdall://login?...` links from the account web page open this app:
+//! `hermod://login?...` links from the account web page open this app:
 //! it registers itself for the scheme for the current user only.
 //!
 //! A portable copy (one with a `data` folder next to the program) keeps
@@ -26,6 +26,9 @@ use crate::secret::Hidden;
 // The name of the system credential store's entries (none on Android).
 #[cfg_attr(target_os = "android", allow(dead_code))]
 const SERVICE: &str = "Heimdall";
+
+/// The scheme of every link, as it starts one: in any letter case.
+pub const SCHEME: &str = "hermod:";
 
 /// The folder beside the program that makes a copy portable, and holds
 /// all it keeps. The installer never makes one.
@@ -551,7 +554,7 @@ pub fn device_label() -> String {
     }
 }
 
-/// Makes `heimdall://` links open this program, for the current user.
+/// Makes `hermod://` links open this program, for the current user.
 /// Cheap to call on every start; only writes when something changed.
 pub fn register_scheme() -> Result<(), String> {
     if portable_dir().is_some() {
@@ -599,7 +602,7 @@ mod platform {
         let exec = super::desktop_exec(exe);
         let desktop = format!(
             "[Desktop Entry]\nType=Application\nName=Heimdall\nComment=Push-to-talk\nExec={exec} %u\n\
-             NoDisplay=true\nMimeType=x-scheme-handler/heimdall;\n"
+             NoDisplay=true\nMimeType=x-scheme-handler/hermod;\n"
         );
         if std::fs::read_to_string(&file).ok().as_deref() == Some(desktop.as_str()) {
             return Ok(());
@@ -610,7 +613,7 @@ mod platform {
             .args([
                 "default",
                 "heimdall-links.desktop",
-                "x-scheme-handler/heimdall",
+                "x-scheme-handler/hermod",
             ])
             .status();
         Ok(())
@@ -750,7 +753,7 @@ pub fn link_server_host(server: &str, address: &str) -> Result<String, String> {
     }
 }
 
-/// Any `heimdall://` link someone pastes or opens.
+/// Any `hermod://` link someone pastes or opens.
 #[derive(Clone, PartialEq, Eq)]
 pub enum HermodLink {
     /// Logs the app in, from the account web page: works like a password.
@@ -800,7 +803,7 @@ impl HermodLink {
     }
 }
 
-/// The `heimdall:` link in pasted text, as it comes from mail, chat or a
+/// The `hermod:` link in pasted text, as it comes from mail, chat or a
 /// web page: the first word that is one, without the angle brackets,
 /// quotes or punctuation around it.
 fn link_in(text: &str) -> Option<&str> {
@@ -814,8 +817,8 @@ fn link_in(text: &str) -> Option<&str> {
             })
         })
         .find(|word| {
-            word.get(..9)
-                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("heimdall:"))
+            word.get(..SCHEME.len())
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
         })
 }
 
@@ -825,7 +828,7 @@ fn link_in(text: &str) -> Option<&str> {
 pub fn parse_link(text: &str) -> Option<HermodLink> {
     let link = link_in(text)?;
     // The scheme may come in capitals from some mail programs.
-    let link = format!("heimdall:{}", &link[9..]);
+    let link = format!("{SCHEME}{}", &link[SCHEME.len()..]);
     if let Some(login) = crate::engine::parse_login_link(&link) {
         return Some(HermodLink::Login(login));
     }
@@ -855,7 +858,7 @@ pub fn invite_code(text: &str) -> Option<(String, Option<hermod_proto::InviteLin
 pub fn holds_secret_link(text: &str) -> bool {
     // Anywhere in the text, in any case, with any slashes or none.
     let lower = text.to_ascii_lowercase();
-    lower.match_indices("heimdall:").any(|(at, scheme)| {
+    lower.match_indices("hermod:").any(|(at, scheme)| {
         let rest = lower[at + scheme.len()..].trim_start_matches(['/', '\\']);
         rest.starts_with("login") || rest.starts_with("invite")
     }) || matches!(
@@ -872,7 +875,7 @@ pub fn holds_secret_link(text: &str) -> bool {
 /// programs would see the ticket.
 pub fn holds_ticket_link(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    lower.match_indices("heimdall:").any(|(at, scheme)| {
+    lower.match_indices("hermod:").any(|(at, scheme)| {
         let rest = lower[at + scheme.len()..].trim_start_matches(['/', '\\']);
         let link = rest.split_whitespace().next().unwrap_or_default();
         ["channel", "local-channel", "contact"]
@@ -889,7 +892,7 @@ pub fn holds_ticket_link(text: &str) -> bool {
 /// like a password ([`holds_secret_link`]), or one that carries a
 /// ticket or a channel's key ([`holds_ticket_link`]). Any program of
 /// any user can list processes and read their command lines for as
-/// long as they run. The system hands a `heimdall:` link to its
+/// long as they run. The system hands a `hermod:` link to its
 /// handler on the command line and in no other way, so the copy it
 /// starts is not the one that runs on: it gives the link to the copy
 /// that runs, over the channel only this user's copies share, and ends.
@@ -940,16 +943,16 @@ mod tests {
 
     #[test]
     fn every_kind_of_link_is_read_from_pasted_text() {
-        let login = "heimdall://login?address=kim%40example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&token=abc";
-        let invite = "heimdall://invite?domain=example.org&code=abcdefghijklmnopqrstuv";
-        let channel = "heimdall://channel/example.org/Book%20club";
+        let login = "hermod://login?address=kim%40example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&token=abc";
+        let invite = "hermod://invite?domain=example.org&code=abcdefghijklmnopqrstuv";
+        let channel = "hermod://channel/example.org/Book%20club";
         for pasted in [
             login.to_string(),
             format!("  {login}\n"),
             format!("<{login}>"),
             format!("Here you go: <{login}>."),
             format!("\"{login}\""),
-            login.replace("heimdall:", "HEIMDALL:"),
+            login.replace("hermod:", "HERMOD:"),
         ] {
             let Some(HermodLink::Login(l)) = parse_link(&pasted) else {
                 panic!("{pasted}")
@@ -978,7 +981,7 @@ mod tests {
             "channel join {channel}#AAECAwQFBgcICQoLDA0ODw"
         )));
         assert!(holds_ticket_link(
-            "HEIMDALL:local-channel/example.org/Club#broken"
+            "HERMOD:local-channel/example.org/Club#broken"
         ));
         assert!(!holds_ticket_link("msg Sam: see #General@example.org"));
         assert_eq!(
@@ -987,7 +990,7 @@ mod tests {
         );
         // A contact link names whom it is for, and keeps its ticket
         // out of what it says of itself.
-        let contact = "heimdall://contact/example.org/kim#AAECAwQFBgcICQoLDA0ODw";
+        let contact = "hermod://contact/example.org/kim#AAECAwQFBgcICQoLDA0ODw";
         let Some(found @ HermodLink::Contact(_)) = parse_link(&format!("<{contact}>")) else {
             panic!("{contact}")
         };
@@ -995,7 +998,7 @@ mod tests {
         assert!(holds_ticket_link(contact) && !holds_secret_link(contact));
         // Neither kind stays on the command line of the app as it
         // runs. A link to a public channel may.
-        for link in [contact, invite, "heimdall://login?token=abc"] {
+        for link in [contact, invite, "hermod://login?token=abc"] {
             assert!(leaves_command_line(link), "{link}");
         }
         assert!(leaves_command_line(&format!(
@@ -1004,7 +1007,7 @@ mod tests {
         assert!(!leaves_command_line(channel));
         assert!(!leaves_command_line("--quit"));
         assert!(!format!("{found:?}").contains("AAECAwQF"));
-        assert_eq!(parse_link("heimdall://contact/example.org/kim"), None);
+        assert_eq!(parse_link("hermod://contact/example.org/kim"), None);
         // What a link says of itself never holds its secret.
         let login = parse_link(login).unwrap();
         assert_eq!(
@@ -1018,25 +1021,25 @@ mod tests {
             "",
             "hello there",
             "https://example.org/account",
-            "heimdall:",
-            "heimdall://",
-            "heimdall://nothing?x=1",
-            "heimdall://login?address=kim%40example.org",
-            "heimdall://invite?domain=example.org&code=short",
-            "heimdall://channel/example.org",
-            "heimdall\u{fffd}://login",
+            "hermod:",
+            "hermod://",
+            "hermod://nothing?x=1",
+            "hermod://login?address=kim%40example.org",
+            "hermod://invite?domain=example.org&code=short",
+            "hermod://channel/example.org",
+            "hermod\u{fffd}://login",
             "\u{1f600}\u{1f600}\u{1f600}",
         ] {
             assert_eq!(parse_link(garbage), None, "{garbage}");
         }
         // A broken login or invitation link is still kept out of sight.
-        assert!(holds_secret_link("heimdall://login?address=x"));
-        assert!(holds_secret_link("<heimdall://invite?code=x>"));
+        assert!(holds_secret_link("hermod://login?address=x"));
+        assert!(holds_secret_link("<hermod://invite?code=x>"));
         // However it is written, wherever it is in the text.
-        assert!(holds_secret_link("HEIMDALL:LOGIN?address=x"));
-        assert!(holds_secret_link("see:heimdall:///invite?code=x"));
-        assert!(holds_secret_link("link=heimdall:\\login"));
-        assert!(!holds_secret_link("heimdall://channel/general@example.org"));
+        assert!(holds_secret_link("HERMOD:LOGIN?address=x"));
+        assert!(holds_secret_link("see:hermod:///invite?code=x"));
+        assert!(holds_secret_link("link=hermod:\\login"));
+        assert!(!holds_secret_link("hermod://channel/general@example.org"));
     }
 
     #[test]
@@ -1046,11 +1049,11 @@ mod tests {
             Some(("abcdefghijklmnop".to_string(), None))
         );
         let (code, link) =
-            invite_code("heimdall://invite?domain=example.org&code=abcdefghijklmnop").unwrap();
+            invite_code("hermod://invite?domain=example.org&code=abcdefghijklmnop").unwrap();
         assert_eq!(code, "abcdefghijklmnop");
         assert_eq!(link.unwrap().domain, "example.org");
         assert_eq!(invite_code("too short"), None);
-        assert_eq!(invite_code("heimdall://channel/example.org/x"), None);
+        assert_eq!(invite_code("hermod://channel/example.org/x"), None);
     }
 
     #[test]

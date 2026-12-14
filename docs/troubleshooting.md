@@ -94,7 +94,7 @@ with `journalctl --user -u heimdall -f`.
 
 ### "Could not find the Heimdall server for example.org"
 
-The app could not read `https://example.org/.well-known/heimdall`. Check
+The app could not read `https://example.org/.well-known/hermod`. Check
 the address is typed in full, and that whoever runs the server has set
 up discovery. For a test server, give the server yourself; see
 [your address and the server](logging-in.md#your-address-and-the-server).
@@ -384,7 +384,7 @@ only](other-servers.md#channels-on-your-server-only).
 
 ### "That link is for a channel that is on example.org only. People on other servers cannot join it."
 
-The link starts with `heimdall://local-channel/`, and your account is
+The link starts with `hermod://local-channel/`, and your account is
 on another server. Ask whoever sent it whether one of the channel's
 Owners can open the channel to other servers, and then for a new link.
 
@@ -551,7 +551,7 @@ computer kept of your conversations, and nothing else.
 
 ## Links do not open the app
 
-- A portable copy does not register itself for `heimdall://` links, so
+- A portable copy does not register itself for `hermod://` links, so
   nothing opens it when you follow one. If an installed copy has
   registered itself on the computer, the link opens that copy.
   Otherwise nothing opens the link. Copy the link and choose **File >

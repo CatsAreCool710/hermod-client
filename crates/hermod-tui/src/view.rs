@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn the_sign_up_screen_hides_passwords_and_the_invitation() {
         let mut m = Model::new(true);
-        m.paste("heimdall://invite?domain=example.org&code=abcdefghijklmnop");
+        m.paste("hermod://invite?domain=example.org&code=abcdefghijklmnop");
         m.paste("kim");
         m.login.password.set("pw");
         m.login.again.set("pw");
@@ -587,7 +587,7 @@ mod tests {
             crossterm::event::KeyCode::Esc,
             crossterm::event::KeyModifiers::NONE,
         ));
-        m.paste("heimdall://login?address=kim%40example.org&token=abc");
+        m.paste("hermod://login?address=kim%40example.org&token=abc");
         let (rows, _) = screen(&mut m);
         // Scrolled sideways, as it is longer than the row.
         assert!(rows[19].ends_with("********"), "{}", rows[19]);

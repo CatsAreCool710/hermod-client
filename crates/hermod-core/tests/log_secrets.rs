@@ -175,7 +175,7 @@ async fn nothing_secret_is_logged_even_at_trace() {
     // A login link, as pasted or opened from the web page, and the login
     // with its token.
     let link = format!(
-        "heimdall://login?address=Kim%40example.org&server=ws%3A%2F%2F{}%2Fws&token={}",
+        "hermod://login?address=Kim%40example.org&server=ws%3A%2F%2F{}%2Fws&token={}",
         server.addr.replace(':', "%3A"),
         new_token.expose()
     );

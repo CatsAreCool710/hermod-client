@@ -10,7 +10,7 @@ use jni::objects::{JClass, JObject};
 
 /// `HermodNative.initTls(context)` in the app: once, at start, before any
 /// connection.
-#[jni_mangle("fail.terrible.dev.heimdall.engine.HermodNative")]
+#[jni_mangle("fail.terrible.dev.hermod.engine.HermodNative")]
 pub fn init_tls<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,

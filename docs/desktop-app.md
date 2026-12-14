@@ -48,7 +48,7 @@ window says "Not logged in". The same is spoken.
 - **Two-step verification.** If your account has an authenticator app on,
   a dialog asks for its 6-digit code or a backup code after the password.
   Cancel stops the login.
-- **Links.** A `heimdall://` link pasted into the Address box is taken out
+- **Links.** A `hermod://` link pasted into the Address box is taken out
   of the box at once, never shown, and opened. A login link logs in
   after asking. An invite link opens Create a new account with the
   server and code filled in. A channel link is saved and joined once
@@ -60,7 +60,7 @@ window says "Not logged in". The same is spoken.
 
 ### Links opened from a browser or another program
 
-When you follow a `heimdall://` link in a browser or another program,
+When you follow a `hermod://` link in a browser or another program,
 a Windows or Linux desktop starts the app with the link. That copy of
 the app does not keep a link that holds a secret. These links hold
 one:
@@ -88,7 +88,7 @@ not have the link on its command line, where other programs on the
 computer could read it. For the short time the first copy runs, the
 link is on its command line, because that is how the desktop hands a
 link over: Windows and the Linux desktops start the program that is
-registered for `heimdall://` links with the link as its argument.
+registered for `hermod://` links with the link as its argument.
 Nothing the app does changes that. While that copy runs:
 
 - Other programs that run as you can read its command line.
@@ -108,7 +108,7 @@ app.
 Pasting a link into the app with **File > Paste a link** never puts it
 on a command line.
 
-A portable copy of the app does not register itself for `heimdall://`
+A portable copy of the app does not register itself for `hermod://`
 links. When you follow a link in a browser or another program, nothing
 starts the portable copy, and a portable copy that is running does not
 get the link. If an installed copy has registered itself on the

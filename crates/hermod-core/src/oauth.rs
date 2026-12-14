@@ -512,7 +512,7 @@ mod tests {
                 };
                 let path = request.url().split('?').next().unwrap_or("").to_string();
                 let response = match path.as_str() {
-                    "/.well-known/heimdall" => json(
+                    "/.well-known/hermod" => json(
                         serde_json::json!({
                             "domain": "example.org",
                             "websocket": format!("ws://127.0.0.1:{port}/ws"),

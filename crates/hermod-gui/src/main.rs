@@ -2742,7 +2742,7 @@ fn action(app: &Shared, id: i32) {
             if let Some(text) = ask(&frame, question, "Join channel") {
                 if account::pasted_link(&text) {
                     account::open_link(app, &text, false);
-                } else if text.trim().to_lowercase().starts_with("heimdall:") {
+                } else if text.trim().to_lowercase().starts_with("hermod:") {
                     app.borrow().send(Command::AskJoinLink(text));
                 } else {
                     app.borrow().send(Command::AddChannel(text));
@@ -5396,14 +5396,14 @@ fn settings() -> Config {
     )
 }
 
-/// The first argument that is a `heimdall:` link, in any case: as when
+/// The first argument that is a `hermod:` link, in any case: as when
 /// the system opens one from the web or a mail, a login link, an
 /// invitation, a contact link or a channel link.
 fn link_in_args(mut args: impl Iterator<Item = String>) -> Option<String> {
     args.find(|a| {
         a.trim_start()
-            .get(..9)
-            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("heimdall:"))
+            .get(..hermod_core::links::SCHEME.len())
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case(hermod_core::links::SCHEME))
     })
 }
 
@@ -5646,7 +5646,7 @@ fn main() {
         if let Some(checker) = checker {
             Box::leak(Box::new(checker));
         }
-        // Make heimdall:// links (logins, invitations, channels) open this
+        // Make hermod:// links (logins, invitations, channels) open this
         // app. Harmless if it fails.
         let _ = links::register_scheme();
         notifications::register();
@@ -6496,7 +6496,7 @@ mod tests {
 
     #[test]
     fn ipc_text_from_windows_is_utf16() {
-        let link = "heimdall://login?address=kim%40example.org&token=abc";
+        let link = "hermod://login?address=kim%40example.org&token=abc";
         let mut data = utf16(link);
         data.extend([0, 0]);
         assert_eq!(ipc_text(&data, IPCFormat::UnicodeText), link);
@@ -6517,22 +6517,22 @@ mod tests {
             Some(format!("heimdall {}", hermod_core::VERSION))
         );
         assert!(version(&["--version"]).unwrap().contains(", commit "));
-        assert_eq!(version(&["heimdall://x"]), None);
+        assert_eq!(version(&["hermod://x"]), None);
         let args = |list: &[&str]| wants_quit(list.iter().map(|a| a.to_string()));
         assert!(args(&["--quit"]));
         assert!(args(&["--QUIT "]));
         assert!(!args(&[]));
-        assert!(!args(&["heimdall://channel/heimdall.test/quit"]));
+        assert!(!args(&["hermod://channel/heimdall.test/quit"]));
     }
 
     #[test]
     fn every_kind_of_link_is_taken_from_the_command_line() {
         let args = |list: &[&str]| link_in_args(list.iter().map(|a| a.to_string()));
         for link in [
-            "heimdall://login?address=kim%40heimdall.test&token=abc",
-            "heimdall://invite?domain=heimdall.test&code=abcdefghijklmnop",
-            "heimdall://channel/heimdall.test/Book%20club",
-            "HEIMDALL://channel/heimdall.test/x",
+            "hermod://login?address=kim%40heimdall.test&token=abc",
+            "hermod://invite?domain=heimdall.test&code=abcdefghijklmnop",
+            "hermod://channel/heimdall.test/Book%20club",
+            "HERMOD://channel/heimdall.test/x",
         ] {
             assert_eq!(args(&["--flag", link]).as_deref(), Some(link));
         }
@@ -6549,13 +6549,13 @@ mod tests {
             let args: Vec<String> = list.iter().map(|a| a.to_string()).collect();
             start_plan(&args, another_runs)
         };
-        let public = "heimdall://channel/heimdall.test/Book%20club";
+        let public = "hermod://channel/heimdall.test/Book%20club";
         let invite_only =
-            "heimdall://channel/heimdall.test/Den#AAECAwQFBgcICQoLDA0ODw.AAAAAAAAAAAAAAAAAAAAAA";
-        let local = "heimdall://local-channel/heimdall.test/Den#AAECAwQFBgcICQoLDA0ODw";
-        let contact = "heimdall://contact/heimdall.test/kim#AAECAwQFBgcICQoLDA0ODw";
-        let login = "heimdall://login?address=kim%40heimdall.test&token=abc";
-        let invite = "heimdall://invite?domain=heimdall.test&code=abcdefghijklmnop";
+            "hermod://channel/heimdall.test/Den#AAECAwQFBgcICQoLDA0ODw.AAAAAAAAAAAAAAAAAAAAAA";
+        let local = "hermod://local-channel/heimdall.test/Den#AAECAwQFBgcICQoLDA0ODw";
+        let contact = "hermod://contact/heimdall.test/kim#AAECAwQFBgcICQoLDA0ODw";
+        let login = "hermod://login?address=kim%40heimdall.test&token=abc";
+        let invite = "hermod://invite?domain=heimdall.test&code=abcdefghijklmnop";
         // Another copy runs: it gets whatever this one was started with.
         for link in [public, invite_only, local, contact, login, invite] {
             assert_eq!(plan(&[link], true), Start::Tell(link.to_string()));

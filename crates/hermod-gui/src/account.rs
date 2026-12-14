@@ -1,7 +1,7 @@
 //! Account dialogs: creating an account, logging in through the browser
 //! (in the browser here, or approved on another device with a code),
 //! changing the password, second factors (authenticator app, backup codes,
-//! passkeys), the devices that stay logged in, and server invitations. Also what to do with a `heimdall://` link, pasted or
+//! passkeys), the devices that stay logged in, and server invitations. Also what to do with a `hermod://` link, pasted or
 //! opened by the system.
 //!
 //! The dialogs are made like the rest of the app: each label just before
@@ -1994,7 +1994,7 @@ mod tests {
             SignupField::Invite
         );
         // A code, or the link it came in.
-        let link = format!("heimdall://invite?domain=heimdall.test&code={CODE}");
+        let link = format!("hermod://invite?domain=heimdall.test&code={CODE}");
         for invite in [CODE.to_string(), link] {
             assert_eq!(
                 check_signup(&form("kim@heimdall.test", "password", "password", &invite))
@@ -2115,14 +2115,14 @@ mod tests {
     #[test]
     fn pasted_links_are_noticed() {
         assert!(pasted_link(&format!(
-            "heimdall://invite?domain=heimdall.test&code={CODE}"
+            "hermod://invite?domain=heimdall.test&code={CODE}"
         )));
-        assert!(pasted_link("heimdall://channel/heimdall.test/Book%20club"));
+        assert!(pasted_link("hermod://channel/heimdall.test/Book%20club"));
         assert!(pasted_link(
-            " <heimdall://login?address=kim%40heimdall.test&token=abc> "
+            " <hermod://login?address=kim%40heimdall.test&token=abc> "
         ));
         // A broken login link is a secret all the same.
-        assert!(pasted_link("heimdall://login?address=kim"));
+        assert!(pasted_link("hermod://login?address=kim"));
         for text in ["", "kim@heimdall.test", "heimdall", "https://example.org"] {
             assert!(!pasted_link(text), "{text}");
         }

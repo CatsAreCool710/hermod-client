@@ -1012,7 +1012,7 @@ impl Model {
             return vec![Action::LoginLink(link)];
         }
         let address = self.login.address.text().trim().to_string();
-        if address.to_lowercase().contains("heimdall:") {
+        if address.to_lowercase().contains("hermod:") {
             self.login.address.take();
             self.link_at_address(&address);
             return Vec::new();
@@ -1048,7 +1048,7 @@ impl Model {
     fn signup_enter(&mut self) -> Vec<Action> {
         let form = &mut self.login;
         if form.field == LoginField::Address
-            && form.address.text().to_lowercase().contains("heimdall:")
+            && form.address.text().to_lowercase().contains("hermod:")
         {
             let text = form.address.take();
             self.link_at_address(&text);
@@ -1396,7 +1396,7 @@ impl Model {
             // A link pasted at the address does what it is for.
             Screen::Login
                 if self.login.field == LoginField::Address
-                    && text.to_lowercase().contains("heimdall:") =>
+                    && text.to_lowercase().contains("hermod:") =>
             {
                 self.link_at_address(&text)
             }
@@ -2888,9 +2888,9 @@ mod tests {
         assert_eq!(m.screen, Screen::Main);
     }
 
-    const LOGIN: &str = "heimdall://login?address=kim%40example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&token=abc";
-    const INVITE: &str = "heimdall://invite?domain=example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&code=abcdefghijklmnopqrstuv";
-    const CHANNEL: &str = "heimdall://channel/example.org/Book%20club";
+    const LOGIN: &str = "hermod://login?address=kim%40example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&token=abc";
+    const INVITE: &str = "hermod://invite?domain=example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&code=abcdefghijklmnopqrstuv";
+    const CHANNEL: &str = "hermod://channel/example.org/Book%20club";
 
     fn enter(m: &mut Model) -> Vec<Action> {
         m.key(key(KeyCode::Enter))
@@ -3089,7 +3089,7 @@ mod tests {
         let made = || Event::InviteCreated {
             invite: invite.clone(),
             code: "abcdefghijklmnop".into(),
-            link: "heimdall://invite?domain=example.org&code=abcdefghijklmnop".into(),
+            link: "hermod://invite?domain=example.org&code=abcdefghijklmnop".into(),
         };
         // Made by another program working this one: not shown here.
         let before = m.log.len();

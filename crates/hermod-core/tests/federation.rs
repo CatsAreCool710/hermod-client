@@ -2258,7 +2258,7 @@ async fn a_channel_on_one_server_only_is_out_of_reach_until_its_owner_opens_it()
     else {
         unreachable!()
     };
-    assert!(link.starts_with("heimdall://local-channel/"), "{link}");
+    assert!(link.starts_with("hermod://local-channel/"), "{link}");
     kim.send(Command::JoinLink(link.clone()));
     kim.wait_say(&format!(
         "That link is for a channel that is on {ORG} only. People on other servers cannot join it."
@@ -2309,7 +2309,7 @@ async fn a_channel_on_one_server_only_is_out_of_reach_until_its_owner_opens_it()
     else {
         unreachable!()
     };
-    assert!(new_link.starts_with("heimdall://channel/"), "{new_link}");
+    assert!(new_link.starts_with("hermod://channel/"), "{new_link}");
     // The old link names a channel that is not there any more.
     let mut root = Client::logged_in(&servers[0], "Rae").await;
     root.send(Command::JoinLink(link));
@@ -2647,7 +2647,7 @@ async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
     link(&kim, Some(3600), Some(1));
     let (first, about) = made(&mut kim).await;
     assert!(
-        first.starts_with(&format!("heimdall://contact/{NET}/kim#")),
+        first.starts_with(&format!("hermod://contact/{NET}/kim#")),
         "the link names her address"
     );
     assert_eq!(
@@ -2968,7 +2968,7 @@ async fn an_owner_pairs_their_server_with_another() {
         unreachable!()
     };
     assert!(
-        ticket.starts_with(&format!("heimdall-pair:{ORG}#")),
+        ticket.starts_with(&format!("hermod-pair:{ORG}#")),
         "{about}"
     );
     assert!(

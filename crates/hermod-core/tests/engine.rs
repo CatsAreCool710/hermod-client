@@ -193,7 +193,7 @@ async fn without_a_server_the_address_needs_a_domain() {
 async fn discovery_finds_the_server_for_a_domain() {
     // Users are kim@example.net; the server answers somewhere else.
     let addr = start_server_for("example.net", true).await;
-    let doc = engine::discover_at(&format!("http://{addr}/.well-known/heimdall"))
+    let doc = engine::discover_at(&format!("http://{addr}/.well-known/hermod"))
         .await
         .unwrap();
     assert_eq!(doc.domain, "example.net");
@@ -5026,10 +5026,7 @@ async fn invite_links(client: &mut Client, channel: &str) -> Vec<hermod_proto::T
         Event::ChannelLinks { links, lines, .. } => {
             // A heading, then a line for each link, and never a link.
             assert_eq!(lines.len(), links.len() + 1, "{lines:?}");
-            assert!(
-                lines.iter().all(|l| !l.contains("heimdall://")),
-                "{lines:?}"
-            );
+            assert!(lines.iter().all(|l| !l.contains("hermod://")), "{lines:?}");
             links
         }
         _ => unreachable!(),
@@ -5648,7 +5645,7 @@ async fn a_new_channel_is_on_its_server_only() {
         unreachable!()
     };
     assert!(
-        link.starts_with("heimdall://local-channel/example.org/Lobby"),
+        link.starts_with("hermod://local-channel/example.org/Lobby"),
         "{link}"
     );
 

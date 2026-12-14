@@ -556,7 +556,7 @@ impl Highlighter for HideLinks {
     fn highlight_char(&self, line: &str, _pos: usize, kind: CmdKind) -> bool {
         // Only a line with a link in it is drawn again as it changes, so
         // everyday typing is echoed as usual.
-        kind != CmdKind::MoveCursor && line.to_lowercase().contains("heimdall:")
+        kind != CmdKind::MoveCursor && line.to_lowercase().contains("hermod:")
     }
 }
 
@@ -621,7 +621,7 @@ pub(crate) fn typed(text: &str) -> Typed {
                 what,
             }
         }
-        None if text.to_lowercase().contains("heimdall:") => Typed::BadLink,
+        None if text.to_lowercase().contains("hermod:") => Typed::BadLink,
         None => Typed::Address(text.trim().to_string()),
     }
 }
@@ -2448,13 +2448,13 @@ mod tests {
         assert!(commands::is_address("kim@heimdall.test"));
         assert!(commands::is_address("Kim@example.org"));
         assert!(!commands::is_address(
-            "heimdall://login?address=kim%40example.org&token=abc"
+            "hermod://login?address=kim%40example.org&token=abc"
         ));
     }
 
-    const LOGIN: &str = "heimdall://login?address=kim%40example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&token=abc";
-    const INVITE: &str = "heimdall://invite?domain=example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&code=abcdefghijklmnopqrstuv";
-    const CHANNEL: &str = "heimdall://channel/example.org/Book%20club";
+    const LOGIN: &str = "hermod://login?address=kim%40example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&token=abc";
+    const INVITE: &str = "hermod://invite?domain=example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&code=abcdefghijklmnopqrstuv";
+    const CHANNEL: &str = "hermod://channel/example.org/Book%20club";
 
     fn words(line: &[&str]) -> Vec<String> {
         line.iter().map(|w| w.to_string()).collect()
@@ -2540,7 +2540,7 @@ mod tests {
                 what: "That is a link to the channel Book club on example.org. You will join it once you are logged in.".into()
             }
         );
-        let contact = "heimdall://contact/example.org/kim#AAECAwQFBgcICQoLDA0ODw";
+        let contact = "hermod://contact/example.org/kim#AAECAwQFBgcICQoLDA0ODw";
         assert_eq!(
             typed(contact),
             Typed::Channel {
@@ -2549,7 +2549,7 @@ mod tests {
             }
         );
         assert_eq!(pasted(contact), Pasted::Join(contact.into()));
-        assert_eq!(typed("heimdall://nothing"), Typed::BadLink);
+        assert_eq!(typed("hermod://nothing"), Typed::BadLink);
 
         // A bare name is on the invitation's domain; another domain is not.
         assert_eq!(
@@ -2630,7 +2630,7 @@ mod tests {
             Some(TICKET_NOT_ON_COMMAND_LINE)
         );
         assert_eq!(
-            not_on_command_line("heimdall://contact/example.org/kim#AAECAwQFBgcICQoLDA0ODw"),
+            not_on_command_line("hermod://contact/example.org/kim#AAECAwQFBgcICQoLDA0ODw"),
             Some(TICKET_NOT_ON_COMMAND_LINE)
         );
         assert_eq!(not_on_command_line(LOGIN), Some(LINK_NOT_ON_COMMAND_LINE));

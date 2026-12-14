@@ -2834,7 +2834,7 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
         }
         "ask" => Input::Engine(Command::AskToJoin(args.to_string())),
         // The app says what the channel is and asks before joining.
-        "join" | "add" if args.to_lowercase().starts_with("heimdall:") => {
+        "join" | "add" if args.to_lowercase().starts_with("hermod:") => {
             Input::Engine(Command::AskJoinLink(args.to_string()))
         }
         "join" | "add" if !args.is_empty() => Input::Engine(Command::AddChannel(args.to_string())),
@@ -5909,7 +5909,7 @@ mod tests {
             ]
         );
         assert!(matches!(
-            run("channel join heimdall://channel/example.org/Lab", None),
+            run("channel join hermod://channel/example.org/Lab", None),
             Input::Engine(Command::AskJoinLink(_))
         ));
         assert!(matches!(
@@ -6426,14 +6426,14 @@ mod tests {
         assert!(matches!(run("server pair soon", None), Input::Say(_)));
         // The ticket on a line of its own, then what to do with it.
         let made = Event::PairTicket {
-            ticket: "heimdall-pair:example.org#AAECAwQFBgcICQoLDA0ODw".into(),
+            ticket: "hermod-pair:example.org#AAECAwQFBgcICQoLDA0ODw".into(),
             about: "It pairs one server with example.org, once.".into(),
         };
         let lines = event_lines(&made, false);
         assert_eq!(
             lines,
             [
-                "Pairing ticket: heimdall-pair:example.org#AAECAwQFBgcICQoLDA0ODw",
+                "Pairing ticket: hermod-pair:example.org#AAECAwQFBgcICQoLDA0ODw",
                 "It pairs one server with example.org, once."
             ]
         );
@@ -7084,11 +7084,11 @@ mod tests {
             crate::engine::link_question(&text.parse::<hermod_proto::ChannelLink>().unwrap())
         };
         assert_eq!(
-            link("heimdall://channel/example.org/test"),
+            link("hermod://channel/example.org/test"),
             "Join test? One of example.org's public channels."
         );
         assert_eq!(
-            link("heimdall://local-channel/example.org/test"),
+            link("hermod://local-channel/example.org/test"),
             "Join test? One of example.org's public channels."
         );
         let invitation = crate::engine::InvitationInfo {

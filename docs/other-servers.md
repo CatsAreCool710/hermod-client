@@ -61,8 +61,8 @@ too: "A channel written with & is on one server only, and has no server
 in its address. Type &General, or #General@example.org for a channel
 that other servers can reach."
 
-Channel links start with `heimdall://channel/`, or with
-`heimdall://local-channel/` for a channel that is on one server only.
+Channel links start with `hermod://channel/`, or with
+`hermod://local-channel/` for a channel that is on one server only.
 They have neither sign in them.
 
 The conversations list never shows a sign. A channel's row names its
@@ -865,7 +865,7 @@ requests and channel invites from**. In the terminal clients, it is
 A contact link lets whoever holds it send you a contact request,
 whatever you chose above. It does not add them: the request waits for
 your answer, as any contact request does. A link looks like
-`heimdall://contact/example.org/kim#` followed by a ticket, which is
+`hermod://contact/example.org/kim#` followed by a ticket, which is
 a random secret your app makes.
 
 Each link has three limits, which you choose when you make it.

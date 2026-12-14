@@ -7,4 +7,4 @@ Exec=heimdall %u
 Terminal=false
 Categories=Network;Chat;AudioVideo;
 Keywords=ptt;push-to-talk;walkie-talkie;voice;
-MimeType=x-scheme-handler/heimdall;
+MimeType=x-scheme-handler/hermod;

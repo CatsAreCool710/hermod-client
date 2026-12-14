@@ -162,7 +162,7 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-/// What a `heimdall://login?...` link from the account page carries.
+/// What a `hermod://login?...` link from the account page carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginLink {
     pub address: String,
@@ -173,7 +173,7 @@ pub struct LoginLink {
 /// Makes a login link, as the account page does: what
 /// [`parse_login_link`] reads.
 pub fn make_login_link(address: &str, server: &str, token: &str) -> String {
-    let mut url = reqwest::Url::parse("heimdall://login").expect("a valid URL");
+    let mut url = reqwest::Url::parse("hermod://login").expect("a valid URL");
     url.query_pairs_mut()
         .append_pair("address", address)
         .append_pair("server", server)
@@ -184,7 +184,7 @@ pub fn make_login_link(address: &str, server: &str, token: &str) -> String {
 /// Reads a login link, such as the app is started with when one is opened.
 pub fn parse_login_link(link: &str) -> Option<LoginLink> {
     let url = reqwest::Url::parse(link.trim()).ok()?;
-    if url.scheme() != "heimdall" || url.host_str() != Some("login") {
+    if url.scheme() != "hermod" || url.host_str() != Some("login") {
         return None;
     }
     let get = |key: &str| {
@@ -236,7 +236,7 @@ pub fn describe_status(status: &Status) -> String {
     }
 }
 
-/// What `https://DOMAIN/.well-known/heimdall` says.
+/// What `https://DOMAIN/.well-known/hermod` says.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct Discovery {
     pub domain: String,
@@ -259,7 +259,7 @@ pub async fn discover(domain: &str) -> anyhow::Result<Discovery> {
 
 /// Reads the discovery document of the web pages at `base`.
 pub async fn discover_on(base: &str) -> anyhow::Result<Discovery> {
-    discover_at(&format!("{base}/.well-known/heimdall")).await
+    discover_at(&format!("{base}/.well-known/hermod")).await
 }
 
 /// Finds the server for `address`'s domain: its discovery document, and
@@ -580,7 +580,7 @@ pub enum Command {
     },
     /// Add someone as a contact, or add back someone who added us.
     AddContact(String),
-    /// Follow a contact link (`heimdall://contact/DOMAIN/NAME#TICKET`):
+    /// Follow a contact link (`hermod://contact/DOMAIN/NAME#TICKET`):
     /// send the account it is for a contact request that carries the
     /// link's ticket, which reaches them whatever requests they take
     /// otherwise. [`Command::AskJoinLink`] with such a link says whom
@@ -4610,7 +4610,7 @@ async fn open_history(
         use hmac::Mac;
         let mut mac = <hmac::Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(&*key)
             .expect("HMAC takes any key");
-        mac.update(b"heimdall deletion tokens v1");
+        mac.update(b"hermod deletion tokens v1");
         zeroize::Zeroizing::new(<[u8; 32]>::from(mac.finalize().into_bytes()))
     };
     Ok((history, removal))
@@ -5662,7 +5662,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         use sha2::{Digest, Sha256};
         let push = self.push.as_ref().filter(|_| self.push_on)?;
         let mut hash = Sha256::new();
-        hash.update(b"heimdall push watch\0");
+        hash.update(b"hermod push watch\0");
         hash.update(push.endpoint.as_bytes());
         hash.update(b"\0");
         hash.update(id.as_bytes());
@@ -11399,7 +11399,7 @@ mod tests {
         use super::{LoginLink, account_page, parse_login_link};
         assert_eq!(
             parse_login_link(
-                "heimdall://login?address=Kim%40example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&token=abc"
+                "hermod://login?address=Kim%40example.org&server=wss%3A%2F%2Fptt.example.org%2Fws&token=abc"
             ),
             Some(LoginLink {
                 address: "Kim@example.org".into(),
@@ -11412,14 +11412,14 @@ mod tests {
             None
         );
         assert_eq!(
-            parse_login_link("heimdall://login?address=a&server=https%3A%2F%2Fx&token=b"),
+            parse_login_link("hermod://login?address=a&server=https%3A%2F%2Fx&token=b"),
             None
         );
-        assert_eq!(parse_login_link("heimdall://login?address=a"), None);
+        assert_eq!(parse_login_link("hermod://login?address=a"), None);
         // Unencrypted only to this computer.
         let with_server = |server: &str| {
             parse_login_link(&format!(
-                "heimdall://login?address=a&server={}&token=b",
+                "hermod://login?address=a&server={}&token=b",
                 percent_encoding::utf8_percent_encode(server, percent_encoding::NON_ALPHANUMERIC)
             ))
         };

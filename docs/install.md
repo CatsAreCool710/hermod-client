@@ -68,7 +68,7 @@ The uninstaller also asks before it closes a running Heimdall.
 A portable copy is updated by unpacking the new zip and moving your
 `data` folder into it.
 
-An installed copy registers itself for `heimdall://` links, for the
+An installed copy registers itself for `hermod://` links, for the
 current user, when it starts. A portable copy does not: see below.
 
 ### The portable copy
@@ -80,7 +80,7 @@ Its `data` folder, beside `heimdall.exe`, is what makes it portable:
   logs, and the saved login, which is a file there instead of in the
   Credential Manager;
 - it writes nothing to the registry and does not register itself for
-  `heimdall://` links. When you follow a link in a browser or another
+  `hermod://` links. When you follow a link in a browser or another
   program, nothing opens the portable copy. If an installed copy has
   registered itself on the computer, the link opens that copy.
   Otherwise nothing opens the link. To use a link, copy it and choose
@@ -118,7 +118,7 @@ From a clone made with `git clone --recursive`:
   ```
 
   This builds both packages: `heimdall-desktop` (the app, with a menu
-  entry that opens `heimdall://` links) and `hermod-cli`. For the app
+  entry that opens `hermod://` links) and `hermod-cli`. For the app
   alone, run `makepkg` and install just its package file:
 
   ```sh

@@ -1,7 +1,7 @@
 # Logging in
 
 This page covers logging in with every Heimdall app: finding the server,
-passwords, `heimdall://` links, logging in through the browser, two-step
+passwords, `hermod://` links, logging in through the browser, two-step
 verification, and what happens on a new device. The desktop app's login window
 is described briefly here, and in full in [the desktop app](desktop-app.md).
 
@@ -9,7 +9,7 @@ is described briefly here, and in full in [the desktop app](desktop-app.md).
 
 You log in with your address, such as `kim@example.org`, and your
 password. The app finds the server from the address: it reads
-`https://example.org/.well-known/heimdall`, which says where the server
+`https://example.org/.well-known/hermod`, which says where the server
 is, so the server can live on another host, such as
 `heimdall.example.org`.
 
@@ -107,14 +107,14 @@ app, Create a new account on the login window.
 
 ## Heimdall links
 
-Four kinds of `heimdall://` link:
+Four kinds of `hermod://` link:
 
 | Link | What it does |
 |------|--------------|
-| A login link, `heimdall://login?...` | Logs the app in as its account. Made on the server's account web page, with "Get a login link"; works once, within ten minutes. It works like a password. |
-| An invite link, `heimdall://invite?...` | Opens sign-up with the server and invite code filled in. It works like a password until used up. |
-| A channel link, `heimdall://channel/...` or `heimdall://local-channel/...` | Joins the channel; for an invite-only channel, lets you join it. The app asks first, and says what the channel is and who made it. |
-| A contact link, `heimdall://contact/...` | Sends a contact request to whoever made it. The app asks first. See [contact links](other-servers.md#contact-links). |
+| A login link, `hermod://login?...` | Logs the app in as its account. Made on the server's account web page, with "Get a login link"; works once, within ten minutes. It works like a password. |
+| An invite link, `hermod://invite?...` | Opens sign-up with the server and invite code filled in. It works like a password until used up. |
+| A channel link, `hermod://channel/...` or `hermod://local-channel/...` | Joins the channel; for an invite-only channel, lets you join it. The app asks first, and says what the channel is and who made it. |
+| A contact link, `hermod://contact/...` | Sends a contact request to whoever made it. The app asks first. See [contact links](other-servers.md#contact-links). |
 
 Since any web page can open a link, the apps always ask before using a
 login link, naming the address and the server's host, and say if it would
@@ -129,12 +129,12 @@ channel, carries a ticket. It is shown, since it is made to be shared,
 but the terminal clients do not take it on a shell's command line
 either. Instead:
 
-- **Desktop app:** an installed copy opens `heimdall://` links from the
+- **Desktop app:** an installed copy opens `hermod://` links from the
   browser and other programs; if it is already running, the link goes to
   it. You can also paste a link into the Address box, into Create a new
   account, or with **File > Paste a link** (Ctrl+Shift+K), which reads
   the clipboard. A portable copy does not register itself for
-  `heimdall://` links: nothing opens it when you follow one, so paste
+  `hermod://` links: nothing opens it when you follow one, so paste
   the link in one of these ways. If an installed copy has registered
   itself on the computer, a link you follow opens that copy instead.
 - **Terminal client:** paste a link wherever it asks for your address, or
