@@ -3182,6 +3182,8 @@ mod tests {
                 },
                 announcement_days: 7,
                 channels: Default::default(),
+                refresh_hours: 24,
+                idle_days: 90,
             },
             reports: vec![report],
             report_numbers: vec![9],

@@ -230,6 +230,22 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
         1,
         365,
     );
+    let refresh_hours = number(
+        &dialog,
+        &sizer,
+        "Hours between fresh &keys in conversations where something was said",
+        now.refresh_hours,
+        hermod_proto::due::LEAST_REFRESH_HOURS,
+        hermod_proto::due::MOST_REFRESH_HOURS,
+    );
+    let idle_days = number(
+        &dialog,
+        &sizer,
+        "Days before a device that stayed away is &removed from conversations",
+        now.idle_days,
+        hermod_proto::due::LEAST_IDLE_DAYS,
+        hermod_proto::due::MOST_IDLE_DAYS,
+    );
     let rules = &now.channels;
     let makers = |label: &str, now: ChannelMakers| {
         labelled(&dialog, &sizer, label, |d| {
@@ -338,6 +354,8 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
             invite_days: changed(now.invites.days, spun(&invite_days)),
             invites_per_member: changed(now.invites.per_member, spun(&per_member)),
             announcement_days: changed(now.announcement_days, spun(&announcement_days)),
+            refresh_hours: changed(now.refresh_hours, spun(&refresh_hours)),
+            idle_days: changed(now.idle_days, spun(&idle_days)),
             public_channels: MAKERS
                 .get(at(&public))
                 .map(|(m, _)| *m)

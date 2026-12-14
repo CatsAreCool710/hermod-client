@@ -925,7 +925,9 @@ level, and these buttons, each for the level named and those above it:
   channel they need a new invite link to come back, and the invite links
   they made stop working. This holds for a member who is not connected
   too: the app then says "Sam is not in Den right now. If they were a
-  member, they now need a new invite link to come back."
+  member, they now need a new invite link to come back." Once Sam is
+  out of the channel's encryption, the members hear "Sam was kicked
+  from Den by Kim.", and you hear "Sam was kicked from Den by you."
 - **Kick and change key...** (Admins): only in an invite-only channel.
   Removes someone and changes the channel's key at once, after asking.
   Use it after you decide to kick someone if you do not trust the server
@@ -1255,7 +1257,8 @@ whoever joins a member's place unless you choose otherwise in
 - When your pass ends, the channel's server removes you from the
   channel. The app says "Your guest pass for Den ended. It stays in
   your channels, with its history. To join again, ask one of its Admins
-  for a new invite link." The others hear "Sam left Den."
+  for a new invite link." The others hear "Sam's guest pass for Den
+  ended."
 - A guest who left still holds the channel's key. The channel gets a
   new key, as after a ban, which the guest's devices do not get. The
   server asks for this at most once an hour for one channel, so guests
@@ -1670,6 +1673,13 @@ says otherwise.
   start with.
 - **Days announcements are kept for offline people**
   (`announcement-days`): 7 to start with.
+- **Hours between fresh keys in conversations where something was said**
+  (`refresh-hours`): 24 to start with, from 4 to 168. The members'
+  devices make new keys for a conversation that often, so keys copied
+  from a device reach back less far.
+- **Days before a device that stayed away is removed from
+  conversations** (`idle-days`): 90 to start with, from 30 to 365. A
+  device comes back by itself when it is used again.
 - **Who can create public channels** (`public-channels`): **Everyone**,
   **The server's staff: Moderators, Admins and Owners** (to start with),
   **The server's Admins and Owners, not its Moderators**, or **Nobody**.

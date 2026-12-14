@@ -3111,6 +3111,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Accounts their own servers closed, by address as addresses are
     /// compared, with the closure, which checked out.
     closures: HashMap<String, hermod_proto::due::ServerAccountClosure>,
+    /// Why accounts were taken out of rooms' groups, by room id and
+    /// account, until it is said that they are gone.
+    out_why: HashMap<(String, String), dues::OutWhy>,
     /// The rooms whose leave this device sent and has not forgotten yet:
     /// the vault's list of channels then needs no second one.
     left_sent: HashSet<String>,
@@ -4378,6 +4381,7 @@ async fn session<M: Mic, S: Speaker>(
         domain_keys: HashMap::new(),
         closures: HashMap::new(),
         left_sent: HashSet::new(),
+        out_why: HashMap::new(),
         own_list: None,
         key_moves: HashMap::new(),
         key_move_at: None,

@@ -625,9 +625,31 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     let who = self.display(&a);
                     self.say(format!("{who} joined {name}."));
                 }
+                if !left.is_empty() {
+                    self.note_removals_why(id);
+                }
                 for a in left {
                     let who = self.display(&a);
-                    self.say(format!("{who} left {name}."));
+                    let why = self
+                        .out_why
+                        .remove(&(id.to_string(), hermod_proto::account_key(&a)));
+                    self.say(match why {
+                        Some(super::dues::OutWhy::GuestEnded) => {
+                            format!("{who}'s guest pass for {name} ended.")
+                        }
+                        Some(super::dues::OutWhy::Kicked { by }) => {
+                            let by = if hermod_proto::same_address(&by, &self.address) {
+                                "you".to_string()
+                            } else {
+                                self.display(&by)
+                            };
+                            format!("{who} was kicked from {name} by {by}.")
+                        }
+                        Some(super::dues::OutWhy::Closed { domain }) => {
+                            format!("{who}'s account was closed by {domain}.")
+                        }
+                        None => format!("{who} left {name}."),
+                    });
                 }
             }
             (Target::Contact(name), _) => {

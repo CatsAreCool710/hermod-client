@@ -39,6 +39,21 @@ use hermod_proto::{RoomRequest, same_address, split_address};
 
 use super::{Mic, Out, Session, Speaker, Target, joins, room};
 
+/// Most reasons kept for accounts taken out of groups and not said yet.
+const MOST_OUT_WHY: usize = 256;
+
+/// Why an account was taken out of a room's group, for what the app says
+/// when it is gone (`Session::out_why`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum OutWhy {
+    /// Its guest pass ended.
+    GuestEnded,
+    /// One of the channel's staff kicked it: their address.
+    Kicked { by: String },
+    /// Its own server closed it: the server's domain.
+    Closed { domain: String },
+}
+
 /// Most kicks remembered for one room. Each is a signed action, kept
 /// in the account's vault for as long as a ticket made before it can
 /// last.
@@ -325,6 +340,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.dues.remove(id);
         }
         if let Some(commit) = carried.commit {
+            for (n, due) in &now {
+                if !carried.dues.contains(n) {
+                    continue;
+                }
+                let backing = match due {
+                    Due::GuestEnded { accept, .. } => Backing::GuestEnded {
+                        accept: accept.clone(),
+                    },
+                    Due::Kicked { action } => Backing::Kick {
+                        action: action.clone(),
+                    },
+                    Due::Closed { closure } => Backing::Closed {
+                        closure: closure.clone(),
+                    },
+                    _ => continue,
+                };
+                self.note_out_why(id, &backing);
+            }
             out.push(Self::commit_carrying(id, commit, carried.dues));
         }
         out
@@ -354,6 +387,74 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 })
             }
             _ => None,
+        }
+    }
+
+    /// Notes why `backing` takes an account out of room `id`'s group,
+    /// for what is said once it is gone: a guest pass that ended, a kick
+    /// by one of the channel's staff, or a closure by the account's own
+    /// server. Other backing says nothing more than that they left.
+    pub(super) fn note_out_why(&mut self, id: &str, backing: &Backing) {
+        let (account, why) = match backing {
+            Backing::GuestEnded { accept } => (accept.address.clone(), OutWhy::GuestEnded),
+            Backing::Kick { action } => {
+                let Some(a) = action.open(id) else {
+                    return;
+                };
+                let staff = match self.rooms.get(id).map(|r| &r.conversation) {
+                    Some(Target::Channel(name)) => self.channel_admins(name),
+                    _ => return,
+                };
+                let Some(by) = staff.iter().find(|s| s.key == action.by) else {
+                    return;
+                };
+                (
+                    a.account.clone(),
+                    OutWhy::Kicked {
+                        by: by.address.clone(),
+                    },
+                )
+            }
+            Backing::Closed { closure } => {
+                let Some(domain) = split_address(&closure.account).1 else {
+                    return;
+                };
+                (
+                    closure.account.clone(),
+                    OutWhy::Closed {
+                        domain: domain.to_ascii_lowercase(),
+                    },
+                )
+            }
+            _ => return,
+        };
+        if self.out_why.len() >= MOST_OUT_WHY {
+            self.out_why.clear();
+        }
+        self.out_why
+            .insert((id.to_string(), hermod_proto::account_key(&account)), why);
+    }
+
+    /// Notes why the removals other devices made in room `id`, and this
+    /// device can see called for, took their accounts out
+    /// ([`Self::note_out_why`]).
+    pub(super) fn note_removals_why(&mut self, id: &str) {
+        self.removals.extend(self.keys.take_removals());
+        let theirs: Vec<(Member, Backing, hermod_e2ee::Verdict)> = self
+            .removals
+            .iter()
+            .filter(|r| r.room == id)
+            .filter_map(|r| Some((r.target.clone(), r.backing.clone()?, r.verdict)))
+            .collect();
+        for (target, backing, verdict) in theirs {
+            let called = match verdict {
+                hermod_e2ee::Verdict::Called => true,
+                hermod_e2ee::Verdict::Check => self.checks(id, &[&target]).holds(&target, &backing),
+                _ => false,
+            };
+            if called {
+                self.note_out_why(id, &backing);
+            }
         }
     }
 
@@ -439,7 +540,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             refresh: false,
         };
         match self.keys.remove(key, &backing) {
-            Ok(commit) => commit.map(|c| Self::commit_carrying(id, c, Vec::new())),
+            Ok(commit) => commit.map(|c| {
+                for r in &backing.dues {
+                    self.note_out_why(id, &r.backing);
+                }
+                Self::commit_carrying(id, c, Vec::new())
+            }),
             Err(e) => {
                 self.group_failed(id, e);
                 None

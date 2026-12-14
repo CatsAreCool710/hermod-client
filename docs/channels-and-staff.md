@@ -268,6 +268,12 @@ Then these buttons, each only for the levels shown, and **Done**:
   Its history and settings are deleted on the server, and this cannot be
   undone.
 
+When two of the staff change the channel's settings at the same moment,
+both changes count, each made on top of the other. If both changed the
+same setting, the first one counts, and the other person's app says so,
+as in "Someone else changed the talk time limit of Den to 60 seconds.
+Yours was not saved."
+
 ### Guests and Listeners
 
 A guest joins an invite-only channel with a guest pass: an invite link
@@ -389,6 +395,9 @@ new report is waiting for the server's Admins: see Admin, Reports."
   - **Any member can create invites** [off], **Days an invite lasts** [7]
     and **Unused invites per member, at most** [5].
   - **Days announcements are kept for offline people** [7].
+  - **Hours between fresh keys in conversations where something was
+    said** [24], from 4 to 168, and **Days before a device that stayed
+    away is removed from conversations** [90], from 30 to 365.
   - **Who can create public channels** [the staff] and **Who can create
     invite-only channels** [everyone]: **Everyone**, **The server's
     staff: Moderators, Admins and Owners**, **The server's Admins and

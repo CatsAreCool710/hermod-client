@@ -1983,6 +1983,57 @@ async fn admins_changing_the_rules_at_once_both_count() {
     }
 }
 
+/// Sam changes General's talk time limit after Kim changed it, on the
+/// rules as they were before hers: the hub kept hers from him. The
+/// server turns his down as outdated. His app does not make his change
+/// again on top, as hers was to the same setting: it says so, and hers
+/// stands.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admins_setting_changed_under_them_is_not_saved_and_said() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    share_channel(&mut kim, &mut sam, "General").await;
+    let moderate = |what| Command::Moderate {
+        channel: "General".into(),
+        what,
+    };
+    ask_until_looked_up(
+        &mut kim,
+        || {
+            moderate(Moderate::Staff(
+                "Sam".into(),
+                Some(hermod_proto::moderation::Level::Admin),
+            ))
+        },
+        "Sam is now an Admin",
+    )
+    .await;
+    sam.wait_say("You are now an Admin of General").await;
+
+    hub.keeps_rules_from("Sam");
+    kim.send(moderate(Moderate::TalkLimit(20)));
+    kim.wait_say("Talk time limit in General: 20 seconds.")
+        .await;
+    sam.send(moderate(Moderate::TalkLimit(30)));
+    sam.wait_up_to(Duration::from_secs(30), |e| {
+        matches!(e, Event::Say(t)
+            if t == "Someone else changed the talk time limit of General to 20 seconds. Yours was not saved.")
+    })
+    .await;
+    // Hers stands, for good: nothing of his comes after.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    kim.send(moderate(Moderate::Show));
+    let Event::Say(shown) = kim
+        .wait(|e| matches!(e, Event::Say(t) if t.starts_with("General:")))
+        .await
+    else {
+        unreachable!()
+    };
+    assert!(shown.contains("Talk time limit: 20 seconds"), "{shown}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_channels_staff_kick_and_ban_only_those_below_them() {
     use hermod_proto::moderation::Level;
@@ -7671,9 +7722,12 @@ async fn kicked_and_let_back_in(bare: bool) {
         what: Moderate::Kick("Sam".into()),
     });
     sam.wait_say("You were kicked from Den.").await;
-    // Kim's and Bo's devices no longer count him.
-    for member in [&mut kim, &mut bo] {
-        member.wait_up_to(Duration::from_secs(30), hearing(1)).await;
+    // Kim's and Bo's devices no longer count him, and say who kicked him.
+    for (member, said) in [
+        (&mut kim, "Sam was kicked from Den by you."),
+        (&mut bo, "Sam was kicked from Den by Kim."),
+    ] {
+        says_and(member, said, hearing(1)).await;
     }
 
     // The server lets Sam back in. What his device shows the members is
@@ -8808,6 +8862,22 @@ async fn hearers_until(
     panic!("{hearers:?}");
 }
 
+/// Waits, up to 30 seconds, until `client` has said exactly `said` and
+/// sent an event `then` matches, in either order.
+async fn says_and(client: &mut Client, said: &str, then: impl Fn(&Event) -> bool) {
+    let end = tokio::time::Instant::now() + Duration::from_secs(30);
+    let (mut heard, mut seen) = (false, false);
+    let mut got = Vec::new();
+    while !(heard && seen) {
+        let Ok(Some(e)) = tokio::time::timeout_at(end, client.events.recv()).await else {
+            panic!("heard {heard}, seen {seen}, after {got:?}");
+        };
+        heard |= matches!(&e, Event::Say(t) if t == said);
+        seen |= then(&e);
+        got.push(e);
+    }
+}
+
 /// Waits until `address` is among those `client` counts as hearing
 /// `channel`, or is not (`wanted`).
 async fn hears(client: &mut Client, channel: &Target, address: &str, wanted: bool) {
@@ -8855,7 +8925,12 @@ async fn a_guest_pass_ends_with_only_a_plain_member_online() {
         |e| matches!(e, Event::Say(t) if t.starts_with("Your guest pass for Den ended.")),
     )
     .await;
-    // Bo's device took Sam out, as the server asked.
+    // Bo's device took Sam out, as the server asked, and says why.
+    bo.wait_up_to(
+        Duration::from_secs(30),
+        |e| matches!(e, Event::Say(t) if t == "Sam's guest pass for Den ended."),
+    )
+    .await;
     hears(&mut bo, &den, "sam@example.org", false).await;
     for _ in 0..300 {
         if !hub.carried_by("Bo").is_empty() {
@@ -8962,6 +9037,14 @@ async fn a_deleted_account_leaves_every_group() {
     }
     close(&mut sam).await;
     server.run(&["user", "delete", "Sam"], "");
+    // Once for each channel, saying who closed the account.
+    for _ in [&lobby, &den] {
+        kim.wait_up_to(
+            Duration::from_secs(60),
+            |e| matches!(e, Event::Say(t) if t == "Sam's account was closed by example.org."),
+        )
+        .await;
+    }
     for channel in [&lobby, &den] {
         hears(&mut kim, channel, "sam@example.org", false).await;
     }

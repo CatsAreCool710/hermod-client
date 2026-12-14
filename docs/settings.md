@@ -178,7 +178,11 @@ online".
   verify anyone there, contact or not: see [verifying channel
   members](keys-and-devices.md#verifying-channel-members).
 - When the group changes, the app says so, as in "Sam joined Testers."
-  or "Sam left Testers."
+  or "Sam left Testers." It says why someone is out when their removal
+  shows it: "Sam's guest pass for Testers ended.", "Sam was kicked from
+  Testers by Kim.", or "Sam's account was closed by example.org." A
+  device of someone who still has another in the conversation is not
+  announced: **Who can hear** counts their devices.
 - Starting to talk says "To Testers, 4 can hear", unless you turn that
   off: **Announce who can hear when I talk** in the desktop app, or
   `say-listeners`.

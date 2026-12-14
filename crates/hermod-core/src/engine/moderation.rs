@@ -110,6 +110,67 @@ fn list_server(servers: &mut Vec<String>, domain: &str) {
 }
 
 impl RuleChange {
+    /// Whether the one setting this change sets is not what it was in
+    /// `base`, in `newest`: another admin changed it in between. Only
+    /// settings with one value: a change to a list (bans, staff,
+    /// servers, Listeners) is made again on top.
+    fn moved_under(&self, base: &Policy, newest: &Policy) -> bool {
+        match self {
+            RuleChange::TalkLimit(_) => base.talk_limit != newest.talk_limit,
+            RuleChange::History(_) => base.history != newest.history,
+            RuleChange::Quality(_) => base.quality != newest.quality,
+            RuleChange::Welcome(_) => base.welcome != newest.welcome,
+            RuleChange::Reports(_) => base.no_reports != newest.no_reports,
+            RuleChange::MemberInvites(_) => base.no_member_invites != newest.no_member_invites,
+            RuleChange::JoinRequests(_) => base.no_join_requests != newest.no_join_requests,
+            _ => false,
+        }
+    }
+
+    /// What is said when another admin's change to the same setting of
+    /// channel `name` came first ([`Self::moved_under`]), with what it is
+    /// now where that is short.
+    fn lost_words(&self, name: &str, newest: &Policy) -> Option<String> {
+        let changed = match self {
+            RuleChange::TalkLimit(_) if newest.talk_limit == 0 => {
+                format!("set {name} back to the server's talk time limit")
+            }
+            RuleChange::TalkLimit(_) => format!(
+                "changed the talk time limit of {name} to {} seconds",
+                newest.talk_limit
+            ),
+            RuleChange::History(_) => format!("changed how long {name} keeps its history"),
+            RuleChange::Quality(_) => format!("changed the voice quality of {name}"),
+            RuleChange::Welcome(_) => format!("changed the welcome message of {name}"),
+            RuleChange::Reports(_) => format!(
+                "{} reports to the staff of {name}",
+                if newest.no_reports {
+                    "turned off"
+                } else {
+                    "turned on"
+                }
+            ),
+            RuleChange::MemberInvites(_) => format!(
+                "{} members inviting people to {name}",
+                if newest.no_member_invites {
+                    "turned off"
+                } else {
+                    "turned on"
+                }
+            ),
+            RuleChange::JoinRequests(_) => format!(
+                "{} requests to join {name}",
+                if newest.no_join_requests {
+                    "turned off"
+                } else {
+                    "turned on"
+                }
+            ),
+            _ => return None,
+        };
+        Some(format!("Someone else {changed}. Yours was not saved."))
+    }
+
     /// Makes the change to the rules and to the list of admins.
     fn apply(&self, p: &mut Policy, admins: &mut Vec<Admin>) {
         use hermod_proto::same_address;
@@ -208,6 +269,10 @@ pub(super) struct PendingRules {
     changes: Vec<RuleChange>,
     /// The rules sent, and how many of `changes` they carry.
     sent: Option<(Vec<u8>, usize)>,
+    /// The channel's rules the ones sent were made on, before this
+    /// device's changes: to see, if another admin's come first, which
+    /// settings they changed under it.
+    base: Option<Policy>,
     retries: u32,
 }
 
@@ -741,6 +806,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if pending.sent.is_some() || pending.changes.is_empty() {
             return Vec::new();
         }
+        pending.base = Some(rules.clone());
         rules.version += 1;
         rules.private = private;
         rules.local_to = local_to;
@@ -827,11 +893,44 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             info.rules = None;
         }
         let mut out = self.channel_state(id, Some(state), talk_limit);
+        let newest = self.channel_rules(id);
         let Some(pending) = self.pending_rules.get_mut(id) else {
             return out;
         };
-        pending.sent = None;
+        // A setting another admin changed under one of this device's is
+        // theirs: this device's change of it is dropped, and the person
+        // told. Other changes are made again on top of their rules.
+        let sent = pending.sent.take().map_or(0, |(_, count)| count);
+        let mut lost = Vec::new();
+        if let (Some(base), Some(newest)) = (pending.base.take(), &newest) {
+            let changes = std::mem::take(&mut pending.changes);
+            for (i, change) in changes.into_iter().enumerate() {
+                if i < sent && change.moved_under(&base, newest) {
+                    lost.push(change);
+                } else {
+                    pending.changes.push(change);
+                }
+            }
+        }
+        let nothing_left = pending.changes.is_empty();
         pending.retries += 1;
+        if let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone())
+            && let Some(newest) = &newest
+        {
+            for change in &lost {
+                if let Some(said) = change.lost_words(&name, newest) {
+                    self.say(said);
+                }
+            }
+        }
+        if nothing_left {
+            self.pending_rules.remove(id);
+            out.extend(self.try_move(id));
+            return out;
+        }
+        let Some(pending) = self.pending_rules.get_mut(id) else {
+            return out;
+        };
         if pending.retries > MAX_RULE_RETRIES {
             self.pending_rules.remove(id);
             if let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone())

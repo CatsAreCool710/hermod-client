@@ -842,6 +842,11 @@ In place of NAME, `server warn`, `suspend`, `unsuspend`, `restrict` and
 - `invite-days` and `invites-per-member`.
 - `announcement-days`: how long announcements are kept for people who are
   offline.
+- `refresh-hours`: hours between fresh keys for conversations where
+  something was said, 4 to 168; 24 on a new server.
+- `idle-days`: days a device may stay away before it is taken out of the
+  conversations it is in, 30 to 365; 90 on a new server. It comes back
+  by itself when it is used again.
 - `public-channels` and `private-channels`: who may create them:
   `everyone`; `staff`, the server's Moderators, Admins and Owners;
   `admins`, its Admins and Owners only; or `nobody`.
