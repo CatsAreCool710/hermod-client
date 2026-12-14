@@ -174,7 +174,7 @@ git clone --recursive https://git.example.org/heimdall-client.git
 ```
 
 or, in a clone made without it, `git submodule update --init`. You need
-Rust 1.91 or newer.
+Rust 1.95 or newer.
 
 The apps keep each account's keys and history in database files
 encrypted with SQLCipher, and building it compiles OpenSSL from source.

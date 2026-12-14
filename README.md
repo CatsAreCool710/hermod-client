@@ -39,7 +39,7 @@ AI help; see [How Heimdall is made](#how-heimdall-is-made).
 - **Arch Linux:** `cd packaging/arch/cli && makepkg -si` for the terminal
   clients, or `cd packaging/arch/desktop && makepkg -si` for the desktop
   app as well.
-- **From source:** clone with `git clone --recursive`, then
+- **From source,** with Rust 1.95 or later: clone with `git clone --recursive`, then
   `scripts\build-windows.ps1` on Windows, or `scripts/install-deps.sh` and
   `cargo build --release -p heimdall-gui` on Linux.
 
