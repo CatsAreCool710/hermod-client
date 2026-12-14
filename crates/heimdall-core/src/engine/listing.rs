@@ -254,7 +254,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.asking.insert(one_line(channel, 320), token.to_text());
         vec![room(RoomRequest::AskToJoin {
             name: channel.to_string(),
-            token: Some(token),
+            token,
         })]
     }
 
@@ -559,7 +559,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // and why was said. It carries the request's token, so the
             // asker's device takes it as the answer.
             let before = self.pending_links.len();
-            let mut out = self.invite_answering(channel, &address, request.token.as_ref());
+            let mut out = self.invite_answering(channel, &address, Some(&request.token));
             if self.pending_links.len() == before {
                 return out;
             }
@@ -580,14 +580,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 .get(&id)
                 .map(|l| l.name.clone())
                 .unwrap_or_else(|| super::channel_parts(channel).0.to_string());
-            // A request from before there were tokens has none: its
-            // asker's app takes no note as the answer, and none is
-            // made up that it would.
-            let token = request
-                .token
-                .clone()
-                .unwrap_or_else(heimdall_proto::RequestToken::random);
-            let note = JoinDeclined::new(&hub, &listed, token);
+            let note = JoinDeclined::new(&hub, &listed, request.token.clone());
             let data = match heimdall_e2ee::account::seal_join_declined(&identity, &note) {
                 Ok(data) => data,
                 Err(e) => {

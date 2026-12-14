@@ -292,7 +292,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         for accept in listeners.into_iter().take(MOST_NAMED) {
             self.joined_with(id, accept);
         }
-        for accept in guests.iter().filter_map(|g| g.accept.clone()) {
+        for accept in guests.iter().map(|g| g.accept.clone()) {
             self.joined_with(id, accept);
         }
         let mine = guests

@@ -4969,7 +4969,7 @@ mod tests {
             "history": {"text_days": 7, "text_count": 500, "voice_hours": 24, "voice_count": 100},
             "invites": {"members": false, "days": 7, "per_member": 0},
             "announcement_days": 7,
-            "channels": {"public": "everyone", "private": "staff", "per_account": 5, "members": 0, "auto_join": ["Lobby"]}
+            "channels": {"public": "everyone", "private": "staff", "per_account": 5, "private_per_account": 25, "private_members": 100, "public_members": 1000, "auto_join": ["Lobby"]}
         }))
         .unwrap();
         use heimdall_proto::{ReportAbout, ReportedItem, ReportedKind};

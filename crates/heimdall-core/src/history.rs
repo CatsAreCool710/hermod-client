@@ -1758,7 +1758,7 @@ mod tests {
         let report = |n: usize| ChannelReport {
             kind: CHANNEL_REPORT.into(),
             id: ids[n].clone(),
-            room: "room-a".into(),
+            room: "r".repeat(43),
             about: "kim@example.org".into(),
             category: heimdall_proto::ReportCategory::Spam,
             note: format!("note {n}"),

@@ -7902,6 +7902,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         owner: Some(self.owner(&id, &heimdall_proto::to_b64(&turn))),
                         room: id,
                         note,
+                        quality,
                     }),
                 )
             }
@@ -9763,9 +9764,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ..
             } => {
                 let server_name = server_name.map(|n| one_line(&n, MAX_SERVER_TEXT));
-                if let Some(server_now) = server_now {
-                    self.compare_clocks(server_now);
-                }
+                self.compare_clocks(server_now);
                 if let Some(why) = self.wrong_account(&name, &address, &domain) {
                     tracing::warn!("the server logged in another account than asked");
                     self.end = Some(why);
