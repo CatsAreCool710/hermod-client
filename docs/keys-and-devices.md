@@ -111,6 +111,61 @@ To accept a verified contact's new keys:
   Until you accept, `contact verify` says "Accept" the contact's "new keys
   first."
 
+## Verifying channel members
+
+Hermod remembers the keys of everyone in your channels, as it does for
+contacts, so a server cannot quietly give someone in a channel new keys
+and come in as them. The keys are kept with your saved lists, so every
+device of your account knows them, and a restart forgets none. Hermod
+remembers the 4,096 people it saw most lately; contacts are kept apart
+and always.
+
+You can compare safety words with anyone in a channel, contact or not.
+In the desktop app:
+
+1. Select the channel.
+2. Choose **Conversations** > **Who can hear** (Ctrl+Shift+W).
+3. Select the person in **People who can hear**, then choose
+   **Verify...**. The same **Verify** dialog as for a contact opens, and
+   **Yes** marks them verified. **Who can hear** then says "verified" for
+   them.
+
+In the terminal clients, by their address, as `channel hear` shows it:
+
+| Command | What it does |
+|---------|--------------|
+| `channel words ADDRESS` | Shows the safety words. |
+| `channel verify ADDRESS` | Marks them verified. |
+| `channel unverify ADDRESS` | Removes the verified mark. |
+| `channel accept ADDRESS` | Accepts a verified member's new keys. |
+
+A member you verified who joins an invite-only channel is not warned of
+before you talk, as a verified contact is not.
+
+### When a channel member's keys change
+
+The `keys_changed` sound plays, and the app says it in each channel
+where they are, as in "Sam's keys changed in Den, perhaps because they
+set up the app again. Compare safety words with them if you want to be
+sure."
+
+- In an invite-only channel, the next time you talk there, the app warns
+  you first, as in "Before you talk in Den: The keys of Sam
+  (sam@example.org) changed since you last spoke there." Talking again
+  talks anyway.
+- For a member you had verified, the app says "Warning: Sam's keys
+  changed in Den since you verified them. Their audio is held until you
+  accept the new keys." Nothing is sent in a channel they are in, and
+  talking there says "Sam's keys changed since you verified them. Verify
+  or accept the new keys before talking in Den." Choose **Verify...** in
+  **Who can hear** again: **Yes** accepts the new keys and marks them
+  verified. In the terminal clients, type `channel accept ADDRESS`, then
+  compare safety words and type `channel verify ADDRESS`.
+
+Keys that change are announced only from the second time on: Hermod
+trusts the keys it first sees for someone, which comparing safety words
+checks.
+
 ## Your recovery key
 
 Your recovery key is 12 words that restore your account's keys on a new

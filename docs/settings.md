@@ -174,15 +174,18 @@ online".
   channel](#listening-to-channels-all-one-at-a-time-or-scan).
 - **Who can hear** (Ctrl+Shift+W in the desktop app; `channel hear` and
   `contact hear` in the terminal clients) lists them with their display
-  name, address, how many devices and whether you verified them.
+  name, address, how many devices and whether you verified them. You can
+  verify anyone there, contact or not: see [verifying channel
+  members](keys-and-devices.md#verifying-channel-members).
 - When the group changes, the app says so, as in "Sam joined Testers."
   or "Sam left Testers."
 - Starting to talk says "To Testers, 4 can hear", unless you turn that
   off: **Announce who can hear when I talk** in the desktop app, or
   `say-listeners`.
 - If someone you have not verified joined an invite-only conversation
-  since you last talked there, the app warns you before you talk, in a
-  message box in the desktop app. Talking again talks anyway.
+  since you last talked there, or a member's keys changed since then, the
+  app warns you before you talk, in a message box in the desktop app.
+  Talking again talks anyway.
 - In a contact's conversation, anyone besides the two of you is named in
   a warning at once, and the row says "someone else is in this
   conversation". Such a device fails every member's checks and is

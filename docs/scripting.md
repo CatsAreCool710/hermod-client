@@ -156,7 +156,7 @@ An item's `id` is its number on this computer, from an `Item` or
 | `{"Remove":TARGET}` | Leaves a channel, or removes a contact; a contact's conversation is closed for both of you. |
 | `{"Who":"Lobby"}` | Says who is online in a channel. |
 | `{"WhoCanHear":TARGET}` | Says who can hear a conversation, as an `Audience` event. |
-| `{"SafetyWords":"sam@example.org"}` | Shows the safety words to compare with a contact, as a `SafetyWords` event. |
+| `{"SafetyWords":"sam@example.org"}` | Shows the safety words to compare with a contact, or with a channel member who is not one, as a `SafetyWords` event. |
 | `{"Nudge":TARGET}` | Gets a contact's attention, or a whole channel's if you are on its staff. |
 | `{"Solo":TARGET}` | Hears only that contact. `{"Solo":null}` hears them all again. A channel is refused: disconnect it or mute its voice instead. |
 | `{"SetMuted":[TARGET,true]}` | Mute notifications, or with `false` unmute them. |
@@ -376,8 +376,8 @@ as `{"Say":"..."}`.
 | `PairTicket` | A new pairing ticket, shown this once: `ticket`, and `about`, which says when it ends and what to do with it. |
 | `Confirm` | Hermod asks first: `question`, and `command`, sent back if the answer is yes. |
 | `ChannelStaff` | A channel's staff, owners first, and its rules in words: `channel`, `staff` and `summary`. |
-| `SafetyWords` | The safety words to compare with a contact: `contact` and `words`. |
-| `KeysChanged` | A contact's keys changed: `contact`, and `verified`. If they were verified, their audio is held until you accept the new keys. |
+| `SafetyWords` | The safety words to compare with a contact or a channel member: `contact`, `words`, and `member` when they are no contact (`contact` is then their address). |
+| `KeysChanged` | Someone's keys changed: `contact`, and `verified`. For a channel member who is no contact, `contact` is their address and `channel` names the channel, once for each channel they are in. If they were verified, their audio is held until you accept the new keys. |
 | `AdminChanged` | Your place on the server's staff changed: `role`. |
 | `Admin` | For server staff, what their role lets them see: `pending`, `accounts`, `bots`, `settings`, `reports`, `report_numbers`, `more_reports`, `blocked_names` and `domain`. |
 | `ServerChannels` | For server staff, the server's channels. |

@@ -103,7 +103,7 @@ The sound is its name in the apps' lists of sounds.
 | `contact_offline` | A contact goes offline |
 | `invitation` | Someone invites you to a channel |
 | `contact_request` | Someone asks to add you as a contact |
-| `keys_changed` | A contact's keys changed |
+| `keys_changed` | Someone's keys changed |
 | `message` | A text message arrives |
 | `reply` | Someone answers one of your messages |
 | `reaction` | Someone reacts to one of your messages |

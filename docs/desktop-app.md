@@ -389,8 +389,11 @@ to talk says who can hear, as in "To Testers, 4 can hear", unless
 To Testers, 4 can hear** is off. It is on to start with.
 
 If someone you have not verified joined an invite-only conversation since
-you last talked there, a message box names them before you talk. Press
-the push-to-talk key again to talk anyway.
+you last talked there, or a member's keys changed since then, a message
+box names them before you talk, as in "Before you talk in Den: The keys
+of Sam (sam@example.org) changed since you last spoke there. They will
+hear what you say. Press talk again to talk anyway." Press the
+push-to-talk key again to talk anyway.
 
 In a channel, its staff can interrupt: when you are on the staff,
 talking while someone else talks cuts them off. A talk time limit, set by
@@ -797,7 +800,9 @@ Every shortcut works from anywhere in the main window. **Help** >
 - **Who is online** (Ctrl+W): says who is in the selected channel now.
 - **Who can hear** (Ctrl+Shift+W): lists everyone who can hear the
   selected conversation, from its encryption, with display name, address,
-  devices and whether you verified them.
+  devices and whether you verified them. **Verify...** compares safety
+  words with the person selected in the list, contact or not; see
+  [verifying a contact](#verifying-a-contact).
 - **Mute notifications** (Ctrl+Shift+U): the selected conversation's
   messages and nudges make no sound and are not spoken. They are still
   saved in the history.
@@ -1977,6 +1982,12 @@ not, the app says so and the contact stays unverified.
 When a verified contact's keys change, the app holds the conversation
 until you compare the words again and accept the new keys. [Verifying
 contacts](keys-and-devices.md#verifying-contacts) has more.
+
+A member of a channel who is not your contact is verified the same way,
+from **Who can hear** (Ctrl+Shift+W): select them in **People who can
+hear**, then choose **Verify...**. The same **Verify** dialog opens.
+[Verifying channel
+members](keys-and-devices.md#verifying-channel-members) has more.
 
 ## Announcements from the server
 

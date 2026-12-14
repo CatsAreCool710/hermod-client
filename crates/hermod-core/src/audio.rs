@@ -1977,7 +1977,7 @@ impl Tone {
             Tone::Deafened => "You deafen",
             Tone::Undeafened => "You undeafen",
             Tone::ChannelChanged => "You select another conversation to talk to",
-            Tone::KeysChanged => "A contact's keys changed",
+            Tone::KeysChanged => "Someone's keys changed",
             Tone::Message => "A text message arrives",
             Tone::MessageSent => "Your text message is sent",
             Tone::Nudge => "Someone nudges you",

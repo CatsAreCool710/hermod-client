@@ -229,20 +229,29 @@ pub fn event_lines(event: &Event, attached: bool) -> Vec<String> {
             "A new device wants to be linked. Type account link followed by the code it shows."
                 .into(),
         ],
-        Event::SafetyWords { contact, words } => {
+        Event::SafetyWords {
+            contact,
+            member,
+            words,
+        } => {
+            let group = if *member { "channel" } else { "contact" };
             let mut lines = vec![format!("Safety words with {contact}, in two rows.")];
             lines.extend(words.iter().map(|row| format!("{}.", row.line())));
             lines.push(format!(
-                "Compare both rows with {contact}, who sees the same two rows in the same order. If they match, type contact verify {contact}."
+                "Compare both rows with {contact}, who sees the same two rows in the same order. If they match, type {group} verify {contact}."
             ));
             lines
         }
         Event::KeysChanged {
             contact,
             verified: true,
-        } => vec![format!(
-            "{contact}'s audio is held until you type contact accept {contact}, best after comparing safety words again with contact words {contact}."
-        )],
+            channel,
+        } => {
+            let group = if channel.is_some() { "channel" } else { "contact" };
+            vec![format!(
+                "{contact}'s audio is held until you type {group} accept {contact}, best after comparing safety words again with {group} words {contact}."
+            )]
+        }
         Event::Security(event) => vec![security_lines(event)],
         _ => Vec::new(),
     }
@@ -1748,7 +1757,7 @@ Listening: listen all hears every connected channel; listen one hears only the s
   scan add [CHANNEL] and scan remove [CHANNEL] change the scan list. scan priority CHANNEL names the channel whose voice cuts in; scan priority off names none. scan on is listen scan, and scan off is listen all. scan hold SECONDS sets the hold time, 0 to 30, 4 to start. scan announce speech, sound or off chooses how a change of channel is announced. channel connect all and channel disconnect all connect or disconnect every channel.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
 Channels: channel create NAME creates an invite-only channel: only those invited can join, and the server does not know its name. channel create public NAME creates a public one, which anyone on the server can find by its name and join. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create public open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK; a link is asked about first, with what the channel is and who made it. channel leave [CHANNEL]. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their Owners put there. channel ask NAME asks the Admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
-  channel who, channel hear (who can hear, from the encryption, verified or not), channel info, channel servers (the servers it takes people from, with the staff and the rules), channel invite NAME. channel link (or share) makes a link to it; for an invite-only channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires and a time such as 45m, 1h, 7d or 2w, at most 366 days, or never; uses and a number from 1 to 100000, or unlimited; label NOTE, as in channel link create expires 1d uses 5 label Choir. guest 1h, 1d, 7d or any time up to 30d makes whoever joins with the link a guest for that long, and listen-only makes them a Listener, who hears and reads and cannot talk, write or react; both come before label. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
+  channel who, channel hear (who can hear, from the encryption, verified or not), channel words ADDRESS shows the safety words to compare with a member who is not a contact, channel verify ADDRESS or channel unverify ADDRESS marks them, channel accept ADDRESS accepts a verified member's new keys, channel info, channel servers (the servers it takes people from, with the staff and the rules), channel invite NAME. channel link (or share) makes a link to it; for an invite-only channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires and a time such as 45m, 1h, 7d or 2w, at most 366 days, or never; uses and a number from 1 to 100000, or unlimited; label NOTE, as in channel link create expires 1d uses 5 label Choir. guest 1h, 1d, 7d or any time up to 30d makes whoever joins with the link a guest for that long, and listen-only makes them a Listener, who hears and reads and cannot talk, write or react; both come before label. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
   channel nickname TEXT gives the selected channel a name of your own, said and shown before its real one, as in Friends (test, private, made by Kim); channel nickname off takes it away. Only your own devices know it, and go and the other commands take it too. The list says each channel's kind: public or private, who made a private one, and this server only or the server it is on.
   channel disconnect [CHANNEL] stops everything from a channel on all your devices while you stay a member: no voice, no messages and no notifications come from it, and you do not count among those who can hear. channel connect [CHANNEL] opens it again, and what was said meanwhile comes from its history.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
@@ -2885,6 +2894,20 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
             }
             let nickname = (!args.eq_ignore_ascii_case("off")).then(|| args.to_string());
             Input::Engine(Command::SetNickname { channel, nickname })
+        }
+        // A channel member's safety words, by address: they need not be
+        // a contact.
+        "words" | "verify" | "unverify" | "accept" => {
+            if args.is_empty() || args.contains(char::is_whitespace) {
+                return need("the member's address, as channel hear shows it");
+            }
+            let who = args.to_string();
+            Input::Engine(match sub.as_str() {
+                "words" => Command::SafetyWords(who),
+                "verify" => Command::SetVerified(who, true),
+                "unverify" => Command::SetVerified(who, false),
+                _ => Command::AcceptKeys(who),
+            })
         }
         "welcome" => {
             let channel = match channel("", ctx) {
@@ -6534,6 +6557,29 @@ mod tests {
             "{}",
             out_of_reach.label()
         );
+    }
+
+    /// A channel member is verified by address, from the channel group:
+    /// they need not be a contact.
+    #[test]
+    fn a_channel_member_is_verified_by_address() {
+        assert!(matches!(
+            run("channel words sam@example.org", None),
+            Input::Engine(Command::SafetyWords(a)) if a == "sam@example.org"
+        ));
+        assert!(matches!(
+            run("ch verify sam@example.org", None),
+            Input::Engine(Command::SetVerified(a, true)) if a == "sam@example.org"
+        ));
+        assert!(matches!(
+            run("channel unverify sam@example.org", None),
+            Input::Engine(Command::SetVerified(a, false)) if a == "sam@example.org"
+        ));
+        assert!(matches!(
+            run("channel accept sam@example.org", None),
+            Input::Engine(Command::AcceptKeys(a)) if a == "sam@example.org"
+        ));
+        assert!(matches!(run("channel words", None), Input::Say(_)));
     }
 
     #[test]

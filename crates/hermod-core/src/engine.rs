@@ -56,6 +56,7 @@ mod outbox;
 mod pairing;
 mod passes;
 mod people;
+mod pins;
 mod reporting;
 mod split;
 pub use links::{LINK_GUEST, LINK_LASTS, LINK_USES, LinkTerms, link_lines, link_terms_words};
@@ -835,12 +836,14 @@ pub enum Command {
     PushSubscribe(PushTarget),
     /// No more pushes to this device.
     PushUnsubscribe,
-    /// Show the safety words to compare with a contact
-    /// ([`Event::SafetyWords`]).
+    /// Show the safety words to compare with a contact, or with a member
+    /// of a channel by address ([`Event::SafetyWords`]).
     SafetyWords(String),
-    /// Mark a contact verified, or not, after comparing safety words.
+    /// Mark a contact or a channel member verified, or not, after
+    /// comparing safety words.
     SetVerified(String, bool),
-    /// Take a verified contact's new keys, letting their audio through.
+    /// Take a verified contact's or member's new keys, letting their audio
+    /// through.
     AcceptKeys(String),
     /// On a device the account already has: link the new device that shows
     /// this code.
@@ -1551,12 +1554,24 @@ pub enum Event {
     /// rows of words, one for each of the two accounts, in the same order
     /// on both sides.
     SafetyWords {
+        /// A contact's name, or a channel member's address.
         contact: String,
+        /// Not a contact: a member of a channel, verified from **Who can
+        /// hear**.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        member: bool,
         words: Vec<SafetyRow>,
     },
-    /// A contact's keys changed. If they were verified, their audio is held
-    /// until [`Command::AcceptKeys`].
-    KeysChanged { contact: String, verified: bool },
+    /// Someone's keys changed: a contact's, by name, or, with `channel`,
+    /// a channel member's, by address, said once for each channel they
+    /// are in. If they were verified, their audio is held until
+    /// [`Command::AcceptKeys`].
+    KeysChanged {
+        contact: String,
+        verified: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<String>,
+    },
     /// The server turned the login down; `Closed` follows with the reason.
     /// What that means for a saved login is in the [`Refusal`].
     LoginRefused(Refusal),
@@ -2298,6 +2313,10 @@ struct Vault {
     /// any device or after a restart.
     #[serde(default)]
     device_lists: std::collections::BTreeMap<String, u64>,
+    /// The identity keys pinned for accounts seen in channels who are not
+    /// contacts, by address ([`pins`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    members: std::collections::BTreeMap<String, pins::MemberPin>,
     /// Contacts taken off the list, by us or by them: the keys trusted for
     /// them, so adding them again, or an invitation from them, with other
     /// keys counts as their keys changing rather than someone new.
@@ -2661,6 +2680,9 @@ struct Policy {
     /// For a contact's room: their address. Nobody else belongs.
     contact: Option<String>,
     pins: HashMap<String, Vec<Vec<u8>>>,
+    /// Members verified by safety words who are not contacts: the hash of
+    /// the key verified ([`pins::key_hash`]), by address.
+    verified_members: HashMap<String, String>,
     directory: HashMap<String, (Option<Vec<u8>>, HashSet<String>)>,
     /// Addresses being looked up again because a member showed keys the
     /// directory did not have: kept, unheard, until it answers.
@@ -2716,19 +2738,24 @@ impl Policy {
         }
     }
 
-    /// Whether `m` is heard and sent to: it belongs, and for a contact
-    /// its identity key is one this account trusts for them. A contact
-    /// whose keys changed stays in the group, unheard, and nothing is sent
-    /// while they are in it, until the user accepts the new keys.
+    /// Whether `m` is heard and sent to: it belongs, and for a contact or
+    /// a verified member its identity key is one this account trusts for
+    /// them. A verified contact or member whose keys changed stays in the
+    /// group, unheard, and nothing is sent while they are in it, until the
+    /// user accepts the new keys.
     fn trusted(&self, m: &Member) -> bool {
         if !self.belongs(m) {
             return false;
         }
         m.address == self.me
-            || self
+            || (self
                 .pins
                 .get(&m.address)
                 .is_none_or(|pins| pins.contains(&m.identity_key))
+                && self
+                    .verified_members
+                    .get(&m.address)
+                    .is_none_or(|pin| *pin == pins::key_hash(&m.identity_key)))
     }
 
     /// Whether the directory has said who `m` is.
@@ -2964,9 +2991,6 @@ struct Session<'a, M: Mic, S: Speaker> {
     device_list: Option<hermod_proto::DeviceList>,
     /// The version of the device list this device sent last.
     list_sent: Option<u64>,
-    /// The newest version seen this session of other accounts' device
-    /// lists, by address; contacts' are in the vault as well.
-    list_versions: HashMap<String, u64>,
     /// Accounts whose device list the server rolled back, said once.
     list_warned: HashSet<String>,
     /// Members taken out of a group by another account, waiting for the
@@ -3167,6 +3191,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// For each invite-only conversation, who was in it when this account
     /// last spoke there.
     spoke: HashMap<String, std::collections::BTreeSet<String>>,
+    /// For each invite-only conversation, the members whose keys changed
+    /// since this account last spoke there ([`pins`]).
+    keys_changed_in: HashMap<String, std::collections::BTreeSet<String>>,
     /// This device's own pins, by conversation (as the vault's prefs key
     /// them): true pinned, false not, whatever the account says.
     local_pins: HashMap<String, bool>,
@@ -4285,7 +4312,6 @@ async fn session<M: Mic, S: Speaker>(
         first_rules_told: HashMap::new(),
         device_list: None,
         list_sent: None,
-        list_versions: HashMap::new(),
         list_warned: HashSet::new(),
         removals: Vec::new(),
         removals_told: HashSet::new(),
@@ -4369,6 +4395,7 @@ async fn session<M: Mic, S: Speaker>(
         changing: None,
         profiles: HashMap::new(),
         spoke: HashMap::new(),
+        keys_changed_in: HashMap::new(),
         local_pins: HashMap::new(),
         local_sort: None,
         sort_told: None,
@@ -5880,6 +5907,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             my_devices: self.my_devices(),
             contact,
             pins,
+            verified_members: self.verified_member_pins(),
             refreshing: self.refreshing.clone(),
             rules: self.channel_rules(id),
             ended: self.ended_guests(id),
@@ -6815,6 +6843,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // devices on the newest device list that key signed: the server
         // cannot keep a device the account took off.
         let key = listing.identity.as_ref().map(|i| i.identity_key.clone());
+        // A member's key first: a list under a new key is judged by it.
+        if let Some(key) = &key {
+            out.extend(self.check_member_keys(&address, key));
+        }
         let list = self.their_device_list(&address, key.as_deref(), device_list, &mut out);
         let devices = listing
             .devices
@@ -6867,9 +6899,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Checks another account's signed device list as the directory gave
     /// it: signed by their identity key, for their address, and not older
-    /// than one seen before (this session, or for a contact on any of this
-    /// account's devices). Gives the list to go by, or none: then none of
-    /// their devices counts.
+    /// than one seen before, on any of this account's devices, by a
+    /// contact or a pinned member ([`pins`]). Gives the list to go by, or
+    /// none: then none of their devices counts.
     fn their_device_list(
         &mut self,
         address: &str,
@@ -6877,18 +6909,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         list: Option<hermod_proto::SignedDeviceList>,
         out: &mut Vec<Out>,
     ) -> Option<hermod_proto::DeviceList> {
-        let list = list
-            .zip(key)
-            .and_then(|(list, key)| list.open(key))
+        let key = key?;
+        let list = list?
+            .open(key)
             .filter(|l| same_address(&l.address, address))?;
         let seen = self
-            .list_versions
-            .get(address)
-            .copied()
-            .into_iter()
-            .chain(self.vault.device_lists.get(address).copied())
-            .max()
-            .unwrap_or(0);
+            .member_list_seen(address, key)
+            .max(self.vault.device_lists.get(address).copied().unwrap_or(0));
         if list.version < seen {
             tracing::warn!(%address, version = list.version, seen, "a device list rolled back");
             if self.list_warned.insert(address.to_string()) {
@@ -6899,8 +6926,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             return None;
         }
-        self.list_versions.insert(address.to_string(), list.version);
-        // A contact's is remembered for every device of this account.
+        // A contact's is remembered for every device of this account, and
+        // a pinned member's with their pin.
+        out.extend(self.remember_member_list(address, key, list.version));
         let contact = self
             .vault
             .contacts
@@ -7070,6 +7098,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.emit(Event::KeysChanged {
             contact: name.to_string(),
             verified,
+            channel: None,
         });
     }
 
@@ -7089,6 +7118,33 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .find(|r| hermod_proto::same_address(&r.name, name.trim()))
                     .map(|r| (r.key.clone(), r.verified))
             });
+        // A channel member's pin: kept as a hash, so a change cannot be
+        // held, only said.
+        let member = self.vault.members.get(&self.contact_address(name)).cloned();
+        match (before, member) {
+            (None, Some(pin)) => {
+                let same =
+                    hermod_proto::from_b64(key).is_some_and(|k| pins::key_hash(&k) == pin.key);
+                if !same {
+                    self.keys_changed(name, false);
+                }
+                (
+                    key.to_string(),
+                    same && pin.verified && pin.new_key.is_none(),
+                    None,
+                )
+            }
+            (before, _) => self.trust_before(name, key, before),
+        }
+    }
+
+    /// [`Self::trust_for`] when they were a contact before, or nobody.
+    fn trust_before(
+        &mut self,
+        name: &str,
+        key: &str,
+        before: Option<(String, bool)>,
+    ) -> (String, bool, Option<String>) {
         match before {
             None => (key.to_string(), false, None),
             Some((old, verified)) if old == key => (old, verified, None),
@@ -7212,6 +7268,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             "Added {shown}. You can talk once they accept your contact request."
         ));
         let (key, verified, new_key) = self.trust_for(&name, &key);
+        let member = self.contact_address(&name);
         let saved = SavedContact {
             name: name.clone(),
             key,
@@ -7230,6 +7287,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             v.contacts
                 .retain(|c| !hermod_proto::same_address(&c.name, &saved.name));
             v.forget_removed(&saved.name);
+            v.members.remove(&member);
             v.contacts.push(saved.clone());
         }));
         out
@@ -7373,6 +7431,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 // Someone removed before, back with other keys: the server
                 // alone may be behind it.
                 let (key, verified, new_key) = self.trust_for(&name, &key);
+                let member = self.contact_address(&name);
                 let saved = SavedContact {
                     name: name.clone(),
                     key,
@@ -7390,6 +7449,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         .any(|c| hermod_proto::same_address(&c.name, &saved.name))
                     {
                         v.forget_removed(&saved.name);
+                        v.members.remove(&member);
                         v.contacts.push(saved.clone());
                     }
                 }));
@@ -7938,6 +7998,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         ),
                     );
                 }
+                if let Some(held) = self.held_in(&id) {
+                    let who = self.display(&held);
+                    return refuse(
+                        self,
+                        format!(
+                            "{who}'s keys changed since you verified them. Verify or accept the new keys before talking in {name}."
+                        ),
+                    );
+                }
                 if !self.room_clean(&id) {
                     return refuse(
                         self,
@@ -7947,19 +8016,35 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     );
                 }
                 let newcomers = self.unverified_newcomers(&id, !self.vox_asking);
-                if !newcomers.is_empty() {
-                    let names: Vec<String> = newcomers
-                        .iter()
-                        .map(|a| format!("{} ({a})", self.display(a)))
-                        .collect();
-                    let (who, have) = if names.len() == 1 {
-                        (names[0].clone(), "has")
-                    } else {
-                        (names.join(", "), "have")
+                let changed = self.changed_since_spoke(&id, !self.vox_asking);
+                if !newcomers.is_empty() || !changed.is_empty() {
+                    let names = |list: &[String]| -> Vec<String> {
+                        list.iter()
+                            .map(|a| format!("{} ({a})", self.display(a)))
+                            .collect()
                     };
+                    let mut said = Vec::new();
+                    let joined = names(&newcomers);
+                    if !joined.is_empty() {
+                        let (who, have, are) = if joined.len() == 1 {
+                            (joined[0].clone(), "has", "is")
+                        } else {
+                            (joined.join(", "), "have", "are")
+                        };
+                        said.push(format!(
+                            "{who} {have} joined since you last spoke there, and {are} not verified."
+                        ));
+                    }
+                    let keys = names(&changed);
+                    if !keys.is_empty() {
+                        said.push(format!(
+                            "The keys of {} changed since you last spoke there.",
+                            keys.join(", ")
+                        ));
+                    }
                     let text = format!(
-                        "Before you talk in {name}: {who} {have} joined since you last spoke there, and {} not verified. They will hear what you say. {}",
-                        if names.len() == 1 { "is" } else { "are" },
+                        "Before you talk in {name}: {} They will hear what you say. {}",
+                        said.join(" "),
                         if self.vox_asking {
                             "Voice activity does not start past this warning: press the push-to-talk key to talk anyway."
                         } else {
@@ -9643,7 +9728,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Command::SafetyWords(name) => {
                 let Some(c) = self.contact(&name).cloned() else {
-                    return Ok(Vec::new());
+                    return Ok(self.member_safety_words(&name));
                 };
                 // New keys waiting to be accepted are the ones to check.
                 let theirs = c.new_key.as_ref().unwrap_or(&c.key);
@@ -9661,6 +9746,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 );
                 self.emit(Event::SafetyWords {
                     contact: c.name.clone(),
+                    member: false,
                     words: words
                         .into_iter()
                         .map(|row| SafetyRow {
@@ -9674,7 +9760,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Command::SetVerified(name, verified) => {
                 let Some(c) = self.contact(&name).cloned() else {
-                    return Ok(Vec::new());
+                    return Ok(match self.member_pin(&name) {
+                        Some((_, p)) if p.new_key.is_some() && verified => {
+                            let who = self.display(&name);
+                            self.say(format!("Accept {who}'s new keys first."));
+                            Vec::new()
+                        }
+                        Some((address, _)) => self.verify_member(address, verified),
+                        None => Vec::new(),
+                    });
                 };
                 if c.new_key.is_some() && verified {
                     self.say(format!("Accept {}'s new keys first.", c.name));
@@ -9697,7 +9791,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Command::AcceptKeys(name) => {
                 let Some(c) = self.contact(&name).cloned() else {
-                    return Ok(Vec::new());
+                    return Ok(match self.member_pin(&name) {
+                        Some((address, p)) if p.new_key.is_some() => {
+                            self.accept_member_keys(address)
+                        }
+                        _ => Vec::new(),
+                    });
                 };
                 if c.new_key.is_none() {
                     return Ok(Vec::new());
@@ -11504,6 +11603,7 @@ mod tests {
             my_devices: HashSet::from(["laptop-0001".to_string()]),
             contact: None,
             pins: HashMap::new(),
+            verified_members: HashMap::new(),
             directory: HashMap::from([(
                 "sam@example.org".to_string(),
                 (
@@ -11533,8 +11633,18 @@ mod tests {
             .insert("sam@example.org".into(), vec![vec![7; 32]]);
         assert!(policy.belongs(&sam));
         assert!(!policy.trusted(&sam));
-        // A ban is in the signed rules, which everyone sees.
         policy.pins.clear();
+        // So with a member verified by safety words, who is no contact.
+        policy
+            .verified_members
+            .insert("sam@example.org".into(), super::pins::key_hash(&[7; 32]));
+        assert!(policy.belongs(&sam) && !policy.trusted(&sam));
+        policy
+            .verified_members
+            .insert("sam@example.org".into(), super::pins::key_hash(&[2; 32]));
+        assert!(policy.trusted(&sam));
+        policy.verified_members.clear();
+        // A ban is in the signed rules, which everyone sees.
         policy.rules = Some(hermod_proto::moderation::Policy {
             banned: vec!["Sam@example.org".into()],
             ..Default::default()

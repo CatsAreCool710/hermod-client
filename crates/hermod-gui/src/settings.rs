@@ -1811,16 +1811,33 @@ pub(crate) fn audience_dialog(
         .build();
     list.set_selection(0, true);
     sizer.add(&list, 1, SizerFlag::Expand | SizerFlag::All, gap);
+    let row = BoxSizer::builder(Orientation::Horizontal).build();
+    // Safety words with whoever is selected, contact or not.
+    let verify = Button::builder(&dialog)
+        .with_id(ID_OK)
+        .with_label("&Verify...")
+        .build();
+    verify.enable(!hearers.is_empty());
+    row.add(&verify, 0, SizerFlag::All, gap / 2);
     let close = Button::builder(&dialog)
         .with_id(ID_CANCEL)
         .with_label("Close")
         .build();
-    sizer.add(&close, 0, SizerFlag::AlignRight | SizerFlag::All, gap);
+    row.add(&close, 0, SizerFlag::All, gap / 2);
+    sizer.add_sizer(&row, 0, SizerFlag::AlignRight | SizerFlag::All, gap / 2);
     dialog.set_sizer_and_fit(sizer, true);
     dialog.centre();
+    verify.on_click(move |_| dialog.end_modal(ID_OK));
     list.set_focus();
-    dialog.show_modal();
+    let chosen = list.get_selection();
+    let answer = dialog.show_modal();
+    let chosen = list.get_selection().or(chosen);
     dialog.destroy();
+    if answer == ID_OK
+        && let Some(h) = chosen.and_then(|i| hearers.get(i as usize))
+    {
+        app.borrow().send(Command::SafetyWords(h.address.clone()));
+    }
 }
 
 /// Something to stop for: a message box, read by the screen reader.

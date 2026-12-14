@@ -1082,6 +1082,15 @@ struct Rogue {
     /// The account it never hands what Listeners signed to join, in
     /// lower case.
     hides_joins_from: Option<String>,
+    /// The first directory entry with a device list it passed on for
+    /// each account, by its name in lower case, as sent.
+    first_entries: std::collections::HashMap<String, String>,
+    /// The account whose first directory entry it hands out in place
+    /// of every later one, in lower case.
+    old_entry_of: Option<String>,
+    /// The newest version of each account's device list it passed on to
+    /// each account, by the two in lower case: to, then whose.
+    lists_to: std::collections::HashMap<(String, String), u64>,
     /// The way to each device behind it, with its account in lower case.
     devices: Vec<(
         String,
@@ -1203,6 +1212,27 @@ impl RogueHub {
     /// of the lists of passes.
     pub fn hides_joins_from(&self, account: &str) {
         self.state.lock().unwrap().hides_joins_from = Some(account.to_lowercase());
+    }
+
+    /// From here on the hub answers every lookup of `account` with the
+    /// first directory entry it passed on for them: a server that hands
+    /// out an older list of the account's devices, to bring back one
+    /// the account took off.
+    pub fn hands_old_entry_of(&self, account: &str) {
+        self.state.lock().unwrap().old_entry_of = Some(account.to_lowercase());
+    }
+
+    /// The newest version of `whose` device list the real server has
+    /// handed `to`'s devices through the hub.
+    pub fn list_handed(&self, to: &str, whose: &str) -> u64 {
+        let key = (to.to_lowercase(), whose.to_lowercase());
+        self.state
+            .lock()
+            .unwrap()
+            .lists_to
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Ends the connections of `account`'s devices now, as a server
@@ -1605,6 +1635,41 @@ async fn rogue_connection(
                         guests,
                         listeners: Vec::new(),
                     });
+                }
+                if let Message::Text(text) = &message
+                    && let Ok(ServerMessage::Room {
+                        event:
+                            RoomEvent::DirectoryEntry {
+                                name,
+                                identity,
+                                device_list,
+                                ..
+                            },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    let name = name.to_lowercase();
+                    let mut state = state.lock().unwrap();
+                    let version = device_list
+                        .as_ref()
+                        .zip(identity.as_ref())
+                        .and_then(|(l, i)| l.open(&i.identity_key))
+                        .map_or(0, |l| l.version);
+                    let newest = state
+                        .lists_to
+                        .entry((account.clone(), name.clone()))
+                        .or_default();
+                    *newest = (*newest).max(version);
+                    if device_list.is_some() {
+                        state
+                            .first_entries
+                            .entry(name.clone())
+                            .or_insert_with(|| text.to_string());
+                    }
+                    if state.old_entry_of.as_deref() == Some(name.as_str())
+                        && let Some(first) = state.first_entries.get(&name)
+                    {
+                        message = Message::text(first.clone());
+                    }
                 }
                 if let Message::Text(text) = &message
                     && state.lock().unwrap().no_rules_to.as_deref() == Some(account.as_str())

@@ -2504,7 +2504,8 @@ async fn a_verified_contact_whose_keys_change_is_held_until_accepted() {
         kim.wait(|e| matches!(e, Event::KeysChanged { .. })).await,
         Event::KeysChanged {
             contact: "Sam".into(),
-            verified: true
+            verified: true,
+            channel: None,
         }
     );
     kim.send(Command::AcceptKeys("Sam".into()));
@@ -2528,7 +2529,8 @@ async fn an_unverified_contact_whose_keys_change_gets_a_gentle_notice() {
         kim.wait(|e| matches!(e, Event::KeysChanged { .. })).await,
         Event::KeysChanged {
             contact: "Sam".into(),
-            verified: false
+            verified: false,
+            channel: None,
         }
     );
 }
@@ -3314,7 +3316,8 @@ async fn a_removed_contact_back_with_other_keys_is_a_key_change() {
         kim.wait(|e| matches!(e, Event::KeysChanged { .. })).await,
         Event::KeysChanged {
             contact: "Sam".into(),
-            verified: true
+            verified: true,
+            channel: None,
         }
     );
     // Added back, Sam is still the verified Sam until Kim accepts the new
@@ -3950,6 +3953,189 @@ async fn talking_after_someone_unverified_joined_an_invite_only_channel_warns_fi
     kim.send(Command::TalkStart(club.clone()));
     kim.wait(|e| *e == talking(true, &club)).await;
     kim.send(Command::TalkStop);
+}
+
+/// Kim makes the invite-only channel Den and Sam joins it by link: the
+/// two are not contacts. Each has spoken there once, so only what comes
+/// after is warned of.
+async fn den_without_contacts(kim: &mut Client, sam: &mut Client) -> Target {
+    let den = Target::Channel("Den".into());
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    let (link, _) = invite_link(kim, "Den", engine::LinkTerms::default()).await;
+    sam.send(Command::JoinLink(link));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    kim.wait_online("Den", 1).await;
+    sam.wait_online("Den", 1).await;
+    for client in [&mut *kim, &mut *sam] {
+        client.send(Command::TalkStart(den.clone()));
+        let first = client
+            .wait(|e| matches!(e, Event::Warning(_)) || *e == talking(true, &den))
+            .await;
+        if matches!(first, Event::Warning(_)) {
+            client.send(Command::TalkStart(den.clone()));
+            client.wait(|e| *e == talking(true, &den)).await;
+        }
+        client.send(Command::TalkStop);
+        client.wait(|e| *e == talking(false, &den)).await;
+    }
+    den
+}
+
+/// Sam's account set up again on a new device, with new keys, which
+/// comes into Den with a new link of Kim's: what a server that hosts
+/// Sam's account can do, given the channel's key and a ticket by someone
+/// who works with it. Sam leaves Den first, so that the server asks the
+/// new device for the ticket, as it would a newcomer.
+async fn sam_again_in_den(server: &str, kim: &mut Client, sam: &mut Client) -> Client {
+    let (link, _) = invite_link(kim, "Den", engine::LinkTerms::default()).await;
+    sam.send(Command::Remove(Target::Channel("Den".into())));
+    sam.wait(|e| matches!(e, Event::Lists { channels, .. } if channels.is_empty()))
+        .await;
+    let mut phone = Client::start(server, "Sam", PASSWORD);
+    phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await;
+    phone.send(Command::StartOver);
+    phone.wait(|e| *e == Event::Linked).await;
+    sam.wait(|e| matches!(e, Event::Closed(_))).await;
+    phone.wait_logged_in().await;
+    phone.send(Command::JoinLink(link));
+    phone
+        .wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
+        .await;
+    phone
+}
+
+/// A channel member who is not a contact has their identity key pinned
+/// in the saved lists. A server can publish a new key for an account it
+/// hosts and come into the channel as them ([`sam_again_in_den`]).
+/// Before, nothing was said: the directory's word was taken as it came.
+/// Now Kim hears that Sam's keys changed in Den, and is warned before she
+/// next talks there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_members_new_keys_are_said_and_warned_of_before_talking() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let den = den_without_contacts(&mut kim, &mut sam).await;
+
+    let _phone = sam_again_in_den(&server, &mut kim, &mut sam).await;
+    kim.wait_say(
+        "Sam's keys changed in Den, perhaps because they set up the app again. Compare safety words with them if you want to be sure.",
+    )
+    .await;
+    let Event::KeysChanged {
+        contact,
+        verified,
+        channel,
+    } = kim.wait(|e| matches!(e, Event::KeysChanged { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(contact.eq_ignore_ascii_case("sam@example.org"), "{contact}");
+    assert!(!verified);
+    assert_eq!(channel.as_deref(), Some("Den"));
+
+    // The device under the new keys is in the group.
+    kim.wait_online("Den", 1).await;
+    kim.send(Command::TalkStart(den.clone()));
+    let Event::Warning(text) = kim.wait(|e| matches!(e, Event::Warning(_))).await else {
+        unreachable!()
+    };
+    assert!(
+        text.starts_with("Before you talk in Den: The keys of Sam (sam@example.org) changed since you last spoke there."),
+        "{text}"
+    );
+    // Told once: the next press talks.
+    kim.send(Command::TalkStart(den.clone()));
+    kim.wait(|e| *e == talking(true, &den)).await;
+    kim.send(Command::TalkStop);
+}
+
+/// A member verified from Who can hear, with no contact between them, is
+/// held to the keys verified: their audio is held, and nothing is said
+/// in the channel, until the new keys are accepted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verified_channel_members_new_keys_are_held_until_accepted() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let den = den_without_contacts(&mut kim, &mut sam).await;
+
+    kim.send(Command::SafetyWords("sam@example.org".into()));
+    let Event::SafetyWords { member, words, .. } =
+        kim.wait(|e| matches!(e, Event::SafetyWords { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(member);
+    assert_eq!(words.len(), 2);
+    kim.send(Command::SetVerified("sam@example.org".into(), true));
+    kim.wait_say("Marked Sam as verified.").await;
+    kim.send(Command::WhoCanHear(den.clone()));
+    kim.wait(|e| matches!(e, Event::Audience { hearers, .. } if hearers.iter().any(|h| h.address == "sam@example.org" && h.verified)))
+        .await;
+
+    let mut phone = sam_again_in_den(&server, &mut kim, &mut sam).await;
+    kim.wait(
+        |e| matches!(e, Event::KeysChanged { verified: true, channel: Some(c), .. } if c == "Den"),
+    )
+    .await;
+    kim.send(Command::TalkStart(den.clone()));
+    kim.wait_say("Sam's keys changed since you verified them. Verify or accept the new keys before talking in Den.")
+        .await;
+
+    kim.send(Command::AcceptKeys("sam@example.org".into()));
+    kim.wait_say("Accepted Sam's new keys.").await;
+    kim.wait_online("Den", 1).await;
+    kim.send(Command::TalkStart(den.clone()));
+    let first = kim
+        .wait(|e| matches!(e, Event::Warning(_)) || *e == talking(true, &den))
+        .await;
+    if matches!(first, Event::Warning(_)) {
+        kim.send(Command::TalkStart(den.clone()));
+        kim.wait(|e| *e == talking(true, &den)).await;
+    }
+    phone.wait_say("Kim talking in Den").await;
+    kim.send(Command::TalkStop);
+}
+
+/// The newest device list seen of a channel member is kept in the saved
+/// lists. Here the server ([`RogueHub`]) hands Kim's device, after a
+/// restart, the first list of Sam's devices it saw, from before Sam
+/// linked a phone. Before, the newest version was kept in memory only for
+/// anyone not a contact, so after a restart the older list was taken.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_restart_a_channel_members_older_device_list_is_refused() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let _ = den_without_contacts(&mut kim, &mut sam).await;
+
+    // Sam links a phone, which joins Den: Kim looks Sam up again and
+    // sees the newer list.
+    let mut phone = Client::start(&hub.addr, "Sam", PASSWORD);
+    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    else {
+        unreachable!()
+    };
+    sam.wait(|e| *e == Event::LinkRequested).await;
+    sam.send(Command::LinkDevice(code));
+    phone.wait(|e| *e == Event::Linked).await;
+    phone
+        .wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
+        .await;
+    // Sam's first list had one device, the phone's has two.
+    kim.wait(|_| hub.list_handed("Kim", "Sam") >= 2).await;
+    kim.send(Command::Quit);
+    kim.wait(|e| matches!(e, Event::Closed(_))).await;
+
+    hub.hands_old_entry_of("Sam");
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    kim.wait_say("The server gave an older list of Sam's devices than you have seen")
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

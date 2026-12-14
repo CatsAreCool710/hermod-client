@@ -452,6 +452,9 @@ see, `settings` alone the settings, `audio` alone the devices in use, and
 | `channel nickname TEXT`, `channel nickname off` (or `channel nick`) | Gives the selected channel a name of your own, or takes it away. The nickname is said and shown before the channel's real name, as in "Friends (test, private, made by Kim, this server only)", and `go` and the other commands take it. It is kept with your account's encrypted settings: your other devices get it, and no server and no other member learns it. A nickname has at most 32 characters on one line, and a longer one is cut there. A channel has no nickname to start with. |
 | `channel who` | Says who is online in it. |
 | `channel hear` | Says who can hear it, from its encryption: each with display name, address, devices and whether you verified them. |
+| `channel words ADDRESS` | Shows the safety words, in two rows, to compare with a member who is not your contact. See [verifying channel members](keys-and-devices.md#verifying-channel-members). |
+| `channel verify ADDRESS`, `channel unverify ADDRESS` | Marks the member verified, or not. |
+| `channel accept ADDRESS` | Accepts a verified member's new keys. |
 | `channel info` (or `channel show`, `channel rules`) | Its staff (Owners, Admins and Moderators), its rules and welcome message, and the most history the server lets channels keep. |
 | `channel servers` | The servers it takes people from, with its staff and rules, as `channel info` shows them. |
 | `channel link` (or `channel share`) | Makes a link to it and shows it. For an invite-only channel the link lasts 7 days and lets 25 people in. See [invite links](#invite-links-to-an-invite-only-channel). |
@@ -1128,6 +1131,7 @@ is done the same way, with `account logout`.
 The same holds whenever a terminal program controls a Hermod running
 elsewhere, the desktop app included. These are refused, with a message
 that they are done in the program running Hermod: two-step
-verification, `contact verify`, `contact unverify` and `contact accept`.
+verification, `contact verify`, `contact unverify`, `contact accept`,
+`channel verify`, `channel unverify` and `channel accept`.
 `server invite create` shows the new invite's link and code only in the
 terminal program that asked for it.

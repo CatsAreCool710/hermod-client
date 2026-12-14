@@ -1953,7 +1953,9 @@ impl App {
             event @ Event::RecoveryKey { .. } => return Some(event),
             Event::Linked => self.unlinked = false,
             Event::LinkRequested => {}
-            Event::KeysChanged { contact, verified } => {
+            Event::KeysChanged {
+                contact, verified, ..
+            } => {
                 if verified && !self.keys_changed.contains(&contact) {
                     self.keys_changed.push(contact);
                 }
@@ -4216,9 +4218,9 @@ fn crash_dialog(app: &Shared) {
     dialog.destroy();
 }
 
-/// Shows the safety words to compare with a contact and asks whether
-/// they match. A verified contact whose keys changed gets the new keys
-/// accepted if they do.
+/// Shows the safety words to compare with a contact, or a channel
+/// member, and asks whether they match. A verified contact or member
+/// whose keys changed gets the new keys accepted if they do.
 fn safety_words_dialog(app: &Shared, contact: &str, words: &[hermod_core::engine::SafetyRow]) {
     let frame = app.borrow().w.frame;
     let changed = app.borrow().keys_changed.iter().any(|c| c == contact);
@@ -6098,7 +6100,7 @@ fn main() {
                         let dialog = app.borrow_mut().handle(event);
                         let app = app.clone();
                         match dialog {
-                            Some(Event::SafetyWords { contact, words }) => {
+                            Some(Event::SafetyWords { contact, words, .. }) => {
                                 show_soon(move || safety_words_dialog(&app, &contact, &words))
                             }
                             Some(Event::NeedsLink { code }) => {

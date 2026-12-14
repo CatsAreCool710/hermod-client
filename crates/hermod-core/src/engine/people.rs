@@ -91,7 +91,7 @@ pub struct Hearer {
     /// Their profile says the account is a bot.
     #[serde(default)]
     pub bot: bool,
-    /// A contact you verified, with the keys you verified.
+    /// A contact or member you verified, with the keys you verified.
     pub verified: bool,
     /// Online here right now, as their devices said.
     pub online: bool,
@@ -170,6 +170,10 @@ pub(super) struct Kept {
     /// account last spoke there (or first joined it).
     #[serde(default)]
     spoke: BTreeMap<String, BTreeSet<String>>,
+    /// For each invite-only conversation, the members whose keys changed
+    /// since this account last spoke there.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    changed: BTreeMap<String, BTreeSet<String>>,
     /// This device's own pins, by conversation, whatever the account says.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pins: BTreeMap<String, bool>,
@@ -194,6 +198,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .unwrap_or_default();
         self.profiles = kept.profiles.into_iter().collect();
         self.spoke = kept.spoke.into_iter().collect();
+        self.keys_changed_in = kept.changed.into_iter().collect();
         self.local_pins = kept.pins.into_iter().collect();
         self.local_sort = kept.sort;
         Ok(())
@@ -212,6 +217,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 .collect(),
             spoke: self
                 .spoke
+                .iter()
+                .map(|(r, s)| (r.clone(), s.clone()))
+                .collect(),
+            changed: self
+                .keys_changed_in
                 .iter()
                 .map(|(r, s)| (r.clone(), s.clone()))
                 .collect(),
@@ -560,11 +570,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .filter(|l| !away.contains(&l.address) && !quiet.contains(&l.address))
             .map(|l| Hearer {
                 display_name: self.display_name_of(&l.address),
-                verified: self
-                    .vault
-                    .contacts
-                    .iter()
-                    .any(|c| c.verified && self.contact_address(&c.name) == l.address),
+                verified: self.member_verified(&l.address)
+                    || self
+                        .vault
+                        .contacts
+                        .iter()
+                        .any(|c| c.verified && self.contact_address(&c.name) == l.address),
                 online: here.contains(&l.address),
                 bot: self.is_bot(&l.address),
                 listener: self.is_listener(&id, &l.address),
@@ -658,11 +669,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let new: Vec<String> = now
             .difference(before)
             .filter(|a| {
-                !self
-                    .vault
-                    .contacts
-                    .iter()
-                    .any(|c| c.verified && self.contact_address(&c.name) == **a)
+                !self.member_verified(a)
+                    && !self
+                        .vault
+                        .contacts
+                        .iter()
+                        .any(|c| c.verified && self.contact_address(&c.name) == **a)
             })
             .cloned()
             .collect();
@@ -677,6 +689,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// newcomers are told against.
     pub(super) fn spoke_in(&mut self, id: &str) {
         let now: BTreeSet<String> = self.listeners(id).into_iter().map(|l| l.address).collect();
+        if self.keys_changed_in.remove(id).is_some() {
+            self.people_changed = true;
+        }
         if self.spoke.get(id) != Some(&now) {
             self.spoke.insert(id.to_string(), now);
             self.people_changed = true;
