@@ -233,8 +233,14 @@ have a name that looks like one that exists. Letters that look the same
 count as the same: capital and small letters, letters of another
 alphabet that look like Latin ones, and a capital I, a small l and the
 digit 1. The app says "That name looks too much like Help, which
-already exists." Names that are in use when the server is updated are
-all kept.
+already exists."
+
+No channel name starts with `-`, and these names are reserved, in any
+case and in any spelling that looks like them: admin, administrator,
+owner, moderator, mod, support, staff, system, root, hermod, heimdall
+and server. The app says "The name Admin is reserved. Choose another
+name." or "Invalid channel name: name cannot start with -." This holds
+for invite-only channels too.
 
 An invite-only channel that is not on the public list can have any
 name. The server does not know the name, so it cannot compare it. Three

@@ -228,6 +228,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if new.name.is_empty() {
             return Vec::new();
         }
+        // The server's rules for a new channel's name, said here first:
+        // an invite-only channel's name may never reach a server.
+        if let Err(why) = heimdall_proto::validate_channel_name(&new.name) {
+            self.say(format!("Invalid channel name: {why}."));
+            return Vec::new();
+        }
+        if heimdall_proto::reserved_name(&new.name, true) {
+            self.say(format!(
+                "The name {} is reserved. Choose another name.",
+                new.name
+            ));
+            return Vec::new();
+        }
         if self.has_channel(&new.name) {
             self.say(format!("{} is already in your channels.", new.name));
             return Vec::new();

@@ -148,7 +148,7 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let bo = Client::logged_in(&servers[0], "Bo").await;
-    let mut root = Client::logged_in(&servers[0], "Root").await;
+    let mut root = Client::logged_in(&servers[0], "Rae").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut near = Client::logged_in(&servers[1], "Sam").await;
 
@@ -187,7 +187,7 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
     })
     .await;
 
-    // Taking requests only from her own server: Root, on the other, is
+    // Taking requests only from her own server: Rae, on the other, is
     // dropped; Sam on hers gets through.
     kim.send(Command::SetInvitesFrom(InvitesFrom::Server));
     kim.wait(|e| {
@@ -612,8 +612,8 @@ async fn an_account_is_kept_out_of_public_channels_across_servers() {
     use heimdall_core::engine::AccountAct;
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
-    let mut org_staff = Client::logged_in(&servers[0], "Root").await;
-    let mut net_staff = Client::logged_in(&servers[1], "Root").await;
+    let mut org_staff = Client::logged_in(&servers[0], "Rae").await;
+    let mut net_staff = Client::logged_in(&servers[1], "Rae").await;
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("kim.db");
     let mut kim = Client::with_keys(&servers[1], "Kim", &store).await;
@@ -1605,8 +1605,8 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[0], "Bo").await;
-    let mut root = Client::logged_in(&servers[0], "Root").await;
-    let mut their_root = Client::logged_in(&servers[1], "Root").await;
+    let mut root = Client::logged_in(&servers[0], "Rae").await;
+    let mut their_root = Client::logged_in(&servers[1], "Rae").await;
     let (to_kim, to_sam) = befriend_across(&mut sam, &mut kim).await;
     write(&kim, &to_sam, "buy now");
     next_message(&mut sam).await;
@@ -2066,8 +2066,8 @@ async fn an_invite_link_brings_someone_on_another_server_in_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
-    // Root is on the staff of its server, and so lists a channel there.
-    let mut root = Client::logged_in(&servers[0], "Root").await;
+    // Rae is on the staff of its server, and so lists a channel there.
+    let mut root = Client::logged_in(&servers[0], "Rae").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[1], "Bo").await;
     root.send(Command::CreatePrivateChannel("#Den".into()));
@@ -2151,7 +2151,7 @@ async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
     });
     root.wait_say("Invited kim").await;
     kim.wait_say(&format!(
-        "to Den on {ORG}. A private channel made by Root@{ORG}. It is not one of {ORG}'s own channels."
+        "to Den on {ORG}. A private channel made by Rae@{ORG}. It is not one of {ORG}'s own channels."
     ))
     .await;
     let Event::Invitations { waiting, .. } = kim
@@ -2310,7 +2310,7 @@ async fn a_channel_on_one_server_only_is_out_of_reach_until_its_owner_opens_it()
     };
     assert!(new_link.starts_with("heimdall://channel/"), "{new_link}");
     // The old link names a channel that is not there any more.
-    let mut root = Client::logged_in(&servers[0], "Root").await;
+    let mut root = Client::logged_in(&servers[0], "Rae").await;
     root.send(Command::JoinLink(link));
     root.wait(|e| matches!(e, Event::Say(_))).await;
     let (channels, _) = root.wait_lists(|_, _| true).await;
@@ -2386,7 +2386,7 @@ async fn an_account_local_to_its_server_reaches_no_other_server() {
     let store = dir.path().join("bo.db");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut bo = Client::with_keys(&servers[0], "Bo", &store).await;
-    let mut root = Client::logged_in(&servers[0], "Root").await;
+    let mut root = Client::logged_in(&servers[0], "Rae").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut net_bo = Client::logged_in(&servers[1], "Bo").await;
     let (to_kim, to_sam) = befriend_across(&mut sam, &mut kim).await;
@@ -2612,10 +2612,10 @@ async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut bo = Client::logged_in(&servers[0], "Bo").await;
-    let mut root = Client::logged_in(&servers[0], "Root").await;
+    let mut root = Client::logged_in(&servers[0], "Rae").await;
     let near = Client::logged_in(&servers[1], "Sam").await;
     let mut near_bo = Client::logged_in(&servers[1], "Bo").await;
-    let mut near_root = Client::logged_in(&servers[1], "Root").await;
+    let mut near_root = Client::logged_in(&servers[1], "Rae").await;
     kim.send(Command::SetInvitesFrom(InvitesFrom::Contacts));
     kim.wait(|e| matches!(e, Event::Invitations { from, .. } if *from == InvitesFrom::Contacts))
         .await;
@@ -2685,7 +2685,7 @@ async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
     bo.send(Command::AddContactLink(second.clone()));
     kim.wait_say(&format!("bo@{ORG} wants to add you as a contact"))
         .await;
-    // Nothing came from Root, whose link was used up, and Bo's came
+    // Nothing came from Rae, whose link was used up, and Bo's came
     // once, with the link.
     let asked = |kim: &Client, who: &str| {
         let start = format!("say(\"{who} wants to add you");
@@ -2694,7 +2694,7 @@ async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
             .filter(|e| e.to_lowercase().starts_with(&start))
             .count()
     };
-    assert_eq!(asked(&kim, &at("root", ORG)), 0, "{:?}", kim.earlier());
+    assert_eq!(asked(&kim, &at("rae", ORG)), 0, "{:?}", kim.earlier());
     assert_eq!(asked(&kim, &at("bo", ORG)), 1, "{:?}", kim.earlier());
 
     // The open links: the first is used up, the second has three left.
@@ -2741,7 +2741,7 @@ async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
     // dropped whatever link it comes with.
     kim.send(Command::AddContactLink(first));
     kim.wait_say("That is your own contact link.").await;
-    kim.send(Command::Block(BlockTarget::Person(at("root", ORG))));
+    kim.send(Command::Block(BlockTarget::Person(at("rae", ORG))));
     kim.wait(|e| matches!(e, Event::Blocked { .. })).await;
     link(&kim, None, None);
     let (fourth, about) = made(&mut kim).await;
@@ -2755,18 +2755,18 @@ async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
     // What was dropped did not arrive before this one, which does.
     near_root.send(Command::AddContactLink(fourth));
     kim.wait(|e| {
-        matches!(e, Event::Say(t) if t.to_lowercase().starts_with("root")
+        matches!(e, Event::Say(t) if t.to_lowercase().starts_with("rae")
             && t.contains("wants to add you as a contact"))
     })
     .await;
-    assert_eq!(asked(&kim, &at("root", ORG)), 0, "{:?}", kim.earlier());
+    assert_eq!(asked(&kim, &at("rae", ORG)), 0, "{:?}", kim.earlier());
     for bo in ["bo", &at("bo", NET)] {
         assert_eq!(asked(&kim, bo), 0, "{:?}", kim.earlier());
     }
-    // Root of her own server: once, with the link that holds, and not
+    // Rae of her own server: once, with the link that holds, and not
     // with the one that had ended.
     assert_eq!(
-        asked(&kim, "root") + asked(&kim, &at("root", NET)),
+        asked(&kim, "rae") + asked(&kim, &at("rae", NET)),
         1,
         "{:?}",
         kim.earlier()
@@ -2938,7 +2938,7 @@ async fn a_guest_and_a_listener_on_another_server() {
 async fn an_owner_pairs_their_server_with_another() {
     // Each server talks only to the servers on its allow list.
     let servers = start_federated(&[ORG, NET], |_| "mode = \"allowlist\"".into()).await;
-    let mut root = Client::logged_in(&servers[0], "Root").await;
+    let mut root = Client::logged_in(&servers[0], "Rae").await;
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     sam.send(Command::AddContact(at("Bo", NET)));

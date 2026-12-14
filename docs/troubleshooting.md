@@ -309,6 +309,14 @@ alphabet, and a capital I, a small l and the digit 1. Choose another
 name. Some names that read differently count as looking alike, such as
 "Modern" and "Modem", because "rn" looks like "m".
 
+### "The name Admin is reserved. Choose another name."
+
+Some names are kept for no account and no channel, so that nobody can
+pass for the server's staff: admin, administrator, owner, moderator,
+mod, support, staff, system, root, hermod, heimdall and server. Any
+case and any spelling that looks like one of them counts, such as
+`R00T`. Choose another name.
+
 ### "There is already a public channel called test on this server. Use the name anyway?"
 
 You are creating an invite-only channel, and your server has a public

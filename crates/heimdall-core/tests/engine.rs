@@ -544,7 +544,7 @@ async fn a_login_link_for_a_phone_logs_it_in_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_talks_above_the_servers_highest_voice_quality() {
     let server = start_server().await;
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
     let den = share_channel(&mut kim, &mut sam, "Den").await;
@@ -638,7 +638,7 @@ async fn nobody_talks_above_the_servers_highest_voice_quality() {
 async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
     use heimdall_core::audio::PacketLength;
     let server = start_server().await;
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
     let den = share_channel(&mut kim, &mut sam, "Den").await;
@@ -693,7 +693,7 @@ async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
 #[tokio::test(flavor = "multi_thread")]
 async fn admins_get_the_admin_state_and_status_is_echoed() {
     let server = start_server().await;
-    let mut root = Client::start(&server, "Root", PASSWORD);
+    let mut root = Client::start(&server, "Rae", PASSWORD);
     let connected = root.wait(|e| matches!(e, Event::Connected { .. })).await;
     assert!(matches!(
         connected,
@@ -713,7 +713,7 @@ async fn admins_get_the_admin_state_and_status_is_echoed() {
     assert!(
         accounts
             .iter()
-            .any(|a| a.name == "Root" && a.role == Some(heimdall_proto::ServerRole::Owner))
+            .any(|a| a.name == "Rae" && a.role == Some(heimdall_proto::ServerRole::Owner))
     );
     assert!(settings.talk_seconds > 0);
 
@@ -772,7 +772,7 @@ async fn admins_get_the_admin_state_and_status_is_echoed() {
 async fn staff_warn_suspend_and_keep_an_account_out_of_public_channels() {
     use engine::AccountAct;
     let server = start_server().await;
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     let mut kim = Client::logged_in(&server, "Kim").await;
     // Sam stays logged in on this device.
     let mut sam = Client::start_with(Login {
@@ -1008,7 +1008,7 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     let root_store = dir.path().join("root.db");
     let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
-    let mut root = Client::with_keys(&server, "Root", &root_store).await;
+    let mut root = Client::with_keys(&server, "Rae", &root_store).await;
     let mut bo = Client::logged_in(&server, "Bo").await;
     let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
     for other in [&mut root, &mut bo] {
@@ -1039,14 +1039,14 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
         };
         reports
     }
-    // Kim made the channel and owns it. Bo and Root are moderators.
-    for name in ["Bo", "Root"] {
+    // Kim made the channel and owns it. Bo and Rae are moderators.
+    for name in ["Bo", "Rae"] {
         make_staff(&mut kim, "Lobby", name, Level::Moderator).await;
     }
     bo.wait_say("You are now a Moderator of Lobby").await;
     root.wait_say("You are now a Moderator of Lobby").await;
     sam.send(moderate(Moderate::Show));
-    sam.wait_say("Moderators: Bo, Root").await;
+    sam.wait_say("Moderators: Bo, Rae").await;
 
     // Bo writes something, and Sam reports it from the history.
     bo.send(Command::SendMessage {
@@ -1088,13 +1088,13 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
         last.starts_with("Also to Lobby's admins, ")
             && last.ends_with(", without your name: the words, and no recordings.")
             && last.contains("Kim@example.org")
-            && last.contains("Root@example.org")
+            && last.contains("Rae@example.org")
             && !last.contains("Bo@")
             && !last.contains("Sam@"),
         "{text}"
     );
 
-    // Root is away when it is sent, and is taken off the staff before
+    // Rae is away when it is sent, and is taken off the staff before
     // coming back.
     quit(root).await;
     sam.send(Command::Report(request(false)));
@@ -1131,10 +1131,10 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     sam.wait_say("Only Lobby's admins read the reports sent to them.")
         .await;
 
-    // A copy waits for Root, who is a moderator no longer by the time
-    // it is read: it is not kept, and Root is told nothing.
-    kim.send(moderate(Moderate::Staff("Root".into(), None)));
-    kim.wait_say("Root is no longer on the staff of Lobby.")
+    // A copy waits for Rae, who is a moderator no longer by the time
+    // it is read: it is not kept, and Rae is told nothing.
+    kim.send(moderate(Moderate::Staff("Rae".into(), None)));
+    kim.wait_say("Rae is no longer on the staff of Lobby.")
         .await;
     loop {
         sam.send(moderate(Moderate::Show));
@@ -1144,12 +1144,12 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
         else {
             unreachable!()
         };
-        if !staff.contains("Root") {
+        if !staff.contains("Rae") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let mut root = Client::with_keys(&server, "Root", &root_store).await;
+    let mut root = Client::with_keys(&server, "Rae", &root_store).await;
     root.wait(|e| *e == Event::Secured(lobby.clone())).await;
     root.send(reports(ChannelReportAct::List));
     root.wait_say("Only Lobby's admins read the reports sent to them.")
@@ -1168,7 +1168,7 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     // take goes to the channel's staff.
     sam.send(Command::Report(request(true)));
     sam.wait_say("You have sent many reports recently.").await;
-    // With the reporter's name, if the reporter chooses that. Root,
+    // With the reporter's name, if the reporter chooses that. Rae,
     // who is a member still, sends one. It is a second report to the
     // staff, and it says who claims to have sent it.
     root.send(Command::History(lobby.clone()));
@@ -1179,7 +1179,7 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     let roots = items
         .iter()
         .find(|i| matches!(&i.kind, ItemKind::Text { text } if text == "get lost"))
-        .expect("what Bo wrote is in Root's history")
+        .expect("what Bo wrote is in Rae's history")
         .id;
     root.send(Command::Report(ReportRequest {
         items: vec![ReportPick {
@@ -1196,7 +1196,7 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
         kept[1]
             .text
             .to_lowercase()
-            .contains("from: someone who gives the address root@example.org"),
+            .contains("from: someone who gives the address rae@example.org"),
         "{}",
         kept[1].text
     );
@@ -1237,6 +1237,25 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
 async fn invite_only_channels_and_their_sealed_welcome() {
     let server = start_server().await;
     let mut kim = Client::logged_in(&server, "Kim").await;
+/// A channel name that starts with "-", or one of the reserved names in
+/// any case and spelling, is refused with a clear message, before
+/// anything goes to the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reserved_or_dashed_channel_name_is_refused() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    kim.send(Command::CreateChannel("-all".into()));
+    kim.wait_say("Invalid channel name: name cannot start with -.")
+        .await;
+    for name in ["Admin", "SUPPORT", "R00T"] {
+        kim.send(Command::CreatePrivateChannel(name.into()));
+        kim.wait_say(&format!(
+            "The name {name} is reserved. Choose another name."
+        ))
+        .await;
+    }
+}
+
     let mut sam = Client::logged_in(&server, "Sam").await;
     befriend(&mut kim, &mut sam).await;
 
@@ -1420,7 +1439,7 @@ async fn a_report_goes_as_it_was_read_in_review() {
     let server = start_server().await;
     let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
-    let mut root = Client::start(&server, "Root", PASSWORD);
+    let mut root = Client::start(&server, "Rae", PASSWORD);
     root.wait(|e| matches!(e, Event::Admin { .. })).await;
     befriend(&mut kim, &mut sam).await;
     let (to_sam, to_kim) = (Target::Contact("Sam".into()), Target::Contact("Kim".into()));
@@ -2126,7 +2145,7 @@ async fn eavesdropper(
     // An OPAQUE password login, as the engine makes it.
     let (opaque, request) = heimdall_opaque::login_start(PASSWORD).unwrap();
     let login = ClientMessage::LoginStart {
-        username: "Root".into(),
+        username: "Rae".into(),
         request,
         protocol: heimdall_proto::PROTOCOL_VERSION,
         device: None,
@@ -2788,7 +2807,7 @@ async fn the_message_of_the_day_is_said_once_until_it_changes() {
             },
         ))
     };
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     let mut kim = Client::start_with(kim_login());
     kim.wait_logged_in().await;
 
@@ -3278,7 +3297,7 @@ async fn signing_up_with_an_invitation_from_an_admin() {
     lee.wait(|e| matches!(e, Event::Closed(why) if why.contains("closed")))
         .await;
 
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     root.send(Command::Send(ClientMessage::Invite {
         request: InviteRequest::Create {
             uses: None,
@@ -3521,8 +3540,8 @@ async fn a_second_factor_is_asked_for_at_login() {
 #[tokio::test(flavor = "multi_thread")]
 async fn signing_up_sets_the_password_with_opaque() {
     let server = start_server_configured("example.org", false, false, "").await;
-    // Sign-ups are closed by default; Root opens them.
-    let mut root = Client::logged_in(&server, "Root").await;
+    // Sign-ups are closed by default; Rae opens them.
+    let mut root = Client::logged_in(&server, "Rae").await;
     root.send(Command::Send(ClientMessage::Admin(
         heimdall_proto::AdminRequest::SetSettings {
             change: heimdall_proto::SettingsChange {
@@ -3855,7 +3874,7 @@ async fn a_reports_number_stays_its_own_when_the_connection_comes_back() {
     let mut kim = Client::logged_in(&server, "Kim").await;
     let _bo = Client::logged_in(&server, "Bo").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
-    let mut root = Client::start(&server, "Root", PASSWORD);
+    let mut root = Client::start(&server, "Rae", PASSWORD);
     root.wait(|e| matches!(e, Event::Admin { .. })).await;
     // One report each: a new account may send few in a row.
     for (from, who) in [(&mut sam, "Kim"), (&mut kim, "Bo")] {
@@ -3865,7 +3884,7 @@ async fn a_reports_number_stays_its_own_when_the_connection_comes_back() {
         }));
         from.wait_say("Report sent to").await;
     }
-    // What Root's app is told: the open reports by id, each with the
+    // What Rae's app is told: the open reports by id, each with the
     // number this device gave it.
     async fn open(root: &mut Client, count: usize) -> Vec<(String, u32)> {
         let Event::Admin {
@@ -4130,14 +4149,14 @@ async fn asked_to_keep_trying_a_first_connection_waits_for_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bot_shows_as_one_once_an_admin_approves_it() {
     let server = start_server().await;
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("kim.db");
     let mut kim = Client::with_keys(&server, "Kim", &store).await;
     let mut sam = Client::logged_in(&server, "Sam").await;
     befriend(&mut kim, &mut sam).await;
 
-    // Sam's program asks, saying what it does; Root reads that.
+    // Sam's program asks, saying what it does; Rae reads that.
     sam.send(Command::AskBot(Some(
         "A bridge to the weather radio.".into(),
     )));
@@ -4408,7 +4427,7 @@ async fn members_given_different_changes_are_warned_and_send_nothing() {
     let bo_store = dir.path().join("bo.db");
     let lobby = Target::Channel("Lobby".into());
     let secured = |e: &Event| *e == Event::Secured(Target::Channel("Lobby".into()));
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
     let mut sam = Client::with_keys(&server, "Sam", &sam_store).await;
     share_channel(&mut root, &mut kim, "Lobby").await;
@@ -4589,7 +4608,7 @@ async fn staff_suspend_a_channel_for_everyone_until_they_lift_it() {
     use engine::ServerChannelAction;
     use heimdall_core::commands;
     let server = start_server().await;
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     let mut kim = Client::logged_in(&server, "Kim").await;
     // Sam's device keeps its keys, to log in again as the same device.
     let dir = tempfile::tempdir().unwrap();
@@ -4831,7 +4850,7 @@ async fn an_account_sees_how_many_channels_it_has_and_can_have() {
     kim.wait_say("Created the invite-only channel Third").await;
     kim.wait(used(2)).await;
     // The server's staff have no limit, and make public channels.
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     root.send(Command::ChannelLimits);
     let Event::ChannelLimits {
         public,
@@ -4871,7 +4890,7 @@ async fn a_full_channel_says_how_many_members_it_has() {
     .await;
     let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     let lobby = Target::Channel("Lobby".into());
     kim.send(Command::CreateChannel("Lobby".into()));
     kim.wait(|e| *e == Event::Secured(lobby.clone())).await;
@@ -4883,7 +4902,7 @@ async fn a_full_channel_says_how_many_members_it_has() {
         .await;
     root.send(Command::Remove(lobby.clone()));
     root.wait_say("Left Lobby.").await;
-    // Sam leaves the channel, which gives up his place: Root takes it.
+    // Sam leaves the channel, which gives up his place: Rae takes it.
     // Sam, who is no member now, finds the channel full.
     sam.send(Command::Remove(lobby.clone()));
     sam.wait_say("Left Lobby.").await;
@@ -4893,7 +4912,7 @@ async fn a_full_channel_says_how_many_members_it_has() {
     sam.send(Command::AddChannel("Lobby".into()));
     sam.wait_say("Lobby is full: it has 2 members, the most this server allows.")
         .await;
-    // And back as they were: Root leaves, and Sam is a member again.
+    // And back as they were: Rae leaves, and Sam is a member again.
     sam.send(Command::Remove(lobby.clone()));
     sam.wait_say("Left Lobby.").await;
     root.send(Command::Remove(lobby.clone()));
@@ -4918,7 +4937,7 @@ async fn a_full_channel_says_how_many_members_it_has() {
     sam.send(Command::JoinLink(link));
     sam.wait_say("Den is full: it has 1 member, the most this server allows.")
         .await;
-    // The owner makes room in public channels, and Root gets in at the
+    // The owner makes room in public channels, and Rae gets in at the
     // next connection.
     root.send(Command::Send(ClientMessage::Admin(
         AdminRequest::SetSettings {
@@ -5280,7 +5299,7 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
     let mut bo = Client::logged_in(&server, "Bo").await;
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     kim.send(Command::CreatePrivateChannel("Den".into()));
     let den = Target::Channel("Den".into());
     kim.wait(|e| *e == Event::Secured(den.clone())).await;
@@ -5459,12 +5478,12 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     kim.wait_say("People who see Den on the public list can ask to join it.")
         .await;
 
-    // Kim blocks Root. Root's request is not said or shown to Kim, and
-    // Root is told nothing of that.
+    // Kim blocks Rae. Rae's request is not said or shown to Kim, and
+    // Rae is told nothing of that.
     kim.send(Command::Block(heimdall_proto::BlockTarget::Person(
-        "Root".into(),
+        "Rae".into(),
     )));
-    kim.wait_say("Blocked root@example.org.").await;
+    kim.wait_say("Blocked rae@example.org.").await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let (channels, _) = public_channels(&mut root, None).await;
     assert!(channels[0].requests);
@@ -5475,7 +5494,7 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     assert!(waiting.is_empty(), "{waiting:?}");
     assert_eq!(lines, ["Nobody is waiting to join Den."]);
     assert!(
-        !kim.earlier().iter().any(|said| said.contains("Root asks")),
+        !kim.earlier().iter().any(|said| said.contains("Rae asks")),
         "{:?}",
         kim.earlier()
     );
@@ -5521,7 +5540,7 @@ async fn only_server_staff_list_a_channel_on_a_server_as_it_starts() {
     )
     .await;
     let mut kim = Client::logged_in(&server, "Kim").await;
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     for (client, name) in [(&mut kim, "Den"), (&mut root, "Loft")] {
         client.send(Command::CreatePrivateChannel(name.into()));
         client
@@ -5667,7 +5686,7 @@ async fn a_new_channel_is_on_its_server_only() {
 async fn channels_of_one_name_are_told_apart() {
     use heimdall_core::commands::channel_spoken;
     let server = start_server().await;
-    let mut root = Client::logged_in(&server, "Root").await;
+    let mut root = Client::logged_in(&server, "Rae").await;
     root.send(Command::CreateChannel("Help".into()));
     root.wait_say("Created Help, a public channel on this server only.")
         .await;
@@ -7488,7 +7507,7 @@ async fn a_listener_by_link_stays_one_when_the_channel_changes_its_key() {
     // The channel changes its key: Kim bans someone who is not there.
     kim.send(Command::Moderate {
         channel: "Den".into(),
-        what: Moderate::Ban("Root".into()),
+        what: Moderate::Ban("Ingrid".into()),
     });
     for client in [&mut kim, &mut sam, &mut bo] {
         client
