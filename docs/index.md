@@ -87,7 +87,7 @@ hard feelings.
 
 ## Getting help
 
-[Report problems on GitHub](https://github.com/CatsAreCool710/heimdall-client/issues).
+[Report problems on GitHub](https://github.com/CatsAreCool710/hermod-client/issues).
 See [reporting a problem](troubleshooting.md#reporting-a-problem) for
 what to include. If something does not work with your screen reader, say
 which screen reader and which system you use.

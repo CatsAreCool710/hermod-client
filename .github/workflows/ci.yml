@@ -87,7 +87,7 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/heimdall-server
+          repository: ${{ github.repository_owner }}/hermod-server
           ref: dev
           path: hermod-server
           submodules: recursive
@@ -113,7 +113,7 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/heimdall-server
+          repository: ${{ github.repository_owner }}/hermod-server
           ref: dev
           path: hermod-server
           submodules: recursive
