@@ -771,9 +771,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 if unnamed == 1 { "has" } else { "have" },
             ));
         }
-        if !listeners.is_empty() {
-            parts.push(format!("Listeners: {}.", listeners.join(", ")));
-        }
         if let Some(until) = self.guest_until(id, &self.address) {
             parts.push(format!("You are a guest {}.", guest_until_words(until)));
         }

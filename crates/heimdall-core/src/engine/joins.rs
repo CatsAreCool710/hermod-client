@@ -127,7 +127,12 @@ pub(super) fn verdict(room: &str, joined: &Joined, makers: &Makers<'_>) -> Verdi
     };
     // The staff sign with the keys on the signed staff list. A member's
     // key is the one its devices showed in the group, just before.
-    let by_staff = makers.staff.iter().any(|a| record.holds(room, &a.key));
+    // One of the staff who signed it in their own name: a record that
+    // names another as its maker is not the staff's.
+    let by_staff = makers
+        .staff
+        .iter()
+        .any(|a| same_address(&a.address, &record.by) && record.holds(room, &a.key));
     let mut signed = joined
         .before
         .iter()
@@ -542,6 +547,12 @@ mod tests {
             s.judge(&s.joined(Some(owners), Some(s.accept(false)))),
             Verdict::Keep
         );
+        // A record the owner's key signed in a member's name is neither
+        // the owner's nor the member's.
+        let as_kim = s.ticket(&s.owner, "kim@example.org", false);
+        assert!(refused(
+            s.judge(&s.joined(Some(as_kim), Some(s.accept(false))))
+        ));
     }
 
     /// Whoever comes into the group with nothing to show is taken out:
