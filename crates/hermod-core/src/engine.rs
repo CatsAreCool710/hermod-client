@@ -3066,8 +3066,11 @@ struct Session<'a, M: Mic, S: Speaker> {
     auto_skipped: Vec<i64>,
     /// What [`Event::PlayMissed`] last said.
     said_play_missed: Option<bool>,
-    /// A stored turn being downloaded: room and number.
+    /// A stored talk being downloaded: room and number.
     downloading: Option<(String, u64)>,
+    /// The frames of the stored talk being downloaded that came so far:
+    /// it comes in parts ([`RoomEvent::Turn`]).
+    downloaded: Vec<Vec<u8>>,
     last_played: Option<(String, i64)>,
     /// Our turn's audio as sent, and when it started.
     own_frames: Vec<(u64, Vec<u8>)>,
@@ -4289,6 +4292,7 @@ async fn session<M: Mic, S: Speaker>(
         auto_skipped: Vec::new(),
         said_play_missed: None,
         downloading: None,
+        downloaded: Vec::new(),
         last_played: None,
         own_frames: Vec::new(),
         own_codec: crate::audio::Codec::Opus,
@@ -10495,9 +10499,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 seq,
                 epoch,
                 note,
+                from,
                 frames,
+                more,
                 ..
-            } => out.extend(self.turn_fetched(id, seq, epoch, note, frames)),
+            } => out.extend(self.turn_fetched(id, seq, epoch, note, (from, frames, more))),
             RoomEvent::TurnStored { room: id, turn } => self.turn_stored(id, turn),
             RoomEvent::Removed { room: id, seq } => self.removed(id, seq),
             RoomEvent::PrivateChannel { room: id } => {

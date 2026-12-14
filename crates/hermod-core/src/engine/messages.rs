@@ -16,8 +16,8 @@ use std::time::Duration;
 use hermod_e2ee::{Member, Turn};
 use hermod_proto::Availability;
 use hermod_proto::{
-    MAX_HISTORY_BATCH, MAX_TEXT_CHARS, Retention, RoomRequest, StoredMessage, Target, TurnInfo,
-    from_b64, is_item_id, to_b64,
+    MAX_HISTORY_BATCH, MAX_STORED_TURN, MAX_TEXT_CHARS, Retention, RoomRequest, StoredMessage,
+    Target, TurnInfo, from_b64, is_item_id, to_b64,
 };
 use tokio::time::Instant;
 
@@ -1594,6 +1594,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     asked: Some(Instant::now()),
                 });
                 self.downloading = Some((id.clone(), item.seq));
+                self.downloaded.clear();
                 return vec![room(RoomRequest::FetchTurn {
                     room: id,
                     seq: item.seq,
@@ -1633,19 +1634,37 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         Vec::new()
     }
 
-    /// A downloaded turn: kept, and played if it was asked for.
+    /// A part of a stored talk being downloaded: `from`, the index of its
+    /// first frame, its `frames`, and whether `more` follow. Once whole it
+    /// is kept, and played if it was asked for.
     pub(super) fn turn_fetched(
         &mut self,
         id: String,
         seq: u64,
         epoch: u64,
         note: Vec<u8>,
-        frames: Vec<Vec<u8>>,
+        (from, frames, more): (u32, Vec<Vec<u8>>, bool),
     ) -> Vec<Out> {
         if self.downloading.as_ref() != Some(&(id.clone(), seq)) {
             return Vec::new();
         }
+        // Each part follows the one before it, and the whole is no more
+        // than a server keeps of one talk.
+        let bytes: usize = self.downloaded.iter().chain(&frames).map(Vec::len).sum();
+        if from as usize != self.downloaded.len() || bytes > MAX_STORED_TURN {
+            self.say("The voice message could not be downloaded.");
+            return self.replay_failed();
+        }
+        self.downloaded.extend(frames);
+        if more {
+            // Each part that comes starts the wait for the next anew.
+            if let Some(r) = self.replay.as_mut().filter(|r| r.asked.is_some()) {
+                r.asked = Some(Instant::now());
+            }
+            return Vec::new();
+        }
         self.downloading = None;
+        let frames = std::mem::take(&mut self.downloaded);
         let Ok(Some(item)) = self.history.by_seq(&id, seq) else {
             return self.replay_failed();
         };
@@ -1695,6 +1714,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.speaker.voice_ended(REPLAY_STREAM);
         }
         self.downloading = None;
+        self.downloaded.clear();
     }
 
     /// The voice message that plays, or is being downloaded to play,
