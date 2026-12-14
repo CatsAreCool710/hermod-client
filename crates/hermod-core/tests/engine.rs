@@ -3982,27 +3982,16 @@ async fn den_without_contacts(kim: &mut Client, sam: &mut Client) -> Target {
     den
 }
 
-/// Sam's account set up again on a new device, with new keys, which
-/// comes into Den with a new link of Kim's: what a server that hosts
-/// Sam's account can do, given the channel's key and a ticket by someone
-/// who works with it. Sam leaves Den first, so that the server asks the
-/// new device for the ticket, as it would a newcomer.
-async fn sam_again_in_den(server: &str, kim: &mut Client, sam: &mut Client) -> Client {
-    let (link, _) = invite_link(kim, "Den", engine::LinkTerms::default()).await;
-    sam.send(Command::Remove(Target::Channel("Den".into())));
-    sam.wait(|e| matches!(e, Event::Lists { channels, .. } if channels.is_empty()))
+/// Sam changes keys (**Change keys and unlink other devices**), and
+/// Sam's device comes back into Den under the new keys, with no new
+/// link: the account had a device there. A server that hosts Sam's
+/// account could do the same with a key of its own, given the channel's
+/// key; the pins are what tell the members.
+async fn sam_again_in_den(sam: &mut Client) {
+    sam.send(Command::ChangeKeys);
+    sam.wait_say("New keys made.").await;
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
         .await;
-    let mut phone = Client::start(server, "Sam", PASSWORD);
-    phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await;
-    phone.send(Command::StartOver);
-    phone.wait(|e| *e == Event::Linked).await;
-    sam.wait(|e| matches!(e, Event::Closed(_))).await;
-    phone.wait_logged_in().await;
-    phone.send(Command::JoinLink(link));
-    phone
-        .wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
-        .await;
-    phone
 }
 
 /// A channel member who is not a contact has their identity key pinned
@@ -4018,7 +4007,7 @@ async fn a_channel_members_new_keys_are_said_and_warned_of_before_talking() {
     let mut sam = Client::logged_in(&server, "Sam").await;
     let den = den_without_contacts(&mut kim, &mut sam).await;
 
-    let _phone = sam_again_in_den(&server, &mut kim, &mut sam).await;
+    sam_again_in_den(&mut sam).await;
     kim.wait_say(
         "Sam's keys changed in Den, perhaps because they set up the app again. Compare safety words with them if you want to be sure.",
     )
@@ -4075,7 +4064,7 @@ async fn a_verified_channel_members_new_keys_are_held_until_accepted() {
     kim.wait(|e| matches!(e, Event::Audience { hearers, .. } if hearers.iter().any(|h| h.address == "sam@example.org" && h.verified)))
         .await;
 
-    let mut phone = sam_again_in_den(&server, &mut kim, &mut sam).await;
+    sam_again_in_den(&mut sam).await;
     kim.wait(
         |e| matches!(e, Event::KeysChanged { verified: true, channel: Some(c), .. } if c == "Den"),
     )
@@ -4095,8 +4084,50 @@ async fn a_verified_channel_members_new_keys_are_held_until_accepted() {
         kim.send(Command::TalkStart(den.clone()));
         kim.wait(|e| *e == talking(true, &den)).await;
     }
-    phone.wait_say("Kim talking in Den").await;
+    sam.wait_say("Kim talking in Den").await;
     kim.send(Command::TalkStop);
+}
+
+/// An account that changed its keys comes back into its own invite-only
+/// channel with no new link, and stays: before, a member's device took
+/// a device under the new keys for a newcomer with no ticket, and took
+/// it out again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_that_changed_its_keys_comes_back_into_its_invite_only_channel() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let den = den_without_contacts(&mut kim, &mut sam).await;
+
+    sam_again_in_den(&mut sam).await;
+    kim.wait(|e| matches!(e, Event::KeysChanged { channel: Some(c), .. } if c == "Den"))
+        .await;
+    // Kim's device keeps Sam's in the group: Sam hears Kim, and Kim
+    // hears Sam.
+    kim.wait_online("Den", 1).await;
+    talk_heard(&mut kim, &mut sam, &den, "Kim talking in Den").await;
+    talk_heard(&mut sam, &mut kim, &den, "Sam talking in Den").await;
+}
+
+/// `talker` talks in `to`, past a warning if one comes first, until
+/// `hearer` says `says`.
+async fn talk_heard(talker: &mut Client, hearer: &mut Client, to: &Target, says: &str) {
+    talker.send(Command::TalkStart(to.clone()));
+    let first = talker
+        .wait(|e| matches!(e, Event::Warning(_)) || *e == talking(true, to))
+        .await;
+    if matches!(first, Event::Warning(_)) {
+        talker.send(Command::TalkStart(to.clone()));
+        talker.wait(|e| *e == talking(true, to)).await;
+    }
+    talker.wait_say("can hear").await;
+    hearer.wait_say(says).await;
+    talker.send(Command::TalkStop);
+    talker.wait(|e| *e == talking(false, to)).await;
+    // The turn is over on the server once the hearer has it whole.
+    hearer
+        .wait(|e| matches!(e, Event::Item { item, .. } if !item.own))
+        .await;
 }
 
 /// The newest device list seen of a channel member is kept in the saved

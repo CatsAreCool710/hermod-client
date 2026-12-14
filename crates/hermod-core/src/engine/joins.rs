@@ -106,12 +106,25 @@ pub(super) struct Makers<'a> {
     pub(super) belongs: &'a dyn Fn(&hermod_e2ee::Member) -> bool,
 }
 
+/// Whether the account of `joined` had a device in the group just
+/// before, whatever identity key it shows now: an account that changed
+/// its keys comes back into its own channels. That its key changed is
+/// not passed over: the pins say so in each channel, warn before the
+/// next talk, and hold the audio of a member who was verified
+/// ([`super::pins`]).
+fn had_place(joined: &Joined) -> bool {
+    joined
+        .before
+        .iter()
+        .any(|m| same_address(&m.address, &joined.member.address))
+}
+
 /// Judges `joined`, a device that came into the group of the
 /// invite-only channel in `room` by a change of its own, by what the
 /// change itself carries. Nothing a server hands on is asked: a server
 /// could leave it out.
 pub(super) fn verdict(room: &str, joined: &Joined, makers: &Makers<'_>) -> Verdict {
-    if joined.had_place() {
+    if had_place(joined) {
         return Verdict::Unjudged;
     }
     // The staff are members by the signed staff list, with the key it
@@ -582,13 +595,13 @@ mod tests {
         let mut second = s.joined(None, None);
         second.before.push(member("sam@example.net", &s.sam));
         assert_eq!(s.judge(&second), Verdict::Unjudged);
-        // The same address with another key is another account: the
-        // one that started over with new keys has no device there.
+        // An account that changed its keys comes back as itself: the
+        // change of key is said and held to by the pins, not here.
         let mut other_keys = s.joined(None, None);
         other_keys
             .before
-            .push(member("sam@example.net", &AccountSecret::generate()));
-        assert_eq!(s.judge(&other_keys), Verdict::NoTicket);
+            .push(member("Sam@Example.Net", &AccountSecret::generate()));
+        assert_eq!(s.judge(&other_keys), Verdict::Unjudged);
 
         let mut owner = s.joined(None, None);
         owner.member = member("Owner@Example.Org", &s.owner);

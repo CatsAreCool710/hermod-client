@@ -289,6 +289,12 @@ logged out and need linking again, and your contacts will hear that your
 keys changed. Your lists are kept." Link your other devices again
 afterward.
 
+This device stays in your channels under the new keys, invite-only
+ones too, with no new invite link: your account had a device there.
+The other members hear that your keys changed, and those who verified
+you hear nothing from you until they verify you again or accept the new
+keys.
+
 The device must be linked and connected to change keys.
 
 ## Starting over
