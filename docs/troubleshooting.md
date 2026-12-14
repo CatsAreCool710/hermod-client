@@ -109,7 +109,7 @@ to fix the server's `websocket_url`.
 ### "The server uses protocol version N and this app uses version M"
 
 Heimdall is unreleased, and its protocol still changes. Update the app,
-or ask the server's admins to update the server, so both match.
+or ask the server's Admins to update the server, so both match.
 
 ## Connecting
 
@@ -145,23 +145,23 @@ and says why.
 
 The password was changed, this device was logged out from another one or
 from the web page, or the account was disabled or deleted. Log in again
-with your password. If the account was disabled, ask the server's admins.
+with your password. If the account was disabled, ask the server's Admins.
 
 ### "Your account on example.org is suspended until ..."
 
 Your server's staff suspended your account for a time. You cannot log
 in until then, and the suspension ends by itself. The app keeps your
-saved login. If the message ends with "The admins said:", what follows
+saved login. If the message ends with "The Admins said:", what follows
 is their reason. To ask about it, reach the people who run your server
 some other way: the apps have no appeal.
 
-### "Warning from example.org's admins: ..."
+### "Warning from example.org's Admins: ..."
 
 Your server's staff sent your account a warning. It is said and shown
 once, with the announcement sound, and it changes nothing else. It
 comes from your server, so it is not end-to-end encrypted.
 
-### "An admin of example.org keeps your account out of public channels."
+### "An Admin of example.org keeps your account out of public channels."
 
 Your server's staff keep your account out of public channels, on your
 server and on others. The channels stay in your list, closed. You
@@ -169,7 +169,7 @@ cannot create a public channel. Your contacts, group conversations and
 invite-only channels work as before. You are not told why. When the
 staff let you back in, the channels open at your next login.
 
-If the message ends with "there", as in "An admin of example.net keeps
+If the message ends with "there", as in "An Admin of example.net keeps
 your account out of public channels there.", it is the staff of another
 server, and it holds only for the public channels that server hosts.
 
@@ -231,7 +231,7 @@ An Admin or Owner of the channel lets only its staff invite people:
 its Owners, Admins and Moderators. Ask one of them to invite the
 person.
 
-### "General is an invite-only channel. Ask to join it, and its admins can let you in."
+### "General is an invite-only channel. Ask to join it, and its Admins can let you in."
 
 The name is that of an invite-only channel on the server's public list.
 Its name does not let anyone in. Choose **Conversations > Public
@@ -284,10 +284,10 @@ server allows the channel more members.
 The channel stays in your channels. The app says the message once, tries
 again each time it connects, and opens the channel when there is room. If
 you are already a member, the limit does not keep you out. To get in
-sooner, ask one of the channel's staff, who can ask the server's admins
+sooner, ask one of the channel's staff, who can ask the server's Admins
 for a higher number.
 
-### "An admin of example.org suspended General. Nobody can open it until the suspension is lifted. It stays in your channels, with its history."
+### "An Admin of example.org suspended General. Nobody can open it until the suspension is lifted. It stays in your channels, with its history."
 
 The staff of the server that hosts the channel suspended the channel
 itself. This is not about your account: nobody can open the channel,

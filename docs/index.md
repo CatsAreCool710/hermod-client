@@ -35,7 +35,7 @@ of the
   servers, blocking, what happens when a server cannot be reached, and
   what other servers learn. Off unless your server's
   operators turn it on.
-- [Reporting to your server's admins](reporting.md): what a report
+- [Reporting to your server's Admins](reporting.md): what a report
   holds, choosing what is sent and reading it first, taking a report
   back, passing a report on to another server, and what the server's
   staff do with reports.

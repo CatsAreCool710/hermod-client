@@ -87,7 +87,7 @@ Whether you can create an account depends on the server: sign-ups may be
 open, need an Admin's approval, or be closed, in which case you need an
 invite. Each app asks for the address you want, the password twice
 (checked before anything is sent), an invite code or link if you have
-one, and a note for the server's admins.
+one, and a note for the server's Admins.
 
 Then one of three things happens:
 
@@ -220,7 +220,7 @@ longer each time.
 
 If your server's staff suspend your account, every app is logged out
 at once and says "Your account on example.org is suspended until 19
-December 14:00. The admins said: REASON." The time is in your device's
+December 14:00. The Admins said: REASON." The time is in your device's
 own time zone, and the last sentence is there only if the staff gave a
 reason. Until then every login is refused with the same message. Your
 saved login is kept, so after that time you start the app, or choose

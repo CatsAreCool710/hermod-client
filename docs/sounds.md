@@ -119,4 +119,4 @@ sounds of others starting and stopping.
 | `message_sent` | Your text message is sent |
 | `nudge` | Someone nudges you |
 | `missed` | Missed voice messages are waiting |
-| `announcement` | An announcement from the server's admins |
+| `announcement` | An announcement from the server's Admins |

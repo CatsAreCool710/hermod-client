@@ -62,7 +62,7 @@ there is one; Enter on the password logs in with the password typed.
   link or invite link at the address shows as stars.
 - **Signing up (F2).** The address (a bare name will do with an invite
   link), the password twice, an invite code or link if you have one, and
-  a note for the server's admins. Enter goes on line by line and signs up
+  a note for the server's Admins. Enter goes on line by line and signs up
   on the last. The passwords and the invite code show as stars. If the account must wait for an Admin's approval, it says so and
   goes back to logging in.
 - **The browser (F3),** for the address typed: it shows a web address and
@@ -106,7 +106,7 @@ reverse. The screen is redrawn only when a key or an event comes.
 | Enter, on a voice message in the history | Plays it. |
 | Enter, on a message in the history | Starts a reply to that message: the command line gets `history reply` and the message's number, and you type your answer after it. |
 | Control+O, on a reply in the history | Goes to the message it answers. If the history shown does not have it, the activity log says what is known of it. |
-| Control+R, on an item in the history | Starts a report about whoever sent it to your server's admins, as `history report` and the item's number does. The report is shown first, and it is sent only when you type `yes`. See [reporting](reporting.md). |
+| Control+R, on an item in the history | Starts a report about whoever sent it to your server's Admins, as `history report` and the item's number does. The report is shown first, and it is sent only when you type `yes`. See [reporting](reporting.md). |
 | F1 | In a terminal that says when a key is let go (one that supports the kitty keyboard protocol): hold to talk to the selected conversation, and let go to stop. Double-tap it (press again within 200 milliseconds of letting go) to lock talking on; it says "Talk lock on", and the next press stops. In other terminals, it starts talking, and pressing again stops. |
 | Control+T | Starts talking; pressing again stops, in any terminal. |
 | F2 | Goes to the command line. |

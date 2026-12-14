@@ -37,7 +37,7 @@ window says "Not logged in". The same is spoken.
 
 - **Create a new account** asks for the address you want, a password
   twice, an invite code or link if you have one, and a note for the
-  server's admins. If something is wrong (the name is taken, the password
+  server's Admins. If something is wrong (the name is taken, the password
   too short, the invite used up), the dialog opens again at the box
   concerned. If the account must wait for an Admin's approval, the app
   says so.
@@ -321,10 +321,10 @@ select the row first. The menu has these items:
   voice** or **Unmute voice**.
 - **Pin to the top** or **Unpin**, and **Conversation settings...**.
 - For a contact: **Verify...** and **Report to the server's
-  admins...**.
-- For a channel: **Report someone to the server's admins...**,
+  Admins...**.
+- For a channel: **Report someone to the server's Admins...**,
   **Disconnect** or **Connect again**, and **Report this channel to the
-  server's admins...**.
+  server's Admins...**.
 - For a channel whose staff you are on: **Reports about General...**,
   with the channel's name.
 - **Leave channel...** or **Remove contact...**.
@@ -445,7 +445,7 @@ The item's menu has these items:
 The item and up to 10 before it are listed, and you check what is
 sent. Nothing is sent until you have read the report and chosen
 **Send**. See
-[reporting to your server's admins](reporting.md).
+[reporting to your server's Admins](reporting.md).
 
 React offers common emoji, each with what it means, and Find another
 emoji, which finds one by name, as in [messages and nudges](#messages-and-nudges); one you already gave says so, and choosing
@@ -653,7 +653,7 @@ These act on the selected channel.
 | Report someone... | | For a contact, opens the Report dialog about them. For a channel, asks who, then opens it. You choose what happened and what is sent, and read the report before it goes. See [reporting](reporting.md). |
 | Report this channel... | | Opens the Report dialog about the selected channel. Its welcome message goes with the report if this computer has it. |
 | Channel settings... | | Only for the channel's staff: see below. |
-| Reports about this channel... | | Only for the channel's staff: the reports members sent to the channel's admins, which this computer keeps. Read shows one in full, and Delete deletes it from this computer. See [reports to a channel's admins](reporting.md#reports-to-a-channels-admins). |
+| Reports about this channel... | | Only for the channel's staff: the reports members sent to the channel's Admins, which this computer keeps. Read shows one in full, and Delete deletes it from this computer. See [reports to a channel's Admins](reporting.md#reports-to-a-channels-admins). |
 
 A channel's staff are its Owners, Admins and Moderators. Each level may
 do what the levels below it may. Nobody kicks or bans someone at their
@@ -674,8 +674,8 @@ one's level, and these buttons:
 | Kick and change key... | Admins | Only in an invite-only channel: removes someone and changes the channel's key at once, after asking. Use it after you decide to kick someone if you do not trust the server that hosts the channel. See [kick and change key](#kick-and-change-key). |
 | Ban someone... | Admins | Removes someone and stops them rejoining. In an invite-only channel this also changes the channel's key, so old invite links stop working. Type an at sign and a domain, as in `@example.net`, to ban everyone on that server. |
 | Unban someone... | Admins | Lets someone rejoin. Type `@example.net` to lift the ban of a server. |
-| Make someone a listener... | Admins | Makes a member a listener: they hear and read, and cannot talk, write or react. See [listeners](#listeners). |
-| Make a listener a full member... | Admins | Makes a listener a full member again. |
+| Make someone a Listener... | Admins | Makes a member a Listener: they hear and read, and cannot talk, write or react. See [Listeners](#listeners). |
+| Make a Listener a full member... | Admins | Makes a Listener a full member again. |
 | Make a guest a member... | Admins | For an invite-only channel: makes a guest a member whose time does not end. See [guest passes](#guest-passes). |
 | Allow a server... | Admins | Takes people from a server, by its domain, such as `example.net`. The first server starts the channel's list of servers: from then on, only people on the servers on the list can be in the channel, and people on other servers are removed. A channel has no list to start with. See [which servers a channel takes people from](other-servers.md#which-servers-a-channel-takes-people-from). |
 | Take a server off the list... | Admins | Takes a server off the channel's list of servers. People on it are removed and cannot rejoin. |
@@ -684,7 +684,7 @@ one's level, and these buttons:
 | Server history... | Admins | How long the server keeps the channel's messages and voice: Keep no history; A day of messages, an hour of voice; A week of messages, a day of voice; A month of messages, a day of voice; or As long as the server allows. A channel follows the server's limits by default. |
 | Voice quality... | Admins | The lowest and highest voice quality members may send in this channel, or no limit. Their apps follow it. Where the server's Owners set a highest voice quality below high, only the qualities up to it are offered, and the first choice reads **Any quality the server allows: each member's own choice**. A channel has no limit by default. |
 | Welcome message... | Admins | What people joining are told. It is encrypted, for members only. A channel has no welcome message by default. |
-| Reports to the admins... | Admins | Whether a member who reports someone in the channel can send the same words to the channel's admins too. Members can, to start with. |
+| Reports to the Admins... | Admins | Whether a member who reports someone in the channel can send the same words to the channel's Admins too. Members can, to start with. |
 | Who can invite... | Admins | Only in an invite-only channel: whether any member can invite people, or only the channel's staff. Any member can, to start with. |
 | Requests to join... | Admins | Only in an invite-only channel: whether people who see the channel on the public list can ask to join it. They can, to start with. It matters only while the channel is on the list. |
 | Add to staff... | Admins | Asks who, then their level. Admins add Moderators; Owners add anyone. |
@@ -784,7 +784,7 @@ controls:
 | **The link lets in** | 1 person, 5 people, 25 people, Any number of people | 25 people |
 | **Whoever joins is** | A member, A guest for 1 hour, A guest for 1 day, A guest for 1 week, A guest for a number of days. See [guest passes](#guest-passes). | A member |
 | **Number of days as a guest, 1 to 30, for the last choice above** | A number from 1 to 30. It counts only with **A guest for a number of days**. | 30 |
-| **Whoever joins only listens: they hear and read, and cannot talk, write or react** | A check box. See [listeners](#listeners). | Not checked |
+| **Whoever joins only listens: they hear and read, and cannot talk, write or react** | A check box. See [Listeners](#listeners). | Not checked |
 | **Label, shown in the list of invite links (optional; the server can read it)** | A note of at most 64 characters on one line. | Empty |
 
 **Copy link** copies the link and says, for example, "Copied an invite
@@ -829,7 +829,7 @@ cases:
 - You do not open the channel for 365 days, or you leave it. The
   channel then stays in the list, closed, and the app says "Den did
   not open: this account is no longer one of its members. Ask one of
-  its admins for a new invite link, and join with it."
+  its Admins for a new invite link, and join with it."
 - One of the channel's staff kicks you. The app says "You were kicked
   from Den. It stays in your channels, closed, with its history. To
   come back, ask a member for a new invite link, and join with it."
@@ -842,7 +842,7 @@ cases:
 
 A link lets you in once. The link you joined with before does not let
 you in again, even if it has uses left: the app says "This invite link
-has been used up. Ask one of the admins of Den for a new one." Anyone
+has been used up. Ask one of the Admins of Den for a new one." Anyone
 who may invite people to the channel can give you a new one.
 
 The members' apps check every newcomer themselves, and do not take the
@@ -867,7 +867,7 @@ other reasons it can give in that message are:
   from someone whom your app is taking out of the channel.
 - "only the channel's staff can invite people to it"
 - "a guest made the link, and guests cannot invite"
-- "a listener made the link, and it is not listen-only"
+- "a Listener made the link, and it is not listen-only"
 
 Your account remembers whom your app takes out until they are out of
 the channel, on all your devices and when the app starts again. Until
@@ -882,18 +882,18 @@ When a link does not let you in, the app says which it is. It takes
 the channel off your list, unless the channel was in your list before
 you opened the link:
 
-- "This invite link has expired. Ask one of the admins of Den for a new
+- "This invite link has expired. Ask one of the Admins of Den for a new
   one."
-- "This invite link has been used up. Ask one of the admins of Den for
+- "This invite link has been used up. Ask one of the Admins of Den for
   a new one."
-- "This invite link no longer works. Ask one of the admins of Den for a
+- "This invite link no longer works. Ask one of the Admins of Den for a
   new one.": the link is revoked, or the channel has a new key.
 - "This invite link is not complete, and lets nobody in. Ask one of
-  the admins of Den for a new one.": the link lost its last part on its
+  the Admins of Den for a new one.": the link lost its last part on its
   way to you.
 - "This invite link did not check out: it does not say what the
   channel's server has for it, or this device's clock is more than 5
-  minutes off. Ask one of the admins of Den for a new one.": the link is
+  minutes off. Ask one of the Admins of Den for a new one.": the link is
   a [guest pass](#guest-passes) and the channel's server could not
   match it with what your app signed for it. Set your computer's clock
   first, then open the link again. You need a new link if the link is
@@ -939,7 +939,7 @@ whoever joins a member's place unless you choose otherwise in
   Sam until 18:00."
 - When your pass ends, the channel's server removes you from the
   channel. The app says "Your guest pass for Den ended. It stays in
-  your channels, with its history. To join again, ask one of its admins
+  your channels, with its history. To join again, ask one of its Admins
   for a new invite link." The others hear "Sam left Den."
 - A guest who left still holds the channel's key. The channel gets a
   new key, as after a ban, which the guest's devices do not get. The
@@ -981,47 +981,47 @@ afterward. If your computer's clock is more than 5
 minutes off, a guest pass does not let you in, and the app says "This
 invite link did not check out: it does not say what the channel's
 server has for it, or this device's clock is more than 5 minutes off.
-Ask one of the admins of Den for a new one." A public channel has no
+Ask one of the Admins of Den for a new one." A public channel has no
 guest passes: anyone can join it.
 
 #### Listeners
 
-A listener is a member who hears and reads in a channel, and cannot
-talk, write, react or nudge there. A listener counts among those who
-can hear. A channel has no listeners unless its staff make some.
+A Listener is a member who hears and reads in a channel, and cannot
+talk, write, react or nudge there. A Listener counts among those who
+can hear. A channel has no Listeners unless its staff make some.
 
 There are two ways to become one:
 
-- An Admin or Owner makes a member a listener: **Channel > Channel
-  settings... > Make someone a listener...**. The app says "Sam is now a
-  listener in Den: they hear and read there, and cannot talk, write or
+- An Admin or Owner makes a member a Listener: **Channel > Channel
+  settings... > Make someone a Listener...**. The app says "Sam is now a
+  Listener in Den: they hear and read there, and cannot talk, write or
   react." This works in public and invite-only channels.
 - Someone joins an invite-only channel with a listen-only link, which
   is one made with **Whoever joins only listens: they hear and read,
   and cannot talk, write or react** checked.
 
-As a listener, you hear "You are a listener in Den: you hear and read
+As a Listener, you hear "You are a Listener in Den: you hear and read
 there, and cannot talk, write or react." when it starts. You hear it
 again whenever you press the push-to-talk key there, send a message,
 react or nudge. The channel's line in the list has "you are a
-listener".
+Listener".
 [Who can hear](settings.md#who-can-hear) says who listens, as in "Sam
-Jones (sam@example.org), listener, 1 device, not verified", and
+Jones (sam@example.org), Listener, 1 device, not verified", and
 **Channel settings...** lists them: "Listeners: Sam."
 
-**Channel > Channel settings... > Make a listener a full member...**
+**Channel > Channel settings... > Make a Listener a full member...**
 undoes it. The app says "Sam is a
 full member of Den again: they can talk, write and react there." Sam's
 app says "You are a full member of Den again: you can talk, write and
-react there." A channel can have 1,000 listeners. Nobody on a channel's
-staff is a listener: take someone off the staff first.
+react there." A channel can have 1,000 Listeners. Nobody on a channel's
+staff is a Listener: take someone off the staff first.
 
 Who listens is part of the channel's rules, which its Admins and Owners
-sign. The channel's server refuses a listener the floor and their
-messages. Every member's app takes nothing new from a listener in the
+sign. The channel's server refuses a Listener the floor and their
+messages. Every member's app takes nothing new from a Listener in the
 rules: no voice, no message and no reaction, live or kept by a server.
 What your device already has from that person stays. What it does not
-have yet is not taken while they are a listener, even if they sent it
+have yet is not taken while they are a Listener, even if they sent it
 before. It is taken again once they are a full member.
 
 When you open a listen-only link, the app says "This link is
@@ -1032,7 +1032,7 @@ it joined, and the server refuses them the floor and their messages.
 That lasts until an Admin or Owner makes them a full member. What they
 signed names the channel's key at the time. When the channel changes
 its key, the app of the Admin or Owner who changes it puts everyone
-who joined with a listen-only link on the channel's list of listeners,
+who joined with a listen-only link on the channel's list of Listeners,
 in its signed rules. The members' apps then hold them to listening in
 the same way as before, whatever the channel's server does.
 
@@ -1068,10 +1068,10 @@ A list shows at most 500 channels. When a server has more, the dialog
 says "The server has more channels than fit in one list. Join a channel
 by its name to find it."
 
-**Ask to join** first asks: "Ask to join General? Its admins see your
+**Ask to join** first asks: "Ask to join General? Its Admins see your
 address and that you asked. If one of them lets you in, you get an
 invitation." After **Yes** the app says "Asked to join General. Its
-admins see your address and that you asked. If one of them lets you in,
+Admins see your address and that you asked. If one of them lets you in,
 you get an invitation to it."
 
 - When an Admin or Owner lets you in, an invitation arrives, as in
@@ -1086,7 +1086,7 @@ you get an invitation to it."
 - When an Admin or Owner declines, the app says "Your request to join
   General was declined." It does not say who declined or why.
 - A request waits for 30 days. While it waits, asking again says "You
-  have asked to join General already. Its admins have not answered."
+  have asked to join General already. Its Admins have not answered."
 - After an answer, you can ask again 24 hours later. Before that, and
   when you ask too often, the app says "You cannot ask to join General
   right now. Try again later." The server limits requests to join as it
@@ -1094,7 +1094,7 @@ you get an invitation to it."
 
 Typing the name of a listed invite-only channel in **Join channel...**
 does not join it. The app says "General is an invite-only channel. Ask
-to join it, and its admins can let you in."
+to join it, and its Admins can let you in."
 
 ##### Putting an invite-only channel on the list
 
@@ -1230,8 +1230,8 @@ Owners. Each role sees what it may do, and what the roles below it may.
 
 | Item | Who | What it does |
 |------|-----|--------------|
-| Reports... | Moderators | What people showed the server's admins, oldest first, each with who reported whom, where, when, what happened, and how many items it holds. What a report holds is what its reporter copied, not proof of what was said. A report that concerns another server says whether it may be passed on, where it went or where it came from. The buttons are these. **Read...** shows the whole report. **Resolve...** asks what was made of it: "Acted on it", "Looked at it, and did nothing" or "It was false: this counts against its reporter". The reporter is told that it was looked at, never which. **Pass on...** sends it to the admins of the other server it concerns, if the reporter allowed that, after asking. **Act on the account...**, for a report about a person, lists what you can do to that account: **Warn...**, **Keep out of public channels...** and **Let back into public channels**. Admins and Owners also get **Suspend...** and **End the suspension**. For a report about a channel the app says "Report 4 is about a channel, not a person." **Delete...** deletes the report and what it holds, after asking. **Done** closes the dialog. New reports are announced as they arrive. See [reporting](reporting.md#for-server-staff). |
-| Channels... | Moderators | The server's channels: each one's name (invite-only ones have none the server knows), Owners, members (with the channel's own limit, as in "12 members of at most 40", where the server's admins gave it one), who is in it now, who is blocked from it and whether it is suspended. **Delete channel...** deletes one for everyone, after asking, with its history and settings. **Suspend channel...** suspends one until **Lift suspension**: those in it are put out, nobody can open it, and nothing is deleted (see [suspending a channel](reporting.md#suspending-a-channel)). **Block someone...** removes an account from it and stops it rejoining: type the account's name, or its full address for an account on another server, such as kim@example.net. **Unblock someone...** undoes that. |
+| Reports... | Moderators | What people showed the server's Admins, oldest first, each with who reported whom, where, when, what happened, and how many items it holds. What a report holds is what its reporter copied, not proof of what was said. A report that concerns another server says whether it may be passed on, where it went or where it came from. The buttons are these. **Read...** shows the whole report. **Resolve...** asks what was made of it: "Acted on it", "Looked at it, and did nothing" or "It was false: this counts against its reporter". The reporter is told that it was looked at, never which. **Pass on...** sends it to the Admins of the other server it concerns, if the reporter allowed that, after asking. **Act on the account...**, for a report about a person, lists what you can do to that account: **Warn...**, **Keep out of public channels...** and **Let back into public channels**. Admins and Owners also get **Suspend...** and **End the suspension**. For a report about a channel the app says "Report 4 is about a channel, not a person." **Delete...** deletes the report and what it holds, after asking. **Done** closes the dialog. New reports are announced as they arrive. See [reporting](reporting.md#for-server-staff). |
+| Channels... | Moderators | The server's channels: each one's name (invite-only ones have none the server knows), Owners, members (with the channel's own limit, as in "12 members of at most 40", where the server's Admins gave it one), who is in it now, who is blocked from it and whether it is suspended. **Delete channel...** deletes one for everyone, after asking, with its history and settings. **Suspend channel...** suspends one until **Lift suspension**: those in it are put out, nobody can open it, and nothing is deleted (see [suspending a channel](reporting.md#suspending-a-channel)). **Block someone...** removes an account from it and stops it rejoining: type the account's name, or its full address for an account on another server, such as kim@example.net. **Unblock someone...** undoes that. |
 | Sign-up requests... | Admins | Approve or reject sign-up requests. |
 | Bot requests... | Admins | Lists accounts asking for the bot label, with what each says it does and who runs it; approve or reject one. |
 | Accounts... | Admins | The accounts, each with its role and whether it is a bot, disabled, suspended, kept out of public channels or local to this server. Choose one, then what to do with it. The list offers **Warn...**, **Suspend...** or **End the suspension**, and **Keep out of public channels...** or **Let back into public channels**. It also offers **Disable...** or **Enable...**, **Make local to this server...** or **Let reach other servers again**, and **Remove the bot label...** for a bot. An Owner's account, and your own, are not acted on from here. See [acting on an account](reporting.md#acting-on-an-account). |
@@ -1307,7 +1307,7 @@ larger by dragging its edge; the controls grow with it.
 | Security | Three buttons: **Change password...**, **Authenticator app, backup codes and passkeys...** and **Open my account page**. The last is there only if the server has web pages. |
 | Keys and devices | Five buttons: **Devices...**, **Link a device...**, **Create a new recovery key...**, **Change keys and unlink other devices...** and **Start over with new keys...**. |
 | Lists | **Sort conversations** sets the order of the lists on every device of your account. It has four choices: In the order added, which is the default; By name; Online first, then by name; and Most recent first. Pinned conversations come first. |
-| Privacy | **Local to this server** is a check box, not checked by default. Under it is how the account stands, as in "This account can reach other servers." A local account is known to its server only: other servers are told nothing about it, and it reaches no other server. If the server's admins set it, the check box cannot be changed. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
+| Privacy | **Local to this server** is a check box, not checked by default. Under it is how the account stands, as in "This account can reach other servers." A local account is known to its server only: other servers are told nothing about it, and it reaches no other server. If the server's Admins set it, the check box cannot be changed. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
 
 If a display name or status message is too long, **OK** says so and
 leaves the dialog open at that box.
@@ -1405,13 +1405,13 @@ until you compare the words again and accept the new keys.
 
 ## Announcements from the server
 
-Announcements from the server's admins and the message of the day are
+Announcements from the server's Admins and the message of the day are
 spoken and written in the activity log. The message of the day is shown
 when you log in only if it changed since this computer last showed it to
 you, and when it changes while you are logged in. **Help > Message of
 the day** reads it again.
 
-When the admins schedule a restart, it is announced the same way ("The server
+When the Admins schedule a restart, it is announced the same way ("The server
 restarts in 5 minutes: Updating."), again ten minutes, one minute and ten
 seconds before, and at login while one is scheduled. When it comes, the
 app says the connection was lost and reconnects by itself.

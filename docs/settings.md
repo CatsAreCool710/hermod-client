@@ -74,7 +74,7 @@ Enter on one puts `settings set NAME ` on the command line.
 | `auto-join` | account | `on` or `off`: join channels automatically when a verified contact invites you. `off` by default. |
 | `play-missed` | account | `on` or `off`: play the voice messages from contacts that you missed when the app connects again. `off` by default. See [playing what you missed when you come back](#playing-what-you-missed-when-you-come-back). |
 | `invites-from` | account | `anyone`, `server` or `contacts`: whose contact requests and channel invites reach you. `anyone` by default. See [people on other servers](other-servers.md#whose-requests-and-invites-reach-you). |
-| `local-account` | account | `on` or `off`: make the account local to your server. `off` by default, unless the server starts new accounts as local. The app asks before it leaves channels. If the server's admins set it, only they can change it. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
+| `local-account` | account | `on` or `off`: make the account local to your server. `off` by default, unless the server starts new accounts as local. The app asks before it leaves channels. If the server's Admins set it, only they can change it. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
 | `sort` | account | `added`, `name`, `online` or `recent`. `added` by default. |
 | `sort-here` | this computer | `added`, `name`, `online` or `recent`, or `account`. `account` by default. |
 | `say-listeners` | this computer | `on` or `off`: announce how many can hear when you start talking. `on` by default. |

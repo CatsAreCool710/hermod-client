@@ -76,7 +76,7 @@ heimdall-cli account signup --invite
   approve it. The code works for 15 minutes; Control+C cancels.
 - `account signup [ADDRESS]` (or `account sign-up`) creates a new account, then logs in and
   saves the login. It asks for the address if not given, the password twice
-  (not shown), and a note for the server's admins. If the account must
+  (not shown), and a note for the server's Admins. If the account must
   wait for approval, it says so and exits; log in once it is approved. With
   `--invite` it first asks for an invite code or link, without showing
   it. An invite link names its server, so a bare name will do
@@ -173,7 +173,7 @@ hear](settings.md).
 ## Messages, nudges and history
 
 Incoming messages print as lines, such as `Kim in General: on my way`,
-with a sound. Nudges, announcements from the server's admins, and the
+with a sound. Nudges, announcements from the server's Admins, and the
 message of the day print the same way. The message of the day prints at
 login only if it changed since this computer last showed it, and when it
 changes while you are logged in; `server motd` shows it again.
@@ -188,7 +188,7 @@ voice messages heard, sent or missed, encrypted with a key only it has.
 | `history reply last TEXT` | Answers the newest message from someone else in the history last shown, counting those that came since. |
 | `history original N` | Shows the message that item N answers. `last` in place of N is the newest message from someone else. |
 | `history play N` | Plays voice message N of the history last shown. It is downloaded first if it is not on this device. `play stop` stops it. |
-| `history report N` | Reports whoever sent item N of the history last shown to your server's admins, with that item and up to 4 earlier ones of theirs. `history report N N N` sends exactly the items you number. The app shows the report, and sends it only when you type `yes`. See [reporting](reporting.md#sending-a-report-in-the-terminal-clients) for the words you can add. |
+| `history report N` | Reports whoever sent item N of the history last shown to your server's Admins, with that item and up to 4 earlier ones of theirs. `history report N N N` sends exactly the items you number. The app shows the report, and sends it only when you type `yes`. See [reporting](reporting.md#sending-a-report-in-the-terminal-clients) for the words you can add. |
 | `history react N EMOJI` | Reacts to item N of the history last shown with an emoji or a short word; the same again takes it back. `last` in place of N is the newest message from someone else. The reaction is encrypted like a message, so the server does not learn who reacted to what. |
 | `history emoji WORDS` | Lists the emoji whose names have the words, such as `history emoji thumbs up`, each with its name and short codes. A short code such as `:thumbsup:` becomes its emoji in messages and reactions; emoji typed or pasted in work as they are. |
 | `history delete N` | Deletes item N of the history last shown from this device. `history delete last` deletes the newest message from someone else. |
@@ -273,9 +273,9 @@ alone lists the sound packs.
 | `channel volume PERCENT` | How loud the channel plays on every device of your account, 0 to 200, or `default` for 100. `normal` and `reset` work in place of `default`, and the number may end in `%`. A contact's own volume counts as well: 50 here and 150 for Kim plays Kim at 75. |
 | `channel volume here PERCENT`, `channel volume here account` | This computer's own volume for the channel, counted instead of the account's; `account` follows the account's again. `same` and `off` work in place of `account`. |
 | `channel info` (or `channel show`, `channel rules`) | Its staff (Owners, Admins and Moderators), rules and welcome message, and the most history the server lets channels keep. |
-| `channel report [in CHANNEL]` | Reports the channel to your server's admins: the selected one, or the one you name. Its welcome message goes with the report if this computer has it. The app shows the report, and sends it only when you type `yes`. To report someone in the channel, use `history report` or `contact report`. See [reporting](reporting.md). |
+| `channel report [in CHANNEL]` | Reports the channel to your server's Admins: the selected one, or the one you name. Its welcome message goes with the report if this computer has it. The app shows the report, and sends it only when you type `yes`. To report someone in the channel, use `history report` or `contact report`. See [reporting](reporting.md). |
 | `channel link` (or `channel share`) | Makes a link to the channel and shows it. For an invite-only channel the link lasts 7 days and lets 25 people in. See [invite links](#invite-links-to-an-invite-only-channel). |
-| `channel link create [expires TIME] [uses N] [guest TIME] [listen-only] [label NOTE]` (or `channel link new`) | Makes an invite link with its own limits. `expires` says how long the link lasts: a time of at most 366 days, as in `45m`, `1h`, `7d` or `2w`, or `never` (or `none`). The default is `7d`. `lasts` works in place of `expires`. `uses` says how many people the link lets in: a number from 1 to 100,000, or `unlimited` (or `any`). The default is 25. `guest` makes the link a guest pass, and takes a time up to `30d`. Without it whoever joins is a member. `guest off` (or `guest no`, `guest none`) makes no guest pass, as leaving `guest` out does. `listen-only` (or `listener`) makes whoever joins a listener. `label` takes a note of at most 64 characters on one line. It comes last, and the server can read it. For a time or a number outside these limits the app makes no link and says what the command takes. For a longer label it says "A label has at most 64 characters, on one line." |
+| `channel link create [expires TIME] [uses N] [guest TIME] [listen-only] [label NOTE]` (or `channel link new`) | Makes an invite link with its own limits. `expires` says how long the link lasts: a time of at most 366 days, as in `45m`, `1h`, `7d` or `2w`, or `never` (or `none`). The default is `7d`. `lasts` works in place of `expires`. `uses` says how many people the link lets in: a number from 1 to 100,000, or `unlimited` (or `any`). The default is 25. `guest` makes the link a guest pass, and takes a time up to `30d`. Without it whoever joins is a member. `guest off` (or `guest no`, `guest none`) makes no guest pass, as leaving `guest` out does. `listen-only` (or `listener`) makes whoever joins a Listener. `label` takes a note of at most 64 characters on one line. It comes last, and the server can read it. For a time or a number outside these limits the app makes no link and says what the command takes. For a longer label it says "A label has at most 64 characters, on one line." |
 | `channel link list` | Lists the channel's open invite links: yours, or everyone's if you are an Admin or Owner. |
 | `channel link revoke N` | Revokes link N of that list: one you made, or any as an Admin or Owner. |
 | `channel invite NAME` | Invites a contact. |
@@ -302,7 +302,7 @@ Owner out first changes that person's level with `channel staff`.
 | `channel kick-and-change-key NAME` (or `channel kick-key NAME`) | Admins | Only in an invite-only channel: removes someone and changes the channel's key at once, after asking. Use it if you do not trust the server that hosts the channel to keep that person out. See [kick and change key](#kick-and-change-key). |
 | `channel limit SECONDS` | Admins | The talk time limit; 0 for the server's, which is the default. |
 | `channel ban NAME`, `channel unban NAME` | Admins | Bans someone or lets them rejoin. Banning asks first, and in an invite-only channel changes the channel's key. `channel ban @example.net` bans everyone on that server, and `channel unban @example.net` lifts it. |
-| `channel listener NAME`, `channel listener NAME off` | Admins | Makes someone a listener, who hears and reads and cannot talk, write or react. With `off` it makes them a full member again. `on` (or `yes`) after the name does the same as the name alone, and `no` works in place of `off`. See [guest passes and listeners](#guest-passes-and-listeners). |
+| `channel listener NAME`, `channel listener NAME off` | Admins | Makes someone a Listener, who hears and reads and cannot talk, write or react. With `off` it makes them a full member again. `on` (or `yes`) after the name does the same as the name alone, and `no` works in place of `off`. See [guest passes and Listeners](#guest-passes-and-listeners). |
 | `channel keep-guest NAME` | Admins | Makes a guest of an invite-only channel a member whose time does not end. |
 | `channel allow-server DOMAIN` | Admins | Takes people from that server. The first server starts the channel's list of servers: from then on, only people on the servers on the list can be in the channel. A channel has no list to start with. See [which servers a channel takes people from](other-servers.md#which-servers-a-channel-takes-people-from). |
 | `channel remove-server DOMAIN` | Admins | Takes a server off the list, after asking. People on it are removed and cannot rejoin. |
@@ -311,8 +311,8 @@ Owner out first changes that person's level with `channel staff`.
 | `channel keep DAYS HOURS`, `channel keep off` | Admins | How long the server keeps the channel's history. A channel follows the server's limits by default. |
 | `channel quality LOWEST HIGHEST`, `channel quality ONE`, `channel quality any` | Admins | The voice quality members may send: `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`. `channel quality any` sets no limit, which is the default. The word `to` may go between the two, as in `channel quality low to high`. A highest quality above the one the server's Owners allow is refused: "The highest voice quality on example.org is low. Choose a highest quality for Lobby that is no higher." |
 | `channel welcome TEXT`, `channel welcome off` | Admins | Sets or clears the selected channel's welcome message. |
-| `channel reports` (or `channel reports list`), `channel reports N`, `channel reports delete N` | Moderators | Lists the reports members sent to the channel's admins, reads report N, or deletes it from this device after asking. This device keeps them. See [reports to a channel's admins](reporting.md#reports-to-a-channels-admins). |
-| `channel reports off`, `channel reports on` | Admins | Says whether the channel takes reports to its admins. It takes them to start with. |
+| `channel reports` (or `channel reports list`), `channel reports N`, `channel reports delete N` | Moderators | Lists the reports members sent to the channel's Admins, reads report N, or deletes it from this device after asking. This device keeps them. See [reports to a channel's Admins](reporting.md#reports-to-a-channels-admins). |
+| `channel reports off`, `channel reports on` | Admins | Says whether the channel takes reports to its Admins. It takes them to start with. |
 | `channel link revoke-all` | Admins | Revokes every invite link to an invite-only channel, after asking. The channel's key does not change, nobody is banned, and the members stay. |
 | `channel member-invites off`, `channel member-invites on` | Admins | In an invite-only channel: `off` lets only the channel's staff invite people, `on` lets any member. Any member can, to start with. |
 | `channel requests` (or `channel requests list`) | Admins | Lists who asked to join an invite-only channel that is on the public list, as in "Kim (kim@example.org) asks to join General, 2 hours ago." |
@@ -406,11 +406,11 @@ longer works.", "This invite link is not complete, and lets nobody
 in." or, for a guest pass, "This invite link
 did not check out: it does not say what the channel's server has for
 it, or this device's clock is more than 5 minutes off.", each followed
-by "Ask one of the admins of Den for a new one." When a channel's key changes, every invite link
+by "Ask one of the Admins of Den for a new one." When a channel's key changes, every invite link
 to it stops working. The desktop app's guide has
 [the same in full](desktop-app.md#invite-links-to-an-invite-only-channel).
 
-#### Guest passes and listeners
+#### Guest passes and Listeners
 
 `channel link create guest 1d uses 1` makes a guest pass: whoever
 joins with it is a member for one day, counted from joining, and the
@@ -423,23 +423,23 @@ ends at 18:00." at joining and at each connection, and `channel hear`
 and `channel info` say who is a guest and until when. When the pass
 ends the channel's server removes the guest, who is told "Your guest
 pass for Den ended. It stays in your channels, with its history. To
-join again, ask one of its admins for a new invite link." The channel
+join again, ask one of its Admins for a new invite link." The channel
 then gets a new key, at most once an hour, made by an Admin's or
 Owner's program when it is connected. `channel keep-guest NAME` makes
 a guest a member whose time does not end.
 
 `channel link create listen-only` makes a link whose holder joins as
-a listener, and the program adds "Whoever joins with it only listens."
+a Listener, and the program adds "Whoever joins with it only listens."
 `listener` works in place of `listen-only`.
-`channel listener NAME` makes a member a listener, and `channel
-listener NAME off` makes them a full member again. A listener hears and
-reads, and is told "You are a listener in Den: you hear and read there,
+`channel listener NAME` makes a member a Listener, and `channel
+listener NAME off` makes them a full member again. A Listener hears and
+reads, and is told "You are a Listener in Den: you hear and read there,
 and cannot talk, write or react." when they try to talk, write, react
 or nudge. `guest` and `listen-only` can be used together, and both
 come before `label`. Neither works on a public channel's link or on a
 contact link. The desktop app's guide has
 [guest passes](desktop-app.md#guest-passes) and
-[listeners](desktop-app.md#listeners) in full.
+[Listeners](desktop-app.md#listeners) in full.
 
 #### The public list and asking to join
 
@@ -450,7 +450,7 @@ A list shows at most 500 channels.
 
 `channel ask General` asks the Admins and Owners of a listed
 invite-only channel to let you in. The program says "Asked to join
-General. Its admins see your address and that you asked. If one of them
+General. Its Admins see your address and that you asked. If one of them
 lets you in, you get an invitation to it." The invitation then shows in
 `channel invitations`, and `join N` joins it. If an Admin or Owner
 declines, the program says "Your request to join General was declined."
@@ -483,7 +483,7 @@ guide has
 | `contact verify [NAME]`, `contact unverify [NAME]` | Marks the contact verified, or not. |
 | `contact accept [NAME]` | Accepts their new keys. |
 | `contact link` | Makes a contact link and shows it: "Contact link:", the link, and "It lasts 7 days and lets 1 person send you a contact request, whatever requests you take otherwise." Whoever holds the link can send you a contact request, whatever `invites-from` is set to. The link is shown once. `contact links` works in place of `contact link` in each of these commands, so `contact links` alone also makes a link. See [contact links](other-servers.md#contact-links). |
-| `contact link create [expires TIME] [uses N] [label NOTE]` (or `contact link new`) | Makes a contact link with its own limits. `expires` says how long the link lasts: a time of at most 366 days, as in `45m`, `1h`, `7d` or `2w`, or `never` (or `none`). The default is `7d`. `lasts` works in place of `expires`. `uses` says how many people the link lets send you a request: a number from 1 to 100,000, or `unlimited` (or `any`). The default is `1`. `label` takes a note of at most 64 characters on one line. It comes last, and the server can read it. The app refuses what is outside these limits as `channel link create` does. `guest` and `listen-only` are for invite links to channels: with either the app makes no link and says "A contact link makes nobody a guest or a listener: those are for invite links to channels." |
+| `contact link create [expires TIME] [uses N] [label NOTE]` (or `contact link new`) | Makes a contact link with its own limits. `expires` says how long the link lasts: a time of at most 366 days, as in `45m`, `1h`, `7d` or `2w`, or `never` (or `none`). The default is `7d`. `lasts` works in place of `expires`. `uses` says how many people the link lets send you a request: a number from 1 to 100,000, or `unlimited` (or `any`). The default is `1`. `label` takes a note of at most 64 characters on one line. It comes last, and the server can read it. The app refuses what is outside these limits as `channel link create` does. `guest` and `listen-only` are for invite links to channels: with either the app makes no link and says "A contact link makes nobody a guest or a Listener: those are for invite links to channels." |
 | `contact link list` | Lists your open contact links, never a link itself. |
 | `contact link revoke N`, `contact link revoke all` (or `contact link revoke everything`) | Revokes link N of that list, or every link after you type `yes`. The contacts you have stay. |
 | `contact requests` (or `contact request`, `contact req`) | Lists contact requests, and so does `list` after it. `accept N` accepts one, so you can talk; `decline N` declines it without telling them. `add N` and `yes N` work in place of `accept N`, and `reject N` and `no N` in place of `decline N`. |
@@ -491,7 +491,7 @@ guide has
 | `block ADDRESS`, `block @DOMAIN` | Stops contact requests and channel invites from a person, or from everyone on a server. With `@DOMAIN`, what the people on that server say or write in any channel or conversation is also not played, shown or kept on your devices. They are not told. `contact block` does the same, and `contact unblock` and `contact blocked` do what `unblock` and `blocked` do. See [blocking](other-servers.md#blocking). |
 | `unblock ADDRESS`, `unblock @DOMAIN` | Removes the block. |
 | `blocked` (or `block` alone) | Says whom you block. |
-| `contact report [NAME]` | Reports someone to your server's admins: a contact, or anyone by their address. Without a name, the selected contact. No item goes with it: to show what they said, use `history report`. The app shows the report, and sends it only when you type `yes`. See [reporting](reporting.md). |
+| `contact report [NAME]` | Reports someone to your server's Admins: a contact, or anyone by their address. Without a name, the selected contact. No item goes with it: to show what they said, use `history report`. The app shows the report, and sends it only when you type `yes`. See [reporting](reporting.md). |
 | `contact hear [NAME]` | Who can hear your conversation with them: anyone besides the two of you is a warning. |
 | `contact mute [NAME]`, `contact unmute [NAME]` | Mutes or unmutes notifications: their messages and nudges make no sound and are not printed as they arrive. |
 | `contact read on`, `off` or `default` `[NAME]` | Reads their messages aloud as they arrive, or not. `yes` and `no` work in place of `on` and `off`, and `app` and `auto` in place of `default`. `default` follows the app's setting, and is what a conversation starts with. |
@@ -555,8 +555,8 @@ do what the roles below it may; `help` lists what yours allows.
 | `server report N` | Moderators | Reads report N in full: who reported whom, what happened, the items the reporter chose, and their note. |
 | `server resolve N acted`, `server resolve N no-action`, `server resolve N false` | Moderators | Resolves report N: you acted on it, you looked and did nothing, or it was false, which counts against its reporter. The reporter is told that it was looked at, never which. |
 | `server delete-report N` | Moderators | Deletes report N and what it holds, after asking. Its reporter is not told. |
-| `server forward N` | Moderators | Passes report N on to the admins of the other server it concerns, if the reporter allowed that. The server says what happened, as in "Passed report 4 on to example.net, without the reporter's name and without their note." See [reporting](reporting.md#for-server-staff). |
-| `server channels` | Moderators | Lists the server's channels: name (or ID, for an invite-only one), Owners, members (with the channel's own limit, as in "12 members of at most 40", where the server's admins gave it one), who is online now, who is blocked from it, and whether it is suspended. Never what is said in them. |
+| `server forward N` | Moderators | Passes report N on to the Admins of the other server it concerns, if the reporter allowed that. The server says what happened, as in "Passed report 4 on to example.net, without the reporter's name and without their note." See [reporting](reporting.md#for-server-staff). |
+| `server channels` | Moderators | Lists the server's channels: name (or ID, for an invite-only one), Owners, members (with the channel's own limit, as in "12 members of at most 40", where the server's Admins gave it one), who is online now, who is blocked from it, and whether it is suspended. Never what is said in them. |
 | `server delete CHANNEL` | Moderators | Deletes a channel for everyone, after asking: its history and settings are deleted, and this cannot be undone. |
 | `server channel-remove NAME from CHANNEL` | Moderators | Removes an account from a channel and stops it rejoining. For an account on another server, `NAME` is its full address, such as `kim@example.net`. |
 | `server channel-allow NAME in CHANNEL` | Moderators | Lets it rejoin. |
@@ -567,7 +567,7 @@ do what the roles below it may; `help` lists what yours allows.
 | `server approve-bot NAME`, `server reject-bot NAME` | Admins | Answers a request for the bot label, after reading what the bot does; `reject-bot` also removes the bot label. |
 | `server disable NAME`, `server enable NAME` | Admins | Disables or enables an account. |
 | `server local NAME`, `server federated NAME` | Admins | Makes an account local to this server, after asking, or lets it reach other servers again. Other servers are told nothing about a local account, it reaches no other server, and the person cannot change it back. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
-| `server warn NAME TEXT` | Moderators | Sends an account a warning from the admins, which its apps show once. In place of `NAME`, `#N` means whoever report N is about. See [acting on an account](reporting.md#acting-on-an-account). |
+| `server warn NAME TEXT` | Moderators | Sends an account a warning from the Admins, which its apps show once. In place of `NAME`, `#N` means whoever report N is about. See [acting on an account](reporting.md#acting-on-an-account). |
 | `server suspend NAME TIME [REASON]`, `server unsuspend NAME` | Admins | Keeps an account from logging in for a time, after asking, as in `server suspend Sam 7d Spam.`, or ends that early. `TIME` is from one minute to five years: `30m`, `12h`, `7d`, `2w`. The person is told until when, and the reason. |
 | `server restrict NAME [REASON]`, `server unrestrict NAME` | Moderators | Keeps an account out of public channels, after asking, or lets it back in. The reason is for the server's record. A full address on another server keeps that account out of this server's public channels. |
 | `server announce TEXT` | Admins | Tells everyone. |

@@ -765,18 +765,18 @@ In the terminal clients:
 
 ## Reporting someone on another server
 
-A report always goes to the admins of your own server: its staff, who
+A report always goes to the Admins of your own server: its staff, who
 are its Owners, Admins and Moderators. When the
 person you report is on another server, the channel is on another
 server, or the conversation is hosted on another server, your server's
-admins cannot act on that account or that channel. They can pass
-the report on to the admins of the other server, if you allow it.
+Admins cannot act on that account or that channel. They can pass
+the report on to the Admins of the other server, if you allow it.
 
 You choose three things when you make the report:
 
 | In the desktop app | In the terminal clients | Default |
 |--------------------|-------------------------|---------|
-| **Let example.org pass this on to example.net's admins** | `pass-on` | The report stays on your server. |
+| **Let example.org pass this on to example.net's Admins** | `pass-on` | The report stays on your server. |
 | **Include my name if it is passed on** | `named` | Your name does not go. |
 | **Pass my note on too** | `with-note` | Your note does not go. |
 
@@ -787,8 +787,8 @@ clients, `named` and `with-note` each let the report be passed on, so
 you do not need `pass-on` as well.
 
 The report you read before sending ends with what you chose: "Not
-passed on to other servers." or "example.org's admins may pass this
-on to example.net's admins, without your name and without your
+passed on to other servers." or "example.org's Admins may pass this
+on to example.net's Admins, without your name and without your
 note."
 
 A report that is passed on carries whom or what it is about, what
@@ -797,7 +797,7 @@ and plain recordings. Items from the person reported keep that person's
 address. Your own items read "The reporter", and items from anyone else
 read "Another member". It carries your address and your note only if
 you chose that. It never carries a signed message, so it proves
-nothing: the other server's admins read it as what someone copied.
+nothing: the other server's Admins read it as what someone copied.
 The conversation is named only to the server that hosts it.
 
 A report about someone on your own server, in a conversation your own
@@ -805,12 +805,12 @@ server hosts, is not asked about and is never passed on.
 
 Your choice only allows. A staff member of your server decides whether to
 pass the report on, and it is passed on once. You are not told when
-that happens. The other server's admins cannot pass it on again.
+that happens. The other server's Admins cannot pass it on again.
 Taking a report back deletes what it held from your server. If the
 report was passed on, your server tells the other server, which deletes
-what its copy held too, unless its admins have already resolved it.
+what its copy held too, unless its Admins have already resolved it.
 
-[Reporting to your server's admins](reporting.md) has the whole
+[Reporting to your server's Admins](reporting.md) has the whole
 dialog, every command, and what a report holds.
 
 ### For server staff
@@ -833,7 +833,7 @@ with what it has to do with other servers:
 
 **Pass on...** in the desktop app, and `server forward N` in the
 terminal clients, pass a report on. The desktop app asks first: "Pass
-report 4 on to the admins of example.net, without the reporter's
+report 4 on to the Admins of example.net, without the reporter's
 name and without their note? They get the items the reporter chose,
 with nobody named but the person reported. This cannot be taken back."
 The server answers "Passed report 4 on to example.net, without the
@@ -947,7 +947,7 @@ An account can be local to its server. Other servers are told nothing
 about a local account, not even that it exists: someone on another
 server who looks it up, sends it a contact request or invites it gets
 the same answer as for an account that does not exist. Accounts are not
-local unless you, your server's admins or your server's settings make
+local unless you, your server's Admins or your server's settings make
 them so.
 
 A local account:
@@ -997,16 +997,16 @@ When you let the account reach other servers again, the app says "This
 account can reach other servers again. Channels you left have to be
 joined again." Your contacts on other servers can be reached again.
 
-Your server's admins can make your account local. The app then says
-"The admins of example.org made this account local to the server. It
+Your server's Admins can make your account local. The app then says
+"The Admins of example.org made this account local to the server. It
 cannot reach other servers, and your contacts on other servers cannot be
-reached. Only the admins can change this." The check box cannot be
+reached. Only the Admins can change this." The check box cannot be
 changed, the text under it reads "This account is local to example.org.
-The admins of example.org set this, and only they can change it.", and
-`settings set local-account off` answers "The admins of example.org made
+The Admins of example.org set this, and only they can change it.", and
+`settings set local-account off` answers "The Admins of example.org made
 this account local to the server. Only they can change that." A channel
 that other servers can reach stays in your list and reads "cannot be
-reached" until the admins end it.
+reached" until the Admins end it.
 
 A server can also start every new account as local. You can change that
 for your own account as above, unless an Admin set it.
@@ -1020,7 +1020,7 @@ For server staff: as an Admin or Owner, you make an account local with
 first, or with `server local NAME`. **Admin > Accounts... > Let reach
 other servers again**, or `server federated NAME`, ends it. The list of accounts says
 "local to this server" for an account whose owner chose it and "local
-to this server, set by the admins" for one an Admin set. You do not
+to this server, set by the Admins" for one an Admin set. You do not
 change your own account this way.
 
 ## What other servers learn
@@ -1051,7 +1051,7 @@ more about who is in touch with whom:
   as it does for people on your own server.
 - Your server keeps your block list, to drop what blocked people send.
   It sees whom you block.
-- When your server's admins pass a report of yours on, the other
+- When your server's Admins pass a report of yours on, the other
   server learns whom or what the report is about, what happened, the
   items you chose with their recordings, and that it came from your
   server. It learns your address only if you chose that, and your note
