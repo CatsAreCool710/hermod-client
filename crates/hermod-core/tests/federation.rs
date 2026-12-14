@@ -797,18 +797,6 @@ async fn wait_heard_frames(client: &Client) {
     panic!("the talk was not heard: {:?}", client.played());
 }
 
-/// Waits until `client` has played `more` voice frames than `before`, for
-/// five seconds at most.
-async fn wait_frames_past(client: &Client, before: usize) {
-    for _ in 0..50 {
-        if frames_played(client) > before {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("no more voice was played: {:?}", client.played());
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn people_on_two_servers_talk_to_each_other() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
@@ -825,7 +813,7 @@ async fn people_on_two_servers_talk_to_each_other() {
     tokio::time::sleep(Duration::from_millis(800)).await;
     sam.send(Command::TalkStop);
     kim.wait_say("done").await;
-    assert!(heard_frames(&kim), "{:?}", kim.played());
+    wait_heard_frames(&kim).await;
     // His server was said the first time. After that he is just Sam,
     // unless Kim asks to hear it always.
     for (always, said) in [
@@ -855,7 +843,7 @@ async fn people_on_two_servers_talk_to_each_other() {
     tokio::time::sleep(Duration::from_millis(800)).await;
     kim.send(Command::TalkStop);
     sam.wait_say("done").await;
-    assert!(heard_frames(&sam), "{:?}", sam.played());
+    wait_heard_frames(&sam).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1052,7 +1040,7 @@ async fn a_blocked_server_is_not_heard_in_a_channel_hosted_elsewhere() {
     tokio::time::sleep(Duration::from_millis(800)).await;
     kim.send(Command::TalkStop);
     bo.wait_say("done").await;
-    assert!(heard_frames(&bo), "{:?}", bo.played());
+    wait_heard_frames(&bo).await;
     write(&kim, &there, "after the block");
     wait_text(&mut bo, &there, "after the block", true).await;
     assert!(
@@ -1158,15 +1146,7 @@ async fn a_channels_staff_on_another_server() {
 
     // The owner puts Kim, on another server, on the channel's staff.
     let staff = |level| Moderate::Staff(at("Kim", NET), Some(level));
-    sam.send(at_home(staff(Level::Admin)));
-    let said = sam
-        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an Admin") || t.contains("Looking up")))
-        .await;
-    if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        sam.send(at_home(staff(Level::Admin)));
-        sam.wait_say("is now an Admin").await;
-    }
+    ask_until_looked_up(&mut sam, || at_home(staff(Level::Admin)), "is now an Admin").await;
     kim.wait_say(&format!("You are now an Admin of #Lobby@{ORG}"))
         .await;
 
@@ -1317,15 +1297,7 @@ async fn staff_delete_an_item_their_device_cannot_name_and_are_told_what_stays()
         channel: "Lobby".into(),
         what: Moderate::Staff(at("Kim", NET), Some(Level::Admin)),
     };
-    sam.send(staff.clone());
-    let said = sam
-        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an Admin") || t.contains("Looking up")))
-        .await;
-    if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        sam.send(staff);
-        sam.wait_say("is now an Admin").await;
-    }
+    ask_until_looked_up(&mut sam, || staff.clone(), "is now an Admin").await;
     kim.wait_say(&format!("You are now an Admin of #Lobby@{ORG}"))
         .await;
 
@@ -1456,15 +1428,7 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     // names the channel's server and hers, so the third server's people
     // go, by the rules the staff signed.
     let staff = Moderate::Staff(at("Kim", NET), Some(Level::Admin));
-    sam.send(at_home(staff.clone()));
-    let said = sam
-        .wait(|e| matches!(e, Event::Say(t) if t.contains("is now an Admin") || t.contains("Looking up")))
-        .await;
-    if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        sam.send(at_home(staff));
-        sam.wait_say("is now an Admin").await;
-    }
+    ask_until_looked_up(&mut sam, || at_home(staff.clone()), "is now an Admin").await;
     kim.wait_say(&format!("You are now an Admin of #Lobby@{ORG}"))
         .await;
     sam.send(at_home(Moderate::AllowServer(format!(
@@ -2889,13 +2853,20 @@ async fn a_guest_and_a_listener_on_another_server() {
             .any(|c| c.name == chan("Den", ORG) && c.listener && c.guest_until.is_some())
     })
     .await;
-    tokio::time::sleep(Duration::from_millis(700)).await;
-    // Sam sees both where he asks who can hear.
-    sam.send(Command::WhoCanHear(den.clone()));
-    let Event::Audience { hearers, .. } = sam.wait(|e| matches!(e, Event::Audience { .. })).await
-    else {
-        unreachable!()
-    };
+    // Sam sees both where he asks who can hear, once Kim's joining has
+    // reached his device.
+    let hearers = settled!(
+        {
+            sam.send(Command::WhoCanHear(den.clone()));
+            let Event::Audience { hearers, .. } =
+                sam.wait(|e| matches!(e, Event::Audience { .. })).await
+            else {
+                unreachable!()
+            };
+            hearers
+        },
+        |hearers| hearers.len() == 1 && hearers[0].listener && hearers[0].guest_until.is_some()
+    );
     assert_eq!(hearers.len(), 1, "{hearers:?}");
     assert_eq!(hearers[0].address, at("kim", NET));
     assert!(hearers[0].listener && hearers[0].guest_until.is_some());

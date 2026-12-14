@@ -1421,7 +1421,8 @@ async fn a_ban_moves_an_invite_only_channel_to_a_new_key() {
         client.send(Command::JoinLink(link.clone()));
         client.wait(|e| *e == Event::Secured(den.clone())).await;
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Kim's device bans a member it knows: once it sees both there.
+    kim.wait_online("Den", 2).await;
 
     kim.send(Command::Moderate {
         channel: "Den".into(),
@@ -1760,15 +1761,39 @@ async fn channels_turn_invite_only_and_public_again() {
     bo.wait_say("There is no channel called Lab").await;
 
     // Its rules came along.
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    sam.send(moderate(Moderate::Show));
-    sam.wait_say("Owners: Kim").await;
+    wait_rules_say(&mut sam, "Lab", "Owners: Kim").await;
+    // Each device says it is in the new group, and writes there, once
+    // everyone in it checks out: once each sees the other there, Kim's
+    // move reaches Sam.
+    for client in [&mut kim, &mut sam] {
+        client
+            .wait_lists(|channels, _| {
+                channels
+                    .iter()
+                    .any(|c| c.name == "Lab" && c.private && c.online >= 1)
+            })
+            .await;
+    }
 
     kim.send(moderate(Moderate::MakePublic));
     sam.wait_say("Lab is public now").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    bo.send(Command::AddChannel("Lab".into()));
-    bo.wait(|e| *e == Event::Secured(lab.clone())).await;
+    // Bo finds it once the server lists it again, a moment later.
+    let mut joined = false;
+    for _ in 0..100 {
+        bo.send(Command::AddChannel("Lab".into()));
+        let got = bo
+            .wait(|e| {
+                *e == Event::Secured(lab.clone())
+                    || matches!(e, Event::Say(t) if t.contains("There is no channel called Lab"))
+            })
+            .await;
+        if got == Event::Secured(lab.clone()) {
+            joined = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(joined, "Lab was never listed again: {:?}", bo.earlier());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1853,15 +1878,12 @@ async fn channel_admin_rights_are_handed_on_and_taken() {
 
     use hermod_proto::moderation::Level;
     let make = |level| Moderate::Staff("Sam".into(), Some(level));
-    kim.send(moderate(make(Level::Admin)));
-    let said = kim
-        .wait(|e| matches!(e, Event::Say(t) if t.contains("Sam is now an Admin") || t.contains("Looking up")))
-        .await;
-    if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        kim.send(moderate(make(Level::Admin)));
-        kim.wait_say("Sam is now an Admin").await;
-    }
+    ask_until_looked_up(
+        &mut kim,
+        || moderate(make(Level::Admin)),
+        "Sam is now an Admin",
+    )
+    .await;
     // The lists say Sam is an admin now, for the app's admin commands.
     wait_say_and_admin(
         &mut sam,
@@ -1901,21 +1923,17 @@ async fn admins_changing_the_rules_at_once_both_count() {
         channel: "General".into(),
         what,
     };
-    kim.send(moderate(Moderate::Staff(
-        "Sam".into(),
-        Some(hermod_proto::moderation::Level::Admin),
-    )));
-    let said = kim
-        .wait(|e| matches!(e, Event::Say(t) if t.contains("Sam is now an Admin") || t.contains("Looking up")))
-        .await;
-    if matches!(&said, Event::Say(t) if t.contains("Looking up")) {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        kim.send(moderate(Moderate::Staff(
-            "Sam".into(),
-            Some(hermod_proto::moderation::Level::Admin),
-        )));
-        kim.wait_say("Sam is now an Admin").await;
-    }
+    ask_until_looked_up(
+        &mut kim,
+        || {
+            moderate(Moderate::Staff(
+                "Sam".into(),
+                Some(hermod_proto::moderation::Level::Admin),
+            ))
+        },
+        "Sam is now an Admin",
+    )
+    .await;
     sam.wait_say("You are now an Admin of General").await;
 
     // Both change the rules at the same moment, from the same version: one
@@ -1961,15 +1979,7 @@ async fn a_channels_staff_kick_and_ban_only_those_below_them() {
             channel: "General".into(),
             what: Moderate::Staff("Sam".into(), Some(level)),
         };
-        kim.send(staff());
-        let first = kim
-            .wait(|e| matches!(e, Event::Say(t) if t.contains(said) || t.contains("Looking up")))
-            .await;
-        if matches!(&first, Event::Say(t) if t.contains("Looking up")) {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            kim.send(staff());
-            kim.wait_say(said).await;
-        }
+        ask_until_looked_up(kim, staff, said).await;
         // Until the new staff list is the channel's, for both.
         kim.wait(|e| {
             matches!(e, Event::ChannelStaff { staff, .. }
@@ -2727,6 +2737,46 @@ fn text_of(e: &Event) -> Option<String> {
     }
 }
 
+/// Gives `client` what `ask` makes until its device takes it, as
+/// `taken` says. A device turns away a message or a talk, and says to
+/// try again in a moment, while it checks who is in the conversation's
+/// encrypted group or takes out someone who should not be there, and
+/// while a change of its to the group waits for the server: as just
+/// after it joined, or just after the members' devices took someone out.
+async fn until_taken(
+    client: &mut Client,
+    ask: impl Fn() -> Command,
+    taken: impl Fn(&Event) -> bool,
+) {
+    for _ in 0..100 {
+        client.send(ask());
+        let got = client
+            .wait(|e| {
+                taken(e) || matches!(e, Event::Say(t) if t.ends_with("Try again in a moment."))
+            })
+            .await;
+        if taken(&got) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the device never took {:?}", ask());
+}
+
+/// Sends `text` to `to` from `client` once its device takes it
+/// ([`until_taken`]).
+async fn send_when_taken(client: &mut Client, to: &Target, text: &str) {
+    let ask = || Command::SendMessage {
+        to: to.clone(),
+        text: text.into(),
+        reply_to: None,
+    };
+    until_taken(client, ask, |e| {
+        matches!(e, Event::Item { item, .. } if item.own && text_of(e).as_deref() == Some(text))
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn messages_and_nudges_between_contacts_and_catching_up() {
     let server = start_server().await;
@@ -3297,9 +3347,7 @@ async fn channel_keys_never_go_to_or_come_from_a_contact_s_changed_keys() {
     };
     new_phone.send(invite());
     new_phone.wait_say("Looking up Kim").await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    new_phone.send(invite());
-    new_phone.wait_say("Kim is not in your contacts").await;
+    ask_until_looked_up(&mut new_phone, invite, "Kim is not in your contacts").await;
     kim.wait_say("A channel invite from Sam was signed with keys you have not accepted for them")
         .await;
 }
@@ -4880,7 +4928,14 @@ async fn channels_and_people_are_told_apart_as_they_are_typed() {
         "@sam@{domain} is not a channel. A channel's address looks like #General@example.org."
     ))
     .await;
-    // A person's whole address may have @ in front.
+    // A person's whole address may have @ in front. Kim's device kicks
+    // someone it sees in the channel: once it sees Sam there.
+    kim.wait_lists(|channels, _| {
+        channels
+            .iter()
+            .any(|c| c.name == "General" && c.online >= 1)
+    })
+    .await;
     kim.send(Command::Moderate {
         channel: "#General".into(),
         what: Moderate::Kick(format!("@sam@{domain}")),
@@ -5330,7 +5385,8 @@ async fn an_invitation_carries_a_ticket_for_one_and_members_invite_unless_the_ru
     });
     kim.wait_say("Only the staff of Den can invite people to it now. Invite links that members made before keep working until they end or are revoked.")
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Sam's device refuses by the rules it has: once Kim's change is there.
+    wait_rules_say(&mut sam, "Den", "Invite-only: only its staff invite others").await;
     sam.send(Command::ChannelLink("Den".into()));
     sam.wait_say("Only Den's staff can invite people to it.")
         .await;
@@ -5356,7 +5412,7 @@ async fn an_invitation_carries_a_ticket_for_one_and_members_invite_unless_the_ru
     });
     kim.wait_say("Members of Den can invite people to it.")
         .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    wait_rules_say(&mut sam, "Den", "Invite-only: members invite others").await;
     sam.send(Command::InviteToChannel {
         channel: "Den".into(),
         who: "Bo".into(),
@@ -5578,8 +5634,10 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
         "Den takes no requests to join now. Requests that wait stay until an Admin answers them.",
     )
     .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let (channels, lines) = public_channels(&mut root, None).await;
+    // The server lists the change once Kim's device has told it.
+    let (channels, lines) = settled!(public_channels(&mut root, None).await, |got| {
+        !got.0[0].requests
+    });
     assert!(!channels[0].requests);
     assert_eq!(
         lines,
@@ -5600,8 +5658,16 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
         "Rae".into(),
     )));
     kim.wait_say("Blocked rae@example.org.").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let (channels, _) = public_channels(&mut root, None).await;
+    // Kim's device holds to the block once the server has it, and says
+    // whom it blocks then.
+    kim.wait_up_to(Duration::from_secs(30), |e| {
+        matches!(e, Event::Blocked { people, .. }
+            if people.iter().any(|p| p.eq_ignore_ascii_case("rae@example.org")))
+    })
+    .await;
+    let (channels, _) = settled!(public_channels(&mut root, None).await, |got| {
+        got.0[0].requests
+    });
     assert!(channels[0].requests);
     root.send(Command::AskToJoin("Den".into()));
     root.wait_say("Asked to join Den.").await;
@@ -6514,11 +6580,13 @@ async fn scanning_and_talking_back_hold_the_push_to_talk_key() {
     sam.send(Command::TalkStop);
     assert_eq!(sam.wait(is_talking).await, talking(false, &lobby));
 
-    // Talking back on, with a hold time of two seconds.
+    // Talking back on, with a hold time of ten seconds: Sam talks in it,
+    // and what he does there fits in it however busy the machine is,
+    // as each wait below gives up after five seconds.
     sam.send(Command::Listen(ListenAct::Hold(31)));
     sam.wait_say("The hold time is 0 to 30 seconds.").await;
-    sam.send(Command::Listen(ListenAct::Hold(2)));
-    sam.wait_say("The hold time is 2 seconds.").await;
+    sam.send(Command::Listen(ListenAct::Hold(10)));
+    sam.wait_say("The hold time is 10 seconds.").await;
     sam.send(Command::Listen(ListenAct::TalkBack(true)));
     sam.wait_say("Talk back to the last channel heard is on.")
         .await;
@@ -6581,7 +6649,15 @@ async fn scanning_and_talking_back_hold_the_push_to_talk_key() {
     sam.wait(held(Some(den.clone()))).await;
     kim.send(Command::TalkStop);
     sam.wait(held(None)).await;
-    // A sound each way, and nothing said of the move.
+    // A sound each way, and nothing said of the move. The apps are told
+    // of a move just before its sound plays, so it may come a moment
+    // after.
+    for _ in 0..50 {
+        if tones(&sam) >= before + 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(tones(&sam), before + 2, "{:?}", sam.played());
     assert!(
         !sam.earlier()
@@ -6805,8 +6881,10 @@ async fn a_guest_pass_ends_and_the_channel_gets_a_new_key() {
     ])
     .await;
     bo.wait_lists(guest_in("Den")).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let hearers = hearers_of(&mut kim, &den).await;
+    // Once Bo's joining has reached Kim's device.
+    let hearers = settled!(hearers_of(&mut kim, &den).await, |hearers| {
+        hearers.len() == 1 && hearers[0].guest_until.is_some()
+    });
     assert_eq!(hearers.len(), 1, "{hearers:?}");
     assert!(hearers[0].guest_until.is_some() && !hearers[0].listener);
     assert!(
@@ -6833,7 +6911,11 @@ async fn a_guest_pass_ends_and_the_channel_gets_a_new_key() {
             .any(|c| c.name == "Den" && c.guest_until.is_none())
     })
     .await;
-    assert!(hearers_of(&mut kim, &den).await[0].guest_until.is_none());
+    // Kim's device sees it once the change has gone round.
+    let hearers = settled!(hearers_of(&mut kim, &den).await, |hearers| {
+        hearers[0].guest_until.is_none()
+    });
+    assert!(hearers[0].guest_until.is_none(), "{hearers:?}");
 
     // Sam joins for a few seconds. When they are over the server puts
     // him out, and the channel stays in his list, closed.
@@ -6859,8 +6941,9 @@ async fn a_guest_pass_ends_and_the_channel_gets_a_new_key() {
     )
     .await;
     bo.wait(|e| *e == Event::Secured(den.clone())).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let hearers = hearers_of(&mut kim, &den).await;
+    let hearers = settled!(hearers_of(&mut kim, &den).await, |hearers| {
+        hearers.len() == 1 && hearers[0].address == "bo@example.org"
+    });
     assert_eq!(
         hearers
             .iter()
@@ -7127,8 +7210,7 @@ async fn an_unanswered_request_for_the_floor_costs_one_press() {
     tokio::time::sleep(Duration::from_millis(1000)).await;
     kim.send(Command::TalkStop);
     sam.wait_say("Kim done").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(frames_played(&sam) > 0, "{:?}", sam.played());
+    wait_frames_past(&sam, 0).await;
 }
 
 /// Whom a member's device turned down stays turned down when the
@@ -7373,16 +7455,28 @@ async fn kicked_with_a_change_of_key(bare: bool) {
     for member in [&mut kim, &mut bo] {
         member.wait_up_to(Duration::from_secs(60), refused).await;
     }
-    // Sam's device tries a few times more, and is taken out each time.
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    // Sam's device tries a few times more, and is taken out each time,
+    // until it gives up. How many times, and how long that takes, the
+    // machine decides; the members' devices write to the channel once
+    // they no longer count Sam among those who can hear.
+    sam.wait_up_to(
+        Duration::from_secs(60),
+        |e| matches!(e, Event::Say(t) if t.starts_with("The members' apps did not")),
+    )
+    .await;
+    for member in [&mut kim, &mut bo] {
+        let hearers = settled!(hearers_of(member, &den).await, |hearers| {
+            !hearers.iter().any(|h| h.address == "sam@example.org")
+        });
+        assert!(
+            !hearers.iter().any(|h| h.address == "sam@example.org"),
+            "{hearers:?}"
+        );
+    }
 
     // Whatever Sam's device tried, it is not among those who can hear,
     // and it reads nothing that is said in the new room.
-    kim.send(Command::SendMessage {
-        to: den.clone(),
-        text: "for members".into(),
-        reply_to: None,
-    });
+    send_when_taken(&mut kim, &den, "for members").await;
     let got = bo
         .wait_up_to(
             Duration::from_secs(30),
@@ -7511,9 +7605,7 @@ async fn a_device_drops_a_listeners_talk_that_the_server_lets_through() {
     // Sam is a member: the hub gives him the floor, and Bo hears him.
     talks(&mut sam, &lobby).await;
     bo.wait(sam_talks).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let heard = frames_played(&bo);
-    assert!(heard > 0, "{:?}", bo.played());
+    let heard = frames_once_played(&bo).await;
 
     // Kim makes Sam a Listener. Sam's device is not told.
     hub.keeps_rules_from("Sam");
@@ -7785,10 +7877,15 @@ async fn a_listener_hears_and_reads_and_does_not_talk_or_write() {
     sam.wait_lists(listens("Den", true)).await;
     bo.send(Command::JoinLink(plain));
     bo.wait(|e| *e == Event::Secured(den.clone())).await;
-    tokio::time::sleep(Duration::from_millis(700)).await;
 
-    // Kim sees who only listens. Sam counts among those who can hear.
-    let hearers = hearers_of(&mut kim, &den).await;
+    // Kim sees who only listens, once both joinings have reached her
+    // device. Sam counts among those who can hear.
+    let hearers = settled!(hearers_of(&mut kim, &den).await, |hearers| {
+        hearers
+            .iter()
+            .any(|h| h.address == "sam@example.org" && h.listener)
+            && hearers.iter().any(|h| h.address == "bo@example.org")
+    });
     let sam_row = hearers
         .iter()
         .find(|h| h.address == "sam@example.org")
@@ -7801,8 +7898,14 @@ async fn a_listener_hears_and_reads_and_does_not_talk_or_write() {
             .any(|h| h.address == "bo@example.org" && !h.listener)
     );
 
-    // Sam hears and reads.
-    bo.send(Command::TalkStart(den.clone()));
+    // Sam hears and reads, once Bo's device, which just joined, has
+    // checked who else is there.
+    until_taken(
+        &mut bo,
+        || Command::TalkStart(den.clone()),
+        |e| *e == talking(true, &den),
+    )
+    .await;
     sam.wait_say("Bo talking in Den").await;
     bo.send(Command::TalkStop);
     sam.wait_say("Bo done").await;

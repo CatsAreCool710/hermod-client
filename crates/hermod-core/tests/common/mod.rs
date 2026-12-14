@@ -854,6 +854,122 @@ pub async fn make_staff(
     panic!("{name}'s keys were never looked up");
 }
 
+/// As [`make_staff`] does, sends what `ask` makes until the device says
+/// something with `done` in it, where it may say first that it is looking
+/// someone up: for any command that needs their keys, such as putting
+/// someone on another server on a channel's staff.
+pub async fn ask_until_looked_up(client: &mut Client, ask: impl Fn() -> Command, done: &str) {
+    // In any case, as [`Client::wait_say`] hears it.
+    let done = done.to_lowercase();
+    let is_done = |t: &str| t.to_lowercase().contains(&done);
+    for _ in 0..100 {
+        client.send(ask());
+        let said = client
+            .wait(|e| matches!(e, Event::Say(t) if is_done(t) || t.contains("Looking up")))
+            .await;
+        if matches!(&said, Event::Say(t) if is_done(t)) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the keys were never looked up for {done:?}");
+}
+
+/// Asks `client` for `channel`'s staff and rules ([`engine::Moderate::Show`])
+/// until they say `text`.
+///
+/// A device says the rules it has, and a change that another device
+/// made reaches it a little later: how much later, a busy machine
+/// decides. So this asks again until the change is there, where a test
+/// that waits a fixed time fails whenever the change is slower.
+pub async fn wait_rules_say(client: &mut Client, channel: &str, text: &str) {
+    // Every answer starts with the channel's name.
+    let start = format!("{}:", channel.to_lowercase());
+    let answer = |t: &str| t.to_lowercase().starts_with(&start);
+    let mut last = String::new();
+    for _ in 0..100 {
+        client.send(Command::Moderate {
+            channel: channel.into(),
+            what: engine::Moderate::Show,
+        });
+        let Event::Say(said) = client
+            .wait(|e| matches!(e, Event::Say(t) if answer(t)))
+            .await
+        else {
+            unreachable!()
+        };
+        // In any case, as [`Client::wait_say`] hears it.
+        if said.to_lowercase().contains(&text.to_lowercase()) {
+            return;
+        }
+        last = said;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{channel}'s rules never said {text:?}; they said {last:?}");
+}
+
+/// Gives what `$get` gives once `$ok` holds of it, naming it `$got`, or
+/// the last that it gave after ten seconds or so, for the test's own
+/// assertions to judge. `$get` asks again each time.
+///
+/// For what one device sees of another's change, by way of the server:
+/// it arrives when it arrives, and a fixed wait before looking is too
+/// short whenever the machine is busy.
+// Not every test uses it, as with the rest of this module.
+#[allow(unused_macros)]
+macro_rules! settled {
+    ($get:expr, |$got:ident| $ok:expr) => {{
+        let mut tries = 0;
+        loop {
+            let $got = $get;
+            if $ok || tries == 100 {
+                break $got;
+            }
+            tries += 1;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }};
+}
+#[allow(unused_imports)]
+pub(crate) use settled;
+
+/// Waits until `client` has played more voice frames than `before`, for
+/// five seconds at most. The end of a talk comes on the stream, and its
+/// sound as datagrams that play from the device's jitter buffer: on a
+/// busy machine the last of it plays a little after the end is said.
+/// Sound that never comes still fails.
+pub async fn wait_frames_past(client: &Client, before: usize) {
+    for _ in 0..50 {
+        if frames_played(client) > before {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no more voice was played: {:?}", client.played());
+}
+
+/// Waits until `client` has played voice and played no more of it for a
+/// second, and gives how many frames: for a test that counts on all of a
+/// talk being played, the last of it from the jitter buffer.
+pub async fn frames_once_played(client: &Client) -> usize {
+    wait_frames_past(client, 0).await;
+    let mut last = frames_played(client);
+    let mut still = 0;
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let now = frames_played(client);
+        if now == last {
+            still += 1;
+            if still == 10 {
+                return now;
+            }
+        } else {
+            (last, still) = (now, 0);
+        }
+    }
+    panic!("the voice never stopped playing: {:?}", client.played());
+}
+
 /// Talks for a moment in a conversation whose other member is away, so
 /// that the server keeps it for them as a voice message.
 pub async fn leave_voice(from: &mut Client, to: &Target) {
