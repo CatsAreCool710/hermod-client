@@ -5591,12 +5591,17 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     // asked: anyone who knows the channel's name could send one. It
     // comes from Kim, who is no contact of Sam's, so Sam's device
     // drops it. The answer comes right behind it, with the token of
-    // Sam's own request, and is the one invitation Sam gets.
-    kim.send(Command::InviteToChannel {
-        channel: "Den".into(),
-        who: "Sam".into(),
-    });
-    kim.wait_say("Invited Sam to Den").await;
+    // Sam's own request, and is the one invitation Sam gets. Kim's
+    // device may look up Sam's keys first.
+    ask_until_looked_up(
+        &mut kim,
+        || Command::InviteToChannel {
+            channel: "Den".into(),
+            who: "Sam".into(),
+        },
+        "Invited Sam to Den",
+    )
+    .await;
     kim.send(Command::AnswerJoinRequest {
         channel: "Den".into(),
         who: "sam@example.org".into(),
@@ -6972,7 +6977,13 @@ async fn a_guest_pass_ends_and_the_channel_gets_a_new_key() {
             .collect::<Vec<_>>(),
         ["bo@example.org"]
     );
-    bo.send(Command::TalkStart(den.clone()));
+    // Bo's device may still be checking who is in Den under its new key.
+    until_taken(
+        &mut bo,
+        || Command::TalkStart(den.clone()),
+        |e| *e == talking(true, &den),
+    )
+    .await;
     kim.wait_say("Bo talking in Den").await;
     bo.send(Command::TalkStop);
     kim.wait_say("Bo done").await;

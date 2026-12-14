@@ -768,7 +768,9 @@ pub fn is_talking(e: &Event) -> bool {
 
 pub async fn share_channel(kim: &mut Client, sam: &mut Client, channel: &str) -> Target {
     kim.send(Command::CreateChannel(channel.into()));
-    kim.wait(|e| matches!(e, Event::Lists { channels, .. } if !channels.is_empty()))
+    // The channel is in Kim's list once the server made it: any channel
+    // there would do only for the first.
+    kim.wait(|e| matches!(e, Event::Lists { channels, .. } if channels.iter().any(|c| c.name.eq_ignore_ascii_case(channel))))
         .await;
     sam.send(Command::AddChannel(channel.to_lowercase()));
     let target = Target::Channel(channel.into());
