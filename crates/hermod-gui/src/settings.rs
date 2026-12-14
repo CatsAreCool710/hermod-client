@@ -333,7 +333,7 @@ pub(crate) fn account_dialog(app: &Shared) {
     );
     paged.text(
         4,
-        "Pinned conversations come first, then the rest in this order, on every device of your account. A computer can have its own order, in its Settings, Lists. Pin a conversation with Ctrl+Shift+T.",
+        "Pinned conversations come first, then the rest in this order, on every device of your account. A computer can have its own order, in File, Settings, Lists. Pin a conversation with Ctrl+Shift+T.",
     );
 
     paged.text(

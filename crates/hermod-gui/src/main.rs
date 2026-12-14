@@ -1219,7 +1219,7 @@ impl App {
                 Err(e) => {
                     tracing::warn!("global push-to-talk key {}: {e}", chosen.hotkey);
                     self.say(&format!(
-                        "{} cannot be the global push-to-talk key: another app may be using it. Choose another in Settings, Talking.",
+                        "{} cannot be the global push-to-talk key: another app may be using it. Choose another in File, Settings, Talking.",
                         chosen.name
                     ));
                     return;
