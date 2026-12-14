@@ -1,15 +1,15 @@
-# Heimdall client
+# Hermod client
 
-The apps for Heimdall, a privacy-first push-to-talk app: channels and
+The apps for Hermod, a privacy-first push-to-talk app: channels and
 contacts, live voice with talk tones, end-to-end encrypted, on a server you
 can host yourself that cannot hear what is said.
 
 ## Very experimental
 
-Heimdall is very experimental. Its encryption and login code have not
+Hermod is very experimental. Its encryption and login code have not
 had an independent security audit. Do not rely on it yet to keep
 anything private or to reach anyone when it matters. It is written with
-AI help; see [How Heimdall is made](#how-heimdall-is-made).
+AI help; see [How Hermod is made](#how-hermod-is-made).
 
 ## Layout
 
@@ -18,18 +18,18 @@ AI help; see [How Heimdall is made](#how-heimdall-is-made).
   and the diagnostic log.
 - `crates/hermod-gui`: the desktop app for Windows and Linux, made with
   native controls (wxWidgets through wxDragon) so screen readers work with
-  it out of the box. The program is called `heimdall`.
+  it out of the box. The program is called `hermod`.
 - `crates/hermod-cli`: the terminal client for Linux, `hermod-cli`.
 - `crates/hermod-tui`: the terminal UI for Linux, a full-screen app,
   `hermod-tui`.
 - `crates/hermod-mobile`: the engine for the Android app
-  (heimdall-android), made callable from Kotlin with UniFFI.
+  (hermod-android), made callable from Kotlin with UniFFI.
 - `scripts/`: building and packaging on Windows and Linux, installing
   build dependencies, running the tests.
 - `packaging/`: the Windows installer, the Arch packages and the Linux
   menu entry.
 - `protocol/`: the wire protocol and encryption shared with the server, a
-  git submodule (the heimdall-protocol repository).
+  git submodule (the hermod-protocol repository).
 - `docs/`: the documentation.
 
 ## Getting it
@@ -92,9 +92,9 @@ can see are in the protocol repository:
 [encryption](protocol/docs/encryption.md) and
 [privacy](protocol/docs/privacy.md).
 
-## How Heimdall is made
+## How Hermod is made
 
-Much of Heimdall's code and documentation is written with AI coding tools,
+Much of Hermod's code and documentation is written with AI coding tools,
 directed by its maintainer, a programmer who uses a screen reader every
 day. The maintainer reviews the AI's changes before they go in,
 and changes are formatted, linted and tested on Windows and Linux before

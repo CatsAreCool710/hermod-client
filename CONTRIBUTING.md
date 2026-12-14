@@ -1,4 +1,4 @@
-# Working on Heimdall client
+# Working on Hermod client
 
 ## Setting up
 
@@ -31,7 +31,7 @@ scripts/dev.sh cli ana     # the terminal client as Ana (Linux)
 scripts/dev.sh reset kim --yes
 ```
 
-Log in as `kim@heimdall.test` with the password from
+Log in as `kim@hermod.test` with the password from
 `../hermod-server/scripts/dev.sh accounts`. Each run rebuilds the
 program and copies it in, keeping the data folder.
 
@@ -96,10 +96,10 @@ number of commits, and X.Y.Z is the version in `Cargo.toml`, or the next
 patch version once that one is released. Only `HERMOD_RELEASE=1` makes a
 release build, named `X.Y.Z`. Every build also records its commit, that
 commit's date, whether files had changes on top, and the protocol commit:
-`heimdall --version` and **Help > About Heimdall** show them, and crash
+`hermod --version` and **Help > About Hermod** show them, and crash
 reports, the log and diagnostic reports include them.
 
-`protocol/` is the heimdall-protocol repository, pinned to one commit.
+`protocol/` is the hermod-protocol repository, pinned to one commit.
 Change the protocol there first, then move the pin here
 (`git -C protocol pull`, commit `protocol` as `build(protocol): ...`).
 Pushing refuses a pin to a protocol commit that is not pushed yet.
@@ -126,7 +126,7 @@ still built by hand from the release.
 `CHANGELOG.md` on `dev` keeps the next version's notes under
 `## [X.Y.Z] Unreleased`, grouped as Added, Changed, Removed, Fixed and
 Security, in the style of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/):
-one line for each change someone using Heimdall would notice, in the
+one line for each change someone using Hermod would notice, in the
 words the apps use, with defaults stated ("off by default"). The user
 guide in `docs/` holds the details. Add the line in the same commit as
 the change; a change nobody would notice, such as a refactor, needs none. Put what stops working with older apps,
@@ -171,8 +171,8 @@ updates as pull requests into `dev` each week.
 
 ## Using AI tools
 
-Heimdall itself is written with a lot of help from AI coding tools; see the
-[README](README.md#how-heimdall-is-made). Contributions made with them are
+Hermod itself is written with a lot of help from AI coding tools; see the
+[README](README.md#how-hermod-is-made). Contributions made with them are
 welcome too, on the same terms as any other:
 
 - Say in the pull request that you used one, and which.

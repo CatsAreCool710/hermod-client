@@ -1,7 +1,7 @@
 # Making a sound pack
 
-A sound pack replaces some or all of Heimdall's sounds with your own. One
-pack works in every Heimdall app: the desktop app, the terminal clients and
+A sound pack replaces some or all of Hermod's sounds with your own. One
+pack works in every Hermod app: the desktop app, the terminal clients and
 the Android app. This page is about making one. [Sounds and sound
 packs](sounds.md) says where packs go, how to choose one, and lists every
 sound.
@@ -99,7 +99,7 @@ characters, a description to 200. A computer ignores the file.
 On a phone:
 
 - A zip without a `theme.txt` naming both, or with no file named for a
-  Heimdall sound, is not added.
+  Hermod sound, is not added.
 - Folders inside the zip do not matter: only file names count. If two files
   have the same name, the first is used.
 - A file over 5 MB, or past 50 MB for the whole pack, is left out, and the

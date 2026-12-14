@@ -1,17 +1,17 @@
-# Heimdall apps documentation
+# Hermod apps documentation
 
-Heimdall is a privacy-first push-to-talk app: channels and contacts, live
+Hermod is a privacy-first push-to-talk app: channels and contacts, live
 voice with talk tones, text messages and missed voice, all end-to-end
 encrypted, on a server that cannot hear or read what is said. This is the
 documentation for the apps:
 
-- `heimdall`, the desktop app for Windows and Linux, made with native
+- `hermod`, the desktop app for Windows and Linux, made with native
   controls so screen readers work with it;
 - `hermod-cli`, the terminal client for Linux, which prints plain
   lines;
 - `hermod-tui`, the terminal UI for Linux, a full-screen app.
 
-Heimdall is very experimental. Its encryption and login code have not
+Hermod is very experimental. Its encryption and login code have not
 had an independent security audit. Read the "Very experimental" section
 of the
 [README](../README.md#very-experimental) before relying on it.
@@ -43,7 +43,7 @@ of the
   one-shot commands, messages and history, and running it in the
   background.
 - [The terminal UI](tui.md): `hermod-tui`, its screen and keys.
-- [Scripting and the control socket](scripting.md): controlling Heimdall
+- [Scripting and the control socket](scripting.md): controlling Hermod
   from scripts and other programs.
 - [Settings, profiles and who can hear](settings.md): the Account and
   Settings dialogs and the `settings` commands, display names, being

@@ -11,7 +11,7 @@ with a sound pack.
 | Handheld radio | A walkie-talkie: a chirp to talk, a roger beep as you let go, and a squelch tail as others stop |
 | Digital radio | A digital radio: short chirps, and a warbled squawk as others start and stop |
 | Soft | Gentle plucks and tones, with no radio sounds |
-| Classic beeps | Plain beeps, Heimdall's original sounds |
+| Classic beeps | Plain beeps, Hermod's original sounds |
 
 The radio styles have their own sounds for talking and changing
 conversations, and use Soft's for the rest: messages, contacts and the like.
@@ -21,7 +21,7 @@ plays the style's.
 
 In the terminal clients, `sounds style` lists the styles and `sounds style
 NAME` chooses one (by name or the start of it: `sounds style hand`). The
-choice is saved for every Heimdall app on this computer.
+choice is saved for every Hermod app on this computer.
 
 The sounds are made by `tools/sounds/render_sounds.py`; none is a recording.
 Every sound of every style is equally loud.
@@ -87,7 +87,7 @@ In the desktop app, all of this is in **File > Settings > Sounds**.
 
 ## Turning sounds off
 
-A sound turned off does not play in any Heimdall app on this computer,
+A sound turned off does not play in any Hermod app on this computer,
 whatever the pack. Playing it on purpose (`sounds play N`, or **File >
 Settings > Sounds > Play** in the desktop app) still plays it, to hear what it is. Deafen also silences the
 sounds of others starting and stopping.

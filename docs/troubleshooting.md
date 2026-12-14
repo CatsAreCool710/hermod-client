@@ -11,7 +11,7 @@ folder of its data folder:
 | Linux | `~/.local/share/hermod/logs` |
 | A portable copy | `data\logs` beside the program |
 
-The files are named `heimdall.` followed by the date and `.log`. The log
+The files are named `hermod.` followed by the date and `.log`. The log
 never holds keys, passwords, login links, recovery key words, audio or what
 was said or written, at any level. From the detailed level up it does
 name conversations and contacts, so it stays on your computer unless you
@@ -31,9 +31,9 @@ There are four levels:
   log**.
 - In the terminal clients, `log off`, `log normal`, `log detailed` or
   `log everything` (or `settings set log ...`) changes it at once, also
-  in a Heimdall running in the background.
+  in a Hermod running in the background.
 - Off, normal and detailed are saved for next time. Everything lasts until
-  Heimdall next starts, then it is normal again, so it is not left on by
+  Hermod next starts, then it is normal again, so it is not left on by
   mistake.
 - The `HERMOD_LOG` environment variable, a filter such as `debug`, wins
   over all of these, for that run.
@@ -57,18 +57,18 @@ A diagnostic report is a zip file to send with a bug report. It holds:
 
 It never holds keys, passwords, logins, history or audio. The log files
 in it do name conversations and contacts if the level was detailed or
-everything, so read them before sending. Heimdall only writes the file
+everything, so read them before sending. Hermod only writes the file
 where you say; sending it is up to you.
 
 - Desktop app: **Help > Save a diagnostic report...**, then choose
   where to save it. The app says where it was saved.
 - Terminal clients: `settings report FILE`, as in
-  `settings report ~/heimdall-report.zip`.
+  `settings report ~/hermod-report.zip`.
 
 To catch a problem that can be made to happen again: set the log to
 everything, make it happen, then save a report.
 
-### "Heimdall closed unexpectedly last time"
+### "Hermod closed unexpectedly last time"
 
 If the program stopped because of a fault in it, it wrote a crash report
 first: a file named `crash-` followed by the date and time and `.txt`,
@@ -76,13 +76,13 @@ in the log folder. It holds the version and build, what went wrong, where in the
 program, and the path the program took there; nothing of yours. The ten
 newest are kept.
 
-The next time it starts, Heimdall says so once. The desktop app shows a
+The next time it starts, Hermod says so once. The desktop app shows a
 dialog with the text, an "Open the log folder" button and Close; the
 terminal clients print a line with the folder. Please send the crash
 file, or a diagnostic report, which includes it, with a bug report.
 
-If only the part of Heimdall that talks to the server stops, the app
-stays open, says "Heimdall's connection to the server stopped
+If only the part of Hermod that talks to the server stops, the app
+stays open, says "Hermod's connection to the server stopped
 unexpectedly. A crash report is in the log folder. Reconnecting.", and
 connects again. If it happens three times within two minutes,
 the session ends and says why.
@@ -92,7 +92,7 @@ with `journalctl --user -u hermod -f`.
 
 ## Finding the server
 
-### "Could not find the Heimdall server for example.org"
+### "Could not find the Hermod server for example.org"
 
 The app could not read `https://example.org/.well-known/hermod`. Check
 the address is typed in full, and that whoever runs the server has set
@@ -108,7 +108,7 @@ to fix the server's `websocket_url`.
 
 ### "The server uses protocol version N and this app uses version M"
 
-Heimdall is unreleased, and its protocol still changes. Update the app,
+Hermod is unreleased, and its protocol still changes. Update the app,
 or ask the server's Admins to update the server, so both match.
 
 ## Connecting
@@ -123,7 +123,7 @@ handled less well.
 ### "Connection lost. Reconnecting."
 
 The connection to the server dropped, or the server is restarting. You
-stay logged in and the window stays as it was. Heimdall says this once,
+stay logged in and the window stays as it was. Hermod says this once,
 with a sound, and shows "not connected, reconnecting" in the title or
 status line. It tries again after 1 second, then 2, 4 and so on up to
 every 30 seconds, for as long as it runs. When the server said it is
@@ -313,7 +313,7 @@ name. Some names that read differently count as looking alike, such as
 
 Some names are kept for no account and no channel, so that nobody can
 pass for the server's staff: admin, administrator, owner, moderator,
-mod, support, staff, system, root, hermod, heimdall and server. Any
+mod, support, staff, system, root, hermod and server. Any
 case and any spelling that looks like one of them counts, such as
 `R00T`. Choose another name.
 
@@ -460,23 +460,23 @@ one is running in your session, and that you did not use `--no-remember`.
 
 This computer does not have the account's keys. Link it from another
 device, recover with your recovery key, or start over; see
-[on a new device](logging-in.md#on-a-new-device). When Heimdall runs in the
+[on a new device](logging-in.md#on-a-new-device). When Hermod runs in the
 background, do that in the program running it: stop the background
-Heimdall, then run `hermod-cli` on its own.
+Hermod, then run `hermod-cli` on its own.
 
 ## The terminal client and the background service
 
-### "Heimdall is not running here"
+### "Hermod is not running here"
 
-A one-shot command found no Heimdall to control. Start one: `hermod-cli
+A one-shot command found no Hermod to control. Start one: `hermod-cli
 daemon`, `systemctl --user start hermod.service`, or `hermod-cli` on
 its own to log in.
 
-### "That can only be done in the program running Heimdall"
+### "That can only be done in the program running Hermod"
 
 Linking devices, new keys, recovery, changing the password and logging
 out devices are not done through the control socket or one-shot commands.
-Stop the background Heimdall and run `hermod-cli` on its own:
+Stop the background Hermod and run `hermod-cli` on its own:
 
 ```sh
 systemctl --user stop hermod.socket hermod.service
@@ -487,11 +487,11 @@ hermod-cli
 
 `hermod-cli daemon` ends with exit status 3 when starting it again would
 not help: it has no login, the login is no longer valid, the account was
-refused (disabled or awaiting approval), or another Heimdall already runs. systemd then leaves it
+refused (disabled or awaiting approval), or another Hermod already runs. systemd then leaves it
 stopped. Log in with `hermod-cli login`, and the next use of the socket
 starts it again. `journalctl --user -u hermod` says why it stopped.
 
-### Heimdall starts again after I stop it
+### Hermod starts again after I stop it
 
 The socket starts it whenever a program uses it. Stop the socket as well:
 
@@ -532,19 +532,19 @@ you built has them in `target\release`.
 
 ## Files from another version
 
-When an update changes the layout of the key store, Heimdall first
+When an update changes the layout of the key store, Hermod first
 saves a copy of it beside it, in the `keys` folder of the data folder.
 The copy is named like the key store (your address, then `.db`) with
 `.before-` and a number at the end, and is encrypted like the key store
-itself. Heimdall deletes the copy as soon as the key store opens after
+itself. Hermod deletes the copy as soon as the key store opens after
 the update. A copy that is still there is from an update that did not
-finish: close Heimdall, put the copy in the place of the key store
+finish: close Hermod, put the copy in the place of the key store
 (remove the ending), and start the version you had before. Logging out
 deletes the copy with the key store.
 
-The history has no copy. Heimdall does not open a history that another
+The history has no copy. Hermod does not open a history that another
 version made, and says "This device's history was made by another
-version of Heimdall, which this one cannot read. Delete the history
+version of Hermod, which this one cannot read. Delete the history
 file to start a new one". The history file is beside the key store,
 named like it with `.history` at the end. Deleting it loses what this
 computer kept of your conversations, and nothing else.

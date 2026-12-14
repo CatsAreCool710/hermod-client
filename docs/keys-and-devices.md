@@ -1,10 +1,10 @@
 # Keys and devices
 
-Everything said in Heimdall is encrypted on the talker's device and
+Everything said in Hermod is encrypted on the talker's device and
 decrypted only on the listeners' devices. This page covers the parts of
 that you deal with yourself: checking a contact's keys, your recovery key,
 your devices, and what to do when a device is lost. How it works
-underneath is in [how Heimdall encrypts talk](../protocol/docs/encryption.md),
+underneath is in [how Hermod encrypts talk](../protocol/docs/encryption.md),
 especially [devices and recovery](../protocol/docs/encryption.md#devices-and-recovery)
 and [safety words](../protocol/docs/encryption.md#safety-words).
 
@@ -38,7 +38,7 @@ account.
 
 ## Verifying contacts
 
-When you add someone, Heimdall trusts the keys their server gives it at
+When you add someone, Hermod trusts the keys their server gives it at
 that moment. To make sure nobody is listening in between you, compare
 safety words: two rows of twelve words,
 one for each of you, which you both see in the same order. Read them to
@@ -53,8 +53,8 @@ each other in person or on a phone call, then mark the contact verified.
 
 Each command acts on the selected conversation unless you name one.
 Marking verified and accepting new keys are done in the program running
-Heimdall, not through the control socket, so a script cannot vouch for
-anyone. With Heimdall running in the background, stop it, run
+Hermod, not through the control socket, so a script cannot vouch for
+anyone. With Hermod running in the background, stop it, run
 `hermod-cli` on its own for these, then start it again.
 
 Verifying is optional. If a contact's keys change later, perhaps because
@@ -81,7 +81,7 @@ else over them afterward: clipboard history may keep a copy.
 
 - `account recovery` creates a new recovery key, after asking. The old one
   stops working. The words are shown once, in the program running
-  Heimdall.
+  Hermod.
 - `account recover` restores the account, with its lists, on a device
   that is not linked yet. In `hermod-cli`, type it alone and it asks for
   your recovery key's words without showing them. In the terminal UI,
@@ -99,7 +99,7 @@ you already have:
 
 The keys go across encrypted with that code, so the server cannot read
 them. Your lists and status follow you across devices, and audio reaches
-all of them. Linking is done in the program running Heimdall, not through
+all of them. Linking is done in the program running Hermod, not through
 the control socket or a one-shot command. More on new devices is in
 [logging in](logging-in.md#on-a-new-device).
 
@@ -162,4 +162,4 @@ clients:
 | `account approve CODE` | Logs in a browser whose "log in with the app" page shows that code. |
 
 Changing the password and logging out a device are done in the program
-running Heimdall, not through one-shot commands or the control socket.
+running Hermod, not through one-shot commands or the control socket.

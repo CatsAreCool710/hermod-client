@@ -1,6 +1,6 @@
 # The terminal client
 
-`hermod-cli` is Heimdall for a Linux console or terminal. It prints
+`hermod-cli` is Hermod for a Linux console or terminal. It prints
 everything as plain lines, so a console or terminal screen reader reads it
 as it comes, and takes commands on one input line. It runs on Linux only;
 on Windows, use the desktop app.
@@ -9,7 +9,7 @@ It can be used three ways:
 
 - **interactively**, typing commands and talking with F1;
 - **as one-shot commands** from a shell or script, such as
-  `hermod-cli talk Lobby`, which control the Heimdall that is already
+  `hermod-cli talk Lobby`, which control the Hermod that is already
   running, then exit;
 - **in the background**, with `hermod-cli daemon`, as a systemd user
   service, for scripts and other terminals.
@@ -25,17 +25,17 @@ hermod-cli kim@example.org
 hermod-cli login kim@example.org
 ```
 
-- `hermod-cli` on its own controls the Heimdall already running on this
+- `hermod-cli` on its own controls the Hermod already running on this
   computer (the daemon, the terminal UI, another `hermod-cli` or the
   desktop app), through the control socket, with no login of its own. It
-  opens its input line once that Heimdall says it is connected, and throws
-  away what was typed before. If no Heimdall is running, it logs in itself
+  opens its input line once that Hermod says it is connected, and throws
+  away what was typed before. If no Hermod is running, it logs in itself
   with the saved login, or asks for one.
 - `hermod-cli ADDRESS` logs in itself as that address.
 - `hermod-cli login [ADDRESS]` always logs in itself, with the password
   (or a link, or the browser), and saves the login (the background
-  service uses it too). If Heimdall is already running in the background,
-  the login is saved for it and `hermod-cli login` exits: restart the background Heimdall if it was
+  service uses it too). If Hermod is already running in the background,
+  the login is saved for it and `hermod-cli login` exits: restart the background Hermod if it was
   logged in before. Otherwise it stays as the interactive client.
 
 ### Options
@@ -84,7 +84,7 @@ hermod-cli account signup --invite
   `--server` (or `-s`) and `--no-remember`.
 
 If your account has two-step verification on, it asks for a code after
-the password. Wherever it asks for your address, you may paste a Heimdall link
+the password. Wherever it asks for your address, you may paste a Hermod link
 instead. More in [logging in](logging-in.md).
 
 ## Keys
@@ -112,7 +112,7 @@ Every command that acts on a conversation acts on the selected one unless
 you name another.
 
 The selected conversation is shared: selecting one here selects it in the
-desktop app or terminal UI running Heimdall, and the other way round.
+desktop app or terminal UI running Hermod, and the other way round.
 
 ## Talk commands
 
@@ -163,7 +163,7 @@ scan or talk back to the last channel heard.
 | `scan on`, `scan off`, `scan` (or `scan list`, `scan show`) | `scan on` is `listen scan`; `scan off` is `listen all`; `scan` alone says how you listen. |
 | `status available`, `away`, `busy` or `invisible` `[MESSAGE]` | Sets your status, with a message if you like. Without a message, the status message is cleared. `online` and `here` work in place of `available`, `dnd` in place of `busy`, and `hidden` and `offline` in place of `invisible`. `back` is `status available`. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them. |
 | `help` (or `h`, `?`) | Lists the commands. Staff commands show only to those whose role on the server, or level on a channel's staff, lets them use them. |
-| `log off`, `normal`, `detailed` or `everything` | Sets the diagnostic log's level. `everything` lasts until Heimdall next starts, and `trace` works in place of it. See [logs](troubleshooting.md#logs). |
+| `log off`, `normal`, `detailed` or `everything` | Sets the diagnostic log's level. `everything` lasts until Hermod next starts, and `trace` works in place of it. See [logs](troubleshooting.md#logs). |
 | `quit` (or `exit`, `q`) | Quits. |
 
 Your display name, the other settings, and who can hear each
@@ -516,7 +516,7 @@ See [messages, nudges and history](#messages-nudges-and-history).
 | `account devices` | Lists your logged-in devices, numbered. |
 | `account logout-device N` (or `account forget-device N`, `account forget N`) | Logs out device N, after asking. |
 | `account password` (or `account passwd`) | Changes your password, asking without showing what you type. |
-| `account paste` | Asks for a Heimdall link without showing it, and opens it. |
+| `account paste` | Asks for a Hermod link without showing it, and opens it. |
 | `account link CODE` | Links a new device. |
 | `account recovery` | Creates a new recovery key. |
 | `account recover` | Restores your keys on a device not linked yet, asking for your recovery key's words without showing them. |
@@ -598,7 +598,7 @@ show` list them too. `setting` and `set` work in place of `settings`, so
 `settings report FILE` saves a diagnostic report, a zip file with the
 version, the system, this computer's settings and the last two log
 files, to send with a bug report. Nothing is sent. `log everything` (or
-`settings set log everything`) logs everything until Heimdall next
+`settings set log everything`) logs everything until Hermod next
 starts. See [troubleshooting](troubleshooting.md#logs).
 
 ### `audio`
@@ -607,12 +607,12 @@ starts. See [troubleshooting](troubleshooting.md#logs).
 |---------|--------------|
 | `audio` (or `audio show`) | Says the microphone and speakers in use, and whether you are deafened. |
 | `audio devices` (or `audio list`) | Lists the microphones and speakers there are, numbered. |
-| `audio microphone N`, `audio speakers N` | Uses that one, by number, by part of its name, or `default` for the system's default. Heimdall uses the system's default until you choose. They change at once. `audio mic` and `audio input` work in place of `audio microphone`, and `audio speaker` and `audio output` in place of `audio speakers`. |
+| `audio microphone N`, `audio speakers N` | Uses that one, by number, by part of its name, or `default` for the system's default. Hermod uses the system's default until you choose. They change at once. `audio mic` and `audio input` work in place of `audio microphone`, and `audio speaker` and `audio output` in place of `audio speakers`. |
 | `audio deafen` | Deafens you, so you hear no one, or undeafens you. `audio deafen on` and `off` go one way only. Who is talking is still announced. You are not deafened by default. `audio deaf` works in place of `audio deafen`, and `audio undeafen` is `audio deafen off`. |
 | `audio voice-activity` | Turns voice activity on or off: talking starts when the app hears your voice and stops when you go quiet. `audio voice-activity on` and `off` go one way only. See [voice activity](settings.md#voice-activity). |
 
-These hold for every Heimdall app on this computer, and deafening stays
-on when Heimdall starts again. See [settings](settings.md#audio-on-this-computer).
+These hold for every Hermod app on this computer, and deafening stays
+on when Hermod starts again. See [settings](settings.md#audio-on-this-computer).
 
 ### `sounds`
 
@@ -634,7 +634,7 @@ A contact link pasted on the input line, or given to `account paste`,
 is asked about first: "This is a contact link for kim@example.org. Send
 them a contact request?" Type `yes` to send it.
 
-A Heimdall link pasted on the input line is opened as `account paste`
+A Hermod link pasted on the input line is opened as `account paste`
 opens it: a channel link joins the channel, and a login link or invite
 link says what it is for. A login link or invite link shows as stars
 while it is on the line, and is never kept in the input history.
@@ -642,7 +642,7 @@ while it is on the line, and is never kept in the input history.
 ## One-shot commands
 
 Any command can follow the program's name instead. It then controls the
-Heimdall already running here (the daemon, the terminal UI, another
+Hermod already running here (the daemon, the terminal UI, another
 `hermod-cli` or the desktop app), prints only the result, and exits.
 
 ```sh
@@ -659,10 +659,10 @@ hermod-cli account devices
 hermod-cli server invite create
 ```
 
-It ends with exit status 1 if it could not: Heimdall is not running or not
+It ends with exit status 1 if it could not: Hermod is not running or not
 connected, the command was wrong, `talk` could not start (someone else
 was talking), or the
-command is one only the program running Heimdall may do. A refusal the
+command is one only the program running Hermod may do. A refusal the
 server gives in words is printed, but does not yet change the exit
 status.
 
@@ -675,7 +675,7 @@ command line the shell's history and other programs can see it. Start
 hermod-cli, type account paste, and paste it when asked, where it is
 not shown." Linking a device, new keys, recovery, changing the password,
 logging out a device and logging out are done in the program running
-Heimdall. `account paste` asks for its link without showing it.
+Hermod. `account paste` asks for its link without showing it.
 
 ## Talking with your desktop's keys
 
@@ -703,20 +703,20 @@ bindr = CTRL ALT, T, exec, hermod-cli talk off
 
 Desktops whose keyboard settings run a command only on the press, as KDE
 Plasma and GNOME do, take `hermod-cli talk toggle`. Talking goes to the
-conversation selected in the program running Heimdall, or in reply mode to
+conversation selected in the program running Hermod, or in reply mode to
 whoever talked last.
 
 ## When the connection drops
 
 If the connection drops or the server restarts, you stay logged in.
-Heimdall prints and says "Connection lost. Reconnecting." once, with a
+Hermod prints and says "Connection lost. Reconnecting." once, with a
 sound, and tries again by itself: after 1 second, then 2, 4 and so on up
 to every 30 seconds. When it is back it says "Reconnected.", and you are
 in your channels again. Meanwhile talking and anything else that needs
 the server answers "Not connected. Reconnecting.". A login the server refuses is not tried again: the session ends and says
 why.
 
-If Heimdall closed unexpectedly the last time, it says so once when it
+If Hermod closed unexpectedly the last time, it says so once when it
 starts, with the folder the crash report is in.
 
 ## Running in the background
@@ -726,7 +726,7 @@ hermod-cli daemon
 hermod-cli daemon kim@example.org
 ```
 
-The daemon runs Heimdall with no terminal or desktop. `hermod-cli
+The daemon runs Hermod with no terminal or desktop. `hermod-cli
 daemon ADDRESS` runs it as that address, and so does `--address`.
 Without one it uses the last address used. It logs in with the
 saved login, so log in once with `hermod-cli login` first. With a
@@ -742,7 +742,7 @@ Control+C or SIGTERM stops it.
 It ends with exit status 3 when starting it again would not help, and
 tells the program that started it why. That is when it has no login,
 the login is no longer valid (it is then forgotten), the server refused
-the account (disabled, or waiting for approval), or another Heimdall
+the account (disabled, or waiting for approval), or another Hermod
 already runs.
 
 ### As a systemd user service
@@ -761,7 +761,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now hermod.socket
 ```
 
-Heimdall then starts the first time anything uses the socket, such as
+Hermod then starts the first time anything uses the socket, such as
 `hermod-cli talk Lobby`. To start it whenever you log in, enable the
 service too:
 
@@ -771,14 +771,14 @@ systemctl --user enable hermod.service
 
 The service is restarted after a failure, but not after exit status 3:
 log in again with `hermod-cli login`, and the next use of the socket
-starts it. To stop Heimdall and keep it stopped, stop the socket too, or
+starts it. To stop Hermod and keep it stopped, stop the socket too, or
 the next program to use the socket starts it again:
 
 ```sh
 systemctl --user stop hermod.socket hermod.service
 ```
 
-User services stop when you log out. To keep Heimdall running while you
+User services stop when you log out. To keep Hermod running while you
 are not logged in, turn on lingering for your user yourself, if you want
 that:
 
@@ -788,10 +788,10 @@ loginctl enable-linger
 
 Follow its output with `journalctl --user -u hermod -f`.
 
-### Controlling the background Heimdall
+### Controlling the background Hermod
 
 While the daemon runs, `hermod-cli` on its own, `hermod-tui` without an
 address, and one-shot commands all control it through the control socket.
 Linking devices, new keys, recovery, changing the password and logging out
-other devices cannot be done that way: stop the background Heimdall, then
+other devices cannot be done that way: stop the background Hermod, then
 run `hermod-cli` on its own to do them.

@@ -10,7 +10,7 @@ same commands as `hermod-cli` on its command line.
 ```sh
 hermod-tui
 hermod-tui kim@example.org
-hermod-tui --server 127.0.0.1:7373 --address kim@heimdall.test
+hermod-tui --server 127.0.0.1:7373 --address kim@hermod.test
 hermod-tui --plain
 ```
 
@@ -24,11 +24,11 @@ hermod-tui --plain
 | `-h`, `--help` | Help. |
 | `-V`, `--version` | The version. `--version` adds the build. |
 
-Started without an address while another Heimdall program already runs on
+Started without an address while another Hermod program already runs on
 this computer (the desktop app, `hermod-cli`, or `hermod-cli daemon`),
 it controls that one through the control socket and skips logging in;
 that program keeps the login. Otherwise, or given an address, it shows the
-login screen, runs Heimdall itself and, once logged in, serves the control
+login screen, runs Hermod itself and, once logged in, serves the control
 socket for other programs until it logs out.
 
 If the connection drops or the server restarts, you stay logged in: it
@@ -55,7 +55,7 @@ there is one; Enter on the password logs in with the password typed.
 | Escape | Cancels a link, a sign-up or a browser login. |
 | F10, Control+Q or Control+C | Quits. |
 
-- **Links.** A Heimdall link may be pasted at the address. A login link
+- **Links.** A Hermod link may be pasted at the address. A login link
   names its account and server, and Enter logs in with it (Escape leaves
   it); an invite link opens sign-up with the invite filled in; a channel
   link is saved, and the channel joined once you are logged in. A login
@@ -153,6 +153,6 @@ link or invite link typed or pasted there shows as stars too, and is
 never saved in the command history. `account recover` followed by your
 recovery key's words is not saved in the command history either.
 
-When the terminal UI controls a Heimdall running elsewhere, linking devices,
+When the terminal UI controls a Hermod running elsewhere, linking devices,
 new keys, recovery, changing the password and logging out other devices
 are done in that program, not here.

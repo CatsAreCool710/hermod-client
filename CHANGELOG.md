@@ -1,10 +1,10 @@
 # Changelog
 
-What changed in each release of the Heimdall desktop app and terminal clients. Each version starts with Breaking changes, what stops working with apps or servers of the version before, and Upgrading, what to do when moving to it, when it has any. Its changes are then grouped as Added, Changed, Removed, Fixed and Security, in the style of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), one line each; the [user guide](docs/index.md) has the details. The first release has no version before it, so its entry describes what the apps do, grouped by subject. Dev builds also list their own commits. Versions follow [Semantic Versioning](https://semver.org).
+What changed in each release of the Hermod desktop app and terminal clients. Each version starts with Breaking changes, what stops working with apps or servers of the version before, and Upgrading, what to do when moving to it, when it has any. Its changes are then grouped as Added, Changed, Removed, Fixed and Security, in the style of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), one line each; the [user guide](docs/index.md) has the details. The first release has no version before it, so its entry describes what the apps do, grouped by subject. Dev builds also list their own commits. Versions follow [Semantic Versioning](https://semver.org).
 
 ## [0.1.0] Unreleased
 
-This is the first release of the Heimdall desktop app and the terminal clients.
+This is the first release of the Hermod desktop app and the terminal clients.
 
 Data from development builds is not supported.
 
@@ -13,11 +13,11 @@ Delete the history, the key store and the settings that a development build left
 ### The apps
 
 - The desktop app, built with native controls so screen readers work with it, speaking announcements through them; hermod-cli, a terminal client made for console screen readers, with plain lines, F1 to talk and F10 to quit; and hermod-tui, a terminal app with heading and status bars.
-- A Windows installer, for the current user with no administrator rights, that updates an installed Heimdall in place; a portable zip that keeps all its data in its own folder; a Linux download; and Arch packages.
-- A control socket that scripts and other programs use to work a running Heimdall.
-- Each build's version, commit and protocol, in `heimdall --version` and **Help > About Heimdall**.
+- A Windows installer, for the current user with no administrator rights, that updates an installed Hermod in place; a portable zip that keeps all its data in its own folder; a Linux download; and Arch packages.
+- A control socket that scripts and other programs use to work a running Hermod.
+- Each build's version, commit and protocol, in `hermod --version` and **Help > About Hermod**.
 - A user guide, in docs/, with a guide to making sound packs.
-- The apps need a Heimdall server of the same release. Until version 1.0, the protocol changes between releases while its version on the wire stays 1, so a server or an app of another release may refuse to connect, or work only in part.
+- The apps need a Hermod server of the same release. Until version 1.0, the protocol changes between releases while its version on the wire stays 1, so a server or an app of another release may refuse to connect, or work only in part.
 - Until version 1.0, an update keeps settings and sound packs, and may mean logging in again, linking a device again, or losing the history kept on the device.
 
 ### Accounts and logging in
@@ -50,7 +50,7 @@ Delete the history, the key store and the settings that a development build left
 - Channels of one name are told apart. A channel is always said and shown with its kind: "test, public, this server only", "test on example.org, public" or "test, private, made by Kim, this server only". A channel's row in the conversation list starts with its name and kind, as in "Testers, public, this server only: channel, 4 can hear, 2 online". An invite-only channel reads "private" there, with who made it.
 - Before joining from a link or an invitation, the app says what the channel is and who made it, as in "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels.", and asks. Joining a channel from a link always asks first, in every app. As one command, `hermod-cli --yes channel join LINK` answers yes.
 - Creating an invite-only channel with the name of a public channel on your server, or a name that looks like one, asks first: "There is already a public channel called test on this server. Use the name anyway?" The app compares with the public list it fetched at login and does not ask the server. A server refuses a public or listed name that looks like one that exists: "That name looks too much like Help, which already exists."
-- A channel name cannot start with `-`, and the names admin, administrator, owner, moderator, mod, support, staff, system, root, hermod, heimdall and server are reserved, in any case and spelling: "The name Admin is reserved. Choose another name."
+- A channel name cannot start with `-`, and the names admin, administrator, owner, moderator, mod, support, staff, system, root, hermod and server are reserved, in any case and spelling: "The name Admin is reserved. Choose another name."
 - A nickname for a channel: **Channel > Nickname...**, and `channel nickname TEXT` or `channel nickname off` in the terminal clients. It is said and shown before the channel's real name, as in "Friends (test, private, made by Kim, this server only)". It is kept with your account's encrypted settings, so your other devices get it and no server and no other member learns it.
 - Channels can be disconnected and connected again: **Channel > Connect or disconnect**, **Disconnect** in a channel's own menu, and `channel disconnect` and `channel connect` in the terminal clients. A disconnected channel stays in your list and you stay a member. No voice, messages or notifications come from it on any device of your account, and you do not count among those who can hear. Connecting it again brings what was said from the channel's history. The other members' apps say who disconnected the channel. Someone who disconnected a channel, left it and joined it again counts among those who can hear it.
 - **Connect all channels** and **Disconnect all channels...** in **Talk > Listening**, and `channel connect all` and `channel disconnect all`.

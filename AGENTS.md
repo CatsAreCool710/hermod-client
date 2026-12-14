@@ -1,22 +1,22 @@
-# Notes for AI coding agents: Heimdall client
+# Notes for AI coding agents: Hermod client
 
 Read [README.md](README.md) and [CONTRIBUTING.md](CONTRIBUTING.md) first.
-This file adds what an agent needs most often. Heimdall is a privacy-first,
+This file adds what an agent needs most often. Hermod is a privacy-first,
 end-to-end encrypted push-to-talk system, and very experimental.
 
 ## Layout
 
 - `crates/hermod-core`: the engine every app shares: connection, MLS
   and SFrame, audio, history (SQLCipher), the control socket, links.
-- `crates/hermod-gui`: the desktop app (`heimdall`, wxDragon), for
+- `crates/hermod-gui`: the desktop app (`hermod`, wxDragon), for
   Windows and Linux.
 - `crates/hermod-cli` and `crates/hermod-tui`: the terminal client
   and the terminal UI, Linux only.
-- `crates/hermod-mobile`: the engine for heimdall-android through
+- `crates/hermod-mobile`: the engine for hermod-android through
   UniFFI (Apache-2.0). Commands and events cross as the control socket's
   JSON; voice as Opus frames through Kotlin's Mic and Speaker. Built with
   cargo-ndk; on Windows its OpenSSL needs MSYS2's perl and make.
-- `protocol/`: the heimdall-protocol repository as a submodule, pinned to
+- `protocol/`: the hermod-protocol repository as a submodule, pinned to
   one commit. Change the protocol there first, then move the pin here.
 - `docs/`: user docs, including `desktop-app.md` (every menu and key).
 
@@ -30,7 +30,7 @@ end-to-end encrypted push-to-talk system, and very experimental.
 | The apps as test people | `scripts/dev.sh gui NAME`, `tui NAME`, `cli NAME` |
 
 Each test person is a portable copy in `dev/NAME/` (ignored by git) with
-its own keys. Log in as `NAME@heimdall.test` against the test server from
+its own keys. Log in as `NAME@hermod.test` against the test server from
 hermod-server's `scripts/dev.sh`.
 
 Windows builds need Strawberry Perl and NASM for SQLCipher's OpenSSL (see
@@ -63,10 +63,10 @@ line or kept in shell history.
 - **No compatibility shims.** The protocol version stays 1: change the
   format and the code together.
 - **Names in examples and tests.** Only `example.org`, `example.net`,
-  `*.example`, `heimdall.test` and other reserved names, and test people
+  `*.example`, `hermod.test` and other reserved names, and test people
   such as Kim, Sam and Ana. Never real domains, real people, personal
   details or local paths. Do not name other push-to-talk, voice or chat
-  products, and do not compare Heimdall with them.
+  products, and do not compare Hermod with them.
 - **Never commit local data.** `dev/`, databases, `.env` files, keys and
   passwords stay out; the pre-commit hook refuses them.
 

@@ -1,6 +1,6 @@
 # Settings, profiles and who can hear
 
-Heimdall keeps two kinds of settings:
+Hermod keeps two kinds of settings:
 
 - **Your account's**, which go to every device you use through your
   encrypted account storage: your display name, status and status
@@ -36,15 +36,15 @@ Settings:
 |----------|---------------|
 | Talking | The push-to-talk key (the backtick by default). A global push-to-talk key that works from any app (none by default). Whether you hold the key to talk (double-tap to lock talking on), which is the default, or press it to start and stop. Announce who can hear when you start talking (on by default). Always say which server someone on another server is on (off by default). With that off, the server is said the first time in each conversation, and whenever two people there share a name. |
 | Input | Microphone (the system's default, by default) and its volume (100% by default). What to do if this device is too slow for these effects (turn them off, by default). Voice activity (off by default), its sensitivity (medium by default) and the silence that stops talking (1 second by default). Noise suppression, echo cancellation and automatic gain (all off by default). Voice quality (auto by default), and the voice packets at standard and high quality. |
-| Output | Speakers (the system's default, by default), the volume of everything Heimdall plays (100% by default), and deafen (off by default; also Ctrl+Shift+D). Whether you hear others while you talk (full duplex by default), and other conversations while you talk (quieter by default). Hearing yourself from your other devices (off by default), syncing volumes (on by default), and how fast missed voice messages play (normal speed by default). Playing missed voice messages from contacts when you come back (off by default; your account's, on every device). |
+| Output | Speakers (the system's default, by default), the volume of everything Hermod plays (100% by default), and deafen (off by default; also Ctrl+Shift+D). Whether you hear others while you talk (full duplex by default), and other conversations while you talk (quieter by default). Hearing yourself from your other devices (off by default), syncing volumes (on by default), and how fast missed voice messages play (normal speed by default). Playing missed voice messages from contacts when you come back (off by default; your account's, on every device). |
 | Sounds | The built-in sound style (Dispatch radio by default), the sound pack (the built-in sounds by default), the sound volume (50% by default), and each sound to play, turn on or off, or change (all on by default; see [sounds](sounds.md)). |
 | Speech | Speak announcements (on by default when a screen reader is running; also Ctrl+Shift+S); read messages aloud as they arrive (on by default). |
-| Notifications | Show desktop notifications when Heimdall is not in front (on by default). |
+| Notifications | Show desktop notifications when Hermod is not in front (on by default). |
 | History | Most messages saved per conversation (10,000 by default), most voice messages saved per conversation (1,000 by default), and most space in all (200 MB by default); clear all history. |
-| Scripting | Let scripts and other programs control Heimdall (on by default; see [scripting](scripting.md)). |
-| Diagnostics | The diagnostic log (off, normal, detailed or everything; normal by default) and its folder. Everything lasts until Heimdall next starts. |
+| Scripting | Let scripts and other programs control Hermod (on by default; see [scripting](scripting.md)). |
+| Diagnostics | The diagnostic log (off, normal, detailed or everything; normal by default) and its folder. Everything lasts until Hermod next starts. |
 | Lists | How the conversation lists are sorted on this computer, or the same as your account, which is the default. |
-| Window | Whether closing, minimizing or starting puts Heimdall in the notification area, and whether Heimdall starts when you log in to the computer (all off by default). |
+| Window | Whether closing, minimizing or starting puts Hermod in the notification area, and whether Hermod starts when you log in to the computer (all off by default). |
 
 The **Status** menu (Ctrl+Shift+1 to Ctrl+Shift+4, Ctrl+Shift+M),
 **Conversations > Mute notifications** (Ctrl+Shift+U), **Conversations >
@@ -115,7 +115,7 @@ work in place of `added`; `names`, `alphabetical` and `abc` in place of
 works in place of `account` for `sort-here`. `trace` works in place of
 `everything` for `log`.
 
-`log everything` lasts until Heimdall next starts; then it is `normal`
+`log everything` lasts until Hermod next starts; then it is `normal`
 again. `settings report FILE` saves a diagnostic report, a zip file, to
 FILE: see [troubleshooting](troubleshooting.md#a-diagnostic-report).
 
@@ -187,7 +187,7 @@ is in the channel now and
 
 ## Audio on this computer
 
-These settings are this computer's, and hold for every Heimdall app on
+These settings are this computer's, and hold for every Hermod app on
 it: the microphone and its volume, the speakers and the output volume,
 deafening, voice activity, noise suppression, echo cancellation,
 automatic gain, what happens when the device is too slow, duplex, other
@@ -204,10 +204,10 @@ default plays meanwhile.
 The microphone volume (`mic-volume`) turns the microphone up or down
 before anything else hears it, up to twice as loud for a quiet one;
 voice activity, noise suppression and the rest work on what it gives. The
-output volume (`output-volume`) is for everything Heimdall plays, voices
+output volume (`output-volume`) is for everything Hermod plays, voices
 and sounds, under the system's own volume. They are **File > Settings >
 Input > Microphone volume** and **File > Settings > Output > Volume of
-everything Heimdall plays**. Both are 100% by default.
+everything Hermod plays**. Both are 100% by default.
 
 The microphone goes through echo cancellation first, then noise
 suppression, then automatic gain, so gain does not lift the noise.
@@ -216,7 +216,7 @@ so speakers and room noise set it off less.
 
 Deafen stops every voice playing, and the sounds of others starting and
 stopping, until it is turned off; who is talking is still announced. It
-is off by default. It stays on when Heimdall starts again.
+is off by default. It stays on when Hermod starts again.
 
 Noise suppression removes background noise from your microphone before
 your voice is sent, with a neural network made for speech. It is off by
@@ -274,13 +274,13 @@ default.
 
 ### Playing what you missed when you come back
 
-Heimdall can play the voice messages from contacts that you missed, by
+Hermod can play the voice messages from contacts that you missed, by
 itself, when you come back. Turn on **File > Settings > Output > Play
 missed voice messages from contacts when you come back**, or run
 `settings set play-missed on`. It is off by default. The setting belongs
 to your account, so it holds on every device you use.
 
-With it on, this happens when Heimdall connects and finds voice messages
+With it on, this happens when Hermod connects and finds voice messages
 from a contact that are new to this device:
 
 - Two seconds later, it plays every missed voice message from your
@@ -510,7 +510,7 @@ only downloaded when you play them.
 
 The sound volume (**File > Settings > Sounds > Sound volume (not
 voices)**, `settings set sounds-volume` or `sounds volume`) is how loud
-Heimdall's sounds play, from 0% to 100% of the sound file. It is 50% by
+Hermod's sounds play, from 0% to 100% of the sound file. It is 50% by
 default. It does not change voices.
 
 ## Pinning and sorting

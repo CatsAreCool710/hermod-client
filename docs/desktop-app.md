@@ -1,6 +1,6 @@
 # The desktop app
 
-`heimdall` is the desktop app for Windows and Linux. It is made with
+`hermod` is the desktop app for Windows and Linux. It is made with
 native controls: every control has a visible label and can be reached
 with the keyboard, everything it announces is also written in the window,
 and everything it does has a menu item. This guide goes through the
@@ -10,15 +10,15 @@ For installing it, see [installing and building](install.md). The
 `hermod-cli` and `hermod-tui` terminal clients have their own guides:
 [the terminal client](terminal-client.md) and [the terminal UI](tui.md).
 
-`heimdall -V` prints the version, and `heimdall --version` prints the
-version and the build. Neither opens a window. `heimdall --quit` closes
+`hermod -V` prints the version, and `hermod --version` prints the
+version and the build. Neither opens a window. `hermod --quit` closes
 the copy of the app that is running, as **File > Quit** does, and
 starts none. The installer uses it.
 
 ## The login window
 
 When you are not logged in, the window shows a form in its middle, under
-the heading "Log in to Heimdall". From top to bottom, which is also the
+the heading "Log in to Hermod". From top to bottom, which is also the
 Tab order:
 
 | Control | What it is for |
@@ -144,11 +144,11 @@ Once logged in, the window has, from top to bottom:
 4. **The status bar**, in two parts: on the left who you are logged in as
    and your status; on the right who you are talking to while you talk.
 
-The window's title is "Heimdall -" and your address.
+The window's title is "Hermod -" and your address.
 
 If the connection drops or the server restarts, the window stays as it
-is. Heimdall says "Connection lost. Reconnecting." once, with a sound;
-the title becomes "Heimdall - your address (not connected,
+is. Hermod says "Connection lost. Reconnecting." once, with a sound;
+the title becomes "Hermod - your address (not connected,
 reconnecting)" and the status bar "Not connected. Reconnecting as" your
 address. It keeps trying by itself. When it is back it says
 "Reconnected.", the title and status bar go back, and the focus stays
@@ -340,7 +340,7 @@ select the row first. The menu has these items:
   start, press again to stop.
 - **The global push-to-talk key**, if you choose one in **File >
   Settings > Talking**, talks to the selected conversation from any app, even with
-  Heimdall in the background or in the notification area. None is set by
+  Hermod in the background or in the notification area. None is set by
   default. It works as the push-to-talk key does, double-tap and toggle
   included.
   It needs Control, Alt or both with the key, as in Control+Alt+T, or one
@@ -378,36 +378,36 @@ select the row first. The menu has these items:
 
 ### The notification area
 
-Heimdall can keep running in the notification area (the system tray,
+Hermod can keep running in the notification area (the system tray,
 beside the clock on Windows; on Linux, the panel's status icons, through
 Ayatana AppIndicator), with its window hidden, so it stays logged in and
 plays incoming voice. **File > Settings > Window** has three check
 boxes for it:
 
-- **Closing the window (Alt+F4) puts Heimdall in the notification
+- **Closing the window (Alt+F4) puts Hermod in the notification
   area**. **File > Quit** (Ctrl+Q) still quits.
-- **Minimizing puts Heimdall in the notification area**.
-- **Start in the notification area when the login is saved**: Heimdall
+- **Minimizing puts Hermod in the notification area**.
+- **Start in the notification area when the login is saved**: Hermod
   logs in by itself and stays out of the way.
 
 All are off by default. Going there says so.
 
-**Start Heimdall when I log in to Windows**, on the same page, starts
-it at login. On Linux it reads **Start Heimdall when I log in**. It is
+**Start Hermod when I log in to Windows**, on the same page, starts
+it at login. On Linux it reads **Start Hermod when I log in**. It is
 off by default; with the login saved and starting in the notification
 area on too, it is there and logged in without a window. On Windows it
 is the usual startup entry, so **Settings > Apps > Startup** in Windows
 and Task Manager list it too, and switching it off there is the same. The installer
 offers it on a first install. On Linux it is an autostart file,
-`~/.config/autostart/Heimdall.desktop`, that GNOME, KDE, Xfce, Cinnamon,
+`~/.config/autostart/Hermod.desktop`, that GNOME, KDE, Xfce, Cinnamon,
 MATE and LXQt run at login; it starts the program where it is now, so
-move Heimdall to where it will stay (such as `~/.local/bin`) before
+move Hermod to where it will stay (such as `~/.local/bin`) before
 turning it on. A window manager without autostart, such as i3 or sway,
-needs `exec heimdall` (or the full path) in its own configuration
+needs `exec hermod` (or the full path) in its own configuration
 instead. To bring the window back,
-start Heimdall again (from the Start menu or a shortcut), or use its
-icon's menu: Show Heimdall, Talk or stop talking, and Quit. On Windows,
-Windows+B moves to the notification area; Enter on Heimdall's icon shows
+start Hermod again (from the Start menu or a shortcut), or use its
+icon's menu: Show Hermod, Talk or stop talking, and Quit. On Windows,
+Windows+B moves to the notification area; Enter on Hermod's icon shows
 the window, and the Applications key opens its menu. On Linux the icon
 has only the menu.
 
@@ -505,13 +505,13 @@ server cannot tell a reply from any other message.
   Emoji... (Alt+E) beside Send asks for a word, such as heart or thumbs,
   lists the emoji whose names have it, each read with its name, and puts
   the chosen one where the cursor was. Short codes work too, in messages
-  and reactions, from any Heimdall app: `:thumbsup:` is sent as 👍.
-- While Heimdall's window is not in front, a message, a reaction to
+  and reactions, from any Hermod app: `:thumbsup:` is sent as 👍.
+- While Hermod's window is not in front, a message, a reaction to
   yours, a nudge, a contact request or an invite also shows as a
   desktop notification: a Windows notification, or one from the Linux
   desktop's notification service. None come for a conversation with
   notifications muted, nor while your status is Busy. **File > Settings >
-  Notifications > Show desktop notifications when Heimdall is not in
+  Notifications > Show desktop notifications when Hermod is not in
   front** turns them off. It is on by default.
 - An incoming message plays a sound and is read aloud, as in "Kim in
   Testers: on my way", and is written in the activity log and the
@@ -538,7 +538,7 @@ list.
   and **Ctrl+Shift+X** (**Talk > Stop playing**) stops playing.
 - With **File > Settings > Output > Play missed voice messages from
   contacts when you come back** on, the voice messages from contacts
-  that you missed play by themselves when Heimdall connects, oldest
+  that you missed play by themselves when Hermod connects, oldest
   first. It is off by default. Talking or **Ctrl+Shift+X** ends that,
   and the rest stay missed. Voice messages in channels never play by
   themselves. See [playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back).
@@ -555,13 +555,13 @@ Keys**) lists them.
 | Account... | | Your display name, status, invites, security, keys and devices. See [the Account dialog](#the-account-dialog). |
 | Settings... | Ctrl+, | What this computer does. See [the Settings dialog](#the-settings-dialog). |
 | Speak announcements | Ctrl+Shift+S | A check box: whether announcements are spoken: through your screen reader on Windows, through Speech Dispatcher on Linux. On by default when a screen reader is running. |
-| Paste a link | Ctrl+Shift+K | Opens the Heimdall link on the clipboard: a channel link joins the channel, a contact link sends its owner a contact request after asking, a login link logs in after asking, an invite link opens Create a new account. |
-| Log in on a phone... | | Shows a QR code that Heimdall on your phone scans to log in as you, and the link itself to copy. It works once, for ten minutes; anyone who has it can log in as you. Then link the phone with Link a device. |
+| Paste a link | Ctrl+Shift+K | Opens the Hermod link on the clipboard: a channel link joins the channel, a contact link sends its owner a contact request after asking, a login link logs in after asking, an invite link opens Create a new account. |
+| Log in on a phone... | | Shows a QR code that Hermod on your phone scans to log in as you, and the link itself to copy. It works once, for ten minutes; anyone who has it can log in as you. Then link the phone with Link a device. |
 | Link a device... | Ctrl+Shift+L | Gives a new device your account's keys, with the code it shows. See [keys and devices](keys-and-devices.md). |
 | Reports you sent... | | Lists the reports your server holds from you, newest first, each with whom it is about, when, and whether it was received, looked at or taken back. **Withdraw...** takes back one that the server's staff have not resolved, after asking: what it held is deleted from the server. |
 | Report drafts... | | Lists the reports that were not sent, which this computer keeps, oldest first. **Review and send...** shows one exactly as it goes, and **Send** sends it. **Delete...** deletes one from this computer, after asking. See [report drafts](reporting.md#report-drafts). |
 | Log out | Ctrl+L | Logs out. If this computer stays logged in, it asks first: logging out then also deletes this computer's encryption keys and history for the account, so using the account here again needs another of your devices or your recovery key. |
-| Quit | Ctrl+Q | Closes Heimdall. Closing the window does the same; both keep a saved login. |
+| Quit | Ctrl+Q | Closes Hermod. Closing the window does the same; both keep a saved login. |
 
 ### Talk
 
@@ -572,7 +572,7 @@ Keys**) lists them.
 | Reply mode: the push-to-talk key talks to whoever talked last | | A check box: the push-to-talk keys talk to whoever talked last. Off by default. |
 | Select Echo test | Ctrl+E | Selects Echo, which plays back what you say. |
 | Solo: hear only the selected contact | Ctrl+Shift+O | A check box. While on, only that contact is heard and only their messages are read aloud; the rest count as missed. Solo is for contacts. With a channel selected the app says "Solo is for contacts. Select a contact first. To stop hearing a channel, disconnect it or mute its voice." |
-| Deafen | Ctrl+Shift+D | A check box. While on, you hear no one, nor the sounds of others starting and stopping; who is talking is still announced, as in "Kim talking in General, not heard: you are deafened". The status bar says "Deafened". It stays on when Heimdall starts again, and holds for every Heimdall app on this computer. |
+| Deafen | Ctrl+Shift+D | A check box. While on, you hear no one, nor the sounds of others starting and stopping; who is talking is still announced, as in "Kim talking in General, not heard: you are deafened". The status bar says "Deafened". It stays on when Hermod starts again, and holds for every Hermod app on this computer. |
 | Voice activity | Ctrl+Shift+H | A check box. While on, talking starts when the app hears your voice and stops when you go quiet, with no key: see [voice activity](settings.md#voice-activity). If you start talking with the push-to-talk key, voice activity does not stop you. |
 | Write a message... | Ctrl+M | |
 | Nudge | Ctrl+G | |
@@ -1285,10 +1285,10 @@ says otherwise.
 | Message of the day | | Announces the server's message of the day again, and writes it in the activity log. |
 | Save a diagnostic report... | | Asks where to save a zip file with the version and build, the system, this computer's settings and the last two log files, to send with a bug report. Nothing is sent. See [troubleshooting](troubleshooting.md#a-diagnostic-report). |
 | Open the log folder | | Opens the folder with the diagnostic logs and crash reports. |
-| About Heimdall | | Says the version, such as 0.1.1-dev.57 for a dev build, and the build: the commit it was made from and its date, and the protocol commit. A bug report should name it. |
+| About Hermod | | Says the version, such as 0.1.1-dev.57 for a dev build, and the build: the commit it was made from and its date, and the protocol commit. A bug report should name it. |
 
-If Heimdall closed unexpectedly the last time, a dialog says so once
-when it starts: "Heimdall closed unexpectedly last time. A crash report
+If Hermod closed unexpectedly the last time, a dialog says so once
+when it starts: "Hermod closed unexpectedly last time. A crash report
 is in the log folder." It has two buttons, **Open the log folder**
 (Alt+O) and **Close**, which Enter and Escape press.
 
@@ -1339,15 +1339,15 @@ out like the Account dialog.
 |----------|---------------|
 | Talking | **Push-to-talk key...** chooses the key, which is the backtick (`` ` ``) by default. **Push-to-talk key mode** has two choices. The default is Hold to talk; double-tap to lock talking on until the next press. The other is Press to start talking, press again to stop. A line of text says which global push-to-talk key is set, and **Global push-to-talk key...** chooses one. None is set by default. **Announce who can hear when I talk, as in To Testers, 4 can hear** is a check box, on by default. **Always say which server someone on another server is on, as in Kim from example.net** is a check box, off by default. See [people on other servers](other-servers.md#addresses). |
 | Input | **Microphone** is The system's default, which is the default, or a microphone by name. **Microphone volume** is 0% to 200% in steps of 10%, and 100% (unchanged) by default. **If this device is too slow for these effects** has three choices: Turn them off until I stop talking, and tell me, which is the default; Keep them on, and warn that my voice may lag; and Keep them on silently. **Voice activity: talk when I speak, with no key (Ctrl+Shift+H)** is a check box, off by default. **Voice activity sensitivity** has six choices from Lowest to Very high, and is Medium by default. **Stop talking after silence of** is 0.5 to 3 seconds, and 1 second by default. **Noise suppression: removes background noise from your microphone** is Off (the default), Low, Medium or High, each with what it does. **Echo cancellation: stops your speakers being heard through your microphone** and **Automatic gain: evens out how loud your voice is sent** are check boxes, off by default. **Voice quality I send** is Auto (the default: standard, lowered automatically on a poor connection), Minimal, Ultra low, Very low, Low, Medium, Standard or High, each with about how much data it takes. **Voice packets** is Automatic: 10 ms, or longer on a poor connection, which is the default, or 10 ms: least delay, 20 ms: less data, about 43 kbit/s less, or 40 ms: least data, about 64 kbit/s less at standard quality. High quality goes in 20 ms. |
-| Output | **Speakers** is The system's default, which is the default, or speakers by name. **Volume of everything Heimdall plays** is 0% to 100% in steps of 10%, and 100% (unchanged) by default. **Deafen: hear no one (Ctrl+Shift+D)** is a check box, off by default. **Hear others while talking (duplex)** is Full duplex (the default) or Half duplex, which silences every voice and sound while you talk. **Other conversations while you talk** is Play as usual, Play quieter (the default) or Silent. **Hear yourself when you talk from another device of your account** is a check box, off by default. **Sync conversation volumes across your devices** is a check box, on by default. **Speed of missed voice messages** is Normal speed (the default), or 1.25, 1.5, 1.75 or 2 times as fast. **Play missed voice messages from contacts when you come back** is a check box, off by default. It belongs to your account and holds on every device, and you can change it only while logged in. See [audio on this computer](settings.md#audio-on-this-computer) and [playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back). The other Input and Output settings hold for every Heimdall app on this computer, and change at once. |
+| Output | **Speakers** is The system's default, which is the default, or speakers by name. **Volume of everything Hermod plays** is 0% to 100% in steps of 10%, and 100% (unchanged) by default. **Deafen: hear no one (Ctrl+Shift+D)** is a check box, off by default. **Hear others while talking (duplex)** is Full duplex (the default) or Half duplex, which silences every voice and sound while you talk. **Other conversations while you talk** is Play as usual, Play quieter (the default) or Silent. **Hear yourself when you talk from another device of your account** is a check box, off by default. **Sync conversation volumes across your devices** is a check box, on by default. **Speed of missed voice messages** is Normal speed (the default), or 1.25, 1.5, 1.75 or 2 times as fast. **Play missed voice messages from contacts when you come back** is a check box, off by default. It belongs to your account and holds on every device, and you can change it only while logged in. See [audio on this computer](settings.md#audio-on-this-computer) and [playing what you missed when you come back](settings.md#playing-what-you-missed-when-you-come-back). The other Input and Output settings hold for every Hermod app on this computer, and change at once. |
 | Sounds | **Built-in sound style** is Dispatch radio by default. **Sound pack** is Built-in sounds by default. **Sound volume (not voices)** is 50% by default. **Sounds (checked ones play)** lists each sound, to play, turn on or off, or change. Every sound is on by default. See [the Sounds page](#the-sounds-page). |
 | Speech | **Speak announcements through the screen reader (Ctrl+Shift+S)** is a check box. It is on by default when a screen reader is running, and off otherwise. **Read messages aloud as they arrive** is a check box, on by default. |
-| Notifications | **Show desktop notifications when Heimdall is not in front** is a check box, on by default. See [messages and nudges](#messages-and-nudges). |
+| Notifications | **Show desktop notifications when Hermod is not in front** is a check box, on by default. See [messages and nudges](#messages-and-nudges). |
 | History | **Most messages per conversation** is 10,000 by default. **Most voice messages per conversation** is 1,000 by default. **Most space in all, in megabytes** is 200 by default. **Clear all history...** deletes the history of every conversation from this computer, after asking. |
-| Scripting | **Let scripts and other programs control Heimdall** is a check box, on by default. See [scripting](scripting.md). |
-| Diagnostics | **Diagnostic log** has four choices: Off; Normal, which is the default; Detailed, for bug reports; and Everything (trace), until Heimdall next starts. **Open the log folder** opens the folder the log is in. |
+| Scripting | **Let scripts and other programs control Hermod** is a check box, on by default. See [scripting](scripting.md). |
+| Diagnostics | **Diagnostic log** has four choices: Off; Normal, which is the default; Detailed, for bug reports; and Everything (trace), until Hermod next starts. **Open the log folder** opens the folder the log is in. |
 | Lists | **Sort conversations on this computer** is Same as your account by default. That choice names the account's order, as in Same as your account (in the order added). The others give this computer an order of its own: In the order added; By name; Online first, then by name; and Most recent first. |
-| Window | **Closing the window (Alt+F4) puts Heimdall in the notification area**, **Minimizing puts Heimdall in the notification area** and **Start in the notification area when the login is saved** are check boxes, off by default. See [the notification area](#the-notification-area). **Start Heimdall when I log in to Windows** is a check box, off by default. On Linux it reads **Start Heimdall when I log in**. |
+| Window | **Closing the window (Alt+F4) puts Hermod in the notification area**, **Minimizing puts Hermod in the notification area** and **Start in the notification area when the login is saved** are check boxes, off by default. See [the notification area](#the-notification-area). **Start Hermod when I log in to Windows** is a check box, off by default. On Linux it reads **Start Hermod when I log in**. |
 
 ### The Sounds page
 
@@ -1376,7 +1376,7 @@ out like the Account dialog.
   **Open the packs folder** opens the folder they are in.
 
 What the Sounds page changes takes effect at once; **OK** and **Cancel**
-are for the other pages. Turned-off sounds hold for every Heimdall app on this
+are for the other pages. Turned-off sounds hold for every Hermod app on this
 computer.
 
 **Push-to-talk key...** asks you to press the key you want. Keys that

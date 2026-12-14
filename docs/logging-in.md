@@ -1,6 +1,6 @@
 # Logging in
 
-This page covers logging in with every Heimdall app: finding the server,
+This page covers logging in with every Hermod app: finding the server,
 passwords, `hermod://` links, logging in through the browser, two-step
 verification, and what happens on a new device. The desktop app's login window
 is described briefly here, and in full in [the desktop app](desktop-app.md).
@@ -11,13 +11,13 @@ You log in with your address, such as `kim@example.org`, and your
 password. The app finds the server from the address: it reads
 `https://example.org/.well-known/hermod`, which says where the server
 is, so the server can live on another host, such as
-`heimdall.example.org`.
+`hermod.example.org`.
 
 Give a server only when it cannot be found that way, such as a test
 server. The desktop app has a Server box; the terminal clients take
 `--server` (or `-s`). It takes:
 
-- a host, reached over TLS (`wss://`) on the standard port: `heimdall.example.org`;
+- a host, reached over TLS (`wss://`) on the standard port: `hermod.example.org`;
 - `host:port`;
 - a full `ws://` or `wss://` URL.
 
@@ -66,7 +66,7 @@ or from the server's account web page; see
 
 ```sh
 hermod-cli login kim@example.org
-hermod-cli --server 127.0.0.1:7373 login kim@heimdall.test
+hermod-cli --server 127.0.0.1:7373 login kim@hermod.test
 hermod-cli --no-remember login kim@example.org
 ```
 
@@ -105,7 +105,7 @@ hermod-cli account signup --invite
 With `--invite`, `hermod-cli` asks for the invite without showing it. In the terminal UI, F2 on the login screen signs up; in the desktop
 app, Create a new account on the login window.
 
-## Heimdall links
+## Hermod links
 
 Four kinds of `hermod://` link:
 
@@ -164,7 +164,7 @@ a server without them says so, and you log in with your password.
   - The desktop app offers this as "Show a code to approve on another
     device".
 - **In the browser on this computer** (desktop app only). The server's
-  page opens; log in and allow Heimdall; the browser then returns you to
+  page opens; log in and allow Hermod; the browser then returns you to
   the app.
 
 The app then shows on your account web page, where you can log it out.

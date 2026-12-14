@@ -1,25 +1,25 @@
 # Scripting and the control socket
 
-While it is logged in, the program running Heimdall serves a control
+While it is logged in, the program running Hermod serves a control
 socket: a local connection that your scripts and other programs use to
 control it. They can start and stop talking, send messages and follow
 everything the app announces: a foot pedal script, say, or a status light.
 Only your own user account can open it.
 
-Whichever program runs Heimdall serves the socket: the desktop app, the
+Whichever program runs Hermod serves the socket: the desktop app, the
 terminal UI, `hermod-cli`, or `hermod-cli daemon`. Only one program
-serves it at a time; if another Heimdall already does, the desktop app
+serves it at a time; if another Hermod already does, the desktop app
 says so once and scripts reach that one. In the desktop app, scripting can
 be turned off with **File > Settings > Scripting > Let scripts and other
-programs control Heimdall** (see [settings](settings.md)).
+programs control Hermod** (see [settings](settings.md)).
 It is on unless you turn it off.
 
 ## Where it is
 
 | System | Socket |
 |--------|--------|
-| Windows | The named pipe `\\.\pipe\heimdall-control-SID`, where SID is your account's security id, such as `S-1-5-21-...` (`whoami /user` shows it). |
-| Linux | `$XDG_RUNTIME_DIR/heimdall/control.sock`, in a folder only you can open. |
+| Windows | The named pipe `\\.\pipe\hermod-control-SID`, where SID is your account's security id, such as `S-1-5-21-...` (`whoami /user` shows it). |
+| Linux | `$XDG_RUNTIME_DIR/hermod/control.sock`, in a folder only you can open. |
 
 `HERMOD_SOCKET` set to another pipe name or path moves it; set it the
 same for the program serving it and the programs using it.
@@ -31,9 +31,9 @@ only while the desktop app runs and is logged in.
 ## The format
 
 Each line is one JSON value: a command from your program, or an event
-from Heimdall. Lines from your program may be up to 64 KiB.
+from Hermod. Lines from your program may be up to 64 KiB.
 
-As soon as you connect, Heimdall sends the current state (who you are,
+As soon as you connect, Hermod sends the current state (who you are,
 your lists, your status, waiting invites, whether you are talking),
 then every event as it happens. For example:
 
@@ -46,7 +46,7 @@ In `Talking`, `to` is the conversation being talked to, and `scripted` says a
 program connected to the socket asked for it rather than the app. `Say`
 carries what the app announces, as it appears in the activity log.
 
-If the connection to the server drops, Heimdall sends `"Reconnecting"`
+If the connection to the server drops, Hermod sends `"Reconnecting"`
 and keeps trying by itself; a program that connects to the socket
 meanwhile is told so too. When it is back it sends `Connected` with
 `"resumed":true`, and the session carries on. Until then, `TalkStart` and
@@ -64,7 +64,7 @@ The commands are the ones the apps themselves send. A conversation is
 {"SendMessage":{"to":{"kind":"channel","name":"Lobby"},"text":"Yes.","reply_to":41}}
 ```
 
-Talking where the program running Heimdall says, as a key binding does:
+Talking where the program running Hermod says, as a key binding does:
 
 ```json
 "Talk"
@@ -76,7 +76,7 @@ Talking where the program running Heimdall says, as a key binding does:
 ```
 
 `Talk` talks to the conversation selected in the program running
-Heimdall, or with `SetTalkMode` `last_heard`, to whoever talked last (the
+Hermod, or with `SetTalkMode` `last_heard`, to whoever talked last (the
 selected one until someone has). `TalkToggle` stops talking if you are
 talking, else is `Talk`. `TalkReply` talks to whoever talked last, whatever the mode.
 `Select` selects a conversation in that program, as if picked there; the
@@ -100,7 +100,7 @@ short codes such as `:thumbsup:` into emoji.
 A phone or another device woken by push (UnifiedPush or Web Push) sends
 `PushSubscribe` each time it starts, before or after logging in, with
 what its push distributor gave it; the login must be saved on the device.
-Heimdall then watches every conversation on the device, so talking there
+Hermod then watches every conversation on the device, so talking there
 wakes it while it is not connected, and the server also pushes when a
 contact request or invite arrives. The push names no one and nothing that was said.
 `PushKey` comes after each login with the server's key for the
@@ -115,7 +115,7 @@ command: start and log in as usual, and missed voice messages come as always.
 
 The full list of commands and events is the `Command` and `Event` types
 in `crates/hermod-core/src/engine.rs`. They are still changing as
-Heimdall develops: do not rely on them staying the same between versions.
+Hermod develops: do not rely on them staying the same between versions.
 
 ## What the socket takes
 
@@ -137,12 +137,12 @@ Not taken: linking a device, new keys, recovery, changing the password,
 logging out a device, logging out, two-step verification, and any other account
 request. Marking a contact verified and accepting a contact's new keys are
 not taken either: trusting someone's keys is for you to decide, after
-comparing safety words, not for a script. These are done in the program running Heimdall, which alone shows
+comparing safety words, not for a script. These are done in the program running Hermod, which alone shows
 the codes and recovery key words they involve. A refused command gets this
 back:
 
 ```json
-{"Say":"That can only be done in the program running Heimdall."}
+{"Say":"That can only be done in the program running Hermod."}
 ```
 
 A program connected to the socket gets what the app is told, which
@@ -152,7 +152,7 @@ holds the channel's key and a join ticket. Only programs that run as
 you can connect: both sides check that the other runs as the same
 user. Such a program can already read your history and join channels
 through the socket, so these are not kept from it. What stays with the
-program running Heimdall is what would let someone take over the
+program running Hermod is what would let someone take over the
 account, as listed above.
 
 Talking a script starts shows in the app too, and the app says so. In the
@@ -167,7 +167,7 @@ desktop app does this itself (**Status > Away when idle...**).
 
 ## Bots
 
-A program built on Heimdall, such as a bridge to another service, a voice
+A program built on Hermod, such as a bridge to another service, a voice
 assistant or an agent, asks for the bot label on its account, saying what
 it does and who runs it:
 
@@ -184,7 +184,7 @@ programs, so people know when they are talking to one.
 ## From a shell on Linux
 
 `hermod-cli` one-shot commands work through the socket, whichever
-Heimdall serves it:
+Hermod serves it:
 
 ```sh
 hermod-cli talk Lobby
@@ -215,9 +215,9 @@ This script talks in Lobby for three seconds, then lets go:
 
 ```powershell
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$name = "heimdall-control-$sid"
+$name = "hermod-control-$sid"
 $pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', $name, 'InOut')
-$pipe.Connect(2000)   # fails if Heimdall is not running
+$pipe.Connect(2000)   # fails if Hermod is not running
 $writer = New-Object System.IO.StreamWriter($pipe)
 $writer.NewLine = "`n"
 $writer.AutoFlush = $true

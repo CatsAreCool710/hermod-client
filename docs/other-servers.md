@@ -1,6 +1,6 @@
 # People on other servers
 
-A Heimdall server can talk to other Heimdall servers. This is called
+A Hermod server can talk to other Hermod servers. This is called
 federation. It is off by default: the people who run your server turn it
 on, and choose which servers it talks to. While it is off, you reach only
 people on your own server, and everything on this page answers "your
@@ -237,7 +237,7 @@ already exists."
 
 No channel name starts with `-`, and these names are reserved, in any
 case and in any spelling that looks like them: admin, administrator,
-owner, moderator, mod, support, staff, system, root, hermod, heimdall
+owner, moderator, mod, support, staff, system, root, hermod
 and server. The app says "The name Admin is reserved. Choose another
 name." or "Invalid channel name: name cannot start with -." This holds
 for invite-only channels too.
@@ -588,7 +588,7 @@ that.
 
 If your own server was out of reach of the other server for more than a
 day, that server no longer has everything that was written meanwhile.
-The history list then shows an item from "Heimdall", such as "Some
+The history list then shows an item from "Hermod", such as "Some
 messages in Lobby on example.org from 14:02 to 14:40 may be missing:
 example.net could not be reached.", where example.net is your server.
 The app also says it, once.
