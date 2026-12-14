@@ -2527,6 +2527,11 @@ struct Room {
     closed: bool,
     /// The server said we are in.
     opened: bool,
+    /// The server shut this account out on its word alone, which the
+    /// channel's signed rules, if this device has any, do not back: the
+    /// room is not asked for again this session unless the account adds
+    /// the channel again ([`Engine::banned`]).
+    shut_out: bool,
     /// The server that hosts it cannot be asked, and why. Nothing is
     /// sent there until it is back.
     unreachable: Option<hermod_proto::LookupProblem>,
@@ -5511,6 +5516,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     hub,
                     closed: false,
                     opened: false,
+                    shut_out: false,
                     unreachable: None,
                     subs: HashMap::new(),
                     avail: HashMap::new(),
@@ -9207,7 +9213,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.release();
                 Vec::new()
             }
-            Command::AddChannel(name) | Command::CreateChannel(name) if self.has_channel(&name) => {
+            Command::AddChannel(name) if self.has_channel(&name) => self.add_kept_channel(&name),
+            Command::CreateChannel(name) if self.has_channel(&name) => {
                 self.say(format!("{} is already in your channels.", name.trim()));
                 Vec::new()
             }

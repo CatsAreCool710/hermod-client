@@ -870,7 +870,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// closed its room for us. If the admins' signed rules say so too, it
     /// comes off our channels. On the server's word alone nothing goes:
     /// the channel, its key and its history stay, and the room is left
-    /// closed for this session.
+    /// closed for this session, until the account adds the channel again
+    /// ([`Engine::add_kept_channel`]).
     pub(super) fn banned(&mut self, id: &str) -> Vec<Out> {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return Vec::new();
@@ -883,6 +884,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !signed {
             if let Some(r) = self.rooms.get_mut(id) {
                 r.opened = false;
+                r.shut_out = true;
             }
             tracing::warn!(channel = %name, "the server shut us out of a channel its rules do not");
             self.say(format!(

@@ -989,6 +989,27 @@ async fn channel_admins_take_over_set_limits_and_ban() {
     sam.send(Command::AddChannel("General".into()));
     sam.wait_say("The server says you are not allowed in General, but the rules its staff signed do not say so")
         .await;
+    // Let in again, Sam adds it again, and the device asks the server
+    // again rather than keep it shut for the session.
+    kim.send(moderate(Moderate::Unban("Sam".into())));
+    kim.wait_say("Unbanned Sam from General").await;
+    let mut tries = 0;
+    loop {
+        sam.send(Command::AddChannel("General".into()));
+        let got = sam
+            .wait(|e| {
+                *e == Event::Secured(general.clone())
+                    || matches!(e, Event::Say(t) if t.contains("not allowed in General"))
+            })
+            .await;
+        if got == Event::Secured(general.clone()) {
+            break;
+        }
+        // The server may hear of the change after Sam's device asks.
+        tries += 1;
+        assert!(tries < 20, "Sam is still kept out");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 /// A report about someone in a channel goes to the channel's staff

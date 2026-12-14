@@ -410,6 +410,41 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.vault.channels.iter().any(|c| same_channel(c, name))
     }
 
+    /// The account adds a channel that is in its list already. One whose
+    /// server shut this account out on its word alone ([`Engine::banned`])
+    /// is asked for again: the server may let it in now, as when the
+    /// admins' change that lets its server in reached the server after
+    /// this device asked. Refused again, it stays as it was.
+    pub(super) fn add_kept_channel(&mut self, name: &str) -> Vec<Out> {
+        let id = self
+            .vault
+            .channels
+            .iter()
+            .find(|c| same_channel(c, name))
+            .map(|c| self.channel_room(c).id());
+        let shut_out = id
+            .as_ref()
+            .and_then(|id| self.rooms.get_mut(id))
+            .and_then(|r| {
+                (r.shut_out && !r.closed && !r.opened).then(|| {
+                    r.shut_out = false;
+                })
+            });
+        match (id, shut_out) {
+            (Some(id), Some(())) => {
+                self.say(format!(
+                    "{} is already in your channels. Asking its server again.",
+                    name.trim()
+                ));
+                self.open_room(&id).into_iter().collect()
+            }
+            _ => {
+                self.say(format!("{} is already in your channels.", name.trim()));
+                Vec::new()
+            }
+        }
+    }
+
     /// The server made the invite-only channel.
     pub(super) fn private_channel_created(&mut self, id: &str) -> Vec<Out> {
         let Some((name, key, trusted)) = self.creating_private.remove(id) else {
