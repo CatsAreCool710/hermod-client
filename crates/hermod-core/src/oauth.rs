@@ -174,7 +174,7 @@ fn page(title: &str, text: &str) -> tiny_http::Response<std::io::Cursor<Vec<u8>>
         "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <meta name=\"color-scheme\" content=\"light dark\">\
-         <title>{title} - Heimdall</title></head>\
+         <title>{title} - Hermod</title></head>\
          <body><main><h1>{title}</h1><p>{text}</p></main></body></html>\n",
         title = escape(title),
         text = escape(text),
@@ -299,7 +299,7 @@ impl BrowserLogin {
                 Callback::Code(code) => {
                     let _ = request.respond(page(
                         "Logged in",
-                        "The Heimdall app is logging in. You can close this tab and go back to the app.",
+                        "The Hermod app is logging in. You can close this tab and go back to the app.",
                     ));
                     break code;
                 }
@@ -477,7 +477,7 @@ mod tests {
         Expire,
     }
 
-    /// A pretend Heimdall server's OAuth endpoints, on a port of this
+    /// A pretend Hermod server's OAuth endpoints, on a port of this
     /// computer: enough of RFC 8414, 6749, 7636 and 8628 for the app's
     /// side. Answers until the test ends.
     fn pretend_server(answer: Answer) -> (String, Arc<AtomicU32>) {
@@ -608,7 +608,7 @@ mod tests {
     #[test]
     fn browser_login_comes_back_to_this_computer() {
         let (server, _) = pretend_server(Answer::Approve);
-        let login = BrowserLogin::start(&server, "kim@example.org", "Heimdall test").unwrap();
+        let login = BrowserLogin::start(&server, "kim@example.org", "Hermod test").unwrap();
         let url = reqwest::Url::parse(&login.url).unwrap();
         let get = |key: &str| {
             url.query_pairs()
@@ -643,12 +643,12 @@ mod tests {
     #[test]
     fn browser_login_can_be_cancelled_or_turned_down() {
         let (server, _) = pretend_server(Answer::Approve);
-        let login = BrowserLogin::start(&server, "kim@example.org", "Heimdall test").unwrap();
+        let login = BrowserLogin::start(&server, "kim@example.org", "Hermod test").unwrap();
         let cancel = AtomicBool::new(true);
         let e = login.finish(&cancel, Duration::from_secs(10)).unwrap_err();
         assert!(e.to_string().contains("canceled"), "{e}");
 
-        let login = BrowserLogin::start(&server, "kim@example.org", "Heimdall test").unwrap();
+        let login = BrowserLogin::start(&server, "kim@example.org", "Hermod test").unwrap();
         let url = reqwest::Url::parse(&login.url).unwrap();
         let get = |key: &str| {
             url.query_pairs()
@@ -672,7 +672,7 @@ mod tests {
     #[test]
     fn device_login_waits_for_approval() {
         let (server, polls) = pretend_server(Answer::Approve);
-        let login = DeviceLogin::start(&server, "kim@example.org", "Heimdall test").unwrap();
+        let login = DeviceLogin::start(&server, "kim@example.org", "Hermod test").unwrap();
         assert_eq!(login.user_code, "BCDF-GHJK");
         assert!(login.verification_uri.ends_with("/device"));
         assert_eq!(login.expires_in, Duration::from_secs(900));
@@ -687,12 +687,12 @@ mod tests {
 
         for (answer, words) in [(Answer::Deny, "denied"), (Answer::Expire, "expired")] {
             let (server, _) = pretend_server(answer);
-            let login = DeviceLogin::start(&server, "kim@example.org", "Heimdall test").unwrap();
+            let login = DeviceLogin::start(&server, "kim@example.org", "Hermod test").unwrap();
             let e = login.finish(&AtomicBool::new(false)).unwrap_err();
             assert!(e.to_string().contains(words), "{e}");
         }
         let (server, _) = pretend_server(Answer::Approve);
-        let login = DeviceLogin::start(&server, "kim@example.org", "Heimdall test").unwrap();
+        let login = DeviceLogin::start(&server, "kim@example.org", "Hermod test").unwrap();
         let e = login.finish(&AtomicBool::new(true)).unwrap_err();
         assert!(e.to_string().contains("canceled"), "{e}");
     }
@@ -708,18 +708,18 @@ mod tests {
         );
         assert_eq!(
             rebase(
-                "https://heimdall.example.org/oauth/token",
-                "https://heimdall.example.org"
+                "https://hermod.example.org/oauth/token",
+                "https://hermod.example.org"
             ),
-            "https://heimdall.example.org/oauth/token"
+            "https://hermod.example.org/oauth/token"
         );
         // Not down to plain http on a host out on the internet.
         assert_eq!(
             rebase(
-                "https://heimdall.example.org/oauth/token",
-                "http://heimdall.example.org"
+                "https://hermod.example.org/oauth/token",
+                "http://hermod.example.org"
             ),
-            "https://heimdall.example.org/oauth/token"
+            "https://hermod.example.org/oauth/token"
         );
         // Elsewhere: left alone.
         assert_eq!(

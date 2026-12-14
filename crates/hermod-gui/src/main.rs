@@ -1,4 +1,4 @@
-//! Heimdall desktop client.
+//! Hermod desktop client.
 //!
 //! Built with wxWidgets (through wxDragon), so every control is the
 //! platform's own: Win32 on Windows, GTK on Linux, Cocoa on macOS. Screen
@@ -221,7 +221,7 @@ const STATUS_BAR_STYLE: i64 = 0x0001_0130;
 /// opened while this one runs.
 const IPC_TOPIC: &str = "hermod";
 const IPC_SHOW: &str = "show";
-/// Asks the running copy to close, as File, Quit does: `heimdall --quit`,
+/// Asks the running copy to close, as File, Quit does: `hermod --quit`,
 /// which the installer runs before it replaces the program.
 const IPC_QUIT: &str = "quit";
 const QUIT_ARGUMENT: &str = "--quit";
@@ -236,7 +236,7 @@ Ctrl+M writes a message to the selected conversation. Ctrl+G nudges the selected
 Ctrl+P plays the missed voice messages of the selected conversation; Ctrl+Shift+P plays the last one again; Ctrl+Shift+X stops playing. Ctrl+Shift+R reads the newest unread message.\n\
 The history list below the conversations shows what this computer saved of the selected one. Enter plays a voice message or replies to a message, Escape stops playing, and the Applications key or Shift+F10 opens its menu. A reply says which message it answers, and reads as \"replying to\" with the start of that message; Ctrl+O on a reply goes to the message it answers. With a mouse, double-click an item for what Enter does, and right-click a list for its menu.\n\
 Ctrl+Shift+L links a new device to your account, with the code it shows.\n\
-Ctrl+Shift+K opens the Heimdall link on the clipboard: a channel link joins the channel, a login link logs in after asking, and an invite link is for creating a new account.\n\
+Ctrl+Shift+K opens the Hermod link on the clipboard: a channel link joins the channel, a login link logs in after asking, and an invite link is for creating a new account.\n\
 Ctrl+Shift+1, Ctrl+Shift+2, Ctrl+Shift+3 and Ctrl+Shift+4 set your status to Available, Away, Busy or Invisible. Ctrl+Shift+M sets a status message.\n\
 Ctrl+comma opens Settings, for this computer. File, Account holds your display name, status and security.\n\
 Ctrl+Shift+S turns spoken announcements on or off. Ctrl+L logs out. Ctrl+Q quits.\n\
@@ -612,7 +612,7 @@ struct App {
     /// The engine's event callback publishes to it; each session has its
     /// own.
     control: control::Hub,
-    /// Said that another Heimdall serves the control socket.
+    /// Said that another Hermod serves the control socket.
     control_busy_said: bool,
     /// The sign-up this session makes, until it is logged in.
     signup: Option<account::SignupForm>,
@@ -796,8 +796,8 @@ impl App {
     /// name if it has one.
     fn title(&self) -> String {
         match &self.server_name {
-            Some(name) => format!("Heimdall - {} on {name}", self.address),
-            None => format!("Heimdall - {}", self.address),
+            Some(name) => format!("Hermod - {} on {name}", self.address),
+            None => format!("Hermod - {}", self.address),
         }
     }
 
@@ -1160,16 +1160,18 @@ impl App {
     fn hide_to_tray(&mut self) {
         #[cfg(any(windows, target_os = "linux"))]
         {
-            self.stop_talking_because("Heimdall went to the notification area.");
+            self.stop_talking_because("Hermod went to the notification area.");
             self.hidden = true;
             self.tray_changed();
             if self.tray.is_none() {
                 self.hidden = false;
-                self.say("Heimdall could not put its icon in the notification area, so the window stays.");
+                self.say(
+                    "Hermod could not put its icon in the notification area, so the window stays.",
+                );
                 return;
             }
             self.w.frame.show(false);
-            self.say("Heimdall is in the notification area. Start Heimdall again, or choose its icon there, to bring the window back.");
+            self.say("Hermod is in the notification area. Start Hermod again, or choose its icon there, to bring the window back.");
         }
     }
 
@@ -1285,7 +1287,7 @@ impl App {
                 self.global_held = false;
                 if std::mem::take(&mut self.portal_asked) {
                     self.say(&format!(
-                        "Your desktop did not give Heimdall a global key ({why}). Instead, bind keys in your desktop's keyboard settings to run hermod-cli talk on when pressed and hermod-cli talk off when let go."
+                        "Your desktop did not give Hermod a global key ({why}). Instead, bind keys in your desktop's keyboard settings to run hermod-cli talk on when pressed and hermod-cli talk off when let go."
                     ));
                 }
             }
@@ -1336,7 +1338,7 @@ impl App {
     /// Ctrl+T still stops it.
     fn stop_talking_because(&mut self, why: &str) {
         self.key_held = false;
-        // The global talk key's turn is meant for when Heimdall is in the
+        // The global talk key's turn is meant for when Hermod is in the
         // background: the keyboard and focus leaving do not end it.
         if self.talk_global {
             return;
@@ -1538,7 +1540,7 @@ impl App {
                 // A turn a script started cannot be ended by it any more.
                 if self.engine.is_some() && self.engine_talking && self.talk_scripted {
                     self.talk_stop();
-                    self.say("Stopped the talking a script started, as scripts can no longer control Heimdall.");
+                    self.say("Stopped the talking a script started, as scripts can no longer control Hermod.");
                 }
                 self.stop_control();
             }
@@ -1900,7 +1902,7 @@ impl App {
             Event::Confirm { question, command } => {
                 account::soon(move |app| {
                     let frame = app.borrow().w.frame;
-                    if confirm(&frame, &question, "Heimdall") {
+                    if confirm(&frame, &question, "Hermod") {
                         app.borrow().send(*command);
                     } else {
                         app.borrow_mut().say("Nothing changed.");
@@ -2043,7 +2045,7 @@ impl App {
         self.engine = None;
         self.channel_limits = None;
         self.reconnecting = false;
-        self.w.frame.set_title("Heimdall");
+        self.w.frame.set_title("Hermod");
         self.update_control();
         self.engine_talking = false;
         self.talk_scripted = false;
@@ -2076,7 +2078,7 @@ impl App {
         self.status = Status::default();
         self.display_name.clear();
         self.refresh_menus();
-        self.w.frame.set_title("Heimdall");
+        self.w.frame.set_title("Hermod");
         self.w.book.set_selection(0);
         self.w.login_button.enable(true);
     }
@@ -2408,9 +2410,9 @@ impl App {
         self.control_busy_said = false;
         self.update_control();
         self.say(if on {
-            "Scripts and other programs can control Heimdall while you are logged in."
+            "Scripts and other programs can control Hermod while you are logged in."
         } else {
-            "Scripts and other programs cannot control Heimdall."
+            "Scripts and other programs cannot control Hermod."
         });
     }
 
@@ -2425,7 +2427,7 @@ impl App {
                 "Detailed diagnostic log on. It names your conversations, so share it only with someone you trust."
             }
             logs::Level::Everything => {
-                "Logging everything, until Heimdall next starts. The log grows fast and names your conversations, so share it only with someone you trust."
+                "Logging everything, until Hermod next starts. The log grows fast and names your conversations, so share it only with someone you trust."
             }
         });
     }
@@ -3363,7 +3365,7 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
         | ID_H_REPORT => history_command(app, &frame, id),
         ID_TALK_KEY => choose_talk_key(app),
         ID_ABOUT => {
-            MessageDialog::builder(&frame, &about_text(), "About Heimdall")
+            MessageDialog::builder(&frame, &about_text(), "About Hermod")
                 .with_style(MessageDialogStyle::OK)
                 .build()
                 .show_modal();
@@ -4120,7 +4122,7 @@ fn needs_link_dialog(app: &Shared, code: &str) {
     let text = format!(
         "This device is not linked to your account yet, so it cannot join conversations. Echo works meanwhile.
 
-To link it from a device where you already use Heimdall, choose File, Link a device there, and type {a} {b}. Then choose Cancel here.
+To link it from a device where you already use Hermod, choose File, Link a device there, and type {a} {b}. Then choose Cancel here.
 
 Or restore your account's keys with your recovery key, or start over with new keys."
     );
@@ -4160,7 +4162,7 @@ fn save_report(app: &Shared) {
     let frame = app.borrow().w.frame;
     let dialog = FileDialog::builder(&frame)
         .with_message("Save a diagnostic report")
-        .with_default_file("heimdall-report.zip")
+        .with_default_file("hermod-report.zip")
         .with_wildcard("Zip files (*.zip)|*.zip")
         .with_style(FileDialogStyle::Save | FileDialogStyle::OverwritePrompt)
         .build();
@@ -4171,8 +4173,7 @@ fn save_report(app: &Shared) {
         return;
     };
     let settings = app.borrow().report_settings();
-    let said = match hermod_core::report::write(std::path::Path::new(&path), "Heimdall", &settings)
-    {
+    let said = match hermod_core::report::write(std::path::Path::new(&path), "Hermod", &settings) {
         Ok(said) => said,
         Err(e) => format!("Could not save the diagnostic report: {e:#}."),
     };
@@ -4184,7 +4185,7 @@ fn save_report(app: &Shared) {
 fn crash_dialog(app: &Shared) {
     let frame = app.borrow().w.frame;
     app.borrow_mut().say(hermod_core::crash::NOTICE);
-    let dialog = Dialog::builder(&frame, "Heimdall closed unexpectedly").build();
+    let dialog = Dialog::builder(&frame, "Hermod closed unexpectedly").build();
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
     let gap = dialog.from_dip_int(GAP);
     let text = StaticText::builder(&dialog)
@@ -4448,7 +4449,7 @@ fn choose_global_key(app: &Shared) {
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
     let prompt = StaticText::builder(&dialog)
         .with_label(&format!(
-            "{now} It talks from any app, even with Heimdall in the background. Press the key you want to hold, with Control, Alt or both, as in Control+Alt+T; or F13 to F24, Pause or Scroll Lock alone. Escape keeps it as it is."
+            "{now} It talks from any app, even with Hermod in the background. Press the key you want to hold, with Control, Alt or both, as in Control+Alt+T; or F13 to F24, Pause or Scroll Lock alone. Escape keeps it as it is."
         ))
         .build();
     let prompt_width = dialog.from_dip_int(360);
@@ -4551,7 +4552,7 @@ fn choose_portal_key(app: &Shared) {
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
     let prompt = StaticText::builder(&dialog)
         .with_label(&format!(
-            "{now} It talks from any app, even with Heimdall in the background. Under Wayland your desktop sets it: Set in the desktop asks it for the key, in a window of its own. If your desktop cannot, bind keys in its keyboard settings to run hermod-cli talk on when pressed and hermod-cli talk off when let go."
+            "{now} It talks from any app, even with Hermod in the background. Under Wayland your desktop sets it: Set in the desktop asks it for the key, in a window of its own. If your desktop cannot, bind keys in its keyboard settings to run hermod-cli talk on when pressed and hermod-cli talk off when let go."
         ))
         .build();
     prompt.wrap(dialog.from_dip_int(360));
@@ -4800,7 +4801,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_item(
             ID_PASTE_LINK,
             "&Paste a link\tCtrl+Shift+K",
-            "Open the Heimdall link on the clipboard: a channel, login or invite link",
+            "Open the Hermod link on the clipboard: a channel, login or invite link",
         )
         .append_item(
             ID_PHONE_LOGIN,
@@ -4828,7 +4829,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "&Log out\tCtrl+L",
             "Log out, and stop staying logged in on this computer",
         )
-        .append_item(ID_QUIT, "&Quit\tCtrl+Q", "Close Heimdall")
+        .append_item(ID_QUIT, "&Quit\tCtrl+Q", "Close Hermod")
         .build();
     let talk = Menu::builder()
         .append_item(
@@ -5189,8 +5190,8 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_separator()
         .append_item(
             ID_ABOUT,
-            "&About Heimdall",
-            "Which version and build of Heimdall this is",
+            "&About Hermod",
+            "Which version and build of Hermod this is",
         )
         .build();
     let mut bar = MenuBar::builder()
@@ -5407,16 +5408,16 @@ fn link_in_args(mut args: impl Iterator<Item = String>) -> Option<String> {
     })
 }
 
-/// Help, About Heimdall: the version, and the build for bug reports.
+/// Help, About Hermod: the version, and the build for bug reports.
 fn about_text() -> String {
     format!(
-        "Heimdall {}\n\nPush-to-talk, end-to-end encrypted.\n\nBuild: {}\n\nA bug report should name this build; Help, Save a diagnostic report includes it.",
+        "Hermod {}\n\nPush-to-talk, end-to-end encrypted.\n\nBuild: {}\n\nA bug report should name this build; Help, Save a diagnostic report includes it.",
         hermod_core::VERSION,
         hermod_core::BUILD_INFO,
     )
 }
 
-/// What `heimdall -V` or `heimdall --version` prints, as the terminal
+/// What `hermod -V` or `hermod --version` prints, as the terminal
 /// clients do: the version, or the build in full. `None` for anything else.
 fn version_argument(mut args: impl Iterator<Item = String>) -> Option<String> {
     args.find_map(|a| match a.trim() {
@@ -5501,7 +5502,7 @@ pub(crate) fn show_window(app: &Shared) {
 }
 
 /// Handles a message from another copy of the app, or a link the app was
-/// started with: any Heimdall link, or a request to come to the front.
+/// started with: any Hermod link, or a request to come to the front.
 fn incoming(app: &Shared, text: &str) {
     let frame = app.borrow().w.frame;
     if text == IPC_QUIT {
@@ -5659,7 +5660,7 @@ fn main() {
             config.flush(false);
         }
         logs::init(level.at_start());
-        hermod_core::crash::install("Heimdall");
+        hermod_core::crash::install("Hermod");
         // A crash report newer than the last one told of: said once the
         // window is up.
         let crashed = hermod_core::crash::unseen();
@@ -5667,7 +5668,7 @@ fn main() {
         let sound_problems = sounds::restore();
         let talk_key = talk_key::from_saved(config.read_long("talk_key", talk_key::DEFAULT as i64));
 
-        let frame = Frame::builder().with_title("Heimdall").build();
+        let frame = Frame::builder().with_title("Hermod").build();
         // Sizes are in device-independent pixels, so the window keeps its
         // proportions at any display scaling.
         // Never bigger than the screen, as at 200% on a small display.
@@ -5725,7 +5726,7 @@ fn main() {
         let login_page = Panel::builder(&book).build();
         let ls = BoxSizer::builder(Orientation::Vertical).build();
         let heading = StaticText::builder(&login_page)
-            .with_label("Log in to Heimdall")
+            .with_label("Log in to Hermod")
             .build();
         if let Some(mut font) = heading.get_font() {
             font.make_bold();
@@ -6522,17 +6523,17 @@ mod tests {
         assert!(args(&["--quit"]));
         assert!(args(&["--QUIT "]));
         assert!(!args(&[]));
-        assert!(!args(&["hermod://channel/heimdall.test/quit"]));
+        assert!(!args(&["hermod://channel/hermod.test/quit"]));
     }
 
     #[test]
     fn every_kind_of_link_is_taken_from_the_command_line() {
         let args = |list: &[&str]| link_in_args(list.iter().map(|a| a.to_string()));
         for link in [
-            "hermod://login?address=kim%40heimdall.test&token=abc",
-            "hermod://invite?domain=heimdall.test&code=abcdefghijklmnop",
-            "hermod://channel/heimdall.test/Book%20club",
-            "HERMOD://channel/heimdall.test/x",
+            "hermod://login?address=kim%40hermod.test&token=abc",
+            "hermod://invite?domain=hermod.test&code=abcdefghijklmnop",
+            "hermod://channel/hermod.test/Book%20club",
+            "HERMOD://channel/hermod.test/x",
         ] {
             assert_eq!(args(&["--flag", link]).as_deref(), Some(link));
         }
@@ -6549,13 +6550,13 @@ mod tests {
             let args: Vec<String> = list.iter().map(|a| a.to_string()).collect();
             start_plan(&args, another_runs)
         };
-        let public = "hermod://channel/heimdall.test/Book%20club";
+        let public = "hermod://channel/hermod.test/Book%20club";
         let invite_only =
-            "hermod://channel/heimdall.test/Den#AAECAwQFBgcICQoLDA0ODw.AAAAAAAAAAAAAAAAAAAAAA";
-        let local = "hermod://local-channel/heimdall.test/Den#AAECAwQFBgcICQoLDA0ODw";
-        let contact = "hermod://contact/heimdall.test/kim#AAECAwQFBgcICQoLDA0ODw";
-        let login = "hermod://login?address=kim%40heimdall.test&token=abc";
-        let invite = "hermod://invite?domain=heimdall.test&code=abcdefghijklmnop";
+            "hermod://channel/hermod.test/Den#AAECAwQFBgcICQoLDA0ODw.AAAAAAAAAAAAAAAAAAAAAA";
+        let local = "hermod://local-channel/hermod.test/Den#AAECAwQFBgcICQoLDA0ODw";
+        let contact = "hermod://contact/hermod.test/kim#AAECAwQFBgcICQoLDA0ODw";
+        let login = "hermod://login?address=kim%40hermod.test&token=abc";
+        let invite = "hermod://invite?domain=hermod.test&code=abcdefghijklmnop";
         // Another copy runs: it gets whatever this one was started with.
         for link in [public, invite_only, local, contact, login, invite] {
             assert_eq!(plan(&[link], true), Start::Tell(link.to_string()));

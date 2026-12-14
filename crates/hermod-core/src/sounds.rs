@@ -159,7 +159,7 @@ pub fn use_pack(name: Option<&str>) -> anyhow::Result<Vec<String>> {
     }
 }
 
-/// Where the chosen pack's name is kept, for every Heimdall app here.
+/// Where the chosen pack's name is kept, for every Hermod app here.
 const CHOICE_FILE: &str = "sound-pack.txt";
 
 /// Plays a pack in [`sounds_dir`] from now on, and remembers it for next
@@ -371,7 +371,7 @@ pub fn command(arg: &str) -> String {
     }
 }
 
-/// Sets how loud sounds play, for every Heimdall app on this computer,
+/// Sets how loud sounds play, for every Hermod app on this computer,
 /// and plays one at that volume.
 pub fn set_volume(percent: u16) -> anyhow::Result<()> {
     crate::audio_settings::update(|s| {
@@ -424,7 +424,7 @@ pub fn write_default_pack_to(dir: &Path) -> anyhow::Result<()> {
         sample_format: hound::SampleFormat::Int,
     };
     let mut note = String::from(
-        "Heimdall sound pack\r\n\
+        "Hermod sound pack\r\n\
          ===================\r\n\r\n\
          Replace any of these files with your own sound: same name, as WAV,\r\n\
          OGG, FLAC or MP3 (for example granted.ogg). Up to three seconds of\r\n\
@@ -501,7 +501,7 @@ pub fn tone_named(word: &str) -> Option<Tone> {
     })
 }
 
-/// Turns a sound on or off, for every Heimdall app on this computer.
+/// Turns a sound on or off, for every Hermod app on this computer.
 pub fn set_on(tone: Tone, on: bool) -> anyhow::Result<()> {
     crate::audio_settings::update(|s| {
         if on {

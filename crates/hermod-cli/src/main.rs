@@ -1,4 +1,4 @@
-//! Heimdall in a terminal, in the spirit of barnard: one line in, lines
+//! Hermod in a terminal, in the spirit of barnard: one line in, lines
 //! out, so a console screen reader (Speakup, Fenrir) or a terminal one
 //! (Orca) reads everything as it comes. F1 or Enter on an empty line
 //! starts and stops talking; F10 quits. Linux only.
@@ -35,6 +35,6 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(target_os = "linux"))]
 fn main() -> std::process::ExitCode {
-    eprintln!("hermod-cli runs on Linux. Use the Heimdall desktop app here.");
+    eprintln!("hermod-cli runs on Linux. Use the Hermod desktop app here.");
     std::process::ExitCode::FAILURE
 }

@@ -1,4 +1,4 @@
-//! The Heimdall engine for phone apps: hermod-core behind UniFFI, which
+//! The Hermod engine for phone apps: hermod-core behind UniFFI, which
 //! writes the Kotlin side.
 //!
 //! Commands and events cross as JSON, one [`Command`] or [`Event`] each,
@@ -103,7 +103,7 @@ pub fn setup(data_dir: String, safe: Arc<dyn KeySafe>) {
     links::use_data_dir(data_dir.into());
     links::use_key_safe(Arc::new(SafeBridge(safe)));
     hermod_core::logs::init(hermod_core::logs::Level::Normal);
-    hermod_core::crash::install("Heimdall for Android");
+    hermod_core::crash::install("Hermod for Android");
     // The sound pack chosen last time, as the desktop apps start.
     for problem in hermod_core::sounds::restore() {
         tracing::warn!("{problem}");
@@ -929,7 +929,7 @@ pub fn start_session(login: LoginInfo, events: Arc<dyn EventSink>) -> Arc<Sessio
     let saved_login = matches!(login.secret, LoginSecret::Saved).then(|| login.username.clone());
     let login = engine::Login::try_from(login);
     let spawned = std::thread::Builder::new()
-        .name("heimdall-engine".into())
+        .name("hermod-engine".into())
         .spawn(move || {
             let mut tokens = links::Tokens::new(saved_login, None, None);
             let mut notify = move |event: Event| {
@@ -1322,9 +1322,9 @@ mod tests {
         let browser = |token: Option<&str>| {
             Arc::new(BrowserLogin {
                 user_code: "BCDF-GHJK".into(),
-                page: "https://heimdall.test/oauth/device".into(),
+                page: "https://hermod.test/oauth/device".into(),
                 expires_in_seconds: 600,
-                websocket: "wss://heimdall.test/ws".into(),
+                websocket: "wss://hermod.test/ws".into(),
                 waiting: std::sync::Mutex::new(None),
                 cancel: std::sync::atomic::AtomicBool::new(false),
                 token: std::sync::Mutex::new(token.map(Hidden::new)),
@@ -1332,7 +1332,7 @@ mod tests {
         };
         let info = |login: Arc<BrowserLogin>, server: &str| LoginInfo {
             server: server.into(),
-            username: "kim@heimdall.test".into(),
+            username: "kim@hermod.test".into(),
             secret: LoginSecret::Browser { login },
             remember_as: Some("Phone".into()),
             key_store: None,
@@ -1344,17 +1344,17 @@ mod tests {
         // Approved: its token, at its server unless one is given.
         let approved = browser(Some("t"));
         let login = engine::Login::try_from(info(approved.clone(), "")).unwrap();
-        assert_eq!(login.server, "wss://heimdall.test/ws");
+        assert_eq!(login.server, "wss://hermod.test/ws");
         assert!(matches!(&login.secret, engine::Secret::Token(t) if t.expose() == "t"));
         assert_eq!(login.remember_as.as_deref(), Some("Phone"));
         // The token is used once.
-        assert!(engine::Login::try_from(info(approved, "heimdall.test")).is_err());
+        assert!(engine::Login::try_from(info(approved, "hermod.test")).is_err());
     }
 
     #[test]
     fn login_links_are_read() {
         assert!(parse_login_link("https://example.org".into()).is_none());
-        let link = "hermod://login?address=kim%40example.org&server=wss%3A%2F%2Fheimdall.example.org&token=abc";
+        let link = "hermod://login?address=kim%40example.org&server=wss%3A%2F%2Fhermod.example.org&token=abc";
         let info = parse_login_link(link.into()).expect("a login link");
         assert_eq!(info.address, "kim@example.org");
         let login = engine::Login::try_from(LoginInfo {
@@ -1380,7 +1380,7 @@ mod tests {
         let connected = Event::Connected {
             name: "kim".into(),
             address: address.into(),
-            server: "wss://heimdall.example.org".into(),
+            server: "wss://hermod.example.org".into(),
             role: None,
             quic: true,
             web: true,
@@ -1574,7 +1574,7 @@ mod tests {
         let connected = json(&Event::Connected {
             name: "kim".into(),
             address: "kim@example.org".into(),
-            server: "wss://heimdall.example.org".into(),
+            server: "wss://hermod.example.org".into(),
             role: Some(ServerRole::Moderator),
             quic: true,
             web: true,

@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 # Permissive like the engine it wraps (LICENSE here).
 license = "Apache-2.0"
-description = "The Heimdall engine for phone apps, through UniFFI bindings"
+description = "The Hermod engine for phone apps, through UniFFI bindings"
 
 [lib]
 # cdylib for the app; lib for the tests and the bindings generator.

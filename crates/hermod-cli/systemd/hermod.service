@@ -1,4 +1,4 @@
-# Heimdall push-to-talk in the background, for a systemd user service.
+# Hermod push-to-talk in the background, for a systemd user service.
 #
 # Log in once with hermod-cli login first, so the login is kept. Copy
 # this and hermod.socket to ~/.config/systemd/user/, then:
@@ -12,7 +12,7 @@
 # %h/.cargo/bin/hermod-cli daemon.
 
 [Unit]
-Description=Heimdall push-to-talk
+Description=Hermod push-to-talk
 # Sound through PipeWire or PulseAudio, when the user runs one.
 After=pipewire.service pipewire-pulse.service
 Requires=hermod.socket
@@ -23,7 +23,7 @@ ExecStart=hermod-cli daemon
 Restart=on-failure
 RestartSec=10
 # Exit status 3: it has no login it can use, the server turned the account
-# away, or another Heimdall already runs. Starting it again would not help
+# away, or another Hermod already runs. Starting it again would not help
 # until you log in again (hermod-cli login) or sort it out.
 RestartPreventExitStatus=3
 

@@ -25,9 +25,9 @@ pub const LOG_KEPT: usize = 2000;
 /// Typed commands kept for Up and Down on the command line.
 const TYPED_KEPT: usize = 100;
 
-/// Said when working the Heimdall running elsewhere, for what only that
+/// Said when working the Hermod running elsewhere, for what only that
 /// program does.
-const ONLY_WHERE_RUNNING: &str = "This controls the Heimdall already running on this computer. Linking devices, new keys, recovery, changing the password and logging out other devices are done there. For Heimdall running in the background, stop it (systemctl --user stop hermod.socket hermod.service), then start hermod-tui again.";
+const ONLY_WHERE_RUNNING: &str = "This controls the Hermod already running on this computer. Linking devices, new keys, recovery, changing the password and logging out other devices are done there. For Hermod running in the background, stop it (systemctl --user stop hermod.socket hermod.service), then start hermod-tui again.";
 /// How far Page Up and Page Down move in a list.
 pub const PAGE: usize = 10;
 
@@ -358,7 +358,7 @@ pub enum Pasted {
 
 pub fn pasted(text: &str) -> Pasted {
     let Some(link) = links::parse_link(text) else {
-        return Pasted::Say("That is not a Heimdall link this version can read.".into());
+        return Pasted::Say("That is not a Hermod link this version can read.".into());
     };
     let what = link.describe();
     match link {
@@ -369,7 +369,7 @@ pub fn pasted(text: &str) -> Pasted {
             "That is {what}. To log in with it, type account logout, which forgets this computer's login and keys for the account used now, then paste it at the address on the login screen."
         )),
         HermodLink::Invite(_) => Pasted::Say(format!(
-            "That is {what}. It is for someone new to sign up: give it to them, to open in the Heimdall app or to paste on hermod-tui's sign-up screen."
+            "That is {what}. It is for someone new to sign up: give it to them, to open in the Hermod app or to paste on hermod-tui's sign-up screen."
         )),
     }
 }
@@ -736,7 +736,7 @@ impl Model {
                 format!("Not connected, reconnecting as {}", printable(address))
             }
             (true, _) => format!("Connected as {}", printable(&self.address)),
-            (false, true) => "Not connected, attached to another Heimdall".to_string(),
+            (false, true) => "Not connected, attached to another Hermod".to_string(),
             (false, false) => "Not connected".to_string(),
         });
         if let Some(status) = &self.own_status {
@@ -991,8 +991,7 @@ impl Model {
                 )];
             }
             None => {
-                self.login.message =
-                    vec!["That is not a Heimdall link this version can read.".into()]
+                self.login.message = vec!["That is not a Hermod link this version can read.".into()]
             }
         }
     }
@@ -1020,8 +1019,7 @@ impl Model {
         if !address.contains('@') {
             self.login.field = LoginField::Address;
             self.login.message = vec![
-                "Type your full address, such as name@example.org, or paste a Heimdall link."
-                    .into(),
+                "Type your full address, such as name@example.org, or paste a Hermod link.".into(),
             ];
             return Vec::new();
         }
@@ -1792,7 +1790,7 @@ impl Model {
             }
             Input::Log(level) => return vec![Action::Log(level)],
             Input::Logout if self.attached => self.say(
-                "This terminal controls the Heimdall program already running on this computer, which saves the login. Log out there; for Heimdall running in the background, stop it (systemctl --user stop hermod.socket hermod.service), then start hermod-tui again.",
+                "This terminal controls the Hermod program already running on this computer, which saves the login. Log out there; for Hermod running in the background, stop it (systemctl --user stop hermod.socket hermod.service), then start hermod-tui again.",
             ),
             Input::Logout => return vec![Action::AskLogout],
             Input::Login if self.connected => self.say("Already logged in."),
@@ -2066,8 +2064,8 @@ impl Model {
                 // engine ended the turn and says why itself.
                 let by_us = !on && !self.talking;
                 self.talking = on;
-                // Working another Heimdall, every turn comes through the
-                // socket: only the one running Heimdall tells a script's
+                // Working another Hermod, every turn comes through the
+                // socket: only the one running Hermod tells a script's
                 // turns from its own.
                 let script = scripted && !self.attached;
                 if let Some(text) = commands::talking_said(was, on, by_us, script, to.as_ref()) {
@@ -2209,10 +2207,10 @@ mod tests {
         }
     }
 
-    /// Working another Heimdall, what only that program does is not sent,
+    /// Working another Hermod, what only that program does is not sent,
     /// and the user is told where to do it.
     #[test]
-    fn account_commands_wait_for_the_program_running_heimdall() {
+    fn account_commands_wait_for_the_program_running_hermod() {
         let mut m = connected();
         m.attached = true;
         for line in [
@@ -2286,7 +2284,7 @@ mod tests {
         m.event(Event::Connected {
             name: "kim".into(),
             address: "kim@example.org".into(),
-            server: "wss://heimdall.example.org/ws".into(),
+            server: "wss://hermod.example.org/ws".into(),
             role: None,
             quic: true,
             web: true,
@@ -2878,7 +2876,7 @@ mod tests {
         m.event(Event::Connected {
             name: "kim".into(),
             address: "kim@example.org".into(),
-            server: "wss://heimdall.example.org/ws".into(),
+            server: "wss://hermod.example.org/ws".into(),
             role: None,
             quic: true,
             web: true,
@@ -2992,7 +2990,7 @@ mod tests {
         m.key(key(KeyCode::Esc));
         assert!(m.pending.is_none());
 
-        // Working another Heimdall, it is left to that program.
+        // Working another Hermod, it is left to that program.
         m.attached = true;
         assert!(m.submit("account password").is_empty());
         assert_eq!(m.log.last().unwrap(), ONLY_WHERE_RUNNING);
@@ -3445,7 +3443,7 @@ mod tests {
             commands::complete_address("kim", Some("example.org")).as_deref(),
             Ok("kim@example.org")
         );
-        assert!(commands::complete_address("kim@heimdall.test", Some("example.org")).is_err());
+        assert!(commands::complete_address("kim@hermod.test", Some("example.org")).is_err());
         assert!(commands::complete_address("kim", None).is_err());
     }
 

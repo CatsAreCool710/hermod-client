@@ -45,7 +45,7 @@ pub fn write(file: &Path, program: &str, settings: &[(String, String)]) -> anyho
 /// The text of `report.txt`.
 fn summary(program: &str, settings: &[(String, String)], attached: &[String]) -> String {
     let mut text = format!(
-        "Heimdall diagnostic report\n\n{program} {}\nOperating system: {} ({})\nLog level: {}\n\n",
+        "Hermod diagnostic report\n\n{program} {}\nOperating system: {} ({})\nLog level: {}\n\n",
         crate::BUILD_INFO,
         std::env::consts::OS,
         std::env::consts::ARCH,
@@ -118,7 +118,7 @@ mod tests {
         let file = dir.path().join("report.zip");
         write_from(
             &file,
-            "heimdall-test",
+            "hermod-test",
             &[("say-listeners".into(), "on".into())],
             &[log, older],
             Some(&crash),
@@ -142,7 +142,7 @@ mod tests {
             .unwrap()
             .read_to_string(&mut text)
             .unwrap();
-        assert!(text.contains(&format!("heimdall-test {}", crate::BUILD_INFO)));
+        assert!(text.contains(&format!("hermod-test {}", crate::BUILD_INFO)));
         assert!(text.contains(", commit "), "{text}");
         assert!(text.contains("Operating system: "), "{text}");
         assert!(text.contains("say-listeners = on"), "{text}");
@@ -159,7 +159,7 @@ mod tests {
     fn a_report_without_logs_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("report.zip");
-        write_from(&file, "heimdall-test", &[], &[], None).unwrap();
+        write_from(&file, "hermod-test", &[], &[], None).unwrap();
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
         assert_eq!(zip.len(), 1);
         let mut text = String::new();

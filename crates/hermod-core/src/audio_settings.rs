@@ -1,4 +1,4 @@
-//! This computer's audio choices, shared by every Heimdall app on it: the
+//! This computer's audio choices, shared by every Hermod app on it: the
 //! microphone and speakers to use, whether you are deafened, noise
 //! suppression, and which sounds are turned off; and how long it is idle
 //! before you show as away. Kept in `audio.json` in the app's data folder;
@@ -22,7 +22,7 @@ pub const MAX_SOUNDS_VOLUME: u16 = 100;
 
 /// The loudest the microphone can be turned up, in percent.
 pub const MAX_MIC_VOLUME: u16 = 200;
-/// The loudest everything Heimdall plays can be, in percent: as it comes.
+/// The loudest everything Hermod plays can be, in percent: as it comes.
 pub const MAX_OUTPUT_VOLUME: u16 = 100;
 
 /// Minutes idle before you show as away, unless changed.
@@ -554,7 +554,7 @@ pub struct AudioSettings {
     /// and gain.
     #[serde(skip_serializing_if = "is_u16::<100>")]
     pub mic_volume: u16,
-    /// How loud everything Heimdall plays is, voices and sounds, in
+    /// How loud everything Hermod plays is, voices and sounds, in
     /// percent, 0 to [`MAX_OUTPUT_VOLUME`].
     #[serde(skip_serializing_if = "is_u16::<100>")]
     pub output_volume: u16,

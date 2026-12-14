@@ -150,7 +150,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: "output-volume",
-        about: "How loud everything Heimdall plays is, voices and sounds, in percent of what the system plays.",
+        about: "How loud everything Hermod plays is, voices and sounds, in percent of what the system plays.",
         values: "0 to 100",
         account: false,
     },
@@ -228,7 +228,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: "log",
-        about: "The diagnostic log, saved on this computer only. Everything is for hunting one bug: it goes back to normal when Heimdall next starts.",
+        about: "The diagnostic log, saved on this computer only. Everything is for hunting one bug: it goes back to normal when Hermod next starts.",
         values: "off, normal, detailed or everything",
         account: false,
     },
@@ -360,7 +360,7 @@ pub fn parse(args: &str) -> Result<Ask, String> {
         },
         "report" if !rest.is_empty() => Ok(Ask::Report(rest.to_string())),
         "report" => Err(
-            "Type settings report FILE, as in settings report heimdall-report.zip.".into(),
+            "Type settings report FILE, as in settings report hermod-report.zip.".into(),
         ),
         _ => Err(
             "Type settings list, settings get NAME, settings set NAME VALUE, or settings report FILE."
@@ -778,8 +778,8 @@ mod tests {
             Change::Log(Level::Everything)
         );
         assert_eq!(
-            parse("report heimdall-report.zip"),
-            Ok(Ask::Report("heimdall-report.zip".into()))
+            parse("report hermod-report.zip"),
+            Ok(Ask::Report("hermod-report.zip".into()))
         );
         assert!(parse("report").is_err());
         // A report holds this computer's settings only.

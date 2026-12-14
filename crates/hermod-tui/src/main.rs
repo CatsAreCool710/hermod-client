@@ -1,8 +1,8 @@
-//! Heimdall as a full-screen terminal app: the conversation list, the
+//! Hermod as a full-screen terminal app: the conversation list, the
 //! chosen conversation's history, an activity log and a command line, for
 //! a Linux console or terminal with a screen reader (Speakup, Fenrir,
 //! Orca). It needs no desktop: a server, a Raspberry Pi or SSH will do.
-//! If another Heimdall program already runs on this computer, it works
+//! If another Hermod program already runs on this computer, it works
 //! that one through its control socket instead of logging in again.
 //! Linux only.
 
@@ -23,6 +23,6 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(target_os = "linux"))]
 fn main() -> std::process::ExitCode {
-    eprintln!("hermod-tui runs on Linux. Use the Heimdall desktop app here.");
+    eprintln!("hermod-tui runs on Linux. Use the Hermod desktop app here.");
     std::process::ExitCode::FAILURE
 }

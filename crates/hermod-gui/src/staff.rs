@@ -1195,7 +1195,7 @@ pub(crate) fn review_dialog(app: &Shared, request: ReportRequest, report: String
         (a.w.frame, a.report_draft.take(), a.draft_review.take())
     };
     // Only a report filled in here, or a draft chosen here, is shown:
-    // not one another program working Heimdall asked for.
+    // not one another program working Hermod asked for.
     let draft = draft.filter(|d| d.request() == request);
     if draft.is_none() && kept.as_ref() != Some(&request) {
         return;

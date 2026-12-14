@@ -1,4 +1,4 @@
-//! The global talk key: held to talk from any app, with Heimdall in the
+//! The global talk key: held to talk from any app, with Hermod in the
 //! background or in the notification area. Unset until chosen.
 //!
 //! It is registered with the system, which keeps it from every other app,

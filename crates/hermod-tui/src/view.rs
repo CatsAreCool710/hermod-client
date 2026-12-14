@@ -150,15 +150,15 @@ fn draw_login(frame: &mut Frame, model: &mut Model) {
     let form = &model.login;
     let (heading, keys) = match form.mode {
         LoginMode::LogIn => (
-            "Heimdall: log in",
-            "Enter logs in. Tab moves between the address and the password. A Heimdall link may be pasted at the address. F2 signs up for a new account. F3 logs in with your browser instead of the password. F10 quits.",
+            "Hermod: log in",
+            "Enter logs in. Tab moves between the address and the password. A Hermod link may be pasted at the address. F2 signs up for a new account. F3 logs in with your browser instead of the password. F10 quits.",
         ),
         LoginMode::SignUp => (
-            "Heimdall: sign up for a new account",
+            "Hermod: sign up for a new account",
             "Enter goes on to the next line; on the last, it signs up. Tab and Shift+Tab move between the lines. The invite and note are optional. F2 or Escape goes back to logging in. F10 quits.",
         ),
         LoginMode::Browser => (
-            "Heimdall: log in with your browser",
+            "Hermod: log in with your browser",
             "Approve the login on the web page with the code shown. Escape goes back to logging in with the password. F10 quits.",
         ),
     };
@@ -494,7 +494,7 @@ mod tests {
         m.event(Event::Connected {
             name: "kim".into(),
             address: "kim@example.org".into(),
-            server: "wss://heimdall.example.org/ws".into(),
+            server: "wss://hermod.example.org/ws".into(),
             role: None,
             quic: true,
             web: true,
@@ -552,7 +552,7 @@ mod tests {
         m.login.password.set("pw");
         m.login.again.set("pw");
         let (rows, cursor) = screen(&mut m);
-        assert_eq!(rows[0], "Heimdall: sign up for a new account");
+        assert_eq!(rows[0], "Hermod: sign up for a new account");
         assert_eq!(rows[2], "Address: kim");
         assert_eq!(rows[3], "Password: **");
         assert_eq!(rows[4], "Confirm password: **");
@@ -572,7 +572,7 @@ mod tests {
         m.event(Event::Connected {
             name: "kim".into(),
             address: "kim@example.org".into(),
-            server: "wss://heimdall.example.org/ws".into(),
+            server: "wss://hermod.example.org/ws".into(),
             role: None,
             quic: true,
             web: true,
@@ -591,6 +591,6 @@ mod tests {
         let (rows, _) = screen(&mut m);
         // Scrolled sideways, as it is longer than the row.
         assert!(rows[19].ends_with("********"), "{}", rows[19]);
-        assert!(!rows[19].contains("heimdall") && !rows[19].contains("abc"));
+        assert!(!rows[19].contains("hermod") && !rows[19].contains("abc"));
     }
 }

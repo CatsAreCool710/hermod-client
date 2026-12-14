@@ -1,13 +1,13 @@
 //! The notification area (system tray), on Windows and on Linux through
 //! Ayatana AppIndicator: an icon whose menu
-//! shows Heimdall, talks or stops, and quits, for when the window is
-//! hidden there. Starting Heimdall again brings the window back too.
+//! shows Hermod, talks or stops, and quits, for when the window is
+//! hidden there. Starting Hermod again brings the window back too.
 
 use wxdragon::prelude::*;
 
 use crate::{ID_QUIT, ID_TALK, account, action};
 
-/// The icon menu's Show Heimdall.
+/// The icon menu's Show Hermod.
 pub(crate) const ID_TRAY_SHOW: i32 = 1085;
 
 /// The icon: a rounded dark blue square with a white H, drawn here, as
@@ -39,22 +39,22 @@ fn picture() -> Option<Bitmap> {
     Bitmap::from_rgba(&rgba, SIZE, SIZE)
 }
 
-/// Puts Heimdall's icon in the notification area.
+/// Puts Hermod's icon in the notification area.
 pub(crate) fn make() -> Option<TaskBarIcon> {
     let picture = picture()?;
     let icon = TaskBarIcon::builder()
         .with_icon(picture)
-        .with_tooltip("Heimdall")
+        .with_tooltip("Hermod")
         .build();
     let mut menu = Menu::builder()
-        .append_item(ID_TRAY_SHOW, "&Show Heimdall", "Bring the window back")
+        .append_item(ID_TRAY_SHOW, "&Show Hermod", "Bring the window back")
         .append_item(
             ID_TALK,
             "&Talk or stop talking",
             "To the selected conversation",
         )
         .append_separator()
-        .append_item(ID_QUIT, "&Quit", "Close Heimdall")
+        .append_item(ID_QUIT, "&Quit", "Close Hermod")
         .build();
     icon.set_popup_menu(&mut menu);
     icon.on_menu(|event| {
@@ -68,7 +68,7 @@ pub(crate) fn make() -> Option<TaskBarIcon> {
         });
     });
     // A click, or Enter on the icon from the keyboard, brings it back.
-    // AppIndicator on Linux has only the menu, which has Show Heimdall.
+    // AppIndicator on Linux has only the menu, which has Show Hermod.
     #[cfg(windows)]
     icon.on_left_up(|_| account::soon(crate::show_window));
     Some(icon)

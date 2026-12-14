@@ -11,7 +11,7 @@ use crate::MobileError;
 
 /// A test person's address, so the check's files never meet a real
 /// account's.
-const CHECK_ADDRESS: &str = "storage-check@heimdall.test";
+const CHECK_ADDRESS: &str = "storage-check@hermod.test";
 
 fn runtime() -> Result<tokio::runtime::Runtime, MobileError> {
     // Multi-threaded: the history blocks in place for its database.
@@ -103,7 +103,7 @@ pub fn check_tls(url: String) -> String {
         Err(e) => return e.to_string(),
     };
     match runtime.block_on(hermod_core::engine::discover_at(&url)) {
-        Ok(_) => format!("{url}: TLS accepted, and it is a Heimdall server."),
+        Ok(_) => format!("{url}: TLS accepted, and it is a Hermod server."),
         Err(e) => {
             let text = format!("{e:#}");
             let refused = text.contains("certificate")

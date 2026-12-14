@@ -40,8 +40,8 @@ pub(crate) fn soon(f: impl FnOnce(&Shared) + Send + 'static) {
     wxdragon::app::wake_up_idle();
 }
 
-/// Whether text typed or pasted into a field looks like a Heimdall link,
-/// to be taken out of the field and acted on: any link Heimdall knows, and
+/// Whether text typed or pasted into a field looks like a Hermod link,
+/// to be taken out of the field and acted on: any link Hermod knows, and
 /// any login link or invitation, even a broken one, as those are secrets.
 pub(crate) fn pasted_link(text: &str) -> bool {
     links::parse_link(text).is_some() || links::holds_secret_link(text)
@@ -331,7 +331,7 @@ pub(crate) fn finish(dialog: &Dialog, sizer: BoxSizer) {
 // ---------------------------------------------------------------------
 // Links.
 
-/// Opens a Heimdall link: pasted (`from_system` false), or opened by the
+/// Opens a Hermod link: pasted (`from_system` false), or opened by the
 /// system, such as from a web page or a mail. A login link logs in once the
 /// user says yes; an invitation opens Create an account; a channel link
 /// adds the channel, now or once logged in. The link itself is never shown
@@ -339,9 +339,9 @@ pub(crate) fn finish(dialog: &Dialog, sizer: BoxSizer) {
 pub(crate) fn open_link(app: &Shared, text: &str, from_system: bool) {
     let Some(link) = links::parse_link(text) else {
         let why = if links::holds_secret_link(text) {
-            "That Heimdall link is incomplete or not supported by this version, so it was ignored."
+            "That Hermod link is incomplete or not supported by this version, so it was ignored."
         } else {
-            "That is not a Heimdall link, so it was ignored."
+            "That is not a Hermod link, so it was ignored."
         };
         app.borrow_mut().say(why);
         return;
@@ -420,17 +420,17 @@ fn channel_link(app: &Shared, channel: &ChannelLink, _from_system: bool) {
     app.borrow().send(Command::AskJoinLink(channel.to_string()));
 }
 
-/// File, Paste a link: opens the Heimdall link on the clipboard.
+/// File, Paste a link: opens the Hermod link on the clipboard.
 pub(crate) fn paste_link(app: &Shared) {
     let text = Clipboard::get().get_text().unwrap_or_default();
     if text.trim().is_empty() {
         app.borrow_mut()
-            .say("The clipboard has no text. Copy a Heimdall link first.");
+            .say("The clipboard has no text. Copy a Hermod link first.");
         return;
     }
     if !pasted_link(&text) {
         app.borrow_mut()
-            .say("The clipboard has no Heimdall link. Copy one first.");
+            .say("The clipboard has no Hermod link. Copy one first.");
         return;
     }
     open_link(app, &text, false);
@@ -454,7 +454,7 @@ pub(crate) fn signup_dialog(
     text(
         &dialog,
         &sizer,
-        "Create a new account on a Heimdall server. Some servers let anyone sign up, some have an Admin approve each new account, and some need an invite.",
+        "Create a new account on a Hermod server. Some servers let anyone sign up, some have an Admin approve each new account, and some need an invite.",
     );
     let address = field(
         &dialog,
@@ -577,7 +577,7 @@ pub(crate) fn signup_dialog(
                 }
                 None => tell(
                     &app,
-                    "That Heimdall link is incomplete or not supported by this version, so it was removed.",
+                    "That Hermod link is incomplete or not supported by this version, so it was removed.",
                     false,
                 ),
             }
@@ -791,7 +791,7 @@ fn choose_browser_way(frame: &Frame, address: &str) -> Option<bool> {
         &dialog,
         &sizer,
         &format!(
-            "Log in as {address} on the server's web page, with your password or a passkey. The browser on this computer then returns you to Heimdall. Or Heimdall shows a short code, to approve on another device, such as your phone."
+            "Log in as {address} on the server's web page, with your password or a passkey. The browser on this computer then returns you to Hermod. Or Hermod shows a short code, to approve on another device, such as your phone."
         ),
     );
     let row = button_row(&dialog, &sizer);
@@ -859,7 +859,7 @@ fn browser_waiting(
                 &dialog,
                 &sizer,
                 &format!(
-                    "{first} Log in there as {address} and allow Heimdall. The browser then returns you here, and Heimdall logs in automatically."
+                    "{first} Log in there as {address} and allow Hermod. The browser then returns you here, and Hermod logs in automatically."
                 ),
             );
             let (page, copy) = copy_field(&dialog, &sizer, "Login page &address", "&Copy address");
@@ -876,7 +876,7 @@ fn browser_waiting(
                 &dialog,
                 &sizer,
                 &format!(
-                    "On any device, such as your phone, open the address below. Log in there as {address}, with your password or a passkey, and type the code. Heimdall logs in automatically once it is approved. The code works for {minutes} minutes."
+                    "On any device, such as your phone, open the address below. Log in there as {address}, with your password or a passkey, and type the code. Hermod logs in automatically once it is approved. The code works for {minutes} minutes."
                 ),
             );
             let (page, copy) = copy_field(&dialog, &sizer, "&Address to open", "Copy a&ddress");
@@ -978,7 +978,7 @@ fn browser_finished(
     let remember = remember
         || confirm(
             &frame,
-            "Logged in through the browser. Stay logged in on this computer, so Heimdall logs in by itself next time?",
+            "Logged in through the browser. Stay logged in on this computer, so Hermod logs in by itself next time?",
             "Stay logged in",
         );
     let mut a = app.borrow_mut();
@@ -1890,7 +1890,7 @@ pub(crate) fn phone_login_dialog(app: &Shared, link: Hidden, seconds: u32) {
         &dialog,
         &sizer,
         &format!(
-            "Scan this QR code with Heimdall on your phone, from its login page, to log in there as {address}. It works once, for the next {minutes} minutes. Anyone who has it can log in as you: do not show it to anyone else. Then give the phone your keys from File, Link a device, with the code it shows."
+            "Scan this QR code with Hermod on your phone, from its login page, to log in there as {address}. It works once, for the next {minutes} minutes. Anyone who has it can log in as you: do not show it to anyone else. Then give the phone your keys from File, Link a device, with the code it shows."
         ),
     );
     match qr_bitmap(link.expose()) {
@@ -1994,10 +1994,10 @@ mod tests {
             SignupField::Invite
         );
         // A code, or the link it came in.
-        let link = format!("hermod://invite?domain=heimdall.test&code={CODE}");
+        let link = format!("hermod://invite?domain=hermod.test&code={CODE}");
         for invite in [CODE.to_string(), link] {
             assert_eq!(
-                check_signup(&form("kim@heimdall.test", "password", "password", &invite))
+                check_signup(&form("kim@hermod.test", "password", "password", &invite))
                     .unwrap()
                     .invite
                     .as_deref(),
@@ -2009,18 +2009,18 @@ mod tests {
     #[test]
     fn an_invitation_gives_the_domain() {
         let mut f = form("kim", "password", "password", CODE);
-        f.domain = Some("heimdall.test".into());
-        assert_eq!(check_signup(&f).unwrap().address, "kim@heimdall.test");
+        f.domain = Some("hermod.test".into());
+        assert_eq!(check_signup(&f).unwrap().address, "kim@hermod.test");
         // A whole address typed is kept.
         f.address = "kim@example.org".into();
         assert_eq!(check_signup(&f).unwrap().address, "kim@example.org");
         assert_eq!(
-            address_on("kim@example.org", "heimdall.test"),
-            "kim@heimdall.test"
+            address_on("kim@example.org", "hermod.test"),
+            "kim@hermod.test"
         );
-        assert_eq!(address_on(" kim ", "heimdall.test"), "kim@heimdall.test");
-        assert_eq!(address_on("", "heimdall.test"), "");
-        assert_eq!(address_on("@example.org", "heimdall.test"), "");
+        assert_eq!(address_on(" kim ", "hermod.test"), "kim@hermod.test");
+        assert_eq!(address_on("", "hermod.test"), "");
+        assert_eq!(address_on("@example.org", "hermod.test"), "");
     }
 
     #[test]
@@ -2073,7 +2073,7 @@ mod tests {
                 SignupField::Address,
             ),
             (
-                "Could not find the server for heimdall.test",
+                "Could not find the server for hermod.test",
                 SignupField::Address,
             ),
         ] {
@@ -2115,15 +2115,15 @@ mod tests {
     #[test]
     fn pasted_links_are_noticed() {
         assert!(pasted_link(&format!(
-            "hermod://invite?domain=heimdall.test&code={CODE}"
+            "hermod://invite?domain=hermod.test&code={CODE}"
         )));
-        assert!(pasted_link("hermod://channel/heimdall.test/Book%20club"));
+        assert!(pasted_link("hermod://channel/hermod.test/Book%20club"));
         assert!(pasted_link(
-            " <hermod://login?address=kim%40heimdall.test&token=abc> "
+            " <hermod://login?address=kim%40hermod.test&token=abc> "
         ));
         // A broken login link is a secret all the same.
         assert!(pasted_link("hermod://login?address=kim"));
-        for text in ["", "kim@heimdall.test", "heimdall", "https://example.org"] {
+        for text in ["", "kim@hermod.test", "hermod", "https://example.org"] {
             assert!(!pasted_link(text), "{text}");
         }
     }

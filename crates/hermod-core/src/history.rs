@@ -20,7 +20,7 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 /// Said when the history file's layout is not the one this build makes:
 /// it is refused as it is, never emptied or changed.
-const OTHER_VERSION: &str = "This device's history was made by another version of Heimdall, which this one cannot read. Delete the history file to start a new one";
+const OTHER_VERSION: &str = "This device's history was made by another version of Hermod, which this one cannot read. Delete the history file to start a new one";
 
 /// How long the ids of deleted items are remembered: longer than any
 /// room's keys are kept for history, so no copy can come back after.
@@ -634,7 +634,7 @@ impl History {
                 // lost, or a development build made the file.
                 block(sqlx::query("SELECT count(*) FROM sqlite_master").execute(&mut *conn))
                     .context(
-                        "This device's history does not open with its key: its key was lost, or a development build of Heimdall made it. Delete the history file to start a new one",
+                        "This device's history does not open with its key: its key was lost, or a development build of Hermod made it. Delete the history file to start a new one",
                     )?;
                 // A layout this build did not make is not touched: what
                 // is in the file stays there for the build that reads it.

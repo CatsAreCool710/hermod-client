@@ -36,16 +36,16 @@ use rustyline::{
     Helper, KeyCode, KeyEvent, Modifiers, RepeatCount,
 };
 
-/// Heimdall push-to-talk in a terminal.
+/// Hermod push-to-talk in a terminal.
 ///
 /// With no command it is interactive: type commands, F1 or Enter talks. It
-/// controls the Heimdall already running here, if there is one, or else logs
+/// controls the Hermod already running here, if there is one, or else logs
 /// in itself. `hermod-cli login [ADDRESS]` (or just `hermod-cli
 /// ADDRESS`) always logs in itself and saves the login, for the daemon
 /// too. With a command after it, such as `hermod-cli contact add
 /// sam@example.org` or `hermod-cli talk Lobby`, it does that through the
-/// Heimdall already running (`hermod-cli daemon`, the terminal UI, or
-/// another hermod-cli) and exits. `hermod-cli daemon` runs Heimdall in
+/// Hermod already running (`hermod-cli daemon`, the terminal UI, or
+/// another hermod-cli) and exits. `hermod-cli daemon` runs Hermod in
 /// the background, without a terminal or a desktop.
 #[derive(Parser, Debug)]
 #[command(version = hermod_core::VERSION, long_version = hermod_core::BUILD_INFO, about, disable_help_subcommand = true)]
@@ -84,8 +84,8 @@ pub(crate) struct Args {
 enum Mode {
     /// Logs in here, with your password (or --browser, or --link), and
     /// saves the login on this computer, for hermod-cli daemon too. It
-    /// never controls a Heimdall already running. Then it stays as the
-    /// interactive client; or, if Heimdall already runs here (such as
+    /// never controls a Hermod already running. Then it stays as the
+    /// interactive client; or, if Hermod already runs here (such as
     /// started by systemd), it leaves the login to that one and exits.
     Login {
         /// Your address. Without one, the last address used.
@@ -98,7 +98,7 @@ enum Mode {
         #[arg(long)]
         link: bool,
     },
-    /// Runs Heimdall in the background with the saved login, for scripts,
+    /// Runs Hermod in the background with the saved login, for scripts,
     /// one-shot commands and other terminals, until stopped. It needs no
     /// terminal or desktop; systemd can run it as a user service. It ends
     /// with exit status 3 when starting it again would not help, such as
@@ -116,7 +116,7 @@ enum Mode {
     Command(Vec<String>),
 }
 
-/// Creates a new account on a Heimdall server, then logs in and saves the
+/// Creates a new account on a Hermod server, then logs in and saves the
 /// login, as hermod-cli login does. The password is asked for twice,
 /// without being shown. A server may need an invite, or have an Admin
 /// approve the account first.
@@ -147,7 +147,7 @@ struct SignupArgs {
 const SIGNUP_USAGE: &str = "Type hermod-cli account signup, optionally followed by the address to create, and --invite to use an invite (it is asked for, not shown). hermod-cli account signup --help says more.";
 
 /// Whether words are `account signup`, which makes an account here rather
-/// than going to the Heimdall already running.
+/// than going to the Hermod already running.
 pub(crate) fn is_signup<S: AsRef<str>>(words: &[S]) -> bool {
     match words {
         [group, sub, ..] => {
@@ -174,7 +174,7 @@ fn signup_args(words: &[String]) -> Result<SignupArgs, clap::Error> {
     )
 }
 
-/// How to stop Heimdall running in the background, socket and all, so it
+/// How to stop Hermod running in the background, socket and all, so it
 /// does not start again at once.
 pub(crate) const STOP_BACKGROUND: &str = "systemctl --user stop hermod.socket hermod.service";
 
@@ -196,7 +196,7 @@ pub(crate) struct State {
     pub(crate) reconnecting: bool,
     /// Our own address, once logged in.
     pub(crate) address: String,
-    /// The login kept on this computer, for a Heimdall run here.
+    /// The login kept on this computer, for a Hermod run here.
     pub(crate) tokens: links::Tokens,
     /// The login was turned down for good: ask for the password next.
     pub(crate) refused: bool,
@@ -236,7 +236,7 @@ pub(crate) struct State {
     /// The user is leaving, or the program says what to do next itself:
     /// no hint to log in again.
     pub(crate) quitting: bool,
-    /// Working a Heimdall that runs elsewhere, through the control socket.
+    /// Working a Hermod that runs elsewhere, through the control socket.
     pub(crate) attached: bool,
     /// The account's devices, as last listed: for account forget-device N.
     pub(crate) devices: Vec<DeviceInfo>,
@@ -324,7 +324,7 @@ pub(crate) fn settings(
             Ok(Change::Log(level)) => {
                 logs::set_level(level);
                 Saved::update(|s| s.log = level.name().to_string());
-                // The Heimdall running here, if this terminal works one.
+                // The Hermod running here, if this terminal works one.
                 send(Command::Log(level));
                 log_set(level)
             }
@@ -342,12 +342,12 @@ pub(crate) fn settings(
 /// What to say once the diagnostic log's level is set.
 pub(crate) fn log_set(level: logs::Level) -> String {
     match level {
-        logs::Level::Everything => "Diagnostic log everything, until Heimdall next starts: then normal again. It grows fast and names your conversations, so share it only with someone you trust.".into(),
+        logs::Level::Everything => "Diagnostic log everything, until Hermod next starts: then normal again. It grows fast and names your conversations, so share it only with someone you trust.".into(),
         level => format!("Diagnostic log {}.", level.name()),
     }
 }
 
-/// Says once, on the start after a crash, that Heimdall closed
+/// Says once, on the start after a crash, that Hermod closed
 /// unexpectedly, and where the crash report is.
 pub(crate) fn crash_notice() -> Option<String> {
     let file = hermod_core::crash::unseen()?;
@@ -420,7 +420,7 @@ fn line_printer(
     })
 }
 
-/// What commands go to: the engine running here, or the Heimdall running
+/// What commands go to: the engine running here, or the Hermod running
 /// elsewhere.
 pub(crate) enum Backend {
     Here(Handle),
@@ -494,7 +494,7 @@ fn toggle(state: &Arc<Mutex<State>>, engine: &Engine, printer: &Printer) {
 /// What to say when a command needs a connection that is not there.
 fn not_connected(s: &State) -> &'static str {
     if s.attached {
-        "The Heimdall running here is not connected to its server now."
+        "The Hermod running here is not connected to its server now."
     } else {
         "Not connected. Type account login."
     }
@@ -636,7 +636,7 @@ pub(crate) enum Pasted {
 
 pub(crate) fn pasted(text: &str) -> Pasted {
     let Some(link) = links::parse_link(text) else {
-        return Pasted::Say("That is not a Heimdall link this version can read.".into());
+        return Pasted::Say("That is not a Hermod link this version can read.".into());
     };
     let what = link.describe();
     match link {
@@ -647,7 +647,7 @@ pub(crate) fn pasted(text: &str) -> Pasted {
             "That is {what}. To log in with it on this computer, run hermod-cli login --link and paste it when asked, where it is not shown. To log out of the account used here now first, type account logout."
         )),
         HermodLink::Invite(_) => Pasted::Say(format!(
-            "That is {what}. It is for someone new to sign up: give it to them, to open in the Heimdall app or to paste into hermod-cli account signup --invite."
+            "That is {what}. It is for someone new to sign up: give it to them, to open in the Hermod app or to paste into hermod-cli account signup --invite."
         )),
     }
 }
@@ -675,7 +675,7 @@ pub(crate) fn recovery(line: &str) -> (bool, bool) {
 /// How the interactive client starts.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Start {
-    /// Work the Heimdall running here, or log in.
+    /// Work the Hermod running here, or log in.
     Usual,
     /// Log in here: an address was given, or `hermod-cli login`. With
     /// `fresh`, as `hermod-cli login`, with the password (or the
@@ -728,7 +728,7 @@ pub fn main() -> ExitCode {
             err!("{TICKET_NOT_ON_COMMAND_LINE}");
             return ExitCode::FAILURE;
         }
-        // Signing up is done here, not by the Heimdall already running.
+        // Signing up is done here, not by the Hermod already running.
         Some(Mode::Command(words)) if is_signup(&words) => match signup_args(&words) {
             Ok(signup) => {
                 if let Some(who) = signup.who.or(signup.address) {
@@ -823,7 +823,7 @@ fn run(args: Args, saved: &Saved, start: Start) -> anyhow::Result<ExitCode> {
         in_line,
     };
 
-    // Heimdall already runs here, as the daemon or in another terminal:
+    // Hermod already runs here, as the daemon or in another terminal:
     // this one works it, with no login of its own. (Asking whether it runs
     // starts it, if systemd keeps its socket.)
     if start == Start::Usual && control::running() {
@@ -861,7 +861,7 @@ enum Ready {
     },
 }
 
-/// Logs in and runs Heimdall here, serving the control socket.
+/// Logs in and runs Hermod here, serving the control socket.
 fn hosted(
     mut line: Line,
     state: &Arc<Mutex<State>>,
@@ -873,7 +873,7 @@ fn hosted(
 ) -> anyhow::Result<ExitCode> {
     // Scripts and other terminals reach this one through the control
     // socket while it runs. Logging in on purpose, it is served once in:
-    // asking first would start the Heimdall that systemd runs, before
+    // asking first would start the Hermod that systemd runs, before
     // there is a login for it.
     let sender: Arc<Mutex<Option<CommandSender>>> = Arc::default();
     let hub = Hub::new();
@@ -917,7 +917,7 @@ fn hosted(
                 *join_after.lock() = Some(link);
             }
             Typed::Address(_) | Typed::BadLink => {
-                out!("That is not a Heimdall link this version can read.");
+                out!("That is not a Hermod link this version can read.");
                 return Ok(ExitCode::FAILURE);
             }
         }
@@ -995,7 +995,7 @@ fn hosted(
                     out!("{what}");
                     *join_after.lock() = Some(link);
                 }
-                Typed::BadLink => out!("That is not a Heimdall link this version can read."),
+                Typed::BadLink => out!("That is not a Hermod link this version can read."),
             }
             continue;
         }
@@ -1088,7 +1088,7 @@ fn hosted(
             keep_trying: false,
         };
         let mine = session.fetch_add(1, Ordering::SeqCst) + 1;
-        // Set when this terminal leaves the session to another Heimdall:
+        // Set when this terminal leaves the session to another Hermod:
         // its end is not news.
         let mute = Arc::new(AtomicBool::new(false));
         let handle = {
@@ -1202,7 +1202,7 @@ fn hosted(
                     if start != Start::Usual {
                         return Ok(ExitCode::FAILURE);
                     }
-                    out!("Type an address to log in, or paste a Heimdall link.");
+                    out!("Type an address to log in, or paste a Hermod link.");
                     address.clear();
                     continue;
                 }
@@ -1221,7 +1221,7 @@ fn hosted(
                     // one goes.
                     let kept = remember && links::saved_token(&address).is_some();
                     out!(
-                        "{} Heimdall already runs on this computer, so this terminal leaves it to that one: control it with hermod-cli on its own, or a command such as hermod-cli talk Lobby. If it was logged in before, as you or someone else, restart it to use this login: systemctl --user restart hermod.service.",
+                        "{} Hermod already runs on this computer, so this terminal leaves it to that one: control it with hermod-cli on its own, or a command such as hermod-cli talk Lobby. If it was logged in before, as you or someone else, restart it to use this login: systemctl --user restart hermod.service.",
                         if kept {
                             "Logged in, and the login is saved on this computer."
                         } else {
@@ -1273,11 +1273,11 @@ fn hosted(
     }
 }
 
-/// How long a terminal attaching waits to hear the running Heimdall is
+/// How long a terminal attaching waits to hear the running Hermod is
 /// connected (or has stopped) before it opens the input line anyway.
 const ATTACH_WAIT: Duration = Duration::from_secs(8);
 
-/// Works the Heimdall that runs elsewhere, through the control socket.
+/// Works the Hermod that runs elsewhere, through the control socket.
 fn attached(
     mut line: Line,
     state: &Arc<Mutex<State>>,
@@ -1285,7 +1285,7 @@ fn attached(
     printer: &Printer,
 ) -> anyhow::Result<ExitCode> {
     out!(
-        "Heimdall is already running on this computer; this terminal controls it, with no login of its own. To log in here instead, run hermod-cli login."
+        "Hermod is already running on this computer; this terminal controls it, with no login of its own. To log in here instead, run hermod-cli login."
     );
     {
         let mut s = state.lock();
@@ -1303,7 +1303,7 @@ fn attached(
         control::connect(move |event| {
             let connected = matches!(event, Event::Connected { .. });
             on_event(event, "", &state, &printer, &closed_tx);
-            // Working another Heimdall: its choice stands until one is
+            // Working another Hermod: its choice stands until one is
             // made here.
             {
                 let mut s = state.lock();
@@ -1338,7 +1338,7 @@ fn attached(
     state.lock().quitting = false;
     if !ready {
         out!(
-            "The Heimdall running here is not connected to its server yet; it keeps trying. Commands that need the server work once it says it is connected. Type quit to leave."
+            "The Hermod running here is not connected to its server yet; it keeps trying. Commands that need the server work once it says it is connected. Type quit to leave."
         );
     }
     input_loop(&mut line, state, engine, printer)?;
@@ -1675,19 +1675,19 @@ fn input_loop(
             Input::Log(level) => {
                 logs::set_level(level);
                 Saved::update(|s| s.log = level.name().to_string());
-                // The Heimdall running here too, if this terminal works
+                // The Hermod running here too, if this terminal works
                 // one.
                 send(&engine, Command::Log(level));
                 out!("{}", log_set(level));
             }
             Input::Logout if state.lock().attached => {
                 out!(
-                    "This terminal controls the Heimdall already running on this computer, which saves the login. To log out, stop it ({STOP_BACKGROUND}, or quit the program running it), then run hermod-cli and type account logout."
+                    "This terminal controls the Hermod already running on this computer, which saves the login. To log out, stop it ({STOP_BACKGROUND}, or quit the program running it), then run hermod-cli and type account logout."
                 );
             }
             Input::Login if state.lock().attached => {
                 out!(
-                    "This terminal controls the Heimdall already running on this computer, which logs in by itself. To log in again, as yourself or someone else, run hermod-cli login; Heimdall in the background uses that login from its next start (systemctl --user restart hermod.service)."
+                    "This terminal controls the Hermod already running on this computer, which logs in by itself. To log in again, as yourself or someone else, run hermod-cli login; Hermod in the background uses that login from its next start (systemctl --user restart hermod.service)."
                 );
             }
             Input::Logout => {
@@ -1726,9 +1726,9 @@ fn input_loop(
     Ok(again)
 }
 
-/// Said in a terminal working the Heimdall running elsewhere, for what
+/// Said in a terminal working the Hermod running elsewhere, for what
 /// only that program does.
-const ONLY_WHERE_RUNNING: &str = "This terminal controls the Heimdall already running on this computer. Linking devices, new keys, recovery, changing the password and logging out other devices are done there. For Heimdall running in the background, stop it (systemctl --user stop hermod.socket hermod.service), then run hermod-cli on its own.";
+const ONLY_WHERE_RUNNING: &str = "This terminal controls the Hermod already running on this computer. Linking devices, new keys, recovery, changing the password and logging out other devices are done there. For Hermod running in the background, stop it (systemctl --user stop hermod.socket hermod.service), then run hermod-cli on its own.";
 
 /// What to say when the engine says talking is `on`, to `to`. A turn is
 /// announced as it starts; its end only when this terminal stopped it or a
@@ -1743,8 +1743,8 @@ pub(crate) fn talking_said(
     // Our own key press already set it off.
     let by_us = !on && !s.talking;
     s.talking = on;
-    // Working another Heimdall, every turn comes through the socket: only
-    // the one running Heimdall tells a script's turns from its own.
+    // Working another Hermod, every turn comes through the socket: only
+    // the one running Hermod tells a script's turns from its own.
     let script = scripted && !s.attached;
     commands::talking_said(was, on, by_us, script, to)
 }
@@ -1811,7 +1811,7 @@ fn browser_login(server: &str, address: &str) -> Option<engine::Hidden> {
 }
 
 /// Where the address to log in as is asked for.
-const ADDRESS_PROMPT: &str = "Your address, such as name@example.org, or paste a Heimdall link: ";
+const ADDRESS_PROMPT: &str = "Your address, such as name@example.org, or paste a Hermod link: ";
 
 /// What a sign-up needs. Not printable: it holds the password.
 struct SignupDetails {
@@ -1873,7 +1873,7 @@ fn ask_signup(
     mut invited: Option<InviteLink>,
     join_after: &Mutex<Option<String>>,
 ) -> Next {
-    out!("Signing up for a new Heimdall account.");
+    out!("Signing up for a new Hermod account.");
     let mut code = invited.as_ref().map(|i| i.code.clone());
     if ask_invite && code.is_none() {
         loop {
@@ -1910,10 +1910,10 @@ fn ask_signup(
             None => {
                 let prompt = match &invited {
                     Some(i) => format!(
-                        "Name for your new account on {}, or a full address, or paste a Heimdall link: ",
+                        "Name for your new account on {}, or a full address, or paste a Hermod link: ",
                         printable(&i.domain)
                     ),
-                    None => "Address for your new account, such as name@example.org, or paste a Heimdall link: ".to_string(),
+                    None => "Address for your new account, such as name@example.org, or paste a Hermod link: ".to_string(),
                 };
                 match line.read(&prompt) {
                     Ok(text) => text,
@@ -1945,7 +1945,7 @@ fn ask_signup(
                 out!("{what}");
                 *join_after.lock() = Some(link);
             }
-            Typed::BadLink => out!("That is not a Heimdall link this version can read."),
+            Typed::BadLink => out!("That is not a Hermod link this version can read."),
         }
     };
 
@@ -2074,7 +2074,7 @@ pub(crate) fn on_event(
             address: theirs,
             ..
         } => {
-            // Attached to a Heimdall running elsewhere: its address.
+            // Attached to a Hermod running elsewhere: its address.
             let address = if typed.is_empty() {
                 theirs
             } else {
@@ -2087,7 +2087,7 @@ pub(crate) fn on_event(
             s.address = address.clone();
             let attached = s.attached;
             drop(s);
-            // The program running Heimdall keeps its own.
+            // The program running Hermod keeps its own.
             if !attached {
                 Saved::update(|saved| {
                     saved.address = address.clone();
@@ -2352,13 +2352,13 @@ pub(crate) fn on_event(
             if attached {
                 if reason == control::STOPPED {
                     if !quitting {
-                        say("The Heimdall this terminal controlled has stopped. Press Control+D to leave, then run hermod-cli again: it controls the next Heimdall started here, or logs in itself.".into());
+                        say("The Hermod this terminal controlled has stopped. Press Control+D to leave, then run hermod-cli again: it controls the next Hermod started here, or logs in itself.".into());
                     }
                     let _ = closed.send(());
                 } else if !quitting {
-                    // The program running Heimdall lost its server but
+                    // The program running Hermod lost its server but
                     // carries on, and this terminal with it.
-                    say("The Heimdall running here lost its connection to the server. This terminal carries on once it connects again.".into());
+                    say("The Hermod running here lost its connection to the server. This terminal carries on once it connects again.".into());
                 }
                 return;
             }
@@ -2399,7 +2399,7 @@ mod tests {
             Some("Stopped talking.")
         );
 
-        // A script's turn, in the terminal running Heimdall.
+        // A script's turn, in the terminal running Hermod.
         assert_eq!(
             talking_said(&mut s, true, Some(&lobby), true).as_deref(),
             Some("A script started talking to Lobby.")
@@ -2422,22 +2422,22 @@ mod tests {
         let parse = |line: &[&str]| Args::try_parse_from(line.iter().copied()).unwrap();
         // The daemon takes the address as a word or an option.
         for line in [
-            &["hermod-cli", "daemon", "kim@heimdall.test"][..],
-            &["hermod-cli", "daemon", "-a", "kim@heimdall.test"],
-            &["hermod-cli", "daemon", "--address", "kim@heimdall.test"],
-            &["hermod-cli", "-a", "kim@heimdall.test", "daemon"],
+            &["hermod-cli", "daemon", "kim@hermod.test"][..],
+            &["hermod-cli", "daemon", "-a", "kim@hermod.test"],
+            &["hermod-cli", "daemon", "--address", "kim@hermod.test"],
+            &["hermod-cli", "-a", "kim@hermod.test", "daemon"],
         ] {
             let args = parse(line);
             let address = match args.mode {
                 Some(Mode::Daemon { who }) => who.or(args.address),
                 other => panic!("{other:?}"),
             };
-            assert_eq!(address.as_deref(), Some("kim@heimdall.test"), "{line:?}");
+            assert_eq!(address.as_deref(), Some("kim@hermod.test"), "{line:?}");
         }
-        let args = parse(&["hermod-cli", "login", "kim@heimdall.test", "--link"]);
+        let args = parse(&["hermod-cli", "login", "kim@hermod.test", "--link"]);
         assert!(matches!(
             args.mode,
-            Some(Mode::Login { who: Some(w), link: true }) if w == "kim@heimdall.test"
+            Some(Mode::Login { who: Some(w), link: true }) if w == "kim@hermod.test"
         ));
         // A command in one quoted word stays a command.
         let args = parse(&["hermod-cli", "msg Lobby: meet @ five"]);
@@ -2445,7 +2445,7 @@ mod tests {
         assert!(!commands::is_address("msg Lobby: meet @ five"));
         assert!(!commands::is_address("@five"));
         assert!(!commands::is_address("kim@"));
-        assert!(commands::is_address("kim@heimdall.test"));
+        assert!(commands::is_address("kim@hermod.test"));
         assert!(commands::is_address("Kim@example.org"));
         assert!(!commands::is_address(
             "hermod://login?address=kim%40example.org&token=abc"
@@ -2468,7 +2468,7 @@ mod tests {
             "hermod-cli",
             "account",
             "signup",
-            "kim@heimdall.test",
+            "kim@hermod.test",
             "--invite",
         ]);
         let Some(Mode::Command(w)) = args.mode else {
@@ -2477,7 +2477,7 @@ mod tests {
         assert!(is_signup(&w));
         assert!(!invite_on_command_line(&w));
         let signup = signup_args(&w).unwrap();
-        assert_eq!(signup.who.as_deref(), Some("kim@heimdall.test"));
+        assert_eq!(signup.who.as_deref(), Some("kim@hermod.test"));
         assert!(signup.invite);
         assert!(!signup.no_remember);
 
@@ -2485,7 +2485,7 @@ mod tests {
             "Acct",
             "Sign-Up",
             "--server",
-            "ptt.heimdall.test",
+            "ptt.hermod.test",
             "--no-remember",
         ]);
         assert!(is_signup(&w));
@@ -2493,7 +2493,7 @@ mod tests {
         assert_eq!(signup.who, None);
         assert!(!signup.invite);
         assert!(signup.no_remember);
-        assert_eq!(signup.server.as_deref(), Some("ptt.heimdall.test"));
+        assert_eq!(signup.server.as_deref(), Some("ptt.hermod.test"));
 
         assert!(!is_signup(&words(&["account", "devices"])));
         assert!(!is_signup(&words(&["account"])));
@@ -2501,7 +2501,7 @@ mod tests {
         // The invitation is never a value on the command line.
         for line in [
             &["account", "signup", "--invite=abcdefghijklmnop"][..],
-            &["account", "signup", "kim@heimdall.test", INVITE],
+            &["account", "signup", "kim@hermod.test", INVITE],
         ] {
             assert!(invite_on_command_line(&words(line)), "{line:?}");
         }
@@ -2509,7 +2509,7 @@ mod tests {
             signup_args(&words(&[
                 "account",
                 "signup",
-                "kim@heimdall.test",
+                "kim@hermod.test",
                 "abcdefghijklmnop"
             ]))
             .is_err()
@@ -2560,12 +2560,12 @@ mod tests {
             commands::complete_address("Kim@Example.org", Some("example.org")).as_deref(),
             Ok("Kim@Example.org")
         );
-        assert!(commands::complete_address("kim@heimdall.test", Some("example.org")).is_err());
+        assert!(commands::complete_address("kim@hermod.test", Some("example.org")).is_err());
         assert!(commands::complete_address("kim", None).is_err());
         assert!(commands::complete_address("", Some("example.org")).is_err());
         assert_eq!(
-            commands::complete_address("kim@heimdall.test", None).as_deref(),
-            Ok("kim@heimdall.test")
+            commands::complete_address("kim@hermod.test", None).as_deref(),
+            Ok("kim@hermod.test")
         );
 
         // account paste: a channel is added; the others say what they are
@@ -2574,7 +2574,7 @@ mod tests {
         for (link, says) in [
             (LOGIN, "hermod-cli login --link"),
             (INVITE, "account signup --invite"),
-            ("hello", "not a Heimdall link"),
+            ("hello", "not a Hermod link"),
         ] {
             let Pasted::Say(text) = pasted(link) else {
                 panic!("{link}")
@@ -2615,11 +2615,11 @@ mod tests {
             assert_eq!(shown, "*".repeat(secret.len()));
             assert!(HideLinks.highlight_char(secret, 0, CmdKind::Other));
         }
-        assert_eq!(starred("é heimdall"), "é*********");
+        assert_eq!(starred("é hermod"), "é*******");
         assert_eq!(HideLinks.highlight("list", 0), "list");
         assert_eq!(HideLinks.highlight(CHANNEL, 0), CHANNEL);
         assert!(!HideLinks.highlight_char("list", 0, CmdKind::Other));
-        assert!(!links::holds_secret_link("msg Sam: see heimdall.test"));
+        assert!(!links::holds_secret_link("msg Sam: see hermod.test"));
         // A link that carries a ticket is shown, since it is made to be
         // shared, and is not taken on the command line either. A link to
         // a public channel carries none.

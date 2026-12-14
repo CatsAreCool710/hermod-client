@@ -1,4 +1,4 @@
-//! The control socket: how other programs work a running Heimdall.
+//! The control socket: how other programs work a running Hermod.
 //!
 //! Whichever program runs the engine (the desktop app, the terminal
 //! client, or `hermod-cli daemon`, perhaps started by systemd) serves
@@ -16,7 +16,7 @@
 //!
 //! Only everyday commands are taken from the socket (see [`allowed`]):
 //! what changes the account's keys or this device's login is done in the
-//! program running Heimdall, and the secrets those show stay there.
+//! program running Hermod, and the secrets those show stay there.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -47,17 +47,17 @@ const EVENTS_KEPT: usize = 256;
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
 /// What a program connected through the socket is told when it asks for
-/// something only the program running Heimdall may do.
-pub const ONLY_WHERE_RUNNING: &str = "That can only be done in the program running Heimdall.";
+/// something only the program running Hermod may do.
+pub const ONLY_WHERE_RUNNING: &str = "That can only be done in the program running Hermod.";
 
 /// Said by [`connect`]'s `Event::Closed` when the program running
-/// Heimdall goes away (it stopped, or stopped serving the socket), as
+/// Hermod goes away (it stopped, or stopped serving the socket), as
 /// against the engine's own `Closed` passed on while that program carries
 /// on, say to connect again.
-pub const STOPPED: &str = "Heimdall stopped.";
+pub const STOPPED: &str = "Hermod stopped.";
 
 /// Told to connected programs instead of the code for linking this device.
-pub const LINK_WHERE_RUNNING: &str = "This device is not linked to your account yet. Link it, recover the account or start over in the program running Heimdall. For Heimdall running in the background, stop it, then run hermod-cli on its own.";
+pub const LINK_WHERE_RUNNING: &str = "This device is not linked to your account yet. Link it, recover the account or start over in the program running Hermod. For Hermod running in the background, stop it, then run hermod-cli on its own.";
 
 /// Whether a program connected through the socket may have the engine do
 /// `command`. Talking, messages, history, lists, moderation, server
@@ -171,7 +171,7 @@ pub fn allowed(command: &Command) -> bool {
             | Command::ChannelStaff(_)
             // Server invitations (the server decides who may make them) and
             // the list of devices. Changing the password, forgetting a
-            // device and signing up stay with the program running Heimdall.
+            // device and signing up stay with the program running Hermod.
             | Command::Send(ClientMessage::Invite { .. })
             | Command::Send(ClientMessage::ListDevices)
     )
@@ -187,7 +187,7 @@ fn socket_path() -> std::path::PathBuf {
         .join("control.sock")
 }
 
-/// The folder Heimdall keeps its socket in when `HERMOD_SOCKET` does not
+/// The folder Hermod keeps its socket in when `HERMOD_SOCKET` does not
 /// say where: this one, and only this one, is made private. A socket
 /// placed elsewhere is left to whoever chose the place.
 #[cfg(unix)]
@@ -227,7 +227,7 @@ fn name() -> io::Result<Name<'static>> {
 fn in_use() -> io::Error {
     io::Error::new(
         io::ErrorKind::AddrInUse,
-        "another Heimdall serves the control socket",
+        "another Hermod serves the control socket",
     )
 }
 
@@ -449,7 +449,7 @@ impl State {
 /// login link for another device, the code for linking this device, a
 /// new recovery key, an authenticator app's secret and backup codes, and
 /// a new server invitation's code stay with the program running
-/// Heimdall, which shows them: account commands are its alone, and none
+/// Hermod, which shows them: account commands are its alone, and none
 /// of them is for scripts.
 fn for_socket(event: &Event) -> Option<Event> {
     match event {
@@ -518,7 +518,7 @@ impl Hub {
 
     /// Tells the connected clients something, and those that connect
     /// later too until the engine connects or closes: such as why the
-    /// program running Heimdall is about to stop, for the program whose
+    /// program running Hermod is about to stop, for the program whose
     /// connecting started it.
     pub fn tell(&self, text: &str) {
         let event = Event::Say(text.to_string());
@@ -572,7 +572,7 @@ impl Hub {
             return;
         };
         let thread = std::thread::Builder::new()
-            .name("heimdall-control-stop".into())
+            .name("hermod-control-stop".into())
             .spawn(move || drop(serving));
         if let Ok(thread) = thread {
             let earlier = STOPPING.lock().replace(thread);
@@ -618,7 +618,7 @@ fn start(
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let thread = std::thread::Builder::new()
-        .name("heimdall-control".into())
+        .name("hermod-control".into())
         .spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -798,7 +798,7 @@ pub fn connect(mut on_event: impl FnMut(Event) + Send + 'static) -> io::Result<R
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let (done_tx, done) = std::sync::mpsc::channel();
     std::thread::Builder::new()
-        .name("heimdall-control-client".into())
+        .name("hermod-control-client".into())
         .spawn(move || {
             // Said when this thread ends, however it does.
             let _done = DropSignal(done_tx);
@@ -1039,7 +1039,7 @@ mod tests {
             std::env::set_var(
                 "HERMOD_SOCKET",
                 if cfg!(windows) {
-                    format!("heimdall-test-{}", std::process::id())
+                    format!("hermod-test-{}", std::process::id())
                 } else {
                     dir.path().join("control.sock").display().to_string()
                 },
@@ -1170,7 +1170,7 @@ mod tests {
             // Trusting someone's keys is a person's choice.
             Command::SetVerified("sam".into(), true),
             Command::AcceptKeys("sam".into()),
-            // A program cannot pass as the one running Heimdall.
+            // A program cannot pass as the one running Hermod.
             Command::Scripted(Box::new(Command::TalkStop)),
         ] {
             asker.send(command);
@@ -1195,7 +1195,7 @@ mod tests {
     /// A program that connects late is told this device needs linking,
     /// but not the code, and no more once it is linked.
     #[test]
-    fn the_link_code_stays_with_the_program_running_heimdall() {
+    fn the_link_code_stays_with_the_program_running_hermod() {
         let mut state = State::default();
         for event in [
             Event::NeedsLink {
@@ -1213,7 +1213,7 @@ mod tests {
         assert!(state.latest.is_empty());
     }
 
-    /// What the program running Heimdall tells, such as why it stops, is
+    /// What the program running Hermod tells, such as why it stops, is
     /// given to clients connecting later, until the engine connects.
     #[test]
     fn what_is_told_is_kept_until_connected() {
@@ -1223,7 +1223,7 @@ mod tests {
         assert_eq!(kept(), vec![Event::Say("No login.".into())]);
         let connected = Event::Connected {
             name: "kim".into(),
-            address: "kim@heimdall.test".into(),
+            address: "kim@hermod.test".into(),
             server: "ws://127.0.0.1:7373/ws".into(),
             role: None,
             quic: false,

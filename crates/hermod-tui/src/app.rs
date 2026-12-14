@@ -25,9 +25,9 @@ use hermod_proto::Target;
 use crate::model::{Action, LoginField, LoginMode, Model, Screen};
 use crate::view;
 
-/// Heimdall push-to-talk as a full-screen terminal app.
+/// Hermod push-to-talk as a full-screen terminal app.
 ///
-/// With no address, it works the Heimdall already running on this
+/// With no address, it works the Hermod already running on this
 /// computer, if there is one; otherwise, or with an address, it logs in
 /// itself.
 #[derive(Parser, Debug)]
@@ -177,7 +177,7 @@ pub fn main() -> ExitCode {
         Ok(t) => t,
         Err(e) => {
             eprintln!(
-                "hermod-tui needs a terminal to show itself in ({e}). For Heimdall without one, use hermod-cli daemon and hermod-cli's one-shot commands."
+                "hermod-tui needs a terminal to show itself in ({e}). For Hermod without one, use hermod-cli daemon and hermod-cli's one-shot commands."
             );
             return ExitCode::FAILURE;
         }
@@ -278,7 +278,7 @@ impl App {
         !self.args.no_remember
     }
 
-    /// Attaches to a running Heimdall, or logs in. Given an address, it
+    /// Attaches to a running Hermod, or logs in. Given an address, it
     /// always logs in itself.
     fn start(&mut self) {
         let given = self
@@ -305,7 +305,7 @@ impl App {
             match self.attach() {
                 Ok(()) => return,
                 Err(e) => self.model.say(format!(
-                    "Could not control the Heimdall already running here: {e}."
+                    "Could not control the Hermod already running here: {e}."
                 )),
             }
         }
@@ -330,7 +330,7 @@ impl App {
             self.model.need_password(address);
         } else {
             self.model.show_login(
-                "Type your address, such as name@example.org, or paste a Heimdall link. F2 signs up for a new account.",
+                "Type your address, such as name@example.org, or paste a Hermod link. F2 signs up for a new account.",
             );
             self.model.login.field = LoginField::Address;
         }
@@ -351,7 +351,7 @@ impl App {
         self.link = Link::Attached(remote);
         self.model.new_session(true);
         self.model.say(
-            "Controlling the Heimdall already running on this computer, which saves the login. To log in here instead, start hermod-tui with your address.",
+            "Controlling the Hermod already running on this computer, which saves the login. To log in here instead, start hermod-tui with your address.",
         );
         Ok(())
     }
@@ -581,7 +581,7 @@ impl App {
         match served {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => self.model.say(
-                "Another Heimdall program already runs on this computer (perhaps the one in the background), so scripts and other terminals control that one, not this.",
+                "Another Hermod program already runs on this computer (perhaps the one in the background), so scripts and other terminals control that one, not this.",
             ),
             Err(e) => self.model.say(format!(
                 "Other programs cannot control this one through the control socket: {e}."
@@ -730,11 +730,11 @@ impl App {
                 logs::set_level(level);
                 self.model.settings.log = level;
                 Saved::update(|s| s.log = level.name().to_string());
-                // The Heimdall running here too, if this program works
+                // The Hermod running here too, if this program works
                 // one.
                 self.send(Command::Log(level));
                 self.model.say(match level {
-                    logs::Level::Everything => "Diagnostic log everything, until Heimdall next starts: then normal again. It grows fast and names your conversations, so share it only with someone you trust.".to_string(),
+                    logs::Level::Everything => "Diagnostic log everything, until Hermod next starts: then normal again. It grows fast and names your conversations, so share it only with someone you trust.".to_string(),
                     level => format!("Diagnostic log {}.", level.name()),
                 });
             }

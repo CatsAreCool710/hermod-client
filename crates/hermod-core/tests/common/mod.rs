@@ -255,7 +255,7 @@ pub async fn start_server_logging(
 
 /// A domain no test server answers for: the others are told to look for
 /// it where nothing listens.
-pub const UNREACHABLE: &str = "example.com.heimdall.test";
+pub const UNREACHABLE: &str = "example.com.hermod.test";
 
 /// Starts a server for each of `domains`, which must be under `.test`:
 /// each federates and knows where the others are. `more` gives lines to

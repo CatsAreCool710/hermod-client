@@ -17,7 +17,7 @@
 //! and that open the encrypted files are never logged below `info`:
 //! their own output prints whole messages, login tokens among them, and
 //! the files' keys ([`QUIET`]). The level for everything is trace for
-//! Heimdall's own code, not for every library under it.
+//! Hermod's own code, not for every library under it.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -109,7 +109,7 @@ impl Level {
             Level::Off => "off",
             Level::Normal => "warn,hermod_core=info,hermod_gui=info,hermod_e2ee=info",
             Level::Detailed => "info,hermod_core=debug,hermod_gui=debug,hermod_e2ee=debug",
-            // Heimdall's own code at trace; the libraries under it no
+            // Hermod's own code at trace; the libraries under it no
             // further than is known to be safe and of use.
             Level::Everything => {
                 "info,hermod_core=trace,hermod_gui=trace,hermod_cli=trace,hermod_tui=trace,hermod_e2ee=trace,hermod_opaque=trace,hermod_proto=trace,quinn=debug"
@@ -179,7 +179,7 @@ pub fn init(level: Level) {
         tracing::info!(
             build = crate::BUILD_INFO,
             os = std::env::consts::OS,
-            "Heimdall started"
+            "Hermod started"
         );
     }
 }
@@ -201,7 +201,7 @@ pub fn set_level(level: Level) {
     tracing::info!(level = level.name(), "log level changed");
 }
 
-/// The log files in the log folder, newest first: `heimdall.DATE.log`.
+/// The log files in the log folder, newest first: `hermod.DATE.log`.
 pub fn files() -> Vec<PathBuf> {
     let Some(dir) = dir() else {
         return Vec::new();

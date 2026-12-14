@@ -30,10 +30,10 @@ pub fn control_change(
 /// What to tell the user when the socket could not be served.
 pub fn control_problem(e: &io::Error) -> String {
     if e.kind() == io::ErrorKind::AddrInUse {
-        "Another Heimdall already serves the control socket, so scripts reach that one, not this app."
+        "Another Hermod already serves the control socket, so scripts reach that one, not this app."
             .into()
     } else {
-        format!("Scripts and other programs cannot control Heimdall: {e}.")
+        format!("Scripts and other programs cannot control Hermod: {e}.")
     }
 }
 
@@ -65,13 +65,13 @@ mod tests {
     }
 
     #[test]
-    fn another_heimdall_serving_is_explained() {
+    fn another_hermod_serving_is_explained() {
         let busy = io::Error::new(io::ErrorKind::AddrInUse, "in use");
-        assert!(control_problem(&busy).starts_with("Another Heimdall already serves"));
+        assert!(control_problem(&busy).starts_with("Another Hermod already serves"));
         let other = io::Error::other("no pipes left");
         assert_eq!(
             control_problem(&other),
-            "Scripts and other programs cannot control Heimdall: no pipes left."
+            "Scripts and other programs cannot control Hermod: no pipes left."
         );
     }
 

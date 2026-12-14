@@ -155,7 +155,7 @@ fn seconds(millis: u32) -> String {
 }
 
 /// Who a note of the app's own in a history list is from.
-pub const NOTICE_NAME: &str = "Heimdall";
+pub const NOTICE_NAME: &str = "Hermod";
 
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
     // --- signed notes, without the freshness check ------------------------

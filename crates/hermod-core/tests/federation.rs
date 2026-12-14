@@ -13,9 +13,9 @@ use hermod_core::engine::{
 use hermod_core::history::ItemKind;
 use hermod_proto::{BlockTarget, Target};
 
-const ORG: &str = "example.org.heimdall.test";
-const NET: &str = "example.net.heimdall.test";
-const EDU: &str = "example.edu.heimdall.test";
+const ORG: &str = "example.org.hermod.test";
+const NET: &str = "example.net.hermod.test";
+const EDU: &str = "example.edu.hermod.test";
 
 /// A channel's address: `#Name@domain`.
 fn chan(name: &str, domain: &str) -> String {

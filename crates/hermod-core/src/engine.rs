@@ -126,7 +126,7 @@ pub struct Login {
     /// (`crate::links::key_store`). `None` keeps them in memory only, so
     /// each session is a new device; fine for tests.
     pub key_store: Option<PathBuf>,
-    /// Keep trying even if the very first connection fails, as Heimdall
+    /// Keep trying even if the very first connection fails, as Hermod
     /// in the background does: it may start before the network is up.
     /// Without it, a first connection that fails ends the session with
     /// the reason, for the login page to show. Either way, once logged
@@ -208,13 +208,13 @@ pub fn parse_login_link(link: &str) -> Option<LoginLink> {
 }
 
 /// The web page for an account, on the host the app connects to:
-/// wss://heimdall.example.org/ws gives https://heimdall.example.org/account.
+/// wss://hermod.example.org/ws gives https://hermod.example.org/account.
 pub fn account_page(websocket: &str) -> Option<String> {
     web_base(websocket).map(|base| format!("{base}/account"))
 }
 
 /// The server's web pages and API, on the host the app connects to:
-/// wss://heimdall.example.org/ws gives https://heimdall.example.org.
+/// wss://hermod.example.org/ws gives https://hermod.example.org.
 pub fn web_base(websocket: &str) -> Option<String> {
     let mut url = reqwest::Url::parse(websocket).ok()?;
     let scheme = match url.scheme() {
@@ -240,7 +240,7 @@ pub fn describe_status(status: &Status) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct Discovery {
     pub domain: String,
-    /// Where to connect, such as wss://heimdall.example.org/ws.
+    /// Where to connect, such as wss://hermod.example.org/ws.
     pub websocket: String,
     pub protocol: u32,
     /// Where it takes QUIC, the first choice; none for the WebSocket alone.
@@ -252,7 +252,7 @@ pub struct Discovery {
 }
 
 /// Finds the server for a domain, so users only need their address: users
-/// can be kim@example.org while the server runs on heimdall.example.org.
+/// can be kim@example.org while the server runs on hermod.example.org.
 pub async fn discover(domain: &str) -> anyhow::Result<Discovery> {
     discover_on(&format!("https://{domain}")).await
 }
@@ -271,7 +271,7 @@ async fn discover_address(address: &str) -> anyhow::Result<(Discovery, String)> 
     };
     let doc = discover(domain)
         .await
-        .with_context(|| format!("Could not find the Heimdall server for {domain}"))?;
+        .with_context(|| format!("Could not find the Hermod server for {domain}"))?;
     let found = format!("Found the server for {domain} at {}.", doc.websocket);
     Ok((doc, found))
 }
@@ -285,7 +285,7 @@ pub async fn discover_at(url: &str) -> anyhow::Result<Discovery> {
     let doc: Discovery = response
         .json()
         .await
-        .context("the answer was not a Heimdall discovery document")?;
+        .context("the answer was not a Hermod discovery document")?;
     if !doc.websocket.starts_with("wss://") && !doc.websocket.starts_with("ws://") {
         anyhow::bail!("the discovery document gives no WebSocket address");
     }
@@ -367,17 +367,17 @@ pub(crate) async fn find_server(
 }
 
 /// Said when talking to the chosen conversation with none chosen.
-pub const NOTHING_SELECTED: &str = "No conversation is selected to talk to. Select one in Heimdall, or name it, as in hermod-cli talk Lobby.";
+pub const NOTHING_SELECTED: &str = "No conversation is selected to talk to. Select one in Hermod, or name it, as in hermod-cli talk Lobby.";
 
 /// Said when replying with no one heard from yet.
 pub const NO_ONE_HEARD: &str =
-    "No one has talked to you yet since Heimdall connected, so there is no one to reply to.";
+    "No one has talked to you yet since Hermod connected, so there is no one to reply to.";
 
 /// Where talking that names no conversation goes ([`Command::Talk`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TalkMode {
-    /// The conversation chosen in the program running Heimdall.
+    /// The conversation chosen in the program running Hermod.
     #[default]
     Selected,
     /// The conversation last heard from, so talking answers it; the
@@ -456,7 +456,7 @@ pub enum Command {
     /// Start talking to the conversation last heard from, whatever the
     /// [`TalkMode`].
     TalkReply,
-    /// The conversation chosen in the program running Heimdall, where
+    /// The conversation chosen in the program running Hermod, where
     /// [`Command::Talk`] goes in [`TalkMode::Selected`]. A script setting
     /// it moves the choice in that program too.
     Select(Option<Target>),
@@ -708,7 +708,7 @@ pub enum Command {
     /// The microphone and speakers to use, by name from
     /// [`crate::audio::input_devices`] and
     /// [`crate::audio::output_devices`]; `None` for the default. They
-    /// change at once, for every Heimdall app on this computer.
+    /// change at once, for every Hermod app on this computer.
     UseDevices {
         microphone: Option<String>,
         speakers: Option<String>,
@@ -852,15 +852,15 @@ pub enum Command {
     /// leaving. The keys are shared with remembered sessions of the account
     /// on this computer, so they must not go.
     GiveBackLogin,
-    /// Set the diagnostic log's level in the program running Heimdall,
-    /// until it next starts: how a terminal command reaches Heimdall
+    /// Set the diagnostic log's level in the program running Hermod,
+    /// until it next starts: how a terminal command reaches Hermod
     /// running in the background.
     Log(crate::logs::Level),
     Quit,
     /// A command from a program connected through the control socket. The
     /// control socket wraps every command it passes on in this, so a talk
     /// turn a script starts can be told from one started here; a program
-    /// cannot unwrap it to pass as the one running Heimdall.
+    /// cannot unwrap it to pass as the one running Hermod.
     Scripted(Box<Command>),
 }
 
@@ -1472,14 +1472,14 @@ pub enum Event {
     /// let go, are refused, or are cut off. The floor being granted plays a
     /// tone instead. `to` is the conversation the turn is (or was to be)
     /// in; `scripted` says a program connected through the control socket
-    /// asked for it, not the program running Heimdall.
+    /// asked for it, not the program running Hermod.
     Talking {
         on: bool,
         to: Option<Target>,
         scripted: bool,
     },
     /// Where talking that names no conversation goes: the mode, the
-    /// conversation chosen in the program running Heimdall, and the one
+    /// conversation chosen in the program running Hermod, and the one
     /// last heard from. Sent when any of them changes.
     TalkTargets {
         mode: TalkMode,
@@ -1922,7 +1922,7 @@ const MAX_SERVER_TEXT: usize = 500;
 /// Turns what the user typed into a WebSocket URL. A host without a scheme
 /// is reached over TLS (wss://, on the standard port unless one is given),
 /// so the password never goes in the clear; only a test server on this
-/// computer or the local network gets plain ws:// on Heimdall's port.
+/// computer or the local network gets plain ws:// on Hermod's port.
 pub fn server_url(server: &str) -> String {
     let server = server.trim().trim_end_matches('/');
     let typed_scheme = server.contains("://");
@@ -2202,7 +2202,7 @@ fn unix_now() -> u64 {
 
 /// Said when the account's saved lists open with its key and are not in
 /// the form this build reads: they are left as they are.
-const VAULT_UNREAD: &str = "Your saved lists are in a form this version of Heimdall does not read. They are left as they are, and what you change now is not saved.";
+const VAULT_UNREAD: &str = "Your saved lists are in a form this version of Hermod does not read. They are left as they are, and what you change now is not saved.";
 
 /// A sealed copy of the vault, opened.
 #[derive(Debug)]
@@ -2754,7 +2754,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// for [`Event::Talking`].
     talk_target: Option<Target>,
     talk_scripted: bool,
-    /// The conversation chosen in the program running Heimdall.
+    /// The conversation chosen in the program running Hermod.
     selected: Option<Target>,
     /// The conversation last heard from, for replying.
     last_heard: Option<Target>,
@@ -3599,7 +3599,7 @@ pub async fn run<M: Mic, S: Speaker>(
             Err(_) => {
                 tracing::error!("the engine stopped unexpectedly");
                 // Said now, and the app carries on: the next start need
-                // not say that Heimdall closed unexpectedly.
+                // not say that Hermod closed unexpectedly.
                 crate::crash::mark_seen();
                 faults.retain(|at| at.elapsed() < FAULT_WINDOW);
                 faults.push(std::time::Instant::now());
@@ -3632,7 +3632,8 @@ pub async fn run<M: Mic, S: Speaker>(
 }
 
 /// What is said when the engine itself stops on a fault.
-pub const ENGINE_STOPPED: &str = "Heimdall's connection to the server stopped unexpectedly. A crash report is in the log folder.";
+pub const ENGINE_STOPPED: &str =
+    "Hermod's connection to the server stopped unexpectedly. A crash report is in the log folder.";
 /// The engine is started again after a fault of its own, but not more
 /// than this many times in [`FAULT_WINDOW`]: then the fault only repeats.
 const MAX_FAULTS: usize = 3;
@@ -4068,7 +4069,7 @@ async fn session<M: Mic, S: Speaker>(
         Some(path) => {
             if !hermod_e2ee::cipher_available().await {
                 anyhow::bail!(
-                    "This copy of Heimdall was built without file encryption (SQLCipher), so it will not keep keys on this computer."
+                    "This copy of Hermod was built without file encryption (SQLCipher), so it will not keep keys on this computer."
                 );
             }
             Some(crate::links::store_key(path).map_err(|e| {
@@ -4081,7 +4082,7 @@ async fn session<M: Mic, S: Speaker>(
         Ok(keys) => keys,
         Err(e) if e.downcast_ref::<hermod_e2ee::KeyStoreInUse>().is_some() => {
             anyhow::bail!(
-                "This account is open in another Heimdall app on this computer. Close that one first"
+                "This account is open in another Hermod app on this computer. Close that one first"
             )
         }
         Err(e) => return Err(e.context("Could not open this device's encryption keys")),
@@ -7698,7 +7699,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.say(format!("A sound device went away. {mic} {speakers}"));
     }
 
-    /// Opens the microphone and speakers chosen, for every Heimdall app
+    /// Opens the microphone and speakers chosen, for every Hermod app
     /// on this computer, and says which are in use.
     fn use_devices(&mut self, microphone: Option<String>, speakers: Option<String>) {
         if self.talk != Talk::Idle {
@@ -8614,7 +8615,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // Not through say: the code is not written to the log.
         tracing::debug!("said: the code to link this device");
         self.emit(Event::Say(format!(
-            "This device is not linked to your account yet. On a device where you already use Heimdall, choose Link a device and type the code {}. Or start over with new keys, which unlinks your other devices.",
+            "This device is not linked to your account yet. On a device where you already use Hermod, choose Link a device and type the code {}. Or start over with new keys, which unlinks your other devices.",
             spaced(&code)
         )));
         self.emit(Event::NeedsLink { code });
@@ -10960,7 +10961,7 @@ pub fn start(login: Login, mut notify: impl FnMut(Event) + Send + 'static) -> Ha
     let (commands_tx, commands_rx) = unbounded_channel();
     let voice_tx = commands_tx.clone();
     std::thread::Builder::new()
-        .name("heimdall-engine".into())
+        .name("hermod-engine".into())
         .spawn(move || {
             // Multi-threaded: the key store blocks in place for its database.
             let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -11457,13 +11458,13 @@ mod tests {
         // On this computer or the local network: a plain test server.
         assert_eq!(server_url("127.0.0.1"), "ws://127.0.0.1:7373/ws");
         assert_eq!(server_url("localhost:9000"), "ws://localhost:9000/ws");
-        assert_eq!(server_url("heimdall.test"), "ws://heimdall.test:7373/ws");
+        assert_eq!(server_url("hermod.test"), "ws://hermod.test:7373/ws");
         assert_eq!(server_url("ptt.localhost"), "ws://ptt.localhost:7373/ws");
         assert_eq!(server_url("192.168.1.20"), "ws://192.168.1.20:7373/ws");
         assert_eq!(server_url("10.0.0.5:8000"), "ws://10.0.0.5:8000/ws");
         // Port 80 typed is kept, not taken for none.
         assert_eq!(server_url("localhost:80"), "ws://localhost/ws");
-        assert_eq!(server_url("ws://heimdall.test:80"), "ws://heimdall.test/ws");
+        assert_eq!(server_url("ws://hermod.test:80"), "ws://hermod.test/ws");
         assert_eq!(server_url("ws://[::1]:80/ws"), "ws://[::1]/ws");
         // Anywhere else, TLS, on the standard port unless one is given.
         assert_eq!(server_url("example.org"), "wss://example.org/ws");
@@ -11481,8 +11482,8 @@ mod tests {
             "wss://ptt.example.org/ws"
         );
         assert_eq!(
-            server_url("wss://ptt.example.org/heimdall/ws/"),
-            "wss://ptt.example.org/heimdall/ws"
+            server_url("wss://ptt.example.org/hermod/ws/"),
+            "wss://ptt.example.org/hermod/ws"
         );
         assert_eq!(server_url("[::1]"), "ws://[::1]:7373/ws");
         assert_eq!(server_url("[::1]:8000"), "ws://[::1]:8000/ws");

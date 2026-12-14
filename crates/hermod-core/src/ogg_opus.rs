@@ -42,7 +42,7 @@ pub fn file(packets: &[Vec<u8>]) -> Option<Vec<u8>> {
         writer
             .write_packet(head, SERIAL, PacketWriteEndInfo::EndPage, 0)
             .ok()?;
-        let vendor = b"Heimdall";
+        let vendor = b"Hermod";
         let mut tags = b"OpusTags".to_vec();
         tags.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
         tags.extend_from_slice(vendor);

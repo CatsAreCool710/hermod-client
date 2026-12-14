@@ -70,7 +70,7 @@ async fn run(
 ) -> Result<(), ashpd::Error> {
     let portal = GlobalShortcuts::new().await?;
     let session = portal.create_session().await?;
-    let shortcut = NewShortcut::new(TALK, "Talk in Heimdall (hold to talk)");
+    let shortcut = NewShortcut::new(TALK, "Talk in Hermod (hold to talk)");
     let bound = portal
         .bind_shortcuts(&session, &[shortcut], None)
         .await?

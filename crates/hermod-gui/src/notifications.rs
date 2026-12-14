@@ -1,14 +1,14 @@
 //! Desktop notifications: a message, a reaction to yours, a nudge, a
-//! contact request or an invitation, while Heimdall's window is not in
+//! contact request or an invitation, while Hermod's window is not in
 //! front. Windows shows them as toasts, Linux through the desktop's
-//! notification service. They make no sound: Heimdall's own sounds play.
+//! notification service. They make no sound: Hermod's own sounds play.
 
 /// Who the notifications come from, as Windows knows the app.
 #[cfg(windows)]
 const APP_ID: &str = "Hermod.PushToTalk";
 
 /// Tells Windows the app's name for its notifications, under the user's
-/// own settings, so they say Heimdall. The uninstaller takes it away.
+/// own settings, so they say Hermod. The uninstaller takes it away.
 pub fn register() {
     #[cfg(windows)]
     {
@@ -17,7 +17,7 @@ pub fn register() {
         let path = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
         match RegKey::predef(HKEY_CURRENT_USER).create_subkey(path) {
             Ok((key, _)) => {
-                if let Err(e) = key.set_value("DisplayName", &"Heimdall") {
+                if let Err(e) = key.set_value("DisplayName", &"Hermod") {
                     tracing::debug!("could not name the app for notifications: {e}");
                 }
             }
@@ -36,7 +36,7 @@ pub fn show(title: &str, body: &str) {
     let body = quick_xml::escape::escape(body.as_str()).into_owned();
     std::thread::spawn(move || {
         let mut n = notify_rust::Notification::new();
-        n.summary(&title).body(&body).appname("Heimdall");
+        n.summary(&title).body(&body).appname("Hermod");
         #[cfg(windows)]
         n.app_id(APP_ID);
         if let Err(e) = n.show() {

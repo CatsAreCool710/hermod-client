@@ -3,7 +3,7 @@
 //! Each style has its own sounds for talking: a radio's talk permit, roger
 //! beep and squelch tail, say. The radio styles use the soft style's sounds
 //! for the rest (messages, contacts and the like), and classic plays the
-//! beeps Heimdall first had. A sound pack (see [`crate::sounds`]) can still
+//! beeps Hermod first had. A sound pack (see [`crate::sounds`]) can still
 //! change any sound; the style plays the ones it does not.
 //!
 //! The sounds are made, with how each is felt, by
@@ -39,7 +39,7 @@ pub enum SoundStyle {
     Digital,
     /// Gentle plucks, tones and sweeps, with no radio in them.
     Soft,
-    /// Plain beeps, as Heimdall first had.
+    /// Plain beeps, as Hermod first had.
     Classic,
 }
 
@@ -82,7 +82,7 @@ impl SoundStyle {
                 "A digital radio: short chirps, and a warbled squawk as others start and stop"
             }
             SoundStyle::Soft => "Gentle plucks and tones, with no radio sounds",
-            SoundStyle::Classic => "Plain beeps, Heimdall's original sounds",
+            SoundStyle::Classic => "Plain beeps, Hermod's original sounds",
         }
     }
 
@@ -137,7 +137,7 @@ pub fn current() -> SoundStyle {
     SoundStyle::named(&crate::audio_settings::get().sound_style).unwrap_or_default()
 }
 
-/// Plays a style from now on, in every Heimdall app on this computer, and
+/// Plays a style from now on, in every Hermod app on this computer, and
 /// plays its "You can talk" to hear it.
 pub fn choose(style: SoundStyle) -> anyhow::Result<()> {
     crate::audio_settings::update(|s| {

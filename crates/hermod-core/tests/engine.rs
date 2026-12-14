@@ -209,7 +209,7 @@ async fn discovery_finds_the_server_for_a_domain() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_page_that_is_not_heimdall_is_refused() {
+async fn a_page_that_is_not_hermod_is_refused() {
     let addr = start_server().await;
     // The server's root page is plain text, not a discovery document.
     assert!(
@@ -362,7 +362,7 @@ async fn starting_while_talking_keeps_the_turn_on() {
 }
 
 /// A turn a script starts through the control socket says so, and what
-/// only the program running Heimdall may do is refused.
+/// only the program running Hermod may do is refused.
 #[tokio::test(flavor = "multi_thread")]
 async fn scripted_turns_are_marked_and_account_commands_refused() {
     let server = start_server().await;
@@ -3125,7 +3125,7 @@ async fn one_account_s_keys_open_in_one_app_at_a_time() {
     // A second app on the same keys is turned away, and says why.
     let mut again = Client::start_with(kim_login());
     again
-        .wait(|e| matches!(e, Event::Closed(why) if why.contains("open in another Heimdall app")))
+        .wait(|e| matches!(e, Event::Closed(why) if why.contains("open in another Hermod app")))
         .await;
     // Once the first has closed, the keys open again.
     kim.send(Command::Quit);
@@ -4160,7 +4160,7 @@ async fn asked_to_keep_trying_a_first_connection_waits_for_the_server() {
     let mut server = start_server().await;
     server.kill();
     let dir = tempfile::tempdir().unwrap();
-    // As Heimdall in the background starts: perhaps before the network.
+    // As Hermod in the background starts: perhaps before the network.
     let mut kim = Client::start_with(Login {
         server: server.to_string(),
         username: "Kim".into(),

@@ -10,7 +10,7 @@
 //! Crash files hold the panic's text and code locations, nothing else: no
 //! address, key, message or login.
 //!
-//! On its next start the app asks [`unseen`] once, and says that Heimdall
+//! On its next start the app asks [`unseen`] once, and says that Hermod
 //! closed unexpectedly if a crash file is newer than the last one it told
 //! of.
 
@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 /// What the apps say on the start after a crash. The desktop app adds a
 /// button to open the folder; the terminal clients add the folder's path.
 pub const NOTICE: &str =
-    "Heimdall closed unexpectedly last time. A crash report is in the log folder.";
+    "Hermod closed unexpectedly last time. A crash report is in the log folder.";
 
 /// Crash files kept; older ones are deleted when a new one is noticed.
 const KEEP: usize = 10;
@@ -183,7 +183,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let logs = dir.path().join("logs");
         assert_eq!(unseen_in(&logs), None);
-        install_in("heimdall-test", Some(logs.clone()));
+        install_in("hermod-test", Some(logs.clone()));
         let panicked = std::thread::Builder::new()
             .name("crash-test".into())
             .spawn(|| panic!("a deliberate panic, for the test"))
@@ -201,7 +201,7 @@ mod tests {
             .unwrap_or_else(|| panic!("no crash file for the panic among {files:?}"));
         assert!(text.contains("crash.rs"), "{text}");
         assert!(text.contains("thread: crash-test"), "{text}");
-        assert!(text.contains("heimdall-test "), "{text}");
+        assert!(text.contains("hermod-test "), "{text}");
         assert!(text.contains("backtrace:"), "{text}");
 
         // Told of once; not again until there is a newer one.

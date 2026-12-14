@@ -486,8 +486,8 @@ pub(crate) fn settings_dialog(app: &Shared) {
     paged.text(
         0,
         &match global {
-            Some(name) => format!("Global push-to-talk key: {name}. It talks from any app, with Heimdall in the background too."),
-            None => "No global push-to-talk key: the push-to-talk key works only in Heimdall's window.".to_string(),
+            Some(name) => format!("Global push-to-talk key: {name}. It talks from any app, with Hermod in the background too."),
+            None => "No global push-to-talk key: the push-to-talk key works only in Hermod's window.".to_string(),
         },
     );
     paged.command(0, "&Global push-to-talk key...", app, crate::ID_GLOBAL_KEY);
@@ -511,7 +511,7 @@ pub(crate) fn settings_dialog(app: &Shared) {
     let notify_now = app.borrow().notifications;
     let notify = paged.check(
         5,
-        "Show desktop &notifications when Heimdall is not in front",
+        "Show desktop &notifications when Hermod is not in front",
         notify_now,
     );
     paged.text(
@@ -539,7 +539,7 @@ pub(crate) fn settings_dialog(app: &Shared) {
     }
     paged.text(
         2,
-        "Playing missed voice messages from contacts is kept with your account, for every device you use. When Heimdall connects, the voice messages from contacts that you missed play one after another, oldest first. Talking or Stop playing ends that, and the rest stay missed. Voice messages in channels never play by themselves.",
+        "Playing missed voice messages from contacts is kept with your account, for every device you use. When Hermod connects, the voice messages from contacts that you missed play one after another, oldest first. Talking or Stop playing ends that, and the rest stay missed. Voice messages in channels never play by themselves.",
     );
     sounds_page(&paged, 3, app);
 
@@ -569,7 +569,7 @@ pub(crate) fn settings_dialog(app: &Shared) {
 
     let scripting = paged.check(
         7,
-        "&Let scripts and other programs control Heimdall",
+        "&Let scripts and other programs control Hermod",
         control_socket,
     );
     paged.text(
@@ -581,7 +581,7 @@ pub(crate) fn settings_dialog(app: &Shared) {
         "Off",
         "Normal",
         "Detailed, for bug reports",
-        "Everything (trace), until Heimdall next starts",
+        "Everything (trace), until Hermod next starts",
     ];
     let level_at = match logs::level() {
         logs::Level::Off => 0,
@@ -592,7 +592,7 @@ pub(crate) fn settings_dialog(app: &Shared) {
     let level = paged.choice(8, "Diagnostic &log", &level_names, level_at);
     paged.text(
         8,
-        "The log stays on this computer. A detailed log names your conversations, so share it only with someone you trust. Everything is for hunting one bug: it logs every step, grows fast, and goes back to Normal when Heimdall next starts. To send the logs with a bug report, use Help, Save a diagnostic report.",
+        "The log stays on this computer. A detailed log names your conversations, so share it only with someone you trust. Everything is for hunting one bug: it logs every step, grows fast, and goes back to Normal when Hermod next starts. To send the logs with a bug report, use Help, Save a diagnostic report.",
     );
     paged.command(8, "Open the log &folder", app, crate::ID_LOG_FOLDER);
 
@@ -600,17 +600,17 @@ pub(crate) fn settings_dialog(app: &Shared) {
     let tray_checks = {
         paged.text(
             10,
-            "Heimdall can keep running in the notification area, beside the clock, with its window hidden. Starting Heimdall again, or choosing its icon there, brings the window back; File, Quit closes it.",
+            "Hermod can keep running in the notification area, beside the clock, with its window hidden. Starting Hermod again, or choosing its icon there, brings the window back; File, Quit closes it.",
         );
         (
             paged.check(
                 10,
-                "&Closing the window (Alt+F4) puts Heimdall in the notification area",
+                "&Closing the window (Alt+F4) puts Hermod in the notification area",
                 tray.close,
             ),
             paged.check(
                 10,
-                "&Minimizing puts Heimdall in the notification area",
+                "&Minimizing puts Hermod in the notification area",
                 tray.minimize,
             ),
             paged.check(
@@ -621,9 +621,9 @@ pub(crate) fn settings_dialog(app: &Shared) {
             paged.check(
                 10,
                 if cfg!(windows) {
-                    "Start Heimdall when I &log in to Windows"
+                    "Start Hermod when I &log in to Windows"
                 } else {
-                    "Start Heimdall when I &log in"
+                    "Start Hermod when I &log in"
                 },
                 crate::autostart::is_on(),
             ),
@@ -654,9 +654,9 @@ pub(crate) fn settings_dialog(app: &Shared) {
             if login != crate::autostart::is_on() {
                 match crate::autostart::set(login) {
                     Ok(()) => a.say(if login {
-                        "Heimdall starts when you log in."
+                        "Hermod starts when you log in."
                     } else {
-                        "Heimdall no longer starts when you log in."
+                        "Hermod no longer starts when you log in."
                     }),
                     Err(e) => a.say(&format!("Could not change starting at login: {e}")),
                 }
@@ -803,7 +803,7 @@ fn audio_page(paged: &Paged, input: usize, output: usize) -> AudioChoices {
     let (output_volume, output_volumes) = volume_choice(
         paged,
         output,
-        "V&olume of everything Heimdall plays",
+        "V&olume of everything Hermod plays",
         now.output_volume,
         hermod_core::audio_settings::MAX_OUTPUT_VOLUME,
     );
@@ -926,7 +926,7 @@ fn audio_page(paged: &Paged, input: usize, output: usize) -> AudioChoices {
     );
     paged.text(
         output,
-        "These apply to every Heimdall app on this computer. A device that is not connected is remembered, and used again when it is back; the default plays meanwhile. Each conversation's own volume and voice mute are in Conversations, Conversation settings.",
+        "These apply to every Hermod app on this computer. A device that is not connected is remembered, and used again when it is back; the default plays meanwhile. Each conversation's own volume and voice mute are in Conversations, Conversation settings.",
     );
     AudioChoices {
         microphone,
@@ -1777,7 +1777,7 @@ pub(crate) fn warning_box(app: &Shared, text: &str) {
         .w
         .activity
         .append_text(&format!("Warning: {text}\n"));
-    MessageDialog::builder(&frame, text, "Heimdall: warning")
+    MessageDialog::builder(&frame, text, "Hermod: warning")
         .with_style(MessageDialogStyle::OK | MessageDialogStyle::IconWarning)
         .build()
         .show_modal();

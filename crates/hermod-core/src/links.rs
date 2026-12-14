@@ -545,8 +545,8 @@ pub fn device_label() -> String {
         .map(|h| h.trim().to_string())
         .filter(|h| !h.is_empty());
     match host {
-        Some(host) => format!("Heimdall on {host}"),
-        None => "Heimdall desktop".to_string(),
+        Some(host) => format!("Hermod on {host}"),
+        None => "Hermod desktop".to_string(),
     }
 }
 
@@ -576,7 +576,7 @@ mod platform {
             return Ok(());
         }
         let (key, _) = hkcu.create_subkey(path).map_err(|e| e.to_string())?;
-        key.set_value("", &"URL:Heimdall link")
+        key.set_value("", &"URL:Hermod link")
             .map_err(|e| e.to_string())?;
         key.set_value("URL Protocol", &"")
             .map_err(|e| e.to_string())?;
@@ -597,7 +597,7 @@ mod platform {
         let file = format!("{dir}/hermod-links.desktop");
         let exec = super::desktop_exec(exe);
         let desktop = format!(
-            "[Desktop Entry]\nType=Application\nName=Heimdall\nComment=Push-to-talk\nExec={exec} %u\n\
+            "[Desktop Entry]\nType=Application\nName=Hermod\nComment=Push-to-talk\nExec={exec} %u\n\
              NoDisplay=true\nMimeType=x-scheme-handler/hermod;\n"
         );
         if std::fs::read_to_string(&file).ok().as_deref() == Some(desktop.as_str()) {
@@ -688,7 +688,7 @@ pub fn ipc_service() -> String {
     }
 }
 
-/// Without a runtime folder: `heimdall-USER` in the temporary folder, made
+/// Without a runtime folder: `hermod-USER` in the temporary folder, made
 /// only this user can open. `None` if one by that name is someone else's
 /// or open to others.
 #[cfg(unix)]
@@ -741,7 +741,7 @@ pub fn link_server_host(server: &str, address: &str) -> Result<String, String> {
         "ws" => Err(format!(
             "The link would connect to {host} without encryption, so it was not used."
         )),
-        _ => Err("The link's server is not a Heimdall server address.".to_string()),
+        _ => Err("The link's server is not a Hermod server address.".to_string()),
     }
 }
 
@@ -814,7 +814,7 @@ fn link_in(text: &str) -> Option<&str> {
         })
 }
 
-/// Reads any Heimdall link in pasted text: a login link, a server
+/// Reads any Hermod link in pasted text: a login link, a server
 /// invitation or a channel link. `None` if there is none, or it is not
 /// one this version knows.
 pub fn parse_link(text: &str) -> Option<HermodLink> {
@@ -1075,13 +1075,13 @@ mod tests {
     #[test]
     fn portable_copies_have_their_own_instance_name() {
         assert_eq!(instance_name_for(None), "HermodPushToTalk");
-        let a = instance_name_for(Some(Path::new("/media/stick/Heimdall/data")));
-        let b = instance_name_for(Some(Path::new("/home/kim/Heimdall/data")));
+        let a = instance_name_for(Some(Path::new("/media/stick/Hermod/data")));
+        let b = instance_name_for(Some(Path::new("/home/kim/Hermod/data")));
         assert!(a.starts_with("HermodPushToTalk-") && a.len() == "HermodPushToTalk-".len() + 8);
         assert_ne!(a, b);
         assert_eq!(
             a,
-            instance_name_for(Some(Path::new("/media/stick/Heimdall/data")))
+            instance_name_for(Some(Path::new("/media/stick/Hermod/data")))
         );
     }
 

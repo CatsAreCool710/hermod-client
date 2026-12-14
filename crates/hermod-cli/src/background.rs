@@ -1,5 +1,5 @@
-//! Heimdall without the input line: one-shot commands given after the
-//! program's name, and the daemon that runs Heimdall in the background
+//! Hermod without the input line: one-shot commands given after the
+//! program's name, and the daemon that runs Hermod in the background
 //! (from a terminal, or as a systemd user service) with no desktop.
 
 use std::io::IsTerminal;
@@ -32,18 +32,18 @@ const MOST: Duration = Duration::from_secs(10);
 /// The daemon's exit status when starting it again would not help until
 /// someone does something: it has no login it can use (log in with
 /// `hermod-cli login`), the server turned the account away, or another
-/// Heimdall serves the socket. The systemd unit does not restart it then.
+/// Hermod serves the socket. The systemd unit does not restart it then.
 const GIVE_UP: u8 = 3;
 
-const NOT_RUNNING: &str = "Heimdall is not running here. Start it with hermod-cli daemon, or systemctl --user start hermod.service, or run hermod-cli on its own to log in.";
+const NOT_RUNNING: &str = "Hermod is not running here. Start it with hermod-cli daemon, or systemctl --user start hermod.service, or run hermod-cli on its own to log in.";
 
 /// What a one-shot command heard, besides the session's state.
 #[derive(Default)]
 struct Heard {
-    /// Said before the command went: why Heimdall cannot do it, perhaps.
+    /// Said before the command went: why Hermod cannot do it, perhaps.
     before: Vec<String>,
     closed: Option<String>,
-    /// The command was turned down: only the program running Heimdall
+    /// The command was turned down: only the program running Hermod
     /// may do it.
     refused: bool,
     /// What the engine last said of talking, after the command went, and
@@ -52,7 +52,7 @@ struct Heard {
     talking_to: Option<Target>,
 }
 
-/// Runs the command given after the program's name through the Heimdall
+/// Runs the command given after the program's name through the Hermod
 /// already running, prints what comes of it, and ends.
 pub(crate) fn one_shot(args: &Args) -> ExitCode {
     let line = args.words.join(" ");
@@ -62,14 +62,14 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
     let (with_words, wants_words) = recovery(&line);
     if with_words || wants_words {
         err!(
-            "Recovery keys are never accepted on the command line, where the shell's history and other programs can see them. Recover in the program running Heimdall: for Heimdall in the background, stop it ({STOP_BACKGROUND}), run hermod-cli on its own and type account recover; it asks for your recovery key without showing it."
+            "Recovery keys are never accepted on the command line, where the shell's history and other programs can see them. Recover in the program running Hermod: for Hermod in the background, stop it ({STOP_BACKGROUND}), run hermod-cli on its own and type account recover; it asks for your recovery key without showing it."
         );
         return ExitCode::FAILURE;
     }
     match first.as_deref() {
         Some("quit" | "exit" | "q") => {
             err!(
-                "hermod-cli quit does nothing on its own: it would only end this command. To stop Heimdall running in the background: {STOP_BACKGROUND}, or Control+C where hermod-cli daemon runs."
+                "hermod-cli quit does nothing on its own: it would only end this command. To stop Hermod running in the background: {STOP_BACKGROUND}, or Control+C where hermod-cli daemon runs."
             );
             return ExitCode::FAILURE;
         }
@@ -135,7 +135,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
                 }
             }
             // Only what answers a command: not other people's messages or
-            // turns, nor what other programs working Heimdall do.
+            // turns, nor what other programs working Hermod do.
             let answers = !quiet
                 && matches!(
                     event,
@@ -182,7 +182,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
     };
 
     // The conversation list, so names can be found; or the end, from a
-    // Heimdall that cannot run (as when systemd started it with no login).
+    // Hermod that cannot run (as when systemd started it with no login).
     let start = Instant::now();
     while start.elapsed() < CATCH_UP {
         std::thread::sleep(Duration::from_millis(50));
@@ -211,7 +211,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
         err!("{}", printable(text));
         *code = ExitCode::FAILURE;
     };
-    // Why the running Heimdall cannot do what needs the server now.
+    // Why the running Hermod cannot do what needs the server now.
     let offline = || {
         let h = heard.lock();
         let mut why = h.before.join(" ");
@@ -222,12 +222,12 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
             why.push_str(closed);
         }
         if why.is_empty() {
-            "Heimdall is running here but not connected to its server now; it keeps trying. Try again in a moment.".to_string()
+            "Hermod is running here but not connected to its server now; it keeps trying. Try again in a moment.".to_string()
         } else {
-            format!("Heimdall is running here but cannot do that now. {why}")
+            format!("Hermod is running here but cannot do that now. {why}")
         }
     };
-    // All but help and what is done here needs the running Heimdall
+    // All but help and what is done here needs the running Hermod
     // connected, and the lists it has then.
     let here = matches!(
         input,
@@ -261,7 +261,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
             wait = true;
         }
         Input::Stop => remote.send(Command::TalkStop),
-        // Chooses it in the program running Heimdall: talk on, and key
+        // Chooses it in the program running Hermod: talk on, and key
         // bindings that name no conversation, go there.
         Input::Go(target) => {
             remote.send(Command::Select(Some(target.clone())));
@@ -296,7 +296,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
         Input::Missed => missed(&state.lock()),
         Input::Sounds(arg) => {
             out!("{}", printable(&sounds::command(&arg)));
-            out!("Heimdall uses the new sounds once it starts again.");
+            out!("Hermod uses the new sounds once it starts again.");
         }
         Input::Audio(arg) => {
             let deafened = state.lock().deafened;
@@ -370,7 +370,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
         Input::Engine(command) | Input::Confirm(command, _) if !control::allowed(&command) => fail(
             &mut code,
             &format!(
-                "{} For Heimdall running in the background, stop it ({STOP_BACKGROUND}), then run hermod-cli on its own.",
+                "{} For Hermod running in the background, stop it ({STOP_BACKGROUND}), then run hermod-cli on its own.",
                 control::ONLY_WHERE_RUNNING
             ),
         ),
@@ -417,7 +417,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
         Input::ChangePassword | Input::ForgetDevice(_) => fail(
             &mut code,
             &format!(
-                "Changing the password and logging out other devices are done in the program running Heimdall. For Heimdall running in the background, stop it ({STOP_BACKGROUND}), then run hermod-cli on its own; account devices lists them here."
+                "Changing the password and logging out other devices are done in the program running Hermod. For Hermod running in the background, stop it ({STOP_BACKGROUND}), then run hermod-cli on its own; account devices lists them here."
             ),
         ),
         Input::PasteLink if !std::io::stdin().is_terminal() => fail(
@@ -450,14 +450,14 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
         }
         Input::Log(level) => {
             Saved::update(|s| s.log = level.name().to_string());
-            // The Heimdall running here sets it at once.
+            // The Hermod running here sets it at once.
             remote.send(Command::Log(level));
             out!("{}", crate::app::log_set(level));
         }
         Input::Login | Input::Logout => fail(
             &mut code,
             &format!(
-                "To log in, run hermod-cli login. To log out, stop Heimdall ({STOP_BACKGROUND}, or quit the program running it), then run hermod-cli and type account logout."
+                "To log in, run hermod-cli login. To log out, stop Hermod ({STOP_BACKGROUND}, or quit the program running it), then run hermod-cli and type account logout."
             ),
         ),
         Input::Quit => {}
@@ -555,14 +555,14 @@ fn give_up(hub: &Hub, text: &str) -> ExitCode {
     ExitCode::from(GIVE_UP)
 }
 
-/// Runs Heimdall in the background with the saved login, serving the
+/// Runs Hermod in the background with the saved login, serving the
 /// control socket, until stopped.
 ///
 /// A connection that is lost, a server that restarts, and a first
 /// connection that fails are the engine's to get back
 /// ([`hermod_core::engine::run`]): it keeps trying for as long as this
 /// runs. Only a session the engine itself gives up on comes back here:
-/// a login the server refuses stops Heimdall with [`GIVE_UP`], so systemd
+/// a login the server refuses stops Hermod with [`GIVE_UP`], so systemd
 /// does not start it again and again; anything else is started anew
 /// after a pause.
 pub(crate) fn daemon(args: &Args) -> ExitCode {
@@ -578,7 +578,7 @@ pub(crate) fn daemon(args: &Args) -> ExitCode {
     let hub = match hub {
         Ok(h) => h,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            err!("Heimdall is already running here: {e}.");
+            err!("Hermod is already running here: {e}.");
             return ExitCode::from(GIVE_UP);
         }
         Err(e) => {
@@ -594,7 +594,7 @@ pub(crate) fn daemon(args: &Args) -> ExitCode {
     if !address.contains('@') {
         return give_up(
             &hub,
-            "Heimdall in the background has no login yet. Log in once with hermod-cli login name@example.org; Heimdall in the background uses that login when it next starts.",
+            "Hermod in the background has no login yet. Log in once with hermod-cli login name@example.org; Hermod in the background uses that login when it next starts.",
         );
     }
 
@@ -619,7 +619,7 @@ pub(crate) fn daemon(args: &Args) -> ExitCode {
             return give_up(
                 &hub,
                 &format!(
-                    "Heimdall in the background has no login for {address}. Log in once with hermod-cli login {address}; Heimdall in the background uses that login when it next starts."
+                    "Hermod in the background has no login for {address}. Log in once with hermod-cli login {address}; Hermod in the background uses that login when it next starts."
                 ),
             );
         }
@@ -709,7 +709,7 @@ pub(crate) fn daemon(args: &Args) -> ExitCode {
                 return give_up(
                     &hub,
                     &format!(
-                        "The server refused the login for {address}: it is no longer valid. Log in again with hermod-cli login {address}; Heimdall in the background uses that login when it next starts."
+                        "The server refused the login for {address}: it is no longer valid. Log in again with hermod-cli login {address}; Hermod in the background uses that login when it next starts."
                     ),
                 );
             }
@@ -720,15 +720,15 @@ pub(crate) fn daemon(args: &Args) -> ExitCode {
                 return give_up(
                     &hub,
                     &format!(
-                        "The server refused the login for {address} for now, as its message says. The login is still saved: once that is sorted out, start Heimdall again (systemctl --user restart hermod.service)."
+                        "The server refused the login for {address} for now, as its message says. The login is still saved: once that is sorted out, start Hermod again (systemctl --user restart hermod.service)."
                     ),
                 );
             }
             Note::Closed { .. } => {}
             Note::Gone => {
-                err!("Heimdall stopped unexpectedly.");
+                err!("Hermod stopped unexpectedly.");
                 hub.publish(&Event::Closed(
-                    "Heimdall in the background stopped unexpectedly; restarting.".into(),
+                    "Hermod in the background stopped unexpectedly; restarting.".into(),
                 ));
             }
         }
