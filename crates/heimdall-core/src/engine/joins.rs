@@ -234,6 +234,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     continue;
                 }
                 Verdict::Keep => {
+                    // Let in by a link: a guest pass the account signed
+                    // before is not the last word on it. The ticket a
+                    // move carried is no new link: every member who
+                    // followed the move signs for it, guests too.
+                    let note = JoinNote::from_bytes(&joined.note);
+                    if let (Some(record), Some(accept)) = (note.ticket, note.accept)
+                        && !self
+                            .vault
+                            .move_passes
+                            .get(id)
+                            .is_some_and(|pass| pass.record.hash == record.hash)
+                    {
+                        self.rejoined(id, &accept.address, accept.at);
+                    }
                     out.extend(self.join_taken(id, &who));
                     continue;
                 }
@@ -363,6 +377,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.join_accepts.remove(id);
         let with_ticket = self.ticket_joins.remove(id).is_some();
         self.passes.remove(id);
+        self.forget_joins(id);
         self.keys.forget(id);
         // Said here: not again when the channel does not open.
         self.ticket_said.insert(id.to_string());

@@ -23,12 +23,15 @@
 //! brought the account into the encrypted group. This device holds the
 //! account to listening on that signature, checked against the
 //! account's key, until the channel's signed rules say an admin made
-//! the account a full member since. It keeps what it was handed while
-//! the channel is open: a server that stops naming the account frees
-//! nobody. What the account signed names the room. When the channel
-//! moves to a new key, the Admin's device that moves it lists the
-//! account as a Listener in the new room's signed rules
-//! ([`Session::try_move`]), and that is what holds it there.
+//! the account a full member since. It keeps what it was handed from
+//! one connection to the next: a server that ends the connection and
+//! then stops naming the account frees nobody. What the account signed
+//! names the room. When the channel moves to a new key, the Admin's
+//! device that moves it lists the account as a Listener in the new
+//! room's signed rules ([`Session::try_move`]), and each device that
+//! followed the move still holds the account to what it signed for the
+//! room the channel left. A guest's pass is held through a move the
+//! same way.
 
 use std::time::{Duration, Instant};
 
@@ -62,17 +65,16 @@ const MOST_NAMED: usize = 5000;
 /// the newest count.
 const JOINS_EACH: usize = 4;
 
+/// Most rooms a channel moved from that what an account signed for
+/// still counts in.
+const ROOMS_BACK: usize = 16;
+
 /// What the server that hosts a channel said of its guests and of those
 /// who joined it with a listen-only ticket, and what this device said
 /// of that to its user.
 #[derive(Default)]
 pub(super) struct Passes {
     guests: Vec<GuestInfo>,
-    /// What accounts signed to join with a ticket, as the server handed
-    /// it on, checked or not: the newest that checks out says whether
-    /// its account joined to listen only
-    /// ([`Session::ticket_listener`]).
-    joins: Vec<JoinAccept>,
     /// Guests whose passes ended: the address, when this device heard,
     /// and when the guest signed for the pass. Taken out of the group.
     ended: Vec<(String, Instant, u64)>,
@@ -149,11 +151,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// word alone makes nobody a Listener, and frees nobody. Nor does
     /// anything the account signs later free it.
     pub(super) fn ticket_listener(&self, id: &str, address: &str) -> bool {
-        let Some(p) = self.passes.get(id) else {
+        let Some(joins) = self.kept.joins.get(id) else {
             return false;
         };
-        if !p
-            .joins
+        if !joins
             .iter()
             .any(|a| a.listener && same_address(&a.address, address))
         {
@@ -161,8 +162,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let keys = self.signing_keys(address);
         listens_by_ticket(
-            &p.joins,
-            id,
+            joins,
+            &self.rooms_back(id),
             address,
             &keys,
             self.channel_rules(id).as_ref(),
@@ -172,11 +173,70 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Keeps what an account signed to join room `id` with a ticket, as
     /// the server that hosts it handed it on. Nothing is believed of it
     /// here: [`Session::ticket_listener`] checks it when it counts.
+    /// It is kept from one connection to the next
+    /// ([`super::Kept::joins`]): a server that ends the connection and
+    /// then hands it on no more frees nobody.
     pub(super) fn joined_with(&mut self, id: &str, accept: JoinAccept) {
-        keep_join(
-            &mut self.passes.entry(id.to_string()).or_default().joins,
-            accept,
-        );
+        keep_join(self.kept.joins.entry(id.to_string()).or_default(), accept);
+    }
+
+    /// Forgets what accounts signed to join room `id`: this account is
+    /// out of it.
+    pub(super) fn forget_joins(&mut self, id: &str) {
+        self.kept.joins.remove(id);
+        self.kept.rejoined.remove(id);
+    }
+
+    /// Room `id` and the rooms its channel moved from to get there,
+    /// newest first, as this device followed the moves: what an
+    /// account signed to join one of them holds it in the channel.
+    pub(super) fn rooms_back(&self, id: &str) -> Vec<String> {
+        let mut rooms = vec![id.to_string()];
+        while rooms.len() < ROOMS_BACK {
+            match rooms.last().and_then(|r| self.kept.moved_from.get(r)) {
+                Some(old) if !rooms.contains(old) => rooms.push(old.clone()),
+                _ => break,
+            }
+        }
+        rooms
+    }
+
+    /// The channel in room `old` moved to room `new`: what accounts
+    /// signed to join it, and who joined it since, go along.
+    pub(super) fn joins_moved(&mut self, old: &str, new: &str) {
+        self.kept
+            .moved_from
+            .insert(new.to_string(), old.to_string());
+        if let Some(joins) = self.kept.joins.remove(old) {
+            let to = self.kept.joins.entry(new.to_string()).or_default();
+            for accept in joins {
+                keep_join(to, accept);
+            }
+        }
+        if let Some(rejoined) = self.kept.rejoined.remove(old) {
+            self.kept
+                .rejoined
+                .entry(new.to_string())
+                .or_default()
+                .extend(rejoined);
+        }
+    }
+
+    /// This device let the account at `address` into room `id`'s group
+    /// by a link that checks out, which it signed for at `at`. The
+    /// ticket a move carried is not counted: every member who followed
+    /// the move signs for it, guests too.
+    pub(super) fn rejoined(&mut self, id: &str, address: &str, at: u64) {
+        let list = self.kept.rejoined.entry(id.to_string()).or_default();
+        let key = heimdall_proto::account_key(address);
+        if list.iter().any(|(a, t)| *a == key && *t >= at) {
+            return;
+        }
+        list.retain(|(a, _)| *a != key);
+        if list.len() >= MOST_NAMED {
+            list.remove(0);
+        }
+        list.push((key, at));
     }
 
     /// Whether nothing new is taken from the account at `address` in
@@ -373,6 +433,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let me = self.address.clone();
         let now = Instant::now();
         let clock = super::unix_now();
+        let rooms = self.rooms_back(id);
+        let rejoined = self.kept.rejoined.get(id).cloned().unwrap_or_default();
         let mut out_of_group = Vec::new();
         for accept in accepted.into_iter().take(MOST_NAMED) {
             let address = one_line(&accept.address, 320).to_lowercase();
@@ -380,9 +442,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 || staff.iter().any(|a| same_address(&a.address, &address))
                 || !pass_is_over(
                     &accept,
-                    id,
+                    &rooms,
                     &self.identity_keys(&address),
-                    rules.as_ref(),
+                    (rules.as_ref(), &rejoined),
                     clock,
                 )
             {
@@ -403,7 +465,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let any = !out_of_group.is_empty();
         for (address, signed) in out_of_group {
-            p.joins.retain(|l| !same_address(&l.address, &address));
+            if let Some(joins) = self.kept.joins.get_mut(id) {
+                joins.retain(|l| !same_address(&l.address, &address));
+            }
             if !p.ended.iter().any(|(a, ..)| same_address(a, &address)) {
                 p.ended.push((address, now, signed));
             }
@@ -429,6 +493,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             r.opened = false;
         }
         self.passes.remove(id);
+        self.forget_joins(id);
         self.key_moves.remove(id);
         // Said here: not again when the channel does not open.
         self.ticket_said.insert(id.to_string());
@@ -665,10 +730,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let mut known: Vec<String> = Vec::new();
         let members = self.keys.members(id).into_iter().map(|m| m.address);
         let signed = self
-            .passes
+            .kept
+            .joins
             .get(id)
             .into_iter()
-            .flat_map(|p| p.joins.iter().map(|a| a.address.to_lowercase()));
+            .flat_map(|j| j.iter().map(|a| a.address.to_lowercase()));
         for address in members.chain(signed) {
             if !known.iter().any(|k| same_address(k, &address)) {
                 known.push(address);
@@ -726,16 +792,39 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 /// the account by, the time signed for is over and has not been for
 /// more than a day, and `rules`, the channel's, do not say that an
 /// admin made the guest a member since.
+///
+/// The signature may be for one of `rooms`: the room the channel is in
+/// and those it moved from. A guest signed for the room the channel
+/// was in when they joined, and a move carries them along. And
+/// `rejoined`, who this device let in by a link since, as addresses
+/// are compared and when they signed for it, says the pass is not the
+/// last word: an account that joined again after it is not put out by
+/// the old pass played again.
 fn pass_is_over(
     accept: &JoinAccept,
-    room: &str,
+    rooms: &[String],
     keys: &[Vec<u8>],
-    rules: Option<&heimdall_proto::moderation::Policy>,
+    (rules, rejoined): (
+        Option<&heimdall_proto::moderation::Policy>,
+        &[(String, u64)],
+    ),
     now: u64,
 ) -> bool {
+    let account = heimdall_proto::account_key(&accept.address);
     accept.ended(now)
         && !rules.is_some_and(|r| r.keeps(&accept.address, accept.at))
-        && keys.iter().any(|key| accept.holds(room, key))
+        && !rejoined
+            .iter()
+            .any(|(a, at)| *a == account && *at > accept.at)
+        && signed_in(accept, rooms, keys)
+}
+
+/// Whether `accept` checks out against one of `keys` for one of
+/// `rooms`.
+fn signed_in(accept: &JoinAccept, rooms: &[String], keys: &[Vec<u8>]) -> bool {
+    rooms
+        .iter()
+        .any(|room| keys.iter().any(|key| accept.holds(room, key)))
 }
 
 /// Puts what an account signed to join a room among `joins`, what is
@@ -772,9 +861,10 @@ fn keep_join(joins: &mut Vec<JoinAccept>, accept: JoinAccept) {
     joins.push(accept);
 }
 
-/// Whether the account at `address` is held to listening in `room` by
-/// what it signed to join: of `joins`, what this device was handed,
-/// one of the account's that checks out against one of `keys`, the
+/// Whether the account at `address` is held to listening in a channel
+/// by what it signed to join: of `joins`, what this device was handed,
+/// one of the account's that checks out for one of `rooms`, the room
+/// the channel is in or one it moved from, against one of `keys`, the
 /// identity keys this device knows the account by, is for a
 /// listen-only ticket, and `rules`, the channel's, do not say that an
 /// admin made the account a full member since.
@@ -785,7 +875,7 @@ fn keep_join(joins: &mut Vec<JoinAccept>, accept: JoinAccept) {
 /// The staff's signature frees a Listener, and nothing else does.
 fn listens_by_ticket(
     joins: &[JoinAccept],
-    room: &str,
+    rooms: &[String],
     address: &str,
     keys: &[Vec<u8>],
     rules: Option<&heimdall_proto::moderation::Policy>,
@@ -794,7 +884,7 @@ fn listens_by_ticket(
         a.listener
             && same_address(&a.address, address)
             && !rules.is_some_and(|r| r.keeps(address, a.at))
-            && keys.iter().any(|key| a.holds(room, key))
+            && signed_in(a, rooms, keys)
     })
 }
 
@@ -832,7 +922,7 @@ mod tests {
         let at = 1_800_000_000;
         let listens = sam.sign_join_accept("room", "sam@example.org", &ticket(7), 0, true, at);
         let held = |joins: &[JoinAccept], keys: &[Vec<u8>], rules: Option<&Policy>| {
-            listens_by_ticket(joins, "room", "Sam@example.org", keys, rules)
+            listens_by_ticket(joins, &["room".to_string()], "Sam@example.org", keys, rules)
         };
         assert!(held(std::slice::from_ref(&listens), &keys, None));
         // Handed nothing, a server's word makes nobody a Listener.
@@ -919,7 +1009,7 @@ mod tests {
         assert_eq!(joins.len(), 1 + JOINS_EACH);
         assert!(listens_by_ticket(
             &joins,
-            "room",
+            &["room".to_string()],
             "sam@example.org",
             &keys,
             None
@@ -937,7 +1027,7 @@ mod tests {
         assert_eq!(listens, [at + 36, at + 37, at + 38, at + 39]);
         assert!(listens_by_ticket(
             &joins,
-            "room",
+            &["room".to_string()],
             "sam@example.org",
             &keys,
             None
@@ -961,28 +1051,64 @@ mod tests {
         let end = start + u64::from(hour);
         let signed =
             sam.sign_join_accept("room", "sam@example.org", &ticket(7), hour, false, start);
-        assert!(pass_is_over(&signed, "room", &keys, None, end));
-        assert!(pass_is_over(&signed, "room", &keys, None, end + 86_400));
+        assert!(pass_is_over(
+            &signed,
+            &["room".to_string()],
+            &keys,
+            (None, &[]),
+            end
+        ));
+        assert!(pass_is_over(
+            &signed,
+            &["room".to_string()],
+            &keys,
+            (None, &[]),
+            end + 86_400
+        ));
         // A device that pins an older key and knows the listed one too.
         let both = [other.identity_key(), sam.identity_key()];
-        assert!(pass_is_over(&signed, "room", &both, None, end));
+        assert!(pass_is_over(
+            &signed,
+            &["room".to_string()],
+            &both,
+            (None, &[]),
+            end
+        ));
 
         // The server names someone who signed for nothing, or hands on
         // a signature by a key that is not the account's.
-        assert!(!pass_is_over(&signed, "room", &[], None, end));
         assert!(!pass_is_over(
             &signed,
-            "room",
+            &["room".to_string()],
+            &[],
+            (None, &[]),
+            end
+        ));
+        assert!(!pass_is_over(
+            &signed,
+            &["room".to_string()],
             &[other.identity_key()],
-            None,
+            (None, &[]),
             end
         ));
         let forged =
             other.sign_join_accept("room", "sam@example.org", &ticket(7), hour, false, start);
-        assert!(!pass_is_over(&forged, "room", &keys, None, end));
+        assert!(!pass_is_over(
+            &forged,
+            &["room".to_string()],
+            &keys,
+            (None, &[]),
+            end
+        ));
         // What Sam signed for another channel, or what was changed
         // since: another account, a shorter pass, an earlier start.
-        assert!(!pass_is_over(&signed, "other room", &keys, None, end));
+        assert!(!pass_is_over(
+            &signed,
+            &["other room".to_string()],
+            &keys,
+            (None, &[]),
+            end
+        ));
         for changed in [
             JoinAccept {
                 address: "ana@example.org".into(),
@@ -997,16 +1123,46 @@ mod tests {
                 ..signed.clone()
             },
         ] {
-            assert!(!pass_is_over(&changed, "room", &keys, None, end));
+            assert!(!pass_is_over(
+                &changed,
+                &["room".to_string()],
+                &keys,
+                (None, &[]),
+                end
+            ));
         }
         // Not while the pass lasts, by this device's clock, whatever
         // the server's says. The clocks may be five minutes apart.
-        assert!(!pass_is_over(&signed, "room", &keys, None, start + 60));
-        assert!(!pass_is_over(&signed, "room", &keys, None, end - 301));
-        assert!(pass_is_over(&signed, "room", &keys, None, end - 300));
+        assert!(!pass_is_over(
+            &signed,
+            &["room".to_string()],
+            &keys,
+            (None, &[]),
+            start + 60
+        ));
+        assert!(!pass_is_over(
+            &signed,
+            &["room".to_string()],
+            &keys,
+            (None, &[]),
+            end - 301
+        ));
+        assert!(pass_is_over(
+            &signed,
+            &["room".to_string()],
+            &keys,
+            (None, &[]),
+            end - 300
+        ));
         // Nor more than a day after: a server that kept the signature
         // cannot use it against a member who joined again since.
-        assert!(!pass_is_over(&signed, "room", &keys, None, end + 86_401));
+        assert!(!pass_is_over(
+            &signed,
+            &["room".to_string()],
+            &keys,
+            (None, &[]),
+            end + 86_401
+        ));
         // Nor once the rules say an admin made the guest a member.
         let kept = |since| Policy {
             kept: vec![Listed {
@@ -1017,25 +1173,75 @@ mod tests {
         };
         assert!(!pass_is_over(
             &signed,
-            "room",
+            &["room".to_string()],
             &keys,
-            Some(&kept(start + 10)),
+            (Some(&kept(start + 10)), &[]),
             end
         ));
         // Someone kept long before, who came back as a guest, goes.
         assert!(pass_is_over(
             &signed,
-            "room",
+            &["room".to_string()],
             &keys,
-            Some(&kept(start - 86_400)),
+            (Some(&kept(start - 86_400)), &[]),
             end
         ));
         assert!(pass_is_over(
             &signed,
-            "room",
+            &["room".to_string()],
             &keys,
-            Some(&Policy::default()),
+            (Some(&Policy::default()), &[]),
             end
+        ));
+    }
+
+    /// A guest signed for the room the channel was in when they
+    /// joined. When the channel moves to a new key, the guest comes
+    /// along, and what they signed still ends their pass in the room
+    /// the channel moved to. Before, the signature was for another
+    /// room, so no device took the guest out. And an account that
+    /// joined again by a link after the pass, as a member, is not put
+    /// out by the old pass played again. Before, it was, for a day.
+    #[test]
+    fn a_pass_holds_through_a_move_and_not_after_joining_again() {
+        let sam = heimdall_e2ee::AccountSecret::generate();
+        let keys = [sam.identity_key()];
+        let (start, hour) = (1_800_000_000, 3600);
+        let end = start + u64::from(hour);
+        let signed = sam.sign_join_accept(
+            "old room",
+            "Sam@example.org",
+            &ticket(7),
+            hour,
+            false,
+            start,
+        );
+        let moved = ["room".to_string(), "old room".to_string()];
+        assert!(pass_is_over(&signed, &moved, &keys, (None, &[]), end));
+        // A room the channel did not move from does not count.
+        let elsewhere = ["room".to_string(), "another room".to_string()];
+        assert!(!pass_is_over(&signed, &elsewhere, &keys, (None, &[]), end));
+
+        // Sam joined again with a link an hour after the pass ended.
+        let again = [("sam@example.org".to_string(), end + 3600)];
+        assert!(!pass_is_over(
+            &signed,
+            &moved,
+            &keys,
+            (None, &again),
+            end + 7200
+        ));
+        // His joining with the pass itself, or someone else's joining
+        // again, does not count.
+        let first = [("sam@example.org".to_string(), start)];
+        assert!(pass_is_over(&signed, &moved, &keys, (None, &first), end));
+        let other = [("ana@example.org".to_string(), end + 3600)];
+        assert!(pass_is_over(
+            &signed,
+            &moved,
+            &keys,
+            (None, &other),
+            end + 7200
         ));
     }
 

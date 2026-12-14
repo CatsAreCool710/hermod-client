@@ -7546,6 +7546,84 @@ async fn a_listener_by_link_stays_one_when_the_channel_changes_its_key() {
     assert_eq!(frames_played(&bo), heard, "{:?}", bo.played());
 }
 
+/// What someone signed to join with a listen-only link stays with a
+/// device from one connection to the next. Here the channel's server
+/// ([`RogueHub`]) ends Bo's connection, and from then on hands Bo's
+/// device none of what Listeners signed, and gives Sam the floor.
+/// Before, Bo's device forgot what Sam signed when the connection
+/// ended, so Sam was a member to it, and it played him.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listener_by_link_stays_one_when_the_server_ends_the_connection() {
+    use engine::LinkTerms;
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
+    hub.hides_rules_from("Sam");
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (listen, _) = invite_link(
+        &mut kim,
+        "Den",
+        LinkTerms {
+            uses: Some(1),
+            listener: true,
+            ..LinkTerms::default()
+        },
+    )
+    .await;
+    let (plain, _) = invite_link(&mut kim, "Den", LinkTerms::default()).await;
+    sam.send(Command::JoinLink(listen));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    bo.send(Command::JoinLink(plain));
+    bo.wait(|e| *e == Event::Secured(den.clone())).await;
+    async fn sam_listens(bo: &mut Client, den: &Target) {
+        let listed = async {
+            loop {
+                let hearers = hearers_of(bo, den).await;
+                if hearers
+                    .iter()
+                    .any(|h| h.address == "sam@example.org" && h.listener)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), listed)
+            .await
+            .expect("Bo's device does not show Sam as a listener");
+    }
+    sam_listens(&mut bo, &den).await;
+
+    // The server ends Bo's connection, and hides what Sam signed.
+    hub.hides_joins_from("Bo");
+    hub.ends_links_of("Bo");
+    bo.wait_up_to(Duration::from_secs(30), is_resumed).await;
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    sam_listens(&mut bo, &den).await;
+
+    // The hub gives Sam the floor. Bo's device plays nothing.
+    hub.gives_floor_to("Sam");
+    let heard = frames_played(&bo);
+    sam.send(Command::TalkStart(den.clone()));
+    let first = sam
+        .wait(|e| *e == talking(true, &den) || matches!(e, Event::Warning(_)))
+        .await;
+    if first != talking(true, &den) {
+        sam.send(Command::TalkStart(den.clone()));
+        sam.wait(|e| *e == talking(true, &den)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    sam.send(Command::TalkStop);
+    sam.wait(|e| *e == talking(false, &den)).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(frames_played(&bo), heard, "{:?}", bo.played());
+}
+
 /// A Listener hears and reads, and does not talk, write, react or
 /// nudge. A listen-only link makes one from the moment of joining, and
 /// the channel's admins and owners make a member one, or a full member

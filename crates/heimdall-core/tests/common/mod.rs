@@ -956,6 +956,9 @@ struct Rogue {
         heimdall_proto::TicketRecord,
         Option<Box<heimdall_proto::JoinAccept>>,
     )>,
+    /// The account it never hands what Listeners signed to join, in
+    /// lower case.
+    hides_joins_from: Option<String>,
     /// The way to each device behind it, with its account in lower case.
     devices: Vec<(
         String,
@@ -1070,6 +1073,24 @@ impl RogueHub {
     /// new room, which its devices never see.
     pub fn shows_old_ticket(&self, account: &str) {
         self.state.lock().unwrap().old_ticket = Some(account.to_lowercase());
+    }
+
+    /// From here on `account`'s devices are handed none of what
+    /// Listeners signed to join a channel: a server that leaves it out
+    /// of the lists of passes.
+    pub fn hides_joins_from(&self, account: &str) {
+        self.state.lock().unwrap().hides_joins_from = Some(account.to_lowercase());
+    }
+
+    /// Ends the connections of `account`'s devices now, as a server
+    /// can whenever it likes. The devices connect again.
+    pub fn ends_links_of(&self, account: &str) {
+        let account = account.to_lowercase();
+        for (name, device) in &self.state.lock().unwrap().devices {
+            if *name == account {
+                let _ = device.send(tokio_tungstenite::tungstenite::Message::Close(None));
+            }
+        }
     }
 }
 
@@ -1439,6 +1460,18 @@ async fn rogue_connection(
                     }
                 }
                 if let Message::Text(text) = &message
+                    && state.lock().unwrap().hides_joins_from.as_deref() == Some(account.as_str())
+                    && let Ok(ServerMessage::Room {
+                        event: RoomEvent::Passes { room, guests, .. },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    message = event(RoomEvent::Passes {
+                        room,
+                        guests,
+                        listeners: Vec::new(),
+                    });
+                }
+                if let Message::Text(text) = &message
                     && state.lock().unwrap().no_rules_to.as_deref() == Some(account.as_str())
                     && matches!(
                         ServerMessage::from_json(text.as_str()),
@@ -1454,7 +1487,8 @@ async fn rogue_connection(
                 }
             }
             Some(message) = injected.recv() => {
-                if to_device.send(message).await.is_err() {
+                let close = matches!(message, Message::Close(_));
+                if to_device.send(message).await.is_err() || close {
                     break;
                 }
             }

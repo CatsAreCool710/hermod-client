@@ -3298,6 +3298,24 @@ struct Kept {
     /// these, and a server must not be able to keep a channel changing
     /// keys. Kept across connections, which the server can end.
     key_moved: HashMap<String, tokio::time::Instant>,
+    /// What accounts signed to join a channel with a ticket, by room, as
+    /// the channel's server handed it on, checked or not: the newest
+    /// that checks out says whether its account joined to listen only
+    /// ([`Session::ticket_listener`]), and what a guest signed says
+    /// when its pass ends. Kept across connections, which the server
+    /// can end: a server that then leaves it out frees nobody.
+    joins: HashMap<String, Vec<heimdall_proto::JoinAccept>>,
+    /// The room each room a channel moved to was moved from, as this
+    /// device followed the moves: what a guest or a Listener signed for
+    /// the room the channel left still holds them in the room it is in
+    /// now ([`Session::rooms_back`]).
+    moved_from: HashMap<String, String>,
+    /// Accounts this device let into a channel's group by a link that
+    /// checks out, not the one a move carried, by room: the account,
+    /// as addresses are compared, and when it signed to join. A guest
+    /// pass signed before that is not the last word on the account
+    /// ([`passes::pass_is_over`]).
+    rejoined: HashMap<String, Vec<(String, u64)>>,
 }
 
 impl Kept {
@@ -3319,6 +3337,9 @@ impl Kept {
             report_numbers: Vec::new(),
             auto_play_owed: false,
             key_moved: HashMap::new(),
+            joins: HashMap::new(),
+            moved_from: HashMap::new(),
+            rejoined: HashMap::new(),
         }
     }
 

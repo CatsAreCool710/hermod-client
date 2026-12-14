@@ -1656,6 +1656,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.spoke.insert(new_room.to_string(), spoke);
             self.people_changed = true;
         }
+        // What guests and Listeners signed for the room the channel
+        // left holds them in the new one.
+        self.joins_moved(id, new_room);
         self.say(match (was_private, public) {
             _ if opened => format!(
                 "{name} is open to other servers now, as {}. Links to it that were made before no longer work.",
