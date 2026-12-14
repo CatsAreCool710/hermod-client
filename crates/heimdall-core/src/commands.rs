@@ -1359,9 +1359,7 @@ pub fn bot_request_line(b: &heimdall_proto::PendingBot) -> String {
     )
 }
 
-/// The admin's account list in the terminal clients: "3 accounts: Bo,
-/// Kim (admin), Sam (bot)".
-/// The server's settings, a line each, for owners and admins.
+/// The server's settings, a line each, for Owners and Admins.
 pub fn settings_lines(s: &heimdall_proto::ServerSettings) -> Vec<String> {
     let h = s.history;
     let i = s.invites;
@@ -1538,6 +1536,8 @@ fn settings_change(rest: &str) -> Result<heimdall_proto::SettingsChange, String>
 
 const SETTING_NAMES: &str = "name, signups, talk-limit, voice-quality, voice-packets, text-days, text-count, voice-hours, voice-count, member-invites, invite-days, invites-per-member, announcement-days, public-channels, private-channels, channels-per-account, private-channels-per-account, public-members-per-channel, private-members-per-channel or auto-join";
 
+/// The account list in the terminal clients: "3 accounts: Bo,
+/// Kim (Admin), Sam (bot)".
 pub fn accounts_line(accounts: &[heimdall_proto::AccountInfo]) -> String {
     let names: Vec<String> = accounts
         .iter()

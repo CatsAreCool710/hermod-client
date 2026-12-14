@@ -72,7 +72,7 @@ fn level_choice(level: Option<Level>) -> &'static str {
     }
 }
 
-/// A row of a channel's staff: "Kim (kim@example.org): owner".
+/// A row of a channel's staff: "Kim (kim@example.org): Owner".
 pub(crate) fn staff_row(m: &StaffMember) -> String {
     if m.name == m.address {
         format!("{}: {}", m.address, commands::level_word(m.level))
@@ -105,7 +105,7 @@ fn role_choice(role: Option<ServerRole>) -> &'static str {
     }
 }
 
-/// An account as the server's lists show it: "Sam, admin, bot".
+/// An account as the server's lists show it: "Sam, Admin, bot".
 pub(crate) fn account_row(a: &AccountInfo) -> String {
     let mut row = a.name.clone();
     if let Some(role) = a.role {

@@ -107,7 +107,7 @@ pub struct Hearer {
 impl Hearer {
     /// How the row reads: "Sam Jones (sam@example.org), 2 devices,
     /// verified, online". A Listener and a guest are said right after
-    /// the name: "Sam Jones (sam@example.org), listener, guest until
+    /// the name: "Sam Jones (sam@example.org), Listener, guest until
     /// 18:00, 1 device, verified".
     pub fn line(&self) -> String {
         let mut text = match &self.display_name {
