@@ -1314,7 +1314,8 @@ leaves the dialog open at that box.
 
 - **Change password...** asks for the current password and the new one
   twice, all hidden. This device stays logged in; your other devices and
-  browsers are logged out.
+  browsers are logged out. The app then says "Password changed. Your
+  other devices are logged out."
 - **Authenticator app, backup codes and passkeys...** opens Login security,
   which shows the two-step verification status. Setting up an
   authenticator app shows the setup key as text, with a **Copy key**
@@ -1343,7 +1344,7 @@ out like the Account dialog.
 | Sounds | **Built-in sound style** is Dispatch radio by default. **Sound pack** is Built-in sounds by default. **Sound volume (not voices)** is 50% by default. **Sounds (checked ones play)** lists each sound, to play, turn on or off, or change. Every sound is on by default. See [the Sounds page](#the-sounds-page). |
 | Speech | **Speak announcements through the screen reader (Ctrl+Shift+S)** is a check box. It is on by default when a screen reader is running, and off otherwise. **Read messages aloud as they arrive** is a check box, on by default. |
 | Notifications | **Show desktop notifications when Hermod is not in front** is a check box, on by default. See [messages and nudges](#messages-and-nudges). |
-| History | **Most messages per conversation** is 10,000 by default. **Most voice messages per conversation** is 1,000 by default. **Most space in all, in megabytes** is 200 by default. **Clear all history...** deletes the history of every conversation from this computer, after asking. |
+| History | **Most messages per conversation** is 10,000 by default. **Most voice messages per conversation** is 1,000 by default. **Most space in all, in megabytes** is 200 by default. **Clear all history...** deletes the history of every conversation from this computer, after asking. **Keep my history for** is Keep no history; A day of messages, an hour of voice; A week of messages, a day of voice; A month of messages, a day of voice; or As long as the server allows, which is the default. It offers only the choices within what your server keeps. It belongs to your account and holds on every device, and you can change it only while logged in. See [how long your server keeps your history](settings.md#how-long-your-server-keeps-your-history). |
 | Scripting | **Let scripts and other programs control Hermod** is a check box, on by default. See [scripting](scripting.md). |
 | Diagnostics | **Diagnostic log** has four choices: Off; Normal, which is the default; Detailed, for bug reports; and Everything (trace), until Hermod next starts. **Open the log folder** opens the folder the log is in. |
 | Lists | **Sort conversations on this computer** is Same as your account by default. That choice names the account's order, as in Same as your account (in the order added). The others give this computer an order of its own: In the order added; By name; Online first, then by name; and Most recent first. |

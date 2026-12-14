@@ -7,7 +7,9 @@
 //! ([`crate::terminal::Saved`]). The desktop app shows the same ones in its
 //! Account and Settings dialogs.
 
-use hermod_proto::{Availability, MAX_DISPLAY_NAME, MAX_STATUS_MESSAGE, SortOrder, Status};
+use hermod_proto::{
+    Availability, MAX_DISPLAY_NAME, MAX_STATUS_MESSAGE, Retention, SortOrder, Status,
+};
 
 use crate::engine::{Command, InvitesFrom};
 use crate::history::Limits;
@@ -68,6 +70,12 @@ pub const SETTINGS: &[Setting] = &[
         name: "local-account",
         about: "Make this account local to your server. Other servers are told nothing about it, not even that it exists. It cannot add contacts on other servers or be in a channel that other servers can reach; contacts on other servers stay in your list and cannot be reached. Your server's Admins can set this for you, and then only they can change it.",
         values: "on or off",
+        account: true,
+    },
+    Setting {
+        name: "keep-history",
+        about: "Keep my history for: how long your server keeps your messages and voice messages in every conversation, for when you are away. A conversation's own setting may keep less. All keeps them as long as the server allows, the default.",
+        values: "all, month, week, day or none, within what your server keeps",
         account: true,
     },
     Setting {
@@ -245,6 +253,12 @@ pub struct Values {
     /// Whether the account is local to its server, as the server last
     /// said: asking to change it does not change this.
     pub local_account: bool,
+    /// Keep my history for, as the server last said ([`Event::Keep`]).
+    ///
+    /// [`Event::Keep`]: crate::engine::Event::Keep
+    pub keep: Retention,
+    /// The most history the server keeps, which `keep` stays within.
+    pub keep_most: Retention,
     pub sort: SortOrder,
     pub sort_here: Option<SortOrder>,
     pub say_listeners: bool,
@@ -263,6 +277,8 @@ impl Default for Values {
             play_missed: false,
             invites_from: InvitesFrom::default(),
             local_account: false,
+            keep: Retention::ANY,
+            keep_most: Retention::ANY,
             sort: SortOrder::default(),
             sort_here: None,
             say_listeners: true,
@@ -388,6 +404,13 @@ impl Values {
             "play-missed" => shown(self.play_missed).into(),
             "invites-from" => self.invites_from.name().into(),
             "local-account" => shown(self.local_account).into(),
+            "keep-history" => crate::engine::KEEP_CHOICES
+                .iter()
+                .find(|c| c.keep == self.keep)
+                .map_or_else(
+                    || crate::engine::describe_retention(&self.keep),
+                    |c| c.word.to_string(),
+                ),
             "sort" => self.sort.name().into(),
             "sort-here" => self.sort_here.map_or("account", SortOrder::name).into(),
             "say-listeners" => shown(self.say_listeners).into(),
@@ -472,6 +495,23 @@ impl Values {
                 }
                 self.display_name = name.clone();
                 Change::Engine(Command::SetDisplayName(name))
+            }
+            "keep-history" => {
+                let word = value.trim().to_lowercase();
+                let Some(choice) = crate::engine::KEEP_CHOICES.iter().find(|c| c.word == word)
+                else {
+                    return Err(bad());
+                };
+                let within = crate::engine::keep_choices(self.keep_most);
+                if !within.contains(choice) {
+                    return Err(format!(
+                        "Your server keeps {} at most. Choose {}.",
+                        crate::engine::describe_retention(&self.keep_most),
+                        crate::commands::or_list(within.iter().map(|c| c.word))
+                    ));
+                }
+                // Changed once the server says so, on every device.
+                Change::Engine(Command::SetKeep(choice.keep))
             }
             "status" => {
                 self.status.availability = availability(value).ok_or_else(bad)?;
@@ -691,6 +731,34 @@ impl Values {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_my_history_for_stays_within_what_the_server_keeps() {
+        let mut v = Values::default();
+        // The default: as long as the server allows.
+        assert_eq!(v.get("keep-history").unwrap(), "all");
+        let month = crate::engine::KEEP_CHOICES[3].keep;
+        assert_eq!(
+            v.set("keep-history", "Month").unwrap(),
+            Change::Engine(Command::SetKeep(month))
+        );
+        // Changed once the server says so.
+        assert_eq!(v.get("keep-history").unwrap(), "all");
+        v.keep = month;
+        assert_eq!(v.get("keep-history").unwrap(), "month");
+        // A server that keeps a week offers no month.
+        v.keep_most = crate::engine::KEEP_CHOICES[2].keep;
+        let refused = v.set("keep-history", "month").unwrap_err();
+        assert!(
+            refused.contains("Choose none, day, week or all."),
+            "{refused}"
+        );
+        assert!(v.set("keep-history", "year").is_err());
+        assert_eq!(
+            v.set("keep-history", "all").unwrap(),
+            Change::Engine(Command::SetKeep(Retention::ANY))
+        );
+    }
 
     #[test]
     fn settings_read_back_what_was_set() {

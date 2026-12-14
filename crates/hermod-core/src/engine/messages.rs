@@ -22,8 +22,8 @@ use hermod_proto::{
 use tokio::time::Instant;
 
 use super::{
-    Event, Mic, NOTE_FRESH_SECONDS, Note, Out, Session, SignedNote, Speaker, Stamped, one_line,
-    room, unix_now,
+    Event, Mic, NOTE_FRESH_SECONDS, Note, Out, Session, SignedNote, Speaker, Stamped, account,
+    one_line, room, unix_now,
 };
 use crate::audio::Tone;
 
@@ -1355,6 +1355,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 })]
             }
         }
+    }
+
+    /// **Keep my history for**: how long the server keeps this account's
+    /// history. A choice past what the server keeps at most is not sent.
+    pub(super) fn set_keep(&mut self, keep: Retention) -> Vec<Out> {
+        let most = self.server_retention;
+        if !super::keeps_within(&keep, &most) {
+            self.say(format!(
+                "Your server keeps {} at most. Choose a shorter time.",
+                super::describe_retention(&most)
+            ));
+            return Vec::new();
+        }
+        vec![account(hermod_proto::ClientMessage::SetKeep { keep })]
     }
 
     // --- this device's history ---------------------------------------------

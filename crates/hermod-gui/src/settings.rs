@@ -566,6 +566,30 @@ pub(crate) fn settings_dialog(app: &Shared) {
         100_000,
     );
     paged.command(6, "C&lear all history...", app, crate::ID_CLEAR_ALL_HISTORY);
+    // The account's, on every device: it changes only while logged in,
+    // and offers no more than the server keeps.
+    let (keep_now, keep_most) = app.borrow().keep;
+    let keep_choices = engine::keep_choices(keep_most);
+    let mut keep_labels: Vec<String> = keep_choices.iter().map(|c| c.label.to_string()).collect();
+    let keep_at = keep_choices.iter().position(|c| c.keep == keep_now);
+    if keep_at.is_none() {
+        // Set otherwise, such as by an older choice: shown as it is.
+        keep_labels.push(engine::keep_label(&keep_now));
+    }
+    let keep_label_refs: Vec<&str> = keep_labels.iter().map(String::as_str).collect();
+    let keep = paged.choice(
+        6,
+        "&Keep my history for",
+        &keep_label_refs,
+        keep_at.unwrap_or(keep_labels.len() - 1),
+    );
+    if !logged_in {
+        keep.enable(false);
+    }
+    paged.text(
+        6,
+        "Keep my history for is kept with your account, for every device you use. It is how long your server keeps your messages and voice messages in every conversation, for when you are away. A conversation's own setting may keep less. The default is As long as the server allows.",
+    );
 
     let scripting = paged.check(
         7,
@@ -639,6 +663,14 @@ pub(crate) fn settings_dialog(app: &Shared) {
         let mut a = app.borrow_mut();
         if a.logged_in() && play_missed.get_value() != a.play_missed {
             a.send(Command::SetPlayMissed(play_missed.get_value()));
+        }
+        // The server answers on every device, and this app says it then.
+        if let Some(wanted) = keep
+            .get_selection()
+            .and_then(|i| keep_choices.get(i as usize))
+            .filter(|c| a.logged_in() && c.keep != a.keep.0)
+        {
+            a.send(Command::SetKeep(wanted.keep));
         }
         #[cfg(any(windows, target_os = "linux"))]
         {

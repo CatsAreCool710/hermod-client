@@ -133,9 +133,9 @@ pub fn ask(
     });
     let turns: Vec<&str> = TURNS.iter().map(|(l, _)| *l).collect();
     let turn = choice(&dialog, &sizer, "&Talk time limit", &turns);
-    let presets = crate::retention_presets();
+    let presets = hermod_core::engine::KEEP_CHOICES;
     let mut kept: Vec<&str> = vec!["The server's default"];
-    kept.extend(presets.iter().map(|(l, _)| *l));
+    kept.extend(presets.iter().map(|c| c.label));
     let history = choice(
         &dialog,
         &sizer,
@@ -193,8 +193,8 @@ pub fn ask(
         if let Some((_, seconds)) = TURNS.get(at(&turn)).filter(|(_, s)| *s != 0) {
             rules.push(Moderate::TalkLimit(*seconds));
         }
-        if let Some((_, r)) = at(&history).checked_sub(1).and_then(|i| presets.get(i)) {
-            rules.push(Moderate::History(*r));
+        if let Some(c) = at(&history).checked_sub(1).and_then(|i| presets.get(i)) {
+            rules.push(Moderate::History(c.keep));
         }
         let text = welcome.get_value().trim().to_string();
         if !text.is_empty() {

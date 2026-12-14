@@ -10,7 +10,7 @@ use common::*;
 use hermod_core::engine::{self, Command, Event, Hidden, Login, Moderate, Refusal, Secret};
 use hermod_e2ee::RoomKey;
 use hermod_proto::moderation::{QualityRange, VoiceQuality};
-use hermod_proto::{AdminRequest, Availability, ClientMessage, Status, Target};
+use hermod_proto::{AdminRequest, Availability, ClientMessage, Retention, Status, Target};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn bad_password_closes_with_the_reason() {
@@ -3371,6 +3371,53 @@ async fn signing_up_with_an_invitation_from_an_admin() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn keep_my_history_for_changes_on_every_device_within_the_servers_most() {
+    let server = start_server().await;
+    let mut laptop = Client::start(&server, "Kim", PASSWORD);
+    // At login: the default, and the most the server keeps, said nowhere.
+    let Event::Keep {
+        keep,
+        most,
+        changed: false,
+    } = laptop.wait(|e| matches!(e, Event::Keep { .. })).await
+    else {
+        panic!("a Keep said as a change at login")
+    };
+    assert_eq!(keep, Retention::ANY);
+    assert!(most.text_days < u32::MAX, "{most:?}");
+    laptop.wait_logged_in().await;
+    let mut phone = Client::logged_in(&server, "Kim").await;
+
+    // Each choice offered is within what the server keeps.
+    let choices = hermod_core::engine::keep_choices(most);
+    assert!(choices.iter().all(|c| engine::keeps_within(&c.keep, &most)));
+    assert_eq!(choices.len(), 5, "the server keeps a month: every choice");
+    let week = choices.iter().find(|c| c.word == "week").unwrap().keep;
+    laptop.send(Command::SetKeep(week));
+    for device in [&mut laptop, &mut phone] {
+        device
+            .wait(|e| matches!(e, Event::Keep { keep, changed: true, .. } if *keep == week))
+            .await;
+    }
+    assert_eq!(
+        hermod_core::engine::keep_changed(&week),
+        "Keep my history for is now: A week of messages, a day of voice."
+    );
+
+    // A day past the server's most is not sent.
+    phone.send(Command::SetKeep(Retention {
+        text_days: most.text_days + 1,
+        ..Retention::ANY
+    }));
+    phone.wait_say("at most. Choose a shorter time").await;
+
+    // A new login hears the setting as it is now.
+    let mut desk = Client::start(&server, "Kim", PASSWORD);
+    desk.wait(|e| matches!(e, Event::Keep { keep, changed: false, .. } if *keep == week))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn devices_listed_and_the_password_changed_from_the_app() {
     let server = start_server().await;
     let remembered = |label: &str| Login {
@@ -3420,6 +3467,11 @@ async fn devices_listed_and_the_password_changed_from_the_app() {
     };
     assert_ne!(new, old);
     laptop.wait(|e| matches!(e, Event::PasswordChanged)).await;
+    // Every app says the same, from the event.
+    assert_eq!(
+        hermod_core::commands::event_lines(&Event::PasswordChanged, false),
+        ["Password changed. Your other devices are logged out."]
+    );
     phone.wait_say("password was changed").await;
     phone.wait(|e| matches!(e, Event::Closed(_))).await;
     laptop.send(Command::Send(ClientMessage::ListDevices));

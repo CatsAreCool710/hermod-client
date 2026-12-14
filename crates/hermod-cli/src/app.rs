@@ -228,6 +228,10 @@ pub(crate) struct State {
     pub(crate) auto_join: bool,
     /// The account is local to its server, as the server last said.
     pub(crate) local_account: bool,
+    /// Keep my history for, and the most the server keeps, as the server
+    /// last said.
+    pub(crate) keep: hermod_proto::Retention,
+    pub(crate) keep_most: hermod_proto::Retention,
     /// Missed voice messages from contacts play by themselves when the
     /// app connects again, as the engine last said.
     pub(crate) play_missed: bool,
@@ -291,6 +295,8 @@ pub(crate) fn settings(
             play_missed: s.play_missed,
             invites_from: s.invites_from,
             local_account: s.local_account,
+            keep: s.keep,
+            keep_most: s.keep_most,
             sort: s.sort,
             sort_here: s.sort_here,
             ..Saved::load().settings()
@@ -2044,9 +2050,17 @@ pub(crate) fn on_event(
         Event::TalkTargets { .. } | Event::Listening { .. } | Event::ServerLists { .. } => {}
         // What `settings` shows; the engine says a change.
         Event::LocalAccount { on, .. } => state.lock().local_account = on,
+        // Said by event_lines when it changed.
+        Event::Keep { keep, most, .. } => {
+            let mut s = state.lock();
+            s.keep = keep;
+            s.keep_most = most;
+        }
         Event::PlayMissed(on) => state.lock().play_missed = on,
         // Kept by the State's tokens.
-        Event::DeviceToken(_) | Event::PasswordChanged => {}
+        Event::DeviceToken(_) => {}
+        // Said by event_lines.
+        Event::PasswordChanged => {}
         // The connection is down; the engine has said so, and gets it
         // back by itself. Commands still go to it: it refuses out loud
         // what needs the server.
@@ -2283,8 +2297,7 @@ pub(crate) fn on_event(
         | Event::Announcement { .. }
         | Event::AdminWarning { .. }
         | Event::ChannelReportArrived { .. }
-        | Event::Motd(_)
-        | Event::Keep(_) => {}
+        | Event::Motd(_) => {}
         Event::Talking { on, to, scripted } => {
             let said = talking_said(&mut state.lock(), on, to.as_ref(), scripted);
             if let Some(text) = said {

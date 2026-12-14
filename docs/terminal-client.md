@@ -197,6 +197,8 @@ voice messages heard, sent or missed, encrypted with a key only it has.
 | `history clear all` | Deletes every conversation's history from this computer, after asking. |
 | `history keep [NAME] DAYS HOURS` | Sets how long the server keeps a conversation's messages (days) and voice (hours). |
 | `history keep [NAME] off` | Has the server keep none of it. |
+| `history mine` | Says **Keep my history for**: how long your server keeps your messages and voice messages in every conversation. |
+| `history mine all`, `month`, `week`, `day` or `none` | Changes **Keep my history for**, on every device of your account. `all`, as long as the server allows, is the default. Only the choices within what your server keeps are taken. See [how long your server keeps your history](settings.md#how-long-your-server-keeps-your-history). |
 
 The server keeps text and voice messages for members who were offline, as
 long as its own limits, the conversation's setting and your own allow;

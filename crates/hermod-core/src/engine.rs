@@ -792,6 +792,11 @@ pub enum Command {
     /// How long the server keeps a conversation's history: a contact's for
     /// both sides (the lower setting wins), a channel's for its admins.
     SetRetention(Target, Retention),
+    /// How long the server keeps this account's history, in every
+    /// conversation: **Keep my history for**, one of [`KEEP_CHOICES`]
+    /// within what the server keeps at most. [`Event::Keep`] answers, on
+    /// every device of the account.
+    SetKeep(Retention),
     /// How much this device keeps.
     HistoryLimits(Limits),
     SetStatus(Status),
@@ -1568,8 +1573,16 @@ pub enum Event {
     AdminWarning { text: String, at: i64 },
     /// The server's message of the day, if any.
     Motd(Option<String>),
-    /// How long the server keeps history for us, as we asked.
-    Keep(Retention),
+    /// How long the server keeps this account's history, as it asked
+    /// (**Keep my history for**), and the most the server keeps (`most`),
+    /// which the choices stay within ([`keep_choices`]). At login, and
+    /// with `changed` when this or another device of the account changed
+    /// it: the apps say so then ([`keep_changed`]).
+    Keep {
+        keep: Retention,
+        most: Retention,
+        changed: bool,
+    },
     /// How long the server keeps a conversation's history.
     Retention {
         conversation: Target,
@@ -1580,6 +1593,7 @@ pub enum Event {
     SignupPending { address: String },
     /// This account's password was changed from here. Other devices are
     /// logged out; a new device token comes as [`Event::DeviceToken`].
+    /// Every app says [`PASSWORD_CHANGED`].
     PasswordChanged,
     /// The password was right, and the account has a second factor on:
     /// ask for a code and answer with [`Command::SecondFactor`]. `totp`
@@ -9347,6 +9361,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Vec::new()
             }
             Command::SetRetention(of, retention) => self.set_retention(of, retention),
+            Command::SetKeep(keep) => self.set_keep(keep),
             Command::HistoryLimits(limits) => {
                 self.history.set_limits(limits);
                 Vec::new()
@@ -9853,7 +9868,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.emit(Event::Vox(crate::audio_settings::get().vox));
                 self.server_history(history);
                 self.motd(motd, true);
-                self.emit(Event::Keep(keep));
+                self.emit(Event::Keep {
+                    keep,
+                    most: history,
+                    changed: false,
+                });
                 out.extend(
                     self.welcome(name, domain, identity, devices, device_list)
                         .await?,
@@ -9875,7 +9894,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // Ends the session before it gets here.
             ServerMessage::Suspended { .. } => {}
             ServerMessage::Motd { motd } => self.motd(motd, false),
-            ServerMessage::Keep { keep } => self.emit(Event::Keep(keep)),
+            ServerMessage::Keep { keep } => self.emit(Event::Keep {
+                keep,
+                most: self.server_retention,
+                changed: true,
+            }),
             ServerMessage::LocalAccount { on, locked } => {
                 out.extend(self.local_account_told(on, locked));
             }
@@ -10163,8 +10186,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         self.emit(Event::DeviceToken(token));
                     }
                 }
+                // Each app says it: PASSWORD_CHANGED.
                 self.emit(Event::PasswordChanged);
-                self.say("Password changed. Your other devices and browsers are logged out; log in on them with the new password.");
             }
             ServerMessage::LoginToken { token, seconds } => {
                 let link = make_login_link(&self.kept.address, &self.url, &token);
@@ -10897,6 +10920,95 @@ pub fn describe_quality_range(range: Option<hermod_proto::moderation::QualityRan
         Some(r) if r.lowest >= r.highest => format!("{} quality only", words(r.lowest)),
         Some(r) => format!("{} to {} quality", words(r.lowest), words(r.highest)),
     }
+}
+
+/// What every app says when this account's password was changed from
+/// this device ([`Event::PasswordChanged`]).
+pub const PASSWORD_CHANGED: &str = "Password changed. Your other devices are logged out.";
+
+/// One choice of how long history is kept: for **Keep my history for**
+/// ([`Command::SetKeep`]) and a conversation's history setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeepChoice {
+    /// The word the terminal clients take for it.
+    pub word: &'static str,
+    /// What it is, for the user.
+    pub label: &'static str,
+    pub keep: Retention,
+}
+
+/// The choices of how long history is kept, shortest first. The last,
+/// as long as the server allows, is **Keep my history for**'s default.
+pub const KEEP_CHOICES: [KeepChoice; 5] = [
+    KeepChoice {
+        word: "none",
+        label: "Keep no history",
+        keep: Retention::NONE,
+    },
+    KeepChoice {
+        word: "day",
+        label: "A day of messages, an hour of voice",
+        keep: Retention {
+            text_days: 1,
+            voice_hours: 1,
+            ..Retention::ANY
+        },
+    },
+    KeepChoice {
+        word: "week",
+        label: "A week of messages, a day of voice",
+        keep: Retention {
+            text_days: 7,
+            voice_hours: 24,
+            ..Retention::ANY
+        },
+    },
+    KeepChoice {
+        word: "month",
+        label: "A month of messages, a day of voice",
+        keep: Retention {
+            text_days: 30,
+            voice_hours: 24,
+            ..Retention::ANY
+        },
+    },
+    KeepChoice {
+        word: "all",
+        label: "As long as the server allows",
+        keep: Retention::ANY,
+    },
+];
+
+/// The choices of [`KEEP_CHOICES`] within `most`, what the server keeps
+/// at most ([`Event::Keep`]): none of them keeps longer.
+pub fn keep_choices(most: Retention) -> Vec<KeepChoice> {
+    KEEP_CHOICES
+        .into_iter()
+        .filter(|c| keeps_within(&c.keep, &most))
+        .collect()
+}
+
+/// Whether `keep` keeps history no longer than `most`: as long as the
+/// server allows always does. The number kept per conversation is not
+/// compared: a choice sets none of its own.
+pub fn keeps_within(keep: &Retention, most: &Retention) -> bool {
+    *keep == Retention::ANY
+        || (keep.text_days <= most.text_days && keep.voice_hours <= most.voice_hours)
+}
+
+/// What **Keep my history for** is set to, for the user: its choice's
+/// label, or how long, for a setting made otherwise.
+pub fn keep_label(keep: &Retention) -> String {
+    KEEP_CHOICES
+        .iter()
+        .find(|c| c.keep == *keep)
+        .map_or_else(|| describe_retention(keep), |c| c.label.to_string())
+}
+
+/// What the apps say when **Keep my history for** changed, here or on
+/// another device of the account.
+pub fn keep_changed(keep: &Retention) -> String {
+    format!("Keep my history for is now: {}.", keep_label(keep))
 }
 
 /// How long history is kept, for the user.

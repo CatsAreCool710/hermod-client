@@ -40,7 +40,7 @@ Settings:
 | Sounds | The built-in sound style (Dispatch radio by default), the sound pack (the built-in sounds by default), the sound volume (50% by default), and each sound to play, turn on or off, or change (all on by default; see [sounds](sounds.md)). |
 | Speech | Speak announcements (on by default when a screen reader is running; also Ctrl+Shift+S); read messages aloud as they arrive (on by default). |
 | Notifications | Show desktop notifications when Hermod is not in front (on by default). |
-| History | Most messages saved per conversation (10,000 by default), most voice messages saved per conversation (1,000 by default), and most space in all (200 MB by default); clear all history. |
+| History | Most messages saved per conversation (10,000 by default), most voice messages saved per conversation (1,000 by default), and most space in all (200 MB by default); clear all history. **Keep my history for**: how long your server keeps your messages and voice messages in every conversation, for when you are away. It is Keep no history; A day of messages, an hour of voice; A week of messages, a day of voice; A month of messages, a day of voice; or As long as the server allows, which is the default. Only the choices within what your server keeps are offered. It belongs to your account and holds on every device, and you can change it only while logged in. See [how long your server keeps your history](#how-long-your-server-keeps-your-history). |
 | Scripting | Let scripts and other programs control Hermod (on by default; see [scripting](scripting.md)). |
 | Diagnostics | The diagnostic log (off, normal, detailed or everything; normal by default) and its folder. Everything lasts until Hermod next starts. |
 | Lists | How the conversation lists are sorted on this computer, or the same as your account, which is the default. |
@@ -74,6 +74,7 @@ Enter on one puts `settings set NAME ` on the command line.
 | `auto-join` | account | `on` or `off`: join channels automatically when a verified contact invites you. `off` by default. |
 | `play-missed` | account | `on` or `off`: play the voice messages from contacts that you missed when the app connects again. `off` by default. See [playing what you missed when you come back](#playing-what-you-missed-when-you-come-back). |
 | `invites-from` | account | `anyone`, `server` or `contacts`: whose contact requests and channel invites reach you. `anyone` by default. See [people on other servers](other-servers.md#whose-requests-and-invites-reach-you). |
+| `keep-history` | account | `all`, `month`, `week`, `day` or `none`: **Keep my history for**, how long your server keeps your messages and voice messages in every conversation. `all` by default, as long as the server allows. Only the choices within what your server keeps are taken. `history mine` reads and sets it too. See [how long your server keeps your history](#how-long-your-server-keeps-your-history). |
 | `local-account` | account | `on` or `off`: make the account local to your server. `off` by default, unless the server starts new accounts as local. The app asks before it leaves channels. If the server's Admins set it, only they can change it. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
 | `sort` | account | `added`, `name`, `online` or `recent`. `added` by default. |
 | `sort-here` | this computer | `added`, `name`, `online` or `recent`, or `account`. `account` by default. |
@@ -127,6 +128,24 @@ For another channel, end the command with `in CHANNEL`, as in `channel
 voice off in Lobby`. `channel mute` and `channel unmute` also take the
 name straight after. For another contact, put the name last, as in
 `contact voice off Kim`.
+
+## How long your server keeps your history
+
+Your server keeps messages and voice messages for when you are away. How
+long is the shortest of three: what the server keeps at most, the
+conversation's own setting, and your own, **Keep my history for**.
+
+**Keep my history for** belongs to your account, so it holds on every
+device. It is **As long as the server allows** by default. The other
+choices are **A month of messages, a day of voice**, **A week of
+messages, a day of voice**, **A day of messages, an hour of voice** and
+**Keep no history**. An app offers only the choices within what your
+server keeps. When you change it, every device of your account says so,
+as in "Keep my history for is now: A week of messages, a day of voice."
+
+- In the desktop app, it is in **File > Settings > History**.
+- In the terminal clients, `history mine` says it, and `history mine
+  week` changes it. `settings set keep-history week` does the same.
 
 ## Your profile
 

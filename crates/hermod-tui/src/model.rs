@@ -1846,6 +1846,11 @@ impl Model {
             // What `settings` shows; the engine says a change.
             Event::LocalAccount { on, .. } => self.settings.local_account = on,
             Event::PlayMissed(on) => self.settings.play_missed = on,
+            // event_lines says it when it changed.
+            Event::Keep { keep, most, .. } => {
+                self.settings.keep = keep;
+                self.settings.keep_most = most;
+            }
             // The connection is down; the engine has said so, and gets it
             // back by itself. The status line shows it meanwhile.
             Event::Reconnecting => {
@@ -2053,8 +2058,7 @@ impl Model {
             | Event::Announcement { .. }
             | Event::AdminWarning { .. }
             | Event::ChannelReportArrived { .. }
-            | Event::Motd(_)
-            | Event::Keep(_) => {}
+            | Event::Motd(_) => {}
             Event::Talking { on, to, scripted } => {
                 if !on {
                     self.latch.reset();
@@ -2076,7 +2080,7 @@ impl Model {
             Event::NeedsLink { .. } => self.say(
                 "Here, type account startover to start over with new keys, or account recover followed by your recovery key.",
             ),
-            // The engine says it, and the program keeps the new login.
+            // event_lines says it, and the program keeps the new login.
             Event::PasswordChanged => {}
             Event::SecondFactorNeeded { totp, problem } => {
                 if let Some(problem) = problem {

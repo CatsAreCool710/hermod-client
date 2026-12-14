@@ -465,6 +465,9 @@ struct App {
     /// Missed voice messages from contacts play by themselves when the
     /// app connects again, as the engine last said.
     play_missed: bool,
+    /// Keep my history for, and the most the server keeps, as the server
+    /// last said.
+    keep: (Retention, Retention),
     /// In a talk turn, as far as the UI knows: set at once on a press,
     /// before the engine answers.
     talking: bool,
@@ -1858,6 +1861,17 @@ impl App {
             }
             // Shown in File, Settings, Output; the engine says a change.
             Event::PlayMissed(on) => self.play_missed = on,
+            // Shown in File, Settings, History.
+            Event::Keep {
+                keep,
+                most,
+                changed,
+            } => {
+                self.keep = (keep, most);
+                if changed {
+                    self.say(&engine::keep_changed(&keep));
+                }
+            }
             // Shown in File, Account, Privacy; the engine says a change.
             Event::LocalAccount { on, locked, domain } => {
                 self.local_account = (on, locked);
@@ -1996,7 +2010,7 @@ impl App {
                 );
                 self.say(&text);
             }
-            Event::Motd(_) | Event::Keep(_) => {}
+            Event::Motd(_) => {}
             Event::SignupPending { address } => {
                 // Closed follows, saying the account waits for an admin.
                 self.signup = None;
@@ -2004,8 +2018,8 @@ impl App {
                 self.config.write_string("username", &address);
                 self.config.flush(false);
             }
-            // The engine says so; the new login came as DeviceToken.
-            Event::PasswordChanged => {}
+            // The new login came as DeviceToken.
+            Event::PasswordChanged => self.say(engine::PASSWORD_CHANGED),
             Event::SecondFactorNeeded { totp, problem } => {
                 // A dialog, so not while this event is handled.
                 account::soon(move |app| account::second_factor_dialog(app, totp, problem));
@@ -2074,6 +2088,7 @@ impl App {
         self.server_local = false;
         self.local_account = (false, false);
         self.play_missed = false;
+        self.keep = (Retention::ANY, Retention::ANY);
         self.refresh_sidebar();
         self.status = Status::default();
         self.display_name.clear();
@@ -3708,39 +3723,6 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
     }
 }
 
-/// How long the server keeps a conversation's messages and voice.
-/// The choices for how long the server keeps history, shortest first.
-fn retention_presets() -> [(&'static str, Retention); 5] {
-    [
-        ("Keep no history", Retention::NONE),
-        (
-            "A day of messages, an hour of voice",
-            Retention {
-                text_days: 1,
-                voice_hours: 1,
-                ..Retention::ANY
-            },
-        ),
-        (
-            "A week of messages, a day of voice",
-            Retention {
-                text_days: 7,
-                voice_hours: 24,
-                ..Retention::ANY
-            },
-        ),
-        (
-            "A month of messages, a day of voice",
-            Retention {
-                text_days: 30,
-                voice_hours: 24,
-                ..Retention::ANY
-            },
-        ),
-        ("As long as the server allows", Retention::ANY),
-    ]
-}
-
 /// A channel's voice quality rule: any, or the lowest and then the
 /// highest allowed, of those up to `most`, the highest its server
 /// allows. `None` when cancelled.
@@ -3787,12 +3769,12 @@ fn quality_dialog(
 }
 
 fn retention_dialog(frame: &dyn WxWidget, name: &str) -> Option<Retention> {
-    let presets = retention_presets();
-    let choices: Vec<String> = presets.iter().map(|(l, _)| l.to_string()).collect();
+    let presets = engine::KEEP_CHOICES;
+    let choices: Vec<String> = presets.iter().map(|c| c.label.to_string()).collect();
     let question = format!(
         "How long the server keeps {name}'s messages and voice for members who are offline. For a contact, the shorter of your two choices counts."
     );
-    choose(frame, &question, "Server history", &choices, 2).map(|i| presets[i].1)
+    choose(frame, &question, "Server history", &choices, 2).map(|i| presets[i].keep)
 }
 
 /// A command from the history list's menu, for its selected item.
@@ -5947,6 +5929,7 @@ fn main() {
             local_account: (false, false),
             local_domain: String::new(),
             play_missed: false,
+            keep: (Retention::ANY, Retention::ANY),
             talking: false,
             engine_talking: false,
             talk_scripted: false,

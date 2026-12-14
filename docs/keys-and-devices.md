@@ -151,7 +151,7 @@ clients:
 
 | Command | What it does |
 |---------|--------------|
-| `account password` (or `account passwd`) | Changes your password: asks for the current one and the new one twice, without showing them. Your other devices and browsers are logged out; this one stays. |
+| `account password` (or `account passwd`) | Changes your password: asks for the current one and the new one twice, without showing them. Your other devices and browsers are logged out; this one stays. The app then says "Password changed. Your other devices are logged out." |
 | `account security` | Shows your two-step verification: what is on, your passkeys, and backup codes left. |
 | `account totp on` (or `account totp start`) | Shows a setup key, as text and an `otpauth://` setup link, to add to an authenticator app. |
 | `account totp confirm CODE` | Turns it on with a code the app shows. Your backup codes are shown then, once. |

@@ -144,6 +144,7 @@ pub fn allowed(command: &Command) -> bool {
             | Command::PushUnsubscribe
             | Command::ClearHistory(_)
             | Command::SetRetention(..)
+            | Command::SetKeep(_)
             | Command::HistoryLimits(_)
             | Command::SetStatus(_)
             | Command::SetDisplayName(_)
@@ -428,7 +429,7 @@ impl State {
             Event::TalkTargets { .. } => "6 targets",
             Event::Listening { .. } => "6 listening",
             Event::Motd(_) => "7 motd",
-            Event::Keep(_) => "8 keep",
+            Event::Keep { .. } => "8 keep",
             // What `NeedsLink` becomes for the socket.
             Event::Say(text) if text == LINK_WHERE_RUNNING => "9 link",
             Event::Linked => {
