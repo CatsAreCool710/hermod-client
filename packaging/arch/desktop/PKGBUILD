@@ -1,18 +1,18 @@
-# Arch Linux packages for the Heimdall desktop app and the terminal
+# Arch Linux packages for the Hermod desktop app and the terminal
 # clients, built from this checkout in one go:
 #
 #   cd packaging/arch/desktop && makepkg -si
 #
-# installs both: heimdall-desktop (the app, with a menu entry that opens
+# installs both: hermod-desktop (the app, with a menu entry that opens
 # hermod:// links) and hermod-cli (hermod-cli, hermod-tui and
 # the systemd user units). For the app alone, install only the
-# heimdall-desktop package file it makes: makepkg, then
-#   sudo pacman -U heimdall-desktop-*.pkg.tar.zst
+# hermod-desktop package file it makes: makepkg, then
+#   sudo pacman -U hermod-desktop-*.pkg.tar.zst
 # For the terminal clients alone, use ../cli, which skips the desktop
 # build. The first build compiles wxWidgets and takes a while.
 
-pkgbase=heimdall
-pkgname=('heimdall-desktop' 'hermod-cli')
+pkgbase=hermod
+pkgname=('hermod-desktop' 'hermod-cli')
 pkgver=0.1.0
 pkgrel=1
 arch=('x86_64' 'aarch64')
@@ -30,7 +30,7 @@ build() {
     cargo build --frozen --release -p hermod-gui -p hermod-cli -p hermod-tui
 }
 
-package_heimdall-desktop() {
+package_hermod-desktop() {
     pkgdesc="Privacy-first push-to-talk app: channels and contacts, end-to-end encrypted, screen reader friendly"
     depends=('gtk3' 'alsa-lib' 'speech-dispatcher' 'openssl' 'sdl3' 'mesa' 'glu' 'libsm'
              'libice' 'libjpeg-turbo' 'libtiff' 'libayatana-appindicator' 'gcc-libs' 'glibc')
@@ -38,19 +38,16 @@ package_heimdall-desktop() {
                 'openal: sound through PipeWire or PulseAudio'
                 'orca: screen reader'
                 'gnome-keyring: stay logged in (any Secret Service provider works)')
-    replaces=('heimdall-client')
-    conflicts=('heimdall-client')
-    install -Dm755 "$srcdir/target/release/heimdall" "$pkgdir/usr/bin/heimdall"
-    install -Dm644 "$_root/packaging/linux/heimdall.desktop" \
-        "$pkgdir/usr/share/applications/heimdall.desktop"
-    _package_docs heimdall-desktop
+    install -Dm755 "$srcdir/target/release/hermod" "$pkgdir/usr/bin/hermod"
+    install -Dm644 "$_root/packaging/linux/hermod.desktop" \
+        "$pkgdir/usr/share/applications/hermod.desktop"
+    _package_docs hermod-desktop
 }
 
 package_hermod-cli() {
     pkgdesc="$_cli_pkgdesc"
     depends=("${_cli_depends[@]}")
     optdepends=("${_cli_optdepends[@]}")
-    conflicts=('heimdall-client')
     install=../hermod-cli.install
     _package_cli
 }

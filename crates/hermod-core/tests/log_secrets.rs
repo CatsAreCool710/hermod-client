@@ -2,7 +2,7 @@
 //!
 //! Real engine flows run against a real server with both sides logging
 //! everything they can: the engine through the app's own filter for
-//! `HEIMDALL_LOG=trace` into a buffer, the server at `trace` into a file.
+//! `HERMOD_LOG=trace` into a buffer, the server at `trace` into a file.
 //! Afterwards neither may hold the password, a login token, a login
 //! link, a recovery word list, a second-factor code, a key of the
 //! encrypted files, or what was written in a message.
@@ -49,7 +49,7 @@ const NEW_PASSWORD: &str = "another test password";
 async fn nothing_secret_is_logged_even_at_trace() {
     let logged = Buffer::default();
     tracing_subscriber::registry()
-        // As the apps build it for HEIMDALL_LOG=trace: everything, but
+        // As the apps build it for HERMOD_LOG=trace: everything, but
         // for the libraries they hold back.
         .with(hermod_core::logs::filter("trace").unwrap())
         .with(

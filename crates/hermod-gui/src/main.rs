@@ -219,7 +219,7 @@ const STATUS_BAR_STYLE: i64 = 0x0001_0130;
 
 /// Topic for messages from a second copy of the app, such as a login link
 /// opened while this one runs.
-const IPC_TOPIC: &str = "heimdall";
+const IPC_TOPIC: &str = "hermod";
 const IPC_SHOW: &str = "show";
 /// Asks the running copy to close, as File, Quit does: `heimdall --quit`,
 /// which the installer runs before it replaces the program.
@@ -5383,12 +5383,12 @@ fn labelled<W: WxWidget>(
 /// logs (beside the program for a portable copy).
 fn settings() -> Config {
     let Some(dir) = links::data_dir() else {
-        return Config::new("Heimdall", None, None, None, ConfigStyle::empty());
+        return Config::new("Hermod", None, None, None, ConfigStyle::empty());
     };
     let _ = links::create_private_dir(&dir);
     let file = dir.join("settings.ini");
     Config::new(
-        "Heimdall",
+        "Hermod",
         None,
         Some(&file.to_string_lossy()),
         None,
@@ -5420,8 +5420,8 @@ fn about_text() -> String {
 /// clients do: the version, or the build in full. `None` for anything else.
 fn version_argument(mut args: impl Iterator<Item = String>) -> Option<String> {
     args.find_map(|a| match a.trim() {
-        "-V" => Some(format!("heimdall {}", hermod_core::VERSION)),
-        "--version" => Some(format!("heimdall {}", hermod_core::BUILD_INFO)),
+        "-V" => Some(format!("hermod {}", hermod_core::VERSION)),
+        "--version" => Some(format!("hermod {}", hermod_core::BUILD_INFO)),
         _ => None,
     })
 }
@@ -6514,7 +6514,7 @@ mod tests {
         let version = |list: &[&str]| version_argument(list.iter().map(|a| a.to_string()));
         assert_eq!(
             version(&["-V"]),
-            Some(format!("heimdall {}", hermod_core::VERSION))
+            Some(format!("hermod {}", hermod_core::VERSION))
         );
         assert!(version(&["--version"]).unwrap().contains(", commit "));
         assert_eq!(version(&["hermod://x"]), None);

@@ -228,11 +228,11 @@ mod tests {
             )
             .unwrap();
         }
-        std::fs::write(dir.path().join("heimdall.2026-01-01.log"), "log").unwrap();
+        std::fs::write(dir.path().join("hermod.2026-01-01.log"), "log").unwrap();
         assert!(unseen_in(dir.path()).is_some());
         let left = files_in(dir.path());
         assert_eq!(left.len(), KEEP);
         assert!(left[0].ends_with("crash-2026-01-01-000003.txt"));
-        assert!(dir.path().join("heimdall.2026-01-01.log").exists());
+        assert!(dir.path().join("hermod.2026-01-01.log").exists());
     }
 }

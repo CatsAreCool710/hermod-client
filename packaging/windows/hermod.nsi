@@ -1,25 +1,25 @@
-; Heimdall installer for Windows: installs for the current user only, with
-; no administrator rights, into %LOCALAPPDATA%\Programs\Heimdall.
+; Hermod installer for Windows: installs for the current user only, with
+; no administrator rights, into %LOCALAPPDATA%\Programs\Hermod.
 ;
 ; Built by scripts\package-windows.ps1, which passes:
 ;   /DVERSION=0.1.1-dev.57    the app's version, as it names itself
 ;   /DNUMBER=0.1.1.57         the same as four numbers: the version, then
 ;                             the build number; what versions compare by
-;   /DSOURCE=<folder>         where heimdall.exe and its DLLs are
-;   /DLICENSE=<file>          Heimdall's own license (LICENSE)
+;   /DSOURCE=<folder>         where hermod.exe and its DLLs are
+;   /DLICENSE=<file>          Hermod's own license (LICENSE)
 ;   /DLICENSES=<folder>       where the DLLs' licenses are
 ;                             (crates\hermod-gui\windows)
 ;   /DOUTFILE=<file>          the installer to write
 ;
-; Settings, keys, history and logs live in %APPDATA%\Heimdall and are kept
+; Settings, keys, history and logs live in %APPDATA%\Hermod and are kept
 ; on uninstall, as is a saved login in the Windows Credential Manager.
 ;
-; Updating: run a newer installer over an installed Heimdall. It says
+; Updating: run a newer installer over an installed Hermod. It says
 ; which version it updates from and to, installs to the same folder
-; without asking, closes a running Heimdall after asking, replaces the
+; without asking, closes a running Hermod after asking, replaces the
 ; program files, leaves the data folder and the saved login alone, and
 ; leaves the shortcuts as they are: none that was removed comes back. An
-; older installer over a newer Heimdall warns first. Nothing checks for
+; older installer over a newer Hermod warns first. Nothing checks for
 ; updates or downloads them: the person runs the installer themselves.
 
 Unicode true
@@ -33,22 +33,22 @@ SetCompressor /SOLID lzma
   !error "Pass /DNUMBER=x.y.z.N"
 !endif
 !ifndef SOURCE
-  !error "Pass /DSOURCE=<folder with heimdall.exe>"
+  !error "Pass /DSOURCE=<folder with hermod.exe>"
 !endif
 !ifndef LICENSE
-  !error "Pass /DLICENSE=<Heimdall's LICENSE file>"
+  !error "Pass /DLICENSE=<Hermod's LICENSE file>"
 !endif
 !ifndef LICENSES
   !error "Pass /DLICENSES=<folder with LICENSE-NVDA.txt and LICENSE-Tolk.txt>"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "heimdall-${VERSION}-windows-setup.exe"
+  !define OUTFILE "hermod-${VERSION}-windows-setup.exe"
 !endif
 
-!define APP "Heimdall"
-!define EXE "heimdall.exe"
-!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Heimdall"
-!define APP_KEY "Software\Heimdall"
+!define APP "Hermod"
+!define EXE "hermod.exe"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Hermod"
+!define APP_KEY "Software\Hermod"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define STARTUP_APPROVED_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 
@@ -64,7 +64,7 @@ VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${NUMBER}"
 VIAddVersionKey "FileDescription" "${APP} push-to-talk installer"
-VIAddVersionKey "LegalCopyright" "Heimdall contributors"
+VIAddVersionKey "LegalCopyright" "Hermod contributors"
 
 !include MUI2.nsh
 !include LogicLib.nsh
@@ -88,7 +88,7 @@ Var WelcomeText
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "${APP} will be removed from this computer. Your settings, encryption keys and logs in $APPDATA\${APP} are kept, so reinstalling picks up where you left off; delete that folder to remove them too."
 
 !insertmacro MUI_PAGE_WELCOME
-; An update goes where Heimdall is, with the shortcuts it has: neither is
+; An update goes where Hermod is, with the shortcuts it has: neither is
 ; asked again.
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenUpdating
 !insertmacro MUI_PAGE_DIRECTORY
@@ -100,7 +100,7 @@ Var WelcomeText
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-; Whether Heimdall runs from the install folder: its program file cannot
+; Whether Hermod runs from the install folder: its program file cannot
 ; be opened for writing while it does. Sets $0 to 1 if so, else 0.
 !macro IS_RUNNING un
 Function ${un}IsRunning
@@ -116,8 +116,8 @@ Function ${un}IsRunning
   ${EndIf}
 FunctionEnd
 
-; Closes a running Heimdall, after asking: its program cannot be replaced
-; while it runs. Heimdall is asked to close itself (heimdall.exe --quit),
+; Closes a running Hermod, after asking: its program cannot be replaced
+; while it runs. Hermod is asked to close itself (hermod.exe --quit),
 ; as File > Quit does, so talking ends properly and nothing is lost;
 ; if it has not closed after a while, the person is asked to close it.
 ; Silent installs give up instead of asking.
@@ -186,8 +186,8 @@ Section "${APP} (required)" SecMain
   File "${SOURCE}\SAAPI64.dll"
   ; Their licenses: NVDA's controller client is LGPL 2.1, Tolk LGPL 3.
   SetOutPath "$INSTDIR\licenses"
-  ; Heimdall's own license, AGPL-3.0-only.
-  File /oname=LICENSE-Heimdall.txt "${LICENSE}"
+  ; Hermod's own license, AGPL-3.0-only.
+  File /oname=LICENSE-Hermod.txt "${LICENSE}"
   File "${LICENSES}\LICENSE-NVDA.txt"
   File "${LICENSES}\LICENSE-Tolk.txt"
   SetOutPath "$INSTDIR"
@@ -209,7 +209,7 @@ Section "${APP} (required)" SecMain
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINST_KEY}" "VersionNumber" "${NUMBER}"
-  WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "Heimdall contributors"
+  WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "Hermod contributors"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
@@ -240,7 +240,7 @@ Function .onInit
   StrCpy $WelcomeTitle "Set up ${APP} ${VERSION}"
   StrCpy $WelcomeText "Setup installs ${APP} ${VERSION} for you on this computer. It needs no administrator rights.$\r$\n$\r$\nChoose Next to go on."
 
-  ; Is Heimdall installed already, and which version? The folder comes
+  ; Is Hermod installed already, and which version? The folder comes
   ; from the registry (InstallDirRegKey); the program has to be there.
   ReadRegStr $Installed HKCU "${UNINST_KEY}" "DisplayVersion"
   ReadRegStr $InstalledNumber HKCU "${UNINST_KEY}" "VersionNumber"
@@ -274,7 +274,7 @@ Section "Uninstall"
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\nvdaControllerClient64.dll"
   Delete "$INSTDIR\SAAPI64.dll"
-  Delete "$INSTDIR\licenses\LICENSE-Heimdall.txt"
+  Delete "$INSTDIR\licenses\LICENSE-Hermod.txt"
   Delete "$INSTDIR\licenses\LICENSE-NVDA.txt"
   Delete "$INSTDIR\licenses\LICENSE-Tolk.txt"
   RMDir "$INSTDIR\licenses"
@@ -285,9 +285,9 @@ Section "Uninstall"
 
   ; The app made hermod:// links open it: undo that, if it is
   ; still this copy that they open.
-  ReadRegStr $0 HKCU "Software\Classes\heimdall\shell\open\command" ""
+  ReadRegStr $0 HKCU "Software\Classes\hermod\shell\open\command" ""
   ${If} $0 == '"$INSTDIR\${EXE}" "%1"'
-    DeleteRegKey HKCU "Software\Classes\heimdall"
+    DeleteRegKey HKCU "Software\Classes\hermod"
   ${EndIf}
 
   ; Starting at login, if it is still this copy that starts.
@@ -298,7 +298,7 @@ Section "Uninstall"
   ${EndIf}
 
   ; Its name for notifications.
-  DeleteRegKey HKCU "Software\Classes\AppUserModelId\Heimdall.PushToTalk"
+  DeleteRegKey HKCU "Software\Classes\AppUserModelId\Hermod.PushToTalk"
 
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "${APP_KEY}"

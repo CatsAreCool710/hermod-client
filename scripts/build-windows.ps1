@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Builds the Heimdall desktop app on Windows, finding the build tools itself.
+Builds the Hermod desktop app on Windows, finding the build tools itself.
 
 .DESCRIPTION
 Needs Rust (rustup), Visual Studio 2022 or newer (or its Build Tools) with
@@ -35,7 +35,7 @@ Write-Host "Building ($profileName). The first build compiles wxWidgets and take
 & cargo @cargoArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$exe = Join-Path $target "$profileName\heimdall.exe"
+$exe = Join-Path $target "$profileName\hermod.exe"
 Write-Host "Built $exe" -ForegroundColor Green
 Write-Host 'Keep nvdaControllerClient64.dll and SAAPI64.dll next to it for screen reader speech.'
 if ($Run) { & $exe }

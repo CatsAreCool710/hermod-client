@@ -25,7 +25,7 @@ use crate::secret::Hidden;
 
 // The name of the system credential store's entries (none on Android).
 #[cfg_attr(target_os = "android", allow(dead_code))]
-const SERVICE: &str = "Heimdall";
+const SERVICE: &str = "Hermod";
 
 /// The scheme of every link, as it starts one: in any letter case.
 pub const SCHEME: &str = "hermod:";
@@ -433,8 +433,8 @@ pub fn forget_token(address: &str) {
 }
 
 /// Where this computer keeps an account's encryption keys: a small
-/// database in the app's data folder (`%APPDATA%\Heimdall\keys` on
-/// Windows, `~/.local/share/heimdall/keys` on Linux). `None` if there is no
+/// database in the app's data folder (`%APPDATA%\Hermod\keys` on
+/// Windows, `~/.local/share/hermod/keys` on Linux). `None` if there is no
 /// such folder; keys then last one session.
 pub fn key_store(address: &str) -> Option<PathBuf> {
     let name = file_name(address)?;
@@ -525,7 +525,7 @@ fn store_key_entry(key_store: &Path) -> Option<String> {
 }
 
 /// The app's data folder: beside the program for a portable copy, else the
-/// user's (`%APPDATA%\Heimdall`, `~/.local/share/heimdall`).
+/// user's (`%APPDATA%\Hermod`, `~/.local/share/hermod`).
 pub fn data_dir() -> Option<PathBuf> {
     if let Some(dir) = portable_dir() {
         return Some(dir.to_path_buf());
@@ -533,11 +533,7 @@ pub fn data_dir() -> Option<PathBuf> {
     if let Some(dir) = APP_DATA_DIR.get() {
         return Some(dir.clone());
     }
-    let name = if cfg!(windows) {
-        "Heimdall"
-    } else {
-        "heimdall"
-    };
+    let name = if cfg!(windows) { "Hermod" } else { "hermod" };
     dirs::data_dir().map(|d| d.join(name))
 }
 
@@ -573,7 +569,7 @@ mod platform {
     pub fn register(exe: &str) -> Result<(), String> {
         let command = format!("\"{exe}\" \"%1\"");
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        let path = r"Software\Classes\heimdall";
+        let path = r"Software\Classes\hermod";
         if let Ok(existing) = hkcu.open_subkey(format!(r"{path}\shell\open\command"))
             && existing.get_value::<String, _>("").ok().as_deref() == Some(command.as_str())
         {
@@ -598,7 +594,7 @@ mod platform {
         let data =
             std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| format!("{home}/.local/share"));
         let dir = format!("{data}/applications");
-        let file = format!("{dir}/heimdall-links.desktop");
+        let file = format!("{dir}/hermod-links.desktop");
         let exec = super::desktop_exec(exe);
         let desktop = format!(
             "[Desktop Entry]\nType=Application\nName=Heimdall\nComment=Push-to-talk\nExec={exec} %u\n\
@@ -610,11 +606,7 @@ mod platform {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         std::fs::write(&file, desktop).map_err(|e| e.to_string())?;
         let _ = std::process::Command::new("xdg-mime")
-            .args([
-                "default",
-                "heimdall-links.desktop",
-                "x-scheme-handler/hermod",
-            ])
+            .args(["default", "hermod-links.desktop", "x-scheme-handler/hermod"])
             .status();
         Ok(())
     }
@@ -702,7 +694,7 @@ pub fn ipc_service() -> String {
 #[cfg(unix)]
 fn private_temp_dir(user: &str) -> Option<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    let dir = std::env::temp_dir().join(format!("heimdall-{user}"));
+    let dir = std::env::temp_dir().join(format!("hermod-{user}"));
     match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
         Ok(()) => return Some(dir),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -1095,10 +1087,10 @@ mod tests {
 
     #[test]
     fn desktop_exec_is_quoted() {
-        assert_eq!(desktop_exec("/usr/bin/heimdall"), "\"/usr/bin/heimdall\"");
+        assert_eq!(desktop_exec("/usr/bin/hermod"), "\"/usr/bin/hermod\"");
         assert_eq!(
-            desktop_exec("/home/kim/My Apps/heimdall"),
-            "\"/home/kim/My Apps/heimdall\""
+            desktop_exec("/home/kim/My Apps/hermod"),
+            "\"/home/kim/My Apps/hermod\""
         );
         assert_eq!(desktop_exec("/a\"b$c`d"), "\"/a\\\\\"b\\\\$c\\\\`d\"");
         assert_eq!(desktop_exec("/a\\b"), "\"/a\\\\\\\\b\"");

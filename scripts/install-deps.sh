@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs what building the Heimdall desktop app needs on Linux, with the
+# Installs what building the Hermod desktop app needs on Linux, with the
 # distribution's package manager: GTK 3, ALSA, Speech Dispatcher, OpenSSL,
 # OpenGL, libjpeg and libtiff (wxWidgets links them), Ayatana AppIndicator
 # (the notification area icon), clang, cmake, ninja and pkg-config. Rust itself comes from the

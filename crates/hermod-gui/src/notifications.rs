@@ -5,7 +5,7 @@
 
 /// Who the notifications come from, as Windows knows the app.
 #[cfg(windows)]
-const APP_ID: &str = "Heimdall.PushToTalk";
+const APP_ID: &str = "Hermod.PushToTalk";
 
 /// Tells Windows the app's name for its notifications, under the user's
 /// own settings, so they say Heimdall. The uninstaller takes it away.

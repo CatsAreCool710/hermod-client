@@ -21,7 +21,7 @@ It is on unless you turn it off.
 | Windows | The named pipe `\\.\pipe\heimdall-control-SID`, where SID is your account's security id, such as `S-1-5-21-...` (`whoami /user` shows it). |
 | Linux | `$XDG_RUNTIME_DIR/heimdall/control.sock`, in a folder only you can open. |
 
-`HEIMDALL_SOCKET` set to another pipe name or path moves it; set it the
+`HERMOD_SOCKET` set to another pipe name or path moves it; set it the
 same for the program serving it and the programs using it.
 
 Both sides check that the other runs as the same user before sending

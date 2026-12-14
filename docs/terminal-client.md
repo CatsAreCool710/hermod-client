@@ -49,7 +49,7 @@ Options go before the command.
 | `--no-remember` | Do not stay logged in on this computer. |
 | `-b`, `--browser` | Log in by approving the app on the server's web page, with a short code, instead of typing your password here. |
 | `-y`, `--yes` | Answer yes to a one-shot command's question, such as removing a contact. |
-| `--audio-driver DRIVER` | The sound system OpenAL uses: `pipewire`, `pulse`, `alsa` or `oss`. Without it, OpenAL uses the first that works. Also `HEIMDALL_AUDIO_DRIVER`. |
+| `--audio-driver DRIVER` | The sound system OpenAL uses: `pipewire`, `pulse`, `alsa` or `oss`. Without it, OpenAL uses the first that works. Also `HERMOD_AUDIO_DRIVER`. |
 | `-h`, `--help` | Help. |
 | `-V`, `--version` | The version. `--version` adds the build. |
 
@@ -65,7 +65,7 @@ hermod-cli account signup --invite
 
 - `login` asks for the password without showing it, then saves the login:
   in the system keyring, or where there is none, in a file only you can
-  read (`~/.local/share/heimdall/tokens/`). `--no-remember` saves nothing.
+  read (`~/.local/share/hermod/tokens/`). `--no-remember` saves nothing.
 - `login --link` asks you to paste a login link from the account web page,
   without showing it. It also takes an invite link, which opens sign-up,
   or a channel link, joined once you are logged in. A link works like a
@@ -750,7 +750,7 @@ already runs.
 `crates/hermod-cli/systemd` has a user service and socket for it. The
 Arch packages install them to `/usr/lib/systemd/user`; otherwise copy both
 files to `~/.config/systemd/user/`. If `hermod-cli` is not in `/usr/bin`
-or `/usr/local/bin`, change `ExecStart` in your copy of `heimdall.service`
+or `/usr/local/bin`, change `ExecStart` in your copy of `hermod.service`
 to its full path, such as `%h/.cargo/bin/hermod-cli daemon`.
 
 Nothing is enabled for you. As your own user, not root:
@@ -758,7 +758,7 @@ Nothing is enabled for you. As your own user, not root:
 ```sh
 hermod-cli login kim@example.org
 systemctl --user daemon-reload
-systemctl --user enable --now heimdall.socket
+systemctl --user enable --now hermod.socket
 ```
 
 Heimdall then starts the first time anything uses the socket, such as
@@ -766,7 +766,7 @@ Heimdall then starts the first time anything uses the socket, such as
 service too:
 
 ```sh
-systemctl --user enable heimdall.service
+systemctl --user enable hermod.service
 ```
 
 The service is restarted after a failure, but not after exit status 3:
@@ -775,7 +775,7 @@ starts it. To stop Heimdall and keep it stopped, stop the socket too, or
 the next program to use the socket starts it again:
 
 ```sh
-systemctl --user stop heimdall.socket heimdall.service
+systemctl --user stop hermod.socket hermod.service
 ```
 
 User services stop when you log out. To keep Heimdall running while you
@@ -786,7 +786,7 @@ that:
 loginctl enable-linger
 ```
 
-Follow its output with `journalctl --user -u heimdall -f`.
+Follow its output with `journalctl --user -u hermod -f`.
 
 ### Controlling the background Heimdall
 

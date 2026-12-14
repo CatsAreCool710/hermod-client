@@ -15,7 +15,7 @@ app speak through your screen reader, and their licenses in a
 ### The installer
 
 The installer installs for the current user only, without administrator
-rights, into `%LOCALAPPDATA%\Programs\Heimdall`, with a Start menu
+rights, into `%LOCALAPPDATA%\Programs\Hermod`, with a Start menu
 shortcut, an optional desktop shortcut and an entry in Installed apps.
 It can also start Heimdall when you log in to Windows, off by default.
 **File > Settings > Window > Start Heimdall when I log in to Windows**
@@ -24,11 +24,11 @@ Windows and Task Manager.
 
 | What | Where |
 |------|-------|
-| The program | `%LOCALAPPDATA%\Programs\Heimdall\heimdall.exe` |
-| Settings, encryption keys, history, sound packs and logs | `%APPDATA%\Heimdall` |
+| The program | `%LOCALAPPDATA%\Programs\Hermod\hermod.exe` |
+| Settings, encryption keys, history, sound packs and logs | `%APPDATA%\Hermod` |
 | The saved login, and the key that encrypts the key files | Windows Credential Manager |
 
-Uninstalling keeps your data in `%APPDATA%\Heimdall`, so reinstalling
+Uninstalling keeps your data in `%APPDATA%\Hermod`, so reinstalling
 picks up where you left off; delete that folder to remove it too.
 
 #### Updating
@@ -74,7 +74,7 @@ current user, when it starts. A portable copy does not: see below.
 ### The portable copy
 
 The zip holds a `Heimdall` folder to run from anywhere, a USB stick say.
-Its `data` folder, beside `heimdall.exe`, is what makes it portable:
+Its `data` folder, beside `hermod.exe`, is what makes it portable:
 
 - everything is saved in `data`: settings, keys, history, sound packs,
   logs, and the saved login, which is a file there instead of in the
@@ -138,7 +138,7 @@ The systemd user units are installed but not enabled; see
 `scripts/package-linux.sh` builds `dist/heimdall-VERSION-linux-ARCH.tar.gz`
 with the desktop app, `hermod-cli`, a menu entry and a short README. Run
 either program from the unpacked folder, or copy them somewhere on your
-`PATH`, such as `~/.local/bin`. For a menu entry, copy `heimdall.desktop`
+`PATH`, such as `~/.local/bin`. For a menu entry, copy `hermod.desktop`
 to `~/.local/share/applications`. To start it when you log in, turn on
 **File > Settings > Window > Start Heimdall when I log in** once it is
 where it will stay; see [the desktop app](desktop-app.md#the-notification-area).
@@ -160,9 +160,9 @@ be running; without one, the login is saved in a file only you can read.
 
 | What | Where |
 |------|-------|
-| Settings, encryption keys, history, sound packs and logs | `~/.local/share/heimdall` (or `$XDG_DATA_HOME/heimdall`) |
-| The saved login | The Secret Service keyring, or `~/.local/share/heimdall/tokens/` where there is none |
-| The terminal clients' last address and log level | `~/.local/share/heimdall/cli.json` |
+| Settings, encryption keys, history, sound packs and logs | `~/.local/share/hermod` (or `$XDG_DATA_HOME/heimdall`) |
+| The saved login | The Secret Service keyring, or `~/.local/share/hermod/tokens/` where there is none |
+| The terminal clients' last address and log level | `~/.local/share/hermod/cli.json` |
 | The control socket | `$XDG_RUNTIME_DIR/heimdall/control.sock` |
 
 ## Building from source
@@ -208,7 +208,7 @@ scripts\build-windows.ps1
 
 The script finds the Visual Studio tools, CMake, Ninja and libclang, says
 which are missing with the `winget` command that installs each, fetches
-the protocol submodule if needed, and builds `target\release\heimdall.exe`.
+the protocol submodule if needed, and builds `target\release\hermod.exe`.
 `-Debug` builds faster but runs slower; `-Run` starts the app afterward.
 The first build compiles wxWidgets and takes a while. Keep
 `nvdaControllerClient64.dll` and `SAAPI64.dll` next to the program for
@@ -245,7 +245,7 @@ there is none. Then:
 cargo build --release -p hermod-gui
 ```
 
-The program is `target/release/heimdall`. The terminal clients:
+The program is `target/release/hermod`. The terminal clients:
 
 ```sh
 cargo build --release -p hermod-cli -p hermod-tui
@@ -263,9 +263,9 @@ and Ubuntu). It reaches PipeWire, PulseAudio, ALSA or OSS, in a text
 console as well as on a desktop. Without it they use ALSA directly.
 
 - `--audio-driver pipewire` (or `pulse`, `alsa`, `oss`) on the terminal
-  clients, or the `HEIMDALL_AUDIO_DRIVER` environment variable, chooses
+  clients, or the `HERMOD_AUDIO_DRIVER` environment variable, chooses
   the sound system OpenAL uses.
-- `HEIMDALL_AUDIO=alsa` skips OpenAL and uses ALSA directly.
+- `HERMOD_AUDIO=alsa` skips OpenAL and uses ALSA directly.
 
 ## Running the tests
 
@@ -280,4 +280,4 @@ scripts\test.ps1
 The engine tests run the client engine against a real server program from
 the hermod-server repository, with a fake microphone and speaker. The
 scripts expect that repository cloned next to this one, or
-`HEIMDALL_SERVER` set to a server program.
+`HERMOD_SERVER` set to a server program.

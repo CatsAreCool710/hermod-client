@@ -5,7 +5,7 @@
 //! audio or what was said; at the detailed level it does name
 //! conversations and contacts, so it stays on this computer unless you
 //! send it to someone. The level is picked in the app (Settings,
-//! Diagnostics) and can change while it runs; the `HEIMDALL_LOG`
+//! Diagnostics) and can change while it runs; the `HERMOD_LOG`
 //! environment variable, a filter such as `debug`, wins over it.
 //!
 //! Lines carry spans with short random ids, so one thing can be followed
@@ -43,7 +43,7 @@ pub enum Level {
 }
 
 /// Libraries held at `info` whatever the level asked for, even through
-/// `HEIMDALL_LOG`: below it the WebSocket library prints each message it
+/// `HERMOD_LOG`: below it the WebSocket library prints each message it
 /// carries, login tokens among them, and the database library prints
 /// each statement, the one that gives a file its key among them.
 pub const QUIET: [&str; 3] = ["tungstenite", "tokio_tungstenite", "sqlx"];
@@ -121,7 +121,7 @@ impl Level {
 static HANDLE: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
 static GUARD: OnceLock<WorkerGuard> = OnceLock::new();
 static LEVEL: AtomicU8 = AtomicU8::new(1);
-/// `HEIMDALL_LOG` was set: the menu does not change the level.
+/// `HERMOD_LOG` was set: the menu does not change the level.
 static FROM_ENV: AtomicU8 = AtomicU8::new(0);
 
 /// Where the log files go.
@@ -131,7 +131,7 @@ pub fn dir() -> Option<PathBuf> {
 
 /// Starts logging at `level`. Call once, early.
 pub fn init(level: Level) {
-    let (filter, from_env) = match std::env::var("HEIMDALL_LOG").ok().and_then(|f| filter(&f)) {
+    let (filter, from_env) = match std::env::var("HERMOD_LOG").ok().and_then(|f| filter(&f)) {
         Some(f) => (f, true),
         None => (
             filter(level.filter()).unwrap_or_else(|| EnvFilter::new("warn")),
@@ -150,7 +150,7 @@ pub fn init(level: Level) {
         crate::links::create_private_dir(&dir).ok()?;
         RollingFileAppender::builder()
             .rotation(Rotation::DAILY)
-            .filename_prefix("heimdall")
+            .filename_prefix("hermod")
             .filename_suffix("log")
             .max_log_files(7)
             .build(dir)
@@ -214,7 +214,7 @@ pub fn files() -> Vec<PathBuf> {
         .filter(|path| {
             path.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("heimdall.") && n.ends_with(".log"))
+                .is_some_and(|n| n.starts_with("hermod.") && n.ends_with(".log"))
         })
         .collect();
     files.sort();

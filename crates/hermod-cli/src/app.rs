@@ -59,7 +59,7 @@ pub(crate) struct Args {
     pub(crate) yes: bool,
     /// The sound system for OpenAL: pipewire, pulse, alsa or oss. Without
     /// one, the first that works.
-    #[arg(long, env = "HEIMDALL_AUDIO_DRIVER", global = true)]
+    #[arg(long, env = "HERMOD_AUDIO_DRIVER", global = true)]
     pub(crate) audio_driver: Option<String>,
     /// The server, if it cannot be found from the address's domain: a host,
     /// host:port, or a ws:// or wss:// URL.
@@ -176,7 +176,7 @@ fn signup_args(words: &[String]) -> Result<SignupArgs, clap::Error> {
 
 /// How to stop Heimdall running in the background, socket and all, so it
 /// does not start again at once.
-pub(crate) const STOP_BACKGROUND: &str = "systemctl --user stop heimdall.socket heimdall.service";
+pub(crate) const STOP_BACKGROUND: &str = "systemctl --user stop hermod.socket hermod.service";
 
 /// Where the session stands, shared with the engine's thread and the keys.
 #[derive(Default)]
@@ -1221,7 +1221,7 @@ fn hosted(
                     // one goes.
                     let kept = remember && links::saved_token(&address).is_some();
                     out!(
-                        "{} Heimdall already runs on this computer, so this terminal leaves it to that one: control it with hermod-cli on its own, or a command such as hermod-cli talk Lobby. If it was logged in before, as you or someone else, restart it to use this login: systemctl --user restart heimdall.service.",
+                        "{} Heimdall already runs on this computer, so this terminal leaves it to that one: control it with hermod-cli on its own, or a command such as hermod-cli talk Lobby. If it was logged in before, as you or someone else, restart it to use this login: systemctl --user restart hermod.service.",
                         if kept {
                             "Logged in, and the login is saved on this computer."
                         } else {
@@ -1687,7 +1687,7 @@ fn input_loop(
             }
             Input::Login if state.lock().attached => {
                 out!(
-                    "This terminal controls the Heimdall already running on this computer, which logs in by itself. To log in again, as yourself or someone else, run hermod-cli login; Heimdall in the background uses that login from its next start (systemctl --user restart heimdall.service)."
+                    "This terminal controls the Heimdall already running on this computer, which logs in by itself. To log in again, as yourself or someone else, run hermod-cli login; Heimdall in the background uses that login from its next start (systemctl --user restart hermod.service)."
                 );
             }
             Input::Logout => {
@@ -1728,7 +1728,7 @@ fn input_loop(
 
 /// Said in a terminal working the Heimdall running elsewhere, for what
 /// only that program does.
-const ONLY_WHERE_RUNNING: &str = "This terminal controls the Heimdall already running on this computer. Linking devices, new keys, recovery, changing the password and logging out other devices are done there. For Heimdall running in the background, stop it (systemctl --user stop heimdall.socket heimdall.service), then run hermod-cli on its own.";
+const ONLY_WHERE_RUNNING: &str = "This terminal controls the Heimdall already running on this computer. Linking devices, new keys, recovery, changing the password and logging out other devices are done there. For Heimdall running in the background, stop it (systemctl --user stop hermod.socket hermod.service), then run hermod-cli on its own.";
 
 /// What to say when the engine says talking is `on`, to `to`. A turn is
 /// announced as it starts; its end only when this terminal stopped it or a

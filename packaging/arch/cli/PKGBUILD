@@ -1,4 +1,4 @@
-# Arch Linux package for Heimdall's terminal clients only, built from this
+# Arch Linux package for Hermod's terminal clients only, built from this
 # checkout: hermod-cli, hermod-tui and the systemd user units. It needs
 # no desktop and does not build the desktop app.
 #
@@ -12,7 +12,6 @@ pkgrel=1
 arch=('x86_64' 'aarch64')
 license=('AGPL-3.0-only')
 makedepends=('cargo' 'git' 'clang' 'cmake' 'pkgconf')
-conflicts=('heimdall-client')
 install=../hermod-cli.install
 options=('!lto')
 

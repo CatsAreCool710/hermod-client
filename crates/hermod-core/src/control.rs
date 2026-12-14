@@ -7,7 +7,7 @@
 //! share one login, and no desktop is needed.
 //!
 //! It is a local socket only this user can open: `control.sock` in a
-//! private folder of `$XDG_RUNTIME_DIR` on Linux (or `$HEIMDALL_SOCKET`),
+//! private folder of `$XDG_RUNTIME_DIR` on Linux (or `$HERMOD_SOCKET`),
 //! a named pipe named after the user's security id, that only this user
 //! can open, on Windows. Both sides check that the other runs as the same
 //! user. Each line is JSON: a [`Command`] from a client, an [`Event`] from
@@ -179,7 +179,7 @@ pub fn allowed(command: &Command) -> bool {
 
 #[cfg(unix)]
 fn socket_path() -> std::path::PathBuf {
-    if let Some(path) = std::env::var_os("HEIMDALL_SOCKET") {
+    if let Some(path) = std::env::var_os("HERMOD_SOCKET") {
         return path.into();
     }
     default_socket_dir()
@@ -187,16 +187,16 @@ fn socket_path() -> std::path::PathBuf {
         .join("control.sock")
 }
 
-/// The folder Heimdall keeps its socket in when `HEIMDALL_SOCKET` does not
+/// The folder Heimdall keeps its socket in when `HERMOD_SOCKET` does not
 /// say where: this one, and only this one, is made private. A socket
 /// placed elsewhere is left to whoever chose the place.
 #[cfg(unix)]
 fn default_socket_dir() -> Option<std::path::PathBuf> {
-    if std::env::var_os("HEIMDALL_SOCKET").is_some() {
+    if std::env::var_os("HERMOD_SOCKET").is_some() {
         return None;
     }
     match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(dir) => Some(std::path::PathBuf::from(dir).join("heimdall")),
+        Some(dir) => Some(std::path::PathBuf::from(dir).join("hermod")),
         None => crate::links::data_dir(),
     }
 }
@@ -205,10 +205,10 @@ fn default_socket_dir() -> Option<std::path::PathBuf> {
 /// name, no other account shares.
 #[cfg(windows)]
 fn pipe_name() -> io::Result<String> {
-    if let Ok(name) = std::env::var("HEIMDALL_SOCKET") {
+    if let Ok(name) = std::env::var("HERMOD_SOCKET") {
         return Ok(name);
     }
-    Ok(format!("heimdall-control-{}", win::own_sid()?))
+    Ok(format!("hermod-control-{}", win::own_sid()?))
 }
 
 fn name() -> io::Result<Name<'static>> {
@@ -1037,7 +1037,7 @@ mod tests {
         // tests reads it; nothing else in this crate's tests reads it.
         unsafe {
             std::env::set_var(
-                "HEIMDALL_SOCKET",
+                "HERMOD_SOCKET",
                 if cfg!(windows) {
                     format!("heimdall-test-{}", std::process::id())
                 } else {

@@ -35,7 +35,7 @@ const MOST: Duration = Duration::from_secs(10);
 /// Heimdall serves the socket. The systemd unit does not restart it then.
 const GIVE_UP: u8 = 3;
 
-const NOT_RUNNING: &str = "Heimdall is not running here. Start it with hermod-cli daemon, or systemctl --user start heimdall.service, or run hermod-cli on its own to log in.";
+const NOT_RUNNING: &str = "Heimdall is not running here. Start it with hermod-cli daemon, or systemctl --user start hermod.service, or run hermod-cli on its own to log in.";
 
 /// What a one-shot command heard, besides the session's state.
 #[derive(Default)]
@@ -720,7 +720,7 @@ pub(crate) fn daemon(args: &Args) -> ExitCode {
                 return give_up(
                     &hub,
                     &format!(
-                        "The server refused the login for {address} for now, as its message says. The login is still saved: once that is sorted out, start Heimdall again (systemctl --user restart heimdall.service)."
+                        "The server refused the login for {address} for now, as its message says. The login is still saved: once that is sorted out, start Heimdall again (systemctl --user restart hermod.service)."
                     ),
                 );
             }

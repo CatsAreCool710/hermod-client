@@ -34,7 +34,7 @@ check() {
     cargo test --frozen --release -p hermod-core --lib
 }
 
-_cli_pkgdesc="Heimdall push-to-talk for Linux terminals and consoles: the terminal client, the terminal UI and a background service"
+_cli_pkgdesc="Hermod push-to-talk for Linux terminals and consoles: the terminal client, the terminal UI and a background service"
 _cli_depends=('openssl' 'alsa-lib' 'zlib' 'brotli' 'zstd' 'gcc-libs' 'glibc')
 _cli_optdepends=('openal: sound through PipeWire or PulseAudio, also in a text console'
                  'gnome-keyring: keep the login in a keyring rather than a private file')
@@ -44,12 +44,12 @@ _package_cli() {
     install -Dm755 "$srcdir/target/release/hermod-cli" "$pkgdir/usr/bin/hermod-cli"
     install -Dm755 "$srcdir/target/release/hermod-tui" "$pkgdir/usr/bin/hermod-tui"
     local units="$pkgdir/usr/lib/systemd/user"
-    install -Dm644 "$_root/crates/hermod-cli/systemd/heimdall.socket" "$units/heimdall.socket"
+    install -Dm644 "$_root/crates/hermod-cli/systemd/hermod.socket" "$units/hermod.socket"
     # The packaged program's full path; the unit's comment about it is for
     # copies made by hand.
     sed 's|^ExecStart=hermod-cli |ExecStart=/usr/bin/hermod-cli |' \
-        "$_root/crates/hermod-cli/systemd/heimdall.service" >"$srcdir/heimdall.service"
-    install -Dm644 "$srcdir/heimdall.service" "$units/heimdall.service"
+        "$_root/crates/hermod-cli/systemd/hermod.service" >"$srcdir/hermod.service"
+    install -Dm644 "$srcdir/hermod.service" "$units/hermod.service"
     _package_docs hermod-cli
 }
 

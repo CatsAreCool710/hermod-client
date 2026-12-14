@@ -4,9 +4,9 @@ Builds the Windows downloads: an installer and a portable zip.
 
 .DESCRIPTION
 Builds the release app (unless -SkipBuild), then writes to dist\:
-  heimdall-<version>-windows-setup.exe     installs for the current user,
+  hermod-<version>-windows-setup.exe     installs for the current user,
                                            no administrator rights needed
-  heimdall-<version>-windows-portable.zip  a Heimdall folder that keeps all
+  hermod-<version>-windows-portable.zip  a Hermod folder that keeps all
                                            its data in a "data" folder inside
 
 Needs NSIS 3 (winget install NSIS.NSIS); it is found on the PATH or
@@ -30,7 +30,7 @@ if (-not $SkipBuild) {
 
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 $source = Join-Path $target 'release'
-$files = 'heimdall.exe', 'nvdaControllerClient64.dll', 'SAAPI64.dll'
+$files = 'hermod.exe', 'nvdaControllerClient64.dll', 'SAAPI64.dll'
 foreach ($f in $files) {
     if (-not (Test-Path (Join-Path $source $f))) {
         throw "Missing $f in $source. Build first: scripts\build-windows.ps1"
@@ -39,9 +39,9 @@ foreach ($f in $files) {
 
 # The version the build was named (hermod-build), such as 0.1.0 or
 # 0.1.1-dev.57, from the program itself. Piped, so PowerShell waits for it.
-$version = ((& (Join-Path $source 'heimdall.exe') -V | Out-String).Trim() -split ' ')[-1]
+$version = ((& (Join-Path $source 'hermod.exe') -V | Out-String).Trim() -split ' ')[-1]
 if ($version -notmatch '^(\d+\.\d+\.\d+)(-dev\.(\d+))?$') {
-    throw "heimdall.exe -V gave no version: '$version'"
+    throw "hermod.exe -V gave no version: '$version'"
 }
 # Windows and the installer compare four numbers: the version, then the
 # build number, which rises with every commit, so a dev build sorts below
@@ -75,24 +75,24 @@ $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
 
 # The installer.
-$setup = Join-Path $dist "heimdall-$version-windows-setup.exe"
+$setup = Join-Path $dist "hermod-$version-windows-setup.exe"
 & $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DNUMBER=$number" "/DSOURCE=$source" "/DLICENSE=$(Join-Path $root 'LICENSE')" "/DLICENSES=$licenses" "/DOUTFILE=$setup" `
-    (Join-Path $root 'packaging\windows\heimdall.nsi')
+    (Join-Path $root 'packaging\windows\hermod.nsi')
 if ($LASTEXITCODE) { throw "makensis failed ($LASTEXITCODE)" }
 
-# The portable zip: a Heimdall folder whose empty data folder makes it
+# The portable zip: a Hermod folder whose empty data folder makes it
 # portable and keeps everything beside the program.
 $stage = Join-Path $dist 'portable'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-$folder = Join-Path $stage 'Heimdall'
+$folder = Join-Path $stage 'Hermod'
 New-Item -ItemType Directory -Force $folder | Out-Null
 foreach ($f in $files) { Copy-Item (Join-Path $source $f) $folder }
 $licenseFolder = Join-Path $folder 'licenses'
 New-Item -ItemType Directory -Force $licenseFolder | Out-Null
 foreach ($f in $licenseFiles) { Copy-Item (Join-Path $licenses $f) $licenseFolder }
-Copy-Item (Join-Path $root 'LICENSE') (Join-Path $licenseFolder 'LICENSE-Heimdall.txt')
+Copy-Item (Join-Path $root 'LICENSE') (Join-Path $licenseFolder 'LICENSE-Hermod.txt')
 New-Item -ItemType Directory -Force (Join-Path $folder 'data') | Out-Null
-$zip = Join-Path $dist "heimdall-$version-windows-portable.zip"
+$zip = Join-Path $dist "hermod-$version-windows-portable.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 # ZipFile keeps the empty data folder, which Compress-Archive would drop.
 Add-Type -AssemblyName System.IO.Compression.FileSystem

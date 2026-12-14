@@ -1,12 +1,12 @@
 # Heimdall push-to-talk in the background, for a systemd user service.
 #
 # Log in once with hermod-cli login first, so the login is kept. Copy
-# this and heimdall.socket to ~/.config/systemd/user/, then:
+# this and hermod.socket to ~/.config/systemd/user/, then:
 #   systemctl --user daemon-reload
-#   systemctl --user enable --now heimdall.service
+#   systemctl --user enable --now hermod.service
 # To stop it, and keep it stopped until you start it again, stop the socket
 # too (else the next program to use the socket starts it again):
-#   systemctl --user stop heimdall.socket heimdall.service
+#   systemctl --user stop hermod.socket hermod.service
 # If hermod-cli is not in /usr/bin or /usr/local/bin (as with cargo
 # install), change ExecStart to its full path, such as
 # %h/.cargo/bin/hermod-cli daemon.
@@ -15,8 +15,8 @@
 Description=Heimdall push-to-talk
 # Sound through PipeWire or PulseAudio, when the user runs one.
 After=pipewire.service pipewire-pulse.service
-Requires=heimdall.socket
-After=heimdall.socket
+Requires=hermod.socket
+After=hermod.socket
 
 [Service]
 ExecStart=hermod-cli daemon

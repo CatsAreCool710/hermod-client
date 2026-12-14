@@ -1,7 +1,7 @@
 //! Sound packs: the sounds the app plays, from files the user can change.
 //!
 //! A pack is a folder in the `sounds` folder of the app's data folder
-//! (`%APPDATA%\Heimdall\sounds` on Windows, `~/.local/share/heimdall/sounds`
+//! (`%APPDATA%\Hermod\sounds` on Windows, `~/.local/share/hermod/sounds`
 //! on Linux, `data\sounds` beside a portable copy). It holds one file per
 //! sound, named after it: `granted.wav`, `incoming_start.ogg` and so on
 //! (see [`Tone::name`]). WAV, OGG Vorbis, FLAC and MP3 files are read, up to

@@ -27,7 +27,7 @@ const TYPED_KEPT: usize = 100;
 
 /// Said when working the Heimdall running elsewhere, for what only that
 /// program does.
-const ONLY_WHERE_RUNNING: &str = "This controls the Heimdall already running on this computer. Linking devices, new keys, recovery, changing the password and logging out other devices are done there. For Heimdall running in the background, stop it (systemctl --user stop heimdall.socket heimdall.service), then start hermod-tui again.";
+const ONLY_WHERE_RUNNING: &str = "This controls the Heimdall already running on this computer. Linking devices, new keys, recovery, changing the password and logging out other devices are done there. For Heimdall running in the background, stop it (systemctl --user stop hermod.socket hermod.service), then start hermod-tui again.";
 /// How far Page Up and Page Down move in a list.
 pub const PAGE: usize = 10;
 
@@ -1792,7 +1792,7 @@ impl Model {
             }
             Input::Log(level) => return vec![Action::Log(level)],
             Input::Logout if self.attached => self.say(
-                "This terminal controls the Heimdall program already running on this computer, which saves the login. Log out there; for Heimdall running in the background, stop it (systemctl --user stop heimdall.socket heimdall.service), then start hermod-tui again.",
+                "This terminal controls the Heimdall program already running on this computer, which saves the login. Log out there; for Heimdall running in the background, stop it (systemctl --user stop hermod.socket hermod.service), then start hermod-tui again.",
             ),
             Input::Logout => return vec![Action::AskLogout],
             Input::Login if self.connected => self.say("Already logged in."),

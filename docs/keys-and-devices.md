@@ -20,8 +20,8 @@ small database in the app's data folder:
 
 | System | Folder |
 |--------|--------|
-| Windows | `%APPDATA%\Heimdall\keys` |
-| Linux | `~/.local/share/heimdall/keys` |
+| Windows | `%APPDATA%\Hermod\keys` |
+| Linux | `~/.local/share/hermod/keys` |
 | A portable copy | `data\keys` beside the program |
 
 The key files, and the history saved beside them, are encrypted with

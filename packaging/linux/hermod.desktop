@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Heimdall
+Name=Hermod
 GenericName=Push-to-talk
 Comment=Privacy-first push-to-talk: channels and contacts, end-to-end encrypted
-Exec=heimdall %u
+Exec=hermod %u
 Terminal=false
 Categories=Network;Chat;AudioVideo;
 Keywords=ptt;push-to-talk;walkie-talkie;voice;

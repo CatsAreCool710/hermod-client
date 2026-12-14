@@ -9,7 +9,7 @@ use auto_launch::{AutoLaunch, AutoLaunchBuilder, LinuxLaunchMode, WindowsEnableM
 fn launcher() -> Result<AutoLaunch, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     AutoLaunchBuilder::new()
-        .set_app_name("Heimdall")
+        .set_app_name("Hermod")
         .set_app_path(&exe.to_string_lossy())
         .set_windows_enable_mode(WindowsEnableMode::CurrentUser)
         .set_linux_launch_mode(LinuxLaunchMode::XdgAutostart)

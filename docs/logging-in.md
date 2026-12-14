@@ -53,7 +53,7 @@ app logs in by itself next time:
   on this computer" is checked;
 - the terminal clients keep it in the keyring, or, where there is none, as
   on a server or a plain console, in a file only you can read under
-  `~/.local/share/heimdall/tokens/`; `--no-remember` saves nothing;
+  `~/.local/share/hermod/tokens/`; `--no-remember` saves nothing;
 - a portable copy keeps it in its `data` folder.
 
 Logging out (**File > Log out** in the desktop app; `account logout`

@@ -109,9 +109,9 @@ mod tests {
     #[test]
     fn the_report_holds_the_summary_and_the_files_given() {
         let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("heimdall.2026-01-02.log");
+        let log = dir.path().join("hermod.2026-01-02.log");
         std::fs::write(&log, "a line of the log\n").unwrap();
-        let older = dir.path().join("heimdall.2026-01-01.log");
+        let older = dir.path().join("hermod.2026-01-01.log");
         std::fs::write(&older, "an older line\n").unwrap();
         let crash = dir.path().join("crash-2026-01-02-101500.txt");
         std::fs::write(&crash, "a panic\n").unwrap();
@@ -132,8 +132,8 @@ mod tests {
             names,
             [
                 "crash-2026-01-02-101500.txt",
-                "heimdall.2026-01-01.log",
-                "heimdall.2026-01-02.log",
+                "hermod.2026-01-01.log",
+                "hermod.2026-01-02.log",
                 "report.txt"
             ]
         );
@@ -146,9 +146,9 @@ mod tests {
         assert!(text.contains(", commit "), "{text}");
         assert!(text.contains("Operating system: "), "{text}");
         assert!(text.contains("say-listeners = on"), "{text}");
-        assert!(text.contains("heimdall.2026-01-02.log"), "{text}");
+        assert!(text.contains("hermod.2026-01-02.log"), "{text}");
         let mut line = String::new();
-        zip.by_name("heimdall.2026-01-02.log")
+        zip.by_name("hermod.2026-01-02.log")
             .unwrap()
             .read_to_string(&mut line)
             .unwrap();

@@ -8,7 +8,7 @@ license.workspace = true
 description = "Heimdall push-to-talk desktop app, with native controls for screen readers"
 
 [[bin]]
-name = "heimdall"
+name = "hermod"
 path = "src/main.rs"
 
 [dependencies]

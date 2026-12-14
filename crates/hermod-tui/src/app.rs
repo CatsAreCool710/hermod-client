@@ -56,7 +56,7 @@ struct Args {
     plain: bool,
     /// The sound system to use: pipewire, pulse, alsa or oss. Without it,
     /// the first that works.
-    #[arg(long, env = "HEIMDALL_AUDIO_DRIVER", value_name = "DRIVER")]
+    #[arg(long, env = "HERMOD_AUDIO_DRIVER", value_name = "DRIVER")]
     audio_driver: Option<String>,
 }
 

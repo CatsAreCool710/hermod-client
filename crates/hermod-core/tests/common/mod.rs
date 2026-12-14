@@ -15,10 +15,10 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 pub const PASSWORD: &str = "test password";
 
-/// The server program the tests run: `HEIMDALL_SERVER`, or the debug
+/// The server program the tests run: `HERMOD_SERVER`, or the debug
 /// build of the hermod-server repository checked out next to this one.
 pub fn server_binary() -> PathBuf {
-    if let Ok(path) = std::env::var("HEIMDALL_SERVER") {
+    if let Ok(path) = std::env::var("HERMOD_SERVER") {
         return path.into();
     }
     let exe = format!("hermod-server{}", std::env::consts::EXE_SUFFIX);
@@ -28,7 +28,7 @@ pub fn server_binary() -> PathBuf {
     assert!(
         path.exists(),
         "these tests run a real server: build it in the hermod-server repository \
-         (cargo build), or set HEIMDALL_SERVER to the program. Looked for {}",
+         (cargo build), or set HERMOD_SERVER to the program. Looked for {}",
         path.display()
     );
     path
@@ -73,14 +73,14 @@ fn server_command(config: &Path) -> std::process::Command {
     let mut command = std::process::Command::new(server_binary());
     // CI and containers often run as root.
     command
-        .env("HEIMDALL_ALLOW_ROOT", "1")
+        .env("HERMOD_ALLOW_ROOT", "1")
         .arg("--config")
         .arg(config);
     command
 }
 
 /// Starts the server program serving, its log to `log` or to the test's
-/// own output when `HEIMDALL_TEST_LOG` is set.
+/// own output when `HERMOD_TEST_LOG` is set.
 fn spawn_server(config: &Path, log: Option<&Path>, clock_offset: i64) -> Child {
     let stderr = match log {
         Some(file) => std::fs::OpenOptions::new()
@@ -89,11 +89,11 @@ fn spawn_server(config: &Path, log: Option<&Path>, clock_offset: i64) -> Child {
             .open(file)
             .unwrap()
             .into(),
-        None if std::env::var_os("HEIMDALL_TEST_LOG").is_some() => Stdio::inherit(),
+        None if std::env::var_os("HERMOD_TEST_LOG").is_some() => Stdio::inherit(),
         None => Stdio::null(),
     };
     server_command(config)
-        .env("HEIMDALL_TEST_CLOCK_OFFSET", clock_offset.to_string())
+        .env("HERMOD_TEST_CLOCK_OFFSET", clock_offset.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr)
@@ -174,7 +174,7 @@ impl Server {
             .filter_map(|entry| entry.ok().map(|e| e.path()))
             .filter(|path| {
                 path.file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with("heimdall.db"))
+                    .is_some_and(|n| n.to_string_lossy().starts_with("hermod.db"))
             })
             .collect()
     }
@@ -231,7 +231,7 @@ pub async fn start_server_configured(
     extra: &str,
 ) -> Server {
     // Logs show with --nocapture, for a failing test.
-    let log = std::env::var("HEIMDALL_TEST_LOG").ok();
+    let log = std::env::var("HERMOD_TEST_LOG").ok();
     let _ = tracing_subscriber::fmt()
         .with_env_filter(log.clone().unwrap_or_else(|| "off".into()))
         .with_test_writer()
@@ -262,7 +262,7 @@ pub const UNREACHABLE: &str = "example.com.heimdall.test";
 /// add to a domain's `[federation]` table, such as a block list.
 pub async fn start_federated(domains: &[&str], more: impl Fn(&str) -> String) -> Vec<Server> {
     hermod_core::audio_settings::in_memory_only();
-    let log = std::env::var("HEIMDALL_TEST_LOG").ok();
+    let log = std::env::var("HERMOD_TEST_LOG").ok();
     let _ = tracing_subscriber::fmt()
         .with_env_filter(log.clone().unwrap_or_else(|| "off".into()))
         .with_test_writer()
@@ -300,7 +300,7 @@ async fn start_server_on(
 ) -> Server {
     let addr = format!("127.0.0.1:{port}");
     let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("heimdall.toml");
+    let config = dir.path().join("hermod.toml");
     let websocket = if advertise {
         format!("websocket_url = \"ws://{addr}/ws\"\n")
     } else {
@@ -325,7 +325,7 @@ async fn start_server_on(
         &config,
         format!(
             "[server]\ndomain = \"{domain}\"\nbind = \"{addr}\"\nrestart_seconds = 1\n{websocket}\n\
-             [database]\npath = \"heimdall.db\"\n\n{push}{channels}\
+             [database]\npath = \"hermod.db\"\n\n{push}{channels}\
              [quic]\n{quic}\n\n\
              [logging]\nlevel = \"{level}\"\n{extra}",
             quic = if quic {

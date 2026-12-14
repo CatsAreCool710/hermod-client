@@ -7,8 +7,8 @@ folder of its data folder:
 
 | System | Folder |
 |--------|--------|
-| Windows | `%APPDATA%\Heimdall\logs` |
-| Linux | `~/.local/share/heimdall/logs` |
+| Windows | `%APPDATA%\Hermod\logs` |
+| Linux | `~/.local/share/hermod/logs` |
 | A portable copy | `data\logs` beside the program |
 
 The files are named `heimdall.` followed by the date and `.log`. The log
@@ -35,7 +35,7 @@ There are four levels:
 - Off, normal and detailed are saved for next time. Everything lasts until
   Heimdall next starts, then it is normal again, so it is not left on by
   mistake.
-- The `HEIMDALL_LOG` environment variable, a filter such as `debug`, wins
+- The `HERMOD_LOG` environment variable, a filter such as `debug`, wins
   over all of these, for that run.
 
 Lines that belong together carry the same short random id: `conn` for a
@@ -88,7 +88,7 @@ connects again. If it happens three times within two minutes,
 the session ends and says why.
 
 `hermod-cli daemon` also prints what happens; under systemd, follow it
-with `journalctl --user -u heimdall -f`.
+with `journalctl --user -u hermod -f`.
 
 ## Finding the server
 
@@ -452,7 +452,7 @@ clock is right, tell the people who run your server.
 
 The terminal clients save the login in the Secret Service keyring when one
 is running, or else in a file only you can read under
-`~/.local/share/heimdall/tokens/`. The desktop app on Linux needs a
+`~/.local/share/hermod/tokens/`. The desktop app on Linux needs a
 Secret Service keyring (GNOME Keyring, KWallet) to stay logged in. Check
 one is running in your session, and that you did not use `--no-remember`.
 
@@ -469,7 +469,7 @@ Heimdall, then run `hermod-cli` on its own.
 ### "Heimdall is not running here"
 
 A one-shot command found no Heimdall to control. Start one: `hermod-cli
-daemon`, `systemctl --user start heimdall.service`, or `hermod-cli` on
+daemon`, `systemctl --user start hermod.service`, or `hermod-cli` on
 its own to log in.
 
 ### "That can only be done in the program running Heimdall"
@@ -479,7 +479,7 @@ out devices are not done through the control socket or one-shot commands.
 Stop the background Heimdall and run `hermod-cli` on its own:
 
 ```sh
-systemctl --user stop heimdall.socket heimdall.service
+systemctl --user stop hermod.socket hermod.service
 hermod-cli
 ```
 
@@ -489,14 +489,14 @@ hermod-cli
 not help: it has no login, the login is no longer valid, the account was
 refused (disabled or awaiting approval), or another Heimdall already runs. systemd then leaves it
 stopped. Log in with `hermod-cli login`, and the next use of the socket
-starts it again. `journalctl --user -u heimdall` says why it stopped.
+starts it again. `journalctl --user -u hermod` says why it stopped.
 
 ### Heimdall starts again after I stop it
 
 The socket starts it whenever a program uses it. Stop the socket as well:
 
 ```sh
-systemctl --user stop heimdall.socket heimdall.service
+systemctl --user stop hermod.socket hermod.service
 ```
 
 ### It stops when I log out
@@ -511,8 +511,8 @@ User services stop when you log out, unless lingering is on for your user:
 - Install OpenAL Soft (`openal` on Arch, `libopenal1` on Debian and
   Ubuntu), which reaches PipeWire, PulseAudio, ALSA or OSS.
 - Choose the sound system with `--audio-driver pipewire` (or `pulse`,
-  `alsa`, `oss`), or `HEIMDALL_AUDIO_DRIVER`.
-- `HEIMDALL_AUDIO=alsa` skips OpenAL and uses ALSA directly.
+  `alsa`, `oss`), or `HERMOD_AUDIO_DRIVER`.
+- `HERMOD_AUDIO=alsa` skips OpenAL and uses ALSA directly.
 - A user service starts after PipeWire when it can; if sound fails under
   systemd but works in a terminal, check your sound server runs as your
   user.
@@ -527,7 +527,7 @@ and be under 16 MB. The app names any file it could not load. See
 
 The desktop app speaks through your screen reader with
 `nvdaControllerClient64.dll` and `SAAPI64.dll`, which must be beside
-`heimdall.exe`. The installer and the portable copy include them; a copy
+`hermod.exe`. The installer and the portable copy include them; a copy
 you built has them in `target\release`.
 
 ## Files from another version

@@ -1,4 +1,4 @@
-# Sets up this PowerShell session for building the Heimdall desktop app:
+# Sets up this PowerShell session for building the Hermod desktop app:
 # finds Rust, the Visual Studio C++ tools, CMake, Ninja and libclang, and
 # fetches the protocol submodule. Dot-source it: . scripts\windows-env.ps1
 # build-windows.ps1 and test.ps1 do this themselves.

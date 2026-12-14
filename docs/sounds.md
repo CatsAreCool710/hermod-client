@@ -32,8 +32,8 @@ A sound pack is a folder in the `sounds` folder of the app's data folder:
 
 | System | Folder |
 |--------|--------|
-| Windows | `%APPDATA%\Heimdall\sounds` |
-| Linux | `~/.local/share/heimdall/sounds` |
+| Windows | `%APPDATA%\Hermod\sounds` |
+| Linux | `~/.local/share/hermod/sounds` |
 | A portable copy | `data\sounds` beside the program |
 
 The pack's name is its folder's name. It holds one file per sound, named

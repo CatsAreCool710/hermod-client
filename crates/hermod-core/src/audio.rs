@@ -414,12 +414,12 @@ enum Running {
     AAudio(#[allow(dead_code)] aaudio::Worker),
 }
 
-/// Whether to use OpenAL Soft: on Linux unless `HEIMDALL_AUDIO=alsa` (or
+/// Whether to use OpenAL Soft: on Linux unless `HERMOD_AUDIO=alsa` (or
 /// `cpal`) says to use ALSA through cpal.
 #[cfg(target_os = "linux")]
 fn use_openal() -> bool {
     !matches!(
-        std::env::var("HEIMDALL_AUDIO").as_deref(),
+        std::env::var("HERMOD_AUDIO").as_deref(),
         Ok("alsa" | "cpal")
     )
 }

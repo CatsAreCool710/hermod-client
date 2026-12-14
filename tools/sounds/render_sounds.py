@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (C) 2026 Heimdall contributors
-"""Makes Heimdall's built-in sounds, and the vibration each one is felt as.
+# Copyright (C) 2026 Hermod contributors
+"""Makes Hermod's built-in sounds, and the vibration each one is felt as.
 
 Each sound is a short score: notes, sweeps, noise bursts and data bursts laid out in time. The
 same score gives the sound and its vibration, so what you feel follows what you hear:
@@ -18,7 +18,7 @@ There are several sets, each a sound pack the apps can choose:
 - handheld: a consumer walkie-talkie's roger beep, squelch tail and keypad beeps.
 - dispatch: a business radio's talk permit, bonk, call alert and data burst at key-up.
 - digital: a digital radio's chirps and warbled squawks, as an encrypted channel sounds.
-- classic: plain sine beeps, Heimdall's first sounds.
+- classic: plain sine beeps, Hermod's first sounds.
 
 A radio set makes only the talking and channel sounds; the rest come from soft. Every sound is
 made here: none is a recording or a copy of a maker's sound.
@@ -440,7 +440,7 @@ CLASSIC = {
 
 
 def classic():
-    """Heimdall's first sounds: plain beeps, each note felt as a thud, rise or fall."""
+    """Hermod's first sounds: plain beeps, each note felt as a thud, rise or fall."""
     out = {}
     for name, notes in CLASSIC.items():
         score = Score(name)

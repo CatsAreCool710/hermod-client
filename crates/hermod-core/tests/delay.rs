@@ -375,7 +375,7 @@ async fn measure(
         // A server that keeps its accounts from one run to the next has
         // the keys of an earlier run's device, which is gone: this one
         // starts over with new keys.
-        let unlinked = std::env::var_os("HEIMDALL_DELAY_DIR").is_some()
+        let unlinked = std::env::var_os("HERMOD_DELAY_DIR").is_some()
             && tokio::time::timeout(Duration::from_secs(2), async {
                 loop {
                     if let Some(Event::NeedsLink { .. }) = client.events.recv().await {
@@ -562,7 +562,7 @@ async fn the_delay_at_every_quality() {
 }
 
 /// The same through a server somewhere else, for whoever has one to
-/// measure against. `HEIMDALL_DELAY_DIR` names a folder with two files:
+/// measure against. `HERMOD_DELAY_DIR` names a folder with two files:
 /// `server.txt`, the server as it is typed at login, and
 /// `kim-sam-passwords.txt`, with a line `kim PASSWORD` and a line
 /// `sam PASSWORD` for two accounts there. Nothing from either file is
@@ -572,7 +572,7 @@ async fn the_delay_at_every_quality() {
 async fn the_delay_through_a_server_elsewhere() {
     let _alone = ONE_AT_A_TIME.lock().await;
     let dir = std::path::PathBuf::from(
-        std::env::var("HEIMDALL_DELAY_DIR").expect("HEIMDALL_DELAY_DIR is not set"),
+        std::env::var("HERMOD_DELAY_DIR").expect("HERMOD_DELAY_DIR is not set"),
     );
     let server = std::fs::read_to_string(dir.join("server.txt")).expect("no server.txt");
     let server = server.trim();
@@ -586,7 +586,7 @@ async fn the_delay_through_a_server_elsewhere() {
             .unwrap_or_else(|| panic!("no line for {name} in the passwords file"))
     };
     let (kim, sam) = (password("kim"), password("sam"));
-    let wanted = std::env::var("HEIMDALL_DELAY_QUALITY").ok();
+    let wanted = std::env::var("HERMOD_DELAY_QUALITY").ok();
     for quality in QualityChoice::ALL {
         let name = format!("{quality:?}");
         let chosen = match &wanted {
