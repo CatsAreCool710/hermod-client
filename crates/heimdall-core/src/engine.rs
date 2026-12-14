@@ -2401,11 +2401,11 @@ impl Vault {
         let (gone, kept): (Vec<SavedContact>, Vec<SavedContact>) =
             std::mem::take(&mut self.contacts)
                 .into_iter()
-                .partition(|c| c.name.eq_ignore_ascii_case(name.trim()));
+                .partition(|c| heimdall_proto::same_address(&c.name, name.trim()));
         self.contacts = kept;
         for c in gone {
             self.removed
-                .retain(|r| !r.name.eq_ignore_ascii_case(&c.name));
+                .retain(|r| !heimdall_proto::same_address(&r.name, &c.name));
             self.removed.push(RemovedContact {
                 name: c.name,
                 key: c.key,
@@ -2419,7 +2419,7 @@ impl Vault {
     /// A contact is on the list again: what was kept of them is in it now.
     fn forget_removed(&mut self, name: &str) {
         self.removed
-            .retain(|r| !r.name.eq_ignore_ascii_case(name.trim()));
+            .retain(|r| !heimdall_proto::same_address(&r.name, name.trim()));
     }
 }
 
@@ -7024,7 +7024,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.vault
                     .removed
                     .iter()
-                    .find(|r| r.name.eq_ignore_ascii_case(name.trim()))
+                    .find(|r| heimdall_proto::same_address(&r.name, name.trim()))
                     .map(|r| (r.key.clone(), r.verified))
             });
         match before {
@@ -7113,7 +7113,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 if let Some(c) = v
                     .contacts
                     .iter_mut()
-                    .find(|c| c.name.eq_ignore_ascii_case(&name))
+                    .find(|c| heimdall_proto::same_address(&c.name, &name))
                 {
                     c.added = true;
                 }
@@ -7166,7 +7166,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         })];
         out.extend(self.edit(move |v| {
             v.contacts
-                .retain(|c| !c.name.eq_ignore_ascii_case(&saved.name));
+                .retain(|c| !heimdall_proto::same_address(&c.name, &saved.name));
             v.forget_removed(&saved.name);
             v.contacts.push(saved.clone());
         }));
@@ -7326,7 +7326,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     if !v
                         .contacts
                         .iter()
-                        .any(|c| c.name.eq_ignore_ascii_case(&saved.name))
+                        .any(|c| heimdall_proto::same_address(&c.name, &saved.name))
                     {
                         v.forget_removed(&saved.name);
                         v.contacts.push(saved.clone());
@@ -7368,7 +7368,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     if let Some(c) = v
                         .contacts
                         .iter_mut()
-                        .find(|c| c.name.eq_ignore_ascii_case(&name))
+                        .find(|c| heimdall_proto::same_address(&c.name, &name))
                     {
                         c.room = room_b64.clone();
                         c.since = invite.time;
@@ -9620,7 +9620,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     if let Some(c) = v
                         .contacts
                         .iter_mut()
-                        .find(|c| c.name == name || c.name.eq_ignore_ascii_case(&name))
+                        .find(|c| heimdall_proto::same_address(&c.name, &name))
                     {
                         c.verified = verified;
                     }
@@ -9641,7 +9641,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     if let Some(c) = v
                         .contacts
                         .iter_mut()
-                        .find(|c| c.name.eq_ignore_ascii_case(&name))
+                        .find(|c| heimdall_proto::same_address(&c.name, &name))
                     {
                         if let Some(new) = c.new_key.take() {
                             c.key = new;
@@ -11143,6 +11143,36 @@ impl Speaker for Option<crate::audio::Speakers> {
 #[cfg(test)]
 mod tests {
     use super::{gap_words, server_url};
+
+    /// A contact is found by any spelling of their name that the server
+    /// takes as theirs, with capitals beyond ASCII too, as the server
+    /// compares names (PRECIS). Before, ASCII capitals alone were.
+    #[test]
+    fn a_contact_is_found_by_any_case_of_their_name() {
+        use super::{SavedContact, Vault};
+        let contact = |name: &str| SavedContact {
+            name: name.into(),
+            key: "a2V5".into(),
+            verified: true,
+            new_key: None,
+            room: String::new(),
+            added: true,
+            since: 0,
+            hub: None,
+        };
+        let mut v = Vault {
+            contacts: vec![
+                contact("\u{c9}mile@example.org"),
+                contact("Kim@example.org"),
+            ],
+            ..Vault::default()
+        };
+        v.remove_contact("\u{e9}MILE@example.org");
+        assert_eq!(v.contacts, [contact("Kim@example.org")]);
+        assert_eq!(v.removed.len(), 1);
+        v.forget_removed("\u{c9}MILE@EXAMPLE.ORG");
+        assert!(v.removed.is_empty());
+    }
 
     #[test]
     fn a_full_channel_names_the_server_that_sets_the_limit() {

@@ -453,7 +453,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return out;
         };
         for c in self.vault.contacts.clone() {
-            if !c.added || c.name.eq_ignore_ascii_case(&gone) {
+            if !c.added || heimdall_proto::same_address(&c.name, &gone) {
                 continue;
             }
             let address = self.contact_address(&c.name);
