@@ -1,4 +1,4 @@
-﻿//! Drives the client engine against a real server, with a fake microphone
+//! Drives the client engine against a real server, with a fake microphone
 //! and speaker.
 
 mod common;
@@ -4787,7 +4787,7 @@ async fn reactions_reach_the_sender_and_can_be_taken_back() {
     sam.wait(|e| {
         *e == Event::Notify {
             title: "Kim".into(),
-            body: "on my way ðŸ˜„".into(),
+            body: "on my way 😄".into(),
         }
     })
     .await;
@@ -4807,9 +4807,9 @@ async fn reactions_reach_the_sender_and_can_be_taken_back() {
     };
     assert!(own.reactions[0].own);
     assert_eq!(own.reactions[0].name, "You");
-    kim.wait_say("Sam reacted ðŸ‘ to your message: on my way ðŸ˜„")
+    kim.wait_say("Sam reacted 👍 to your message: on my way 😄")
         .await;
-    kim.wait(|e| matches!(e, Event::Notify { title, .. } if title == "Sam reacted ðŸ‘"))
+    kim.wait(|e| matches!(e, Event::Notify { title, .. } if title == "Sam reacted 👍"))
         .await;
     // With a sound of its own, after the notification is offered.
     assert!(kim.played().iter().any(|p| p == "tone Reaction"));
@@ -4823,7 +4823,7 @@ async fn reactions_reach_the_sender_and_can_be_taken_back() {
     assert!(
         theirs
             .line()
-            .ends_with("on my way ðŸ˜„. Reactions: ðŸ‘ from Sam"),
+            .ends_with("on my way 😄. Reactions: 👍 from Sam"),
         "{}",
         theirs.line()
     );
@@ -4832,7 +4832,7 @@ async fn reactions_reach_the_sender_and_can_be_taken_back() {
     sam.send(Command::React {
         conversation: to_kim,
         id: item.id,
-        emoji: "ðŸ‘".into(),
+        emoji: "👍".into(),
         on: false,
     });
     kim.wait(|e| matches!(e, Event::Item { item, .. } if item.id == theirs.id && item.reactions.is_empty()))

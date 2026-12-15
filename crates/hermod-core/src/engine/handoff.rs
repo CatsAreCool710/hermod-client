@@ -1,4 +1,4 @@
-﻿//! History handed to a device that joins a conversation
+//! History handed to a device that joins a conversation
 //! ([`hermod_proto::handoff`]).
 //!
 //! Once the server takes this device's join, it makes a key for the

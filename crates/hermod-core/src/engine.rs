@@ -1,4 +1,4 @@
-﻿//! The client's connection to a server: logging in, keeping the lists,
+//! The client's connection to a server: logging in, keeping the lists,
 //! talking and listening. It knows nothing about windows; the UI sends it
 //! [`Command`]s and gets [`Event`]s back.
 //!
