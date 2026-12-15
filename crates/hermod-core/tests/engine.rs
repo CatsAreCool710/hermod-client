@@ -1321,8 +1321,6 @@ async fn invite_only_channels_and_their_sealed_welcome() {
     kim.wait(|e| *e == Event::Secured(club.clone())).await;
     kim.wait(|e| matches!(e, Event::Lists { channels, .. } if channels.iter().any(|c| c.name == "Book club" && c.private && c.level == Some(hermod_proto::moderation::Level::Owner))))
         .await;
-    // Rules first, then the welcome sealed with them.
-    tokio::time::sleep(Duration::from_millis(300)).await;
     kim.send(Command::Moderate {
         channel: "Book club".into(),
         what: Moderate::Welcome("One chapter a week, no spoilers.".into()),
@@ -1368,6 +1366,40 @@ async fn invite_only_channels_and_their_sealed_welcome() {
     });
     sam.wait_say("New welcome message in Book club: Two chapters this week.")
         .await;
+}
+
+/// A welcome message set right after another rule waits on the device
+/// behind it, and goes to the server only once the rules pin it: the
+/// server keeps no message its rules do not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_welcome_set_right_after_another_rule_reaches_the_members() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    share_channel(&mut kim, &mut sam, "Lobby").await;
+    let rule = |what| Command::Moderate {
+        channel: "Lobby".into(),
+        what,
+    };
+    kim.send(rule(Moderate::TalkLimit(7)));
+    kim.send(rule(Moderate::Welcome("Be kind.".into())));
+    kim.wait_say("People joining Lobby are now told: Be kind.")
+        .await;
+    sam.wait_say("Talk time limit in Lobby is now 7 seconds.")
+        .await;
+    sam.wait_say("Welcome to Lobby: Be kind.").await;
+    kim.wait_say("Talk time limit in Lobby is now 7 seconds.")
+        .await;
+    // Her own app shows the message too, and never said the server
+    // refused it.
+    kim.send(rule(Moderate::Show));
+    kim.wait_say("Welcome message: Be kind.").await;
+    let refused: Vec<&String> = kim
+        .earlier()
+        .iter()
+        .filter(|e| e.contains("no welcome message"))
+        .collect();
+    assert!(refused.is_empty(), "{refused:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -7516,6 +7548,72 @@ async fn an_unanswered_request_for_the_floor_costs_one_press() {
     kim.send(Command::TalkStop);
     sam.wait_say("Kim done").await;
     wait_frames_past(&sam, 0).await;
+}
+
+/// A message written while this device's own change to who is in a
+/// channel is on its way, as right after a ban, waits and goes once
+/// the change is through, instead of being turned away. Here the hub
+/// drops Kim's change, so it is on its way until her app connects
+/// again. Bo, banned, never gets the message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_written_right_after_a_ban_waits_and_goes() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    bo.send(Command::AddChannel("lobby".into()));
+    bo.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    for client in [&mut kim, &mut sam, &mut bo] {
+        client.wait_online("Lobby", 2).await;
+    }
+
+    // Kim bans Bo. Her device takes him out of the group, and the hub
+    // keeps that change from the server.
+    hub.drops_changes_of(Some("Kim"));
+    kim.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::Ban("Bo".into()),
+    });
+    bo.wait_say("You are not allowed in Lobby").await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(30);
+    while hub.dropped() == 0 {
+        assert!(tokio::time::Instant::now() < until, "Kim made no change");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    kim.send(Command::SendMessage {
+        to: lobby.clone(),
+        text: "still here".into(),
+        reply_to: None,
+    });
+    kim.wait_say("Waiting to send to Lobby: a change to who is in it is still going through.")
+        .await;
+
+    // Kim's app connects again, the change goes through, and so does
+    // the message.
+    hub.drops_changes_of(None);
+    close(&mut kim).await;
+    drop(kim);
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    kim.wait_up_to(
+        Duration::from_secs(60),
+        |e| matches!(e, Event::Say(t) if t == "Sent your waiting message to Lobby."),
+    )
+    .await;
+    let got = sam
+        .wait_up_to(Duration::from_secs(30), |e| {
+            text_of(e).as_deref() == Some("still here")
+        })
+        .await;
+    assert_eq!(text_of(&got).as_deref(), Some("still here"));
+    assert!(
+        !bo.earlier().iter().any(|e| e.contains("still here")),
+        "{:?}",
+        bo.earlier()
+    );
 }
 
 /// Whom a member's device turned down stays turned down when the

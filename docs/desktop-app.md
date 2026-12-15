@@ -1511,6 +1511,15 @@ seconds. An app cannot read what was written before it joined. So:
   has joined.
 - The history that was already on each device stays there.
 
+A message you write while someone is being taken out of a
+conversation, just after a ban or a kick, waits on your device the same
+way until they are out, so it never reaches them. So does one written
+while the app checks who is in the conversation and takes out anyone
+who should not be there. The app says "Waiting to send to Lobby: a
+change to who is in it is still going through." or "Waiting to send to
+Lobby: checking who is in it and removing anyone who should not be
+there." and then "Sent your waiting message to Lobby."
+
 There is no setting for this.
 
 ### Status

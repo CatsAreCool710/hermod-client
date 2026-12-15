@@ -3024,6 +3024,14 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Channel rule changes this device made that the server has not
     /// taken yet, by room.
     pending_rules: HashMap<String, moderation::PendingRules>,
+    /// Welcome messages this device set as an admin, by room, as their
+    /// JSON. Each goes to the server sealed once it has taken rules that
+    /// pin it, as it keeps no other.
+    welcome_waiting: HashMap<String, Vec<u8>>,
+    /// People a change to a channel's list of servers shuts out, by room:
+    /// put out once the server has taken the rules that do, so they hear
+    /// why, rather than before.
+    shut_out: HashMap<String, Vec<String>>,
     /// Only this conversation is heard, while set.
     solo: Option<Target>,
     inbox: Vec<InboxItem>,
@@ -4340,6 +4348,8 @@ async fn session<M: Mic, S: Speaker>(
         renew_spread: Duration::from_secs(rand::random_range(0..24 * 3600)),
         moves: HashMap::new(),
         pending_rules: HashMap::new(),
+        welcome_waiting: HashMap::new(),
+        shut_out: HashMap::new(),
         solo: None,
         inbox: Vec::new(),
         invites: Vec::new(),
@@ -6044,6 +6054,26 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let members = self.keys.members(id);
                 let clean = !members.is_empty()
                     && members.iter().all(|m| policy.known(m) && policy.trusted(m));
+                if !clean {
+                    for m in &members {
+                        let (known, belongs, trusted) =
+                            (policy.known(m), policy.belongs(m), policy.trusted(m));
+                        if !(known && trusted) {
+                            tracing::debug!(
+                                address = %m.address,
+                                known,
+                                belongs,
+                                trusted,
+                                refreshing = policy.refreshing.contains(&m.address),
+                                listed = policy.directory.get(&m.address).map(|(key, devices)| (
+                                    key.as_ref() == Some(&m.identity_key),
+                                    devices.contains(&m.device)
+                                )).map(|(key, device)| format!("key {key}, device {device}")),
+                                "a member who does not check out"
+                            );
+                        }
+                    }
+                }
                 (out, clean)
             }
             Err(e) => {
@@ -6135,6 +6165,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 // changed: nobody is taken out on old news. They are kept,
                 // unheard, and looked up again shortly.
                 Some(age) if age < RECHECK_AFTER => {
+                    tracing::debug!(%address, "a member's keys or device the directory did not list; looking again shortly");
                     self.refreshing.insert(address.clone());
                     self.recheck
                         .insert(address, tokio::time::Instant::now() + (RECHECK_AFTER - age));
@@ -6807,6 +6838,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     // --- the directory, contacts and invitations --------------------------
 
     /// Asks the directory about an account, unless it was asked lately.
+    /// `force` asks now whatever, and for a fresh answer: for an account
+    /// on another server, the server asks that server again rather than
+    /// answer from what it kept, which may be from before a device of
+    /// theirs that shows in a group was on their list.
     fn lookup(&mut self, address: &str, force: bool) -> Option<Out> {
         let address = self.contact_address(address);
         if !force
@@ -6818,7 +6853,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return None;
         }
         self.looked_up.insert(address.clone(), Instant::now());
-        Some(room(RoomRequest::Directory { name: address }))
+        tracing::debug!(%address, force, "looking up an account");
+        Some(room(RoomRequest::Directory {
+            name: address,
+            fresh: force,
+        }))
     }
 
     /// Looks up every contact, to notice keys and devices that changed.
@@ -6851,6 +6890,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// that was not known before.
     fn lookup_failed(&mut self, name: &str, problem: hermod_proto::LookupProblem) -> Vec<Out> {
         let address = self.contact_address(name);
+        tracing::debug!(%address, ?problem, "an account could not be looked up");
         self.refreshing.remove(&address);
         if self.adding.remove(&address) {
             self.say(cannot_add_text(&address, problem));
@@ -6882,6 +6922,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         profile: Option<Vec<u8>>,
     ) -> Vec<Out> {
         let address = self.contact_address(&name);
+        tracing::debug!(%address, devices = devices.len(), "an account's directory entry");
         self.refreshing.remove(&address);
         self.looked_up.insert(address.clone(), Instant::now());
         let listing = Listing {

@@ -6,7 +6,7 @@
 //! channel's keys and pinned by its hash in the signed rules; members seal
 //! it again as the group changes, so whoever joins can read it.
 
-use hermod_e2ee::{AccountSecret, Invite, RoomKey};
+use hermod_e2ee::{Invite, RoomKey};
 use std::collections::HashSet;
 
 use hermod_proto::{
@@ -765,19 +765,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     // --- welcome messages ----------------------------------------------------
 
     /// Sets or clears a channel's welcome message, as its admin: the hash
-    /// goes in the signed rules, the message sealed to the server.
-    pub(super) fn set_welcome(
-        &mut self,
-        channel: &str,
-        id: &str,
-        text: String,
-        admin: &AccountSecret,
-        challenge: &[u8],
-    ) -> Vec<Out> {
+    /// goes in the signed rules, and the message, sealed, to the server
+    /// once it has taken them ([`Self::send_waiting_welcome`]). Rules can
+    /// wait on this device behind others still on their way, and the
+    /// server keeps no message its rules do not pin.
+    pub(super) fn set_welcome(&mut self, channel: &str, id: &str, text: String) -> Vec<Out> {
         let text = one_line(&text, hermod_proto::MAX_WELCOME_CHARS);
         if text.is_empty() {
             self.say(format!("{channel} has no welcome message now."));
             let _ = self.history.set_welcome(id, None);
+            self.welcome_waiting.remove(id);
             return self.publish(id, RuleChange::Welcome(None));
         }
         let note = WelcomeNote {
@@ -794,29 +791,56 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
             return Vec::new();
         }
-        let Ok((epoch, data)) = self.keys.seal_welcome(id, &json) else {
+        if self.keys.epoch(id).is_none() {
             self.say(format!(
                 "Encryption for {channel} is still being set up. Try again in a moment."
             ));
             return Vec::new();
-        };
+        }
         let hash = sha2::Sha256::digest(&json).to_vec();
+        self.say(format!("People joining {channel} are now told: {text}"));
+        self.welcome_waiting.insert(id.to_string(), json);
+        self.publish(id, RuleChange::Welcome(Some(hash)))
+    }
+
+    /// Sends the welcome message this device set as an admin, sealed, once
+    /// the server has taken rules that pin it. Dropped if the rules now
+    /// pin another, or none.
+    pub(super) fn send_waiting_welcome(&mut self, id: &str) -> Vec<Out> {
+        let Some(json) = self.welcome_waiting.get(id) else {
+            return Vec::new();
+        };
+        let hash = sha2::Sha256::digest(json).to_vec();
+        let pinned = self.channel_rules(id).and_then(|rules| rules.welcome);
+        if pinned != Some(hash) {
+            if !self.pending_rules.contains_key(id) {
+                // Rules that pin it are no longer on their way.
+                self.welcome_waiting.remove(id);
+            }
+            return Vec::new();
+        }
+        let Some(json) = self.welcome_waiting.remove(id) else {
+            return Vec::new();
+        };
         if let Err(e) = self.history.set_welcome(id, Some(&json)) {
             tracing::warn!("keeping a welcome message: {e:#}");
         }
+        let (Ok((epoch, data)), Some(admin)) = (
+            self.keys.seal_welcome(id, &json),
+            self.admin_signature(id, "welcome"),
+        ) else {
+            return Vec::new();
+        };
         // Not a background copy: if the server refuses it, the admin hears.
         if let Some(r) = self.rooms.get_mut(id) {
             r.resealed = None;
         }
-        self.say(format!("People joining {channel} are now told: {text}"));
-        let mut out = self.publish(id, RuleChange::Welcome(Some(hash)));
-        out.push(room(RoomRequest::SetWelcome {
+        vec![room(RoomRequest::SetWelcome {
             room: id.to_string(),
             epoch,
             data,
-            admin: Some(self.staff_signature(admin, challenge, id, "welcome")),
-        }));
-        out
+            admin: Some(admin),
+        })]
     }
 
     /// One of the server's sealed copies of a channel's welcome message.

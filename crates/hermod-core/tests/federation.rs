@@ -821,6 +821,10 @@ async fn people_on_two_servers_talk_to_each_other() {
         (true, format!("Sam from {ORG} talking to you.")),
     ] {
         kim.send(Command::SayServers(always));
+        // Her app takes commands in order: once it answers the next, the
+        // setting holds, before Sam's talk can reach it.
+        kim.send(Command::WhoCanHear(to_sam.clone()));
+        kim.wait(|e| matches!(e, Event::Audience { .. })).await;
         sam.send(Command::TalkStart(to_kim.clone()));
         let heard = kim
             .wait(|e| matches!(e, Event::Say(t) if t.contains("talking to you")))
@@ -1387,6 +1391,55 @@ async fn staff_delete_an_item_their_device_cannot_name_and_are_told_what_stays()
     assert_eq!(said, 1, "{:?}", kim.earlier());
 }
 
+/// A list of servers started right after an admin is added, while that
+/// change is still on its way, keeps the new admin's server on it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_list_started_right_after_a_new_admin_keeps_their_server() {
+    use hermod_proto::moderation::Level;
+    let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut bo = Client::logged_in(&servers[2], "Bo").await;
+    sam.send(Command::CreateChannel("#Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    let there = Target::Channel(chan("Lobby", ORG));
+    for client in [&mut kim, &mut bo] {
+        client.send(Command::AddChannel(chan("Lobby", ORG)));
+        client.wait(|e| *e == Event::Secured(there.clone())).await;
+    }
+    sam.wait_online("Lobby", 2).await;
+    // Sam's app knows Kim's keys, so making her staff goes at once.
+    sam.send(Command::AddContact(at("Kim", NET)));
+    sam.wait_say("You can talk once they accept your contact request.")
+        .await;
+    let at_home = |what| Command::Moderate {
+        channel: "Lobby".into(),
+        what,
+    };
+    sam.send(at_home(Moderate::Staff(at("Kim", NET), Some(Level::Admin))));
+    sam.send(at_home(Moderate::AllowServer(ORG.into())));
+    sam.wait_say(&format!(
+        "Lobby now takes people only from these servers: {ORG}, {NET}."
+    ))
+    .await;
+    // Bo is put out once the list holds, so he is told why, and the
+    // channel leaves his list.
+    bo.wait_say(&format!(
+        "You are not allowed in #Lobby@{ORG}: banned, or your server is not allowed there."
+    ))
+    .await;
+    bo.wait_lists(|channels, _| channels.is_empty()).await;
+    kim.wait_say(&format!("You are now an Admin of #Lobby@{ORG}"))
+        .await;
+    let kicked: Vec<&String> = kim
+        .earlier()
+        .iter()
+        .filter(|e| e.contains("kicked") || e.contains("not allowed"))
+        .collect();
+    assert!(kicked.is_empty(), "{kicked:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     use hermod_proto::moderation::Level;
@@ -1447,10 +1500,11 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     sam.send(at_home(Moderate::AllowServer(NET.into())));
     sam.wait_say(&format!("{NET} is on Lobby's list of servers already."))
         .await;
-    kim.send(from_afar(Moderate::Show));
-    kim.wait_say(&format!(
-        "Takes people only from these servers: {ORG}, {NET}."
-    ))
+    wait_rules_say(
+        &mut kim,
+        &chan("Lobby", ORG),
+        &format!("Takes people only from these servers: {ORG}, {NET}."),
+    )
     .await;
     // Nobody is invited who could not come in.
     sam.send(Command::InviteToChannel {
@@ -2782,11 +2836,12 @@ async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
             "It does not end and lets any number of people send you a contact request, whatever requests you take otherwise. Your account is local to {NET}, so the link works only for people on {NET}."
         )
     );
-    // Someone on the other server, which still remembers her keys from
-    // before: the request is made, and her server refuses it.
+    // Someone on the other server: adding her asks her server afresh,
+    // and it does not say she is there, whatever the other server kept
+    // of her keys from before.
     let mut far = Client::logged_in(&servers[0], "Kim").await;
     far.send(Command::AddContactLink(fifth.clone()));
-    far.wait_say(&format!("Could not send that to kim@{NET}."))
+    far.wait_say(&format!("There is no account called kim@{NET}."))
         .await;
     near_bo.send(Command::AddContactLink(fifth));
     kim.wait(|e| {

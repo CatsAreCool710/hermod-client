@@ -872,6 +872,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 out.extend(self.send_rules(id));
             }
         }
+        // A welcome message set here goes once rules that pin it hold, and
+        // people a list of servers shuts out go once it holds.
+        out.extend(self.send_waiting_welcome(id));
+        if self.shut_out.contains_key(id) {
+            match self.acting_admin(id) {
+                Some(admin) => {
+                    out.extend(self.put_out_shut_out(id, &admin));
+                    out.extend(self.tidy(id));
+                }
+                // No longer an admin: someone else puts them out.
+                None => {
+                    self.shut_out.remove(id);
+                }
+            }
+        }
         // A move waiting for the rules to settle, such as after a ban, can
         // go once they have.
         out.extend(self.try_move(id));
@@ -1309,7 +1324,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ));
                 self.publish(&id, RuleChange::Quality(range))
             }
-            Moderate::Welcome(text) => self.set_welcome(channel, &id, text, &admin, &challenge),
+            Moderate::Welcome(text) => self.set_welcome(channel, &id, text),
             Moderate::Reports(taken) => {
                 self.say(if taken {
                     format!("Members of {channel} can send reports to its Admins.")
@@ -1438,9 +1453,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let covers = |address: &str| hermod_proto::moderation::ban_covers(&entry, address);
-        // Nobody acts on someone above them, or of their own rank.
+        // Nobody acts on someone above them, or of their own rank: the
+        // staff as this device's changes on their way leave them.
         if let Some(above) = self
-            .channel_admins(channel)
+            .rules_as_sent(id, channel)
+            .1
             .into_iter()
             .find(|a| a.level >= mine && a.address != self.address && covers(&a.address))
         {
@@ -1485,8 +1502,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         out
     }
 
+    /// The channel's rules and admins as they will be once the server
+    /// takes this device's changes still waiting for it, made in order on
+    /// the newest it has taken.
+    fn rules_as_sent(&self, id: &str, channel: &str) -> (Policy, Vec<Admin>) {
+        let mut rules = self.channel_rules(id).unwrap_or_default();
+        let mut staff = self.channel_admins(channel);
+        for change in self
+            .pending_rules
+            .get(id)
+            .into_iter()
+            .flat_map(|p| &p.changes)
+        {
+            change.apply(&mut rules, &mut staff);
+        }
+        (rules, staff)
+    }
+
     /// Changes which servers `channel` takes people from: one more, one
     /// fewer, or any. People on a server the list then leaves out go.
+    /// The list is worked out on the rules and staff as this device's
+    /// changes still on their way leave them: an admin just added keeps
+    /// their server on it.
     fn set_servers(
         &mut self,
         channel: &str,
@@ -1495,10 +1532,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         mine: Level,
         admin: &AccountSecret,
     ) -> Vec<Out> {
-        let listed = self
-            .channel_rules(id)
-            .map(|r| r.servers)
-            .unwrap_or_default();
+        let (mut rules, mut staff) = self.rules_as_sent(id, channel);
+        let listed = rules.servers.clone();
         // The server the channel is on.
         let hub = self
             .rooms
@@ -1572,10 +1607,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         .1
                         .is_some_and(|d| d.eq_ignore_ascii_case(&domain))
                 };
-                if let Some(above) = self
-                    .channel_admins(channel)
-                    .into_iter()
+                if let Some(above) = staff
+                    .iter()
                     .find(|a| a.level >= mine && a.address != self.address && on_it(&a.address))
+                    .cloned()
                 {
                     self.say(not_below(
                         &self.display(&above.address),
@@ -1590,8 +1625,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             _ => return Vec::new(),
         };
         // The list as it will be, to say it and to see who goes.
-        let mut rules = self.channel_rules(id).unwrap_or_default();
-        let mut staff = self.channel_admins(channel);
         change.apply(&mut rules, &mut staff);
         if rules.servers.len() > hermod_proto::moderation::MAX_SERVERS {
             self.say(format!(
@@ -1630,9 +1663,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             _ => String::new(),
         });
         let mut out = self.publish(id, change);
-        for address in people {
-            out.extend(self.put_out(id, &address, admin));
-        }
+        self.shut_out
+            .entry(id.to_string())
+            .or_default()
+            .extend(people);
+        out.extend(self.put_out_shut_out(id, admin));
         out.extend(self.tidy(id));
         if gone && self.is_private(channel) {
             // They may still hold the key: the channel moves on.
@@ -1640,6 +1675,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 "{channel}'s key changes, so they cannot rejoin with the old key or a link."
             ));
             out.extend(self.start_move(id, channel, false));
+        }
+        out
+    }
+
+    /// Puts out the people a change to the channel's list of servers
+    /// shuts out, once the rules the server has taken do: until then they
+    /// wait, while this device's changes are on their way. Those the
+    /// rules taken still let in are dropped once none are.
+    fn put_out_shut_out(&mut self, id: &str, admin: &AccountSecret) -> Vec<Out> {
+        let Some(waiting) = self.shut_out.remove(id) else {
+            return Vec::new();
+        };
+        let rules = self.channel_rules(id).unwrap_or_default();
+        let (gone, kept): (Vec<String>, Vec<String>) = waiting
+            .into_iter()
+            .partition(|address| !rules.allows(address));
+        if !kept.is_empty() && self.pending_rules.contains_key(id) {
+            self.shut_out.insert(id.to_string(), kept);
+        }
+        let mut out = Vec::new();
+        for address in gone {
+            out.extend(self.put_out(id, &address, admin));
         }
         out
     }

@@ -1171,11 +1171,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         // The server that hosts the conversation does not answer: the
         // message waits on this device until it does. So does one for a
-        // channel that just changed its key, until its people arrive.
+        // channel that just changed its key, until its people arrive,
+        // and one written while a change of this device's to who is in
+        // the conversation goes through, such as right after a ban.
         let held = match self.known_room(&to) {
             Ok(id) => self
                 .unreachable_why(&id)
                 .or_else(|| self.settling_why(&id).map(str::to_string))
+                .or_else(|| self.busy_why(&id).map(str::to_string))
                 .map(|why| (id, why)),
             Err(_) => None,
         };

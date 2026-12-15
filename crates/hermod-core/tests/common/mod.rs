@@ -1063,6 +1063,8 @@ struct Rogue {
     /// The account whose changes to encrypted groups it drops, in
     /// lower case.
     drops_changes_of: Option<String>,
+    /// How many changes it dropped.
+    dropped: usize,
     /// The account whose next request for the floor it drops, in
     /// lower case.
     drops_floor_request_of: Option<String>,
@@ -1239,6 +1241,12 @@ impl RogueHub {
                 let _ = device.send(message.clone());
             }
         }
+    }
+
+    /// How many changes to encrypted groups the hub dropped
+    /// ([`RogueHub::drops_changes_of`]).
+    pub fn dropped(&self) -> usize {
+        self.state.lock().unwrap().dropped
     }
 
     /// The dues `account`'s devices said they carried out, in the
@@ -1426,6 +1434,7 @@ async fn rogue_connection(
                         }) if state.lock().unwrap().drops_changes_of.as_deref()
                             == Some(account.as_str()) =>
                         {
+                            state.lock().unwrap().dropped += 1;
                             continue;
                         }
                         Ok(ClientMessage::Room {

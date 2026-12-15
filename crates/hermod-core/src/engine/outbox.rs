@@ -39,6 +39,15 @@ pub(super) const MOVE_SETTLE: Duration = Duration::from_secs(10);
 pub(super) const SETTLING_WHY: &str =
     "the channel changed its key, and its people are joining again";
 
+/// Why messages wait while a change this device made to who is in the
+/// conversation is on its way to the server.
+pub(super) const CHANGING_WHY: &str = "a change to who is in it is still going through";
+
+/// Why messages wait while this device checks who is in the
+/// conversation and takes out whoever should not be there.
+pub(super) const CHECKING_WHY: &str =
+    "checking who is in it and removing anyone who should not be there";
+
 /// A room a channel just moved to, while the people who were in the
 /// channel arrive.
 #[derive(Debug)]
@@ -287,6 +296,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.settling.remove(id);
         self.arm_settle();
         None
+    }
+
+    /// Why a message for room `id` waits, if this device is in its
+    /// group and the group is busy for a moment: a change this device
+    /// made, such as taking out someone just banned, is on its way
+    /// ([`CHANGING_WHY`]), or it is checking who is there
+    /// ([`CHECKING_WHY`]). What waits goes once the room is in step
+    /// again. A room not set up yet is no such moment.
+    pub(super) fn busy_why(&mut self, id: &str) -> Option<&'static str> {
+        if !self.keys.is_ready(id) || !self.rooms.get(id).is_some_and(|r| r.opened) {
+            return None;
+        }
+        if self.keys.is_waiting(id) {
+            return Some(CHANGING_WHY);
+        }
+        (!self.room_clean(id)).then_some(CHECKING_WHY)
     }
 
     /// The time is up in a room a channel moved to: what waited goes.
