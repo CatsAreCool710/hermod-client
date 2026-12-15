@@ -46,6 +46,8 @@ pub struct Server {
     /// server reads it ([`Server::start_again_with_clock`]).
     pub clock_offset: i64,
     pub _dir: tempfile::TempDir,
+    /// Its port, which no other test program takes meanwhile.
+    _port: PortClaim,
 }
 
 impl Drop for Server {
@@ -103,8 +105,12 @@ fn spawn_server(config: &Path, log: Option<&Path>, clock_offset: i64) -> Child {
 
 impl Server {
     /// Waits until the server takes connections.
-    async fn listening(&self) {
+    async fn listening(&mut self) {
         for _ in 0..400 {
+            // Another program's server on the port would answer too.
+            if let Ok(Some(status)) = self.child.try_wait() {
+                panic!("the server for {} stopped with {status}", self.addr);
+            }
             if tokio::net::TcpStream::connect(&self.addr).await.is_ok() {
                 return;
             }
@@ -268,9 +274,10 @@ pub async fn start_federated(domains: &[&str], more: impl Fn(&str) -> String) ->
         .with_test_writer()
         .try_init();
     let level = if log.is_some() { "info" } else { "warn" };
-    let ports: Vec<u16> = domains.iter().map(|_| own_port()).collect();
+    let claims: Vec<PortClaim> = domains.iter().map(|_| own_port()).collect();
+    let ports: Vec<u16> = claims.iter().map(|c| c.port).collect();
     let mut servers = Vec::new();
-    for (domain, port) in domains.iter().zip(&ports) {
+    for ((domain, port), claim) in domains.iter().zip(&ports).zip(claims) {
         let peers: String = domains
             .iter()
             .zip(&ports)
@@ -284,13 +291,13 @@ pub async fn start_federated(domains: &[&str], more: impl Fn(&str) -> String) ->
              [federation.test_peers]\n{peers}\"{UNREACHABLE}\" = \"http://127.0.0.1:9\"\n",
             more(domain)
         );
-        servers.push(start_server_on(*port, domain, false, true, &extra, level, false).await);
+        servers.push(start_server_on(claim, domain, false, true, &extra, level, false).await);
     }
     servers
 }
 
 async fn start_server_on(
-    port: u16,
+    claim: PortClaim,
     domain: &str,
     advertise: bool,
     quic: bool,
@@ -298,7 +305,7 @@ async fn start_server_on(
     level: &str,
     keep_log: bool,
 ) -> Server {
-    let addr = format!("127.0.0.1:{port}");
+    let addr = format!("127.0.0.1:{}", claim.port);
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("hermod.toml");
     let websocket = if advertise {
@@ -349,6 +356,7 @@ async fn start_server_on(
         log,
         clock_offset: 0,
         _dir: dir,
+        _port: claim,
     };
     let _ = server.child.wait();
     for (name, admin) in [("Kim", false), ("Sam", false), ("Bo", false), ("Rae", true)] {
@@ -463,7 +471,7 @@ impl Speaker for FakeSpeaker {
 /// in ways that say nothing of why. These are counted up within this
 /// program, below the range the system hands out from, starting at a
 /// place of the program's own so that two test programs do not meet.
-fn own_port() -> u16 {
+fn own_port() -> PortClaim {
     use std::sync::atomic::{AtomicU32, Ordering};
     const FIRST: u32 = 10_000;
     const COUNT: u32 = 20_000;
@@ -472,12 +480,62 @@ fn own_port() -> u16 {
     for _ in 0..COUNT {
         let port = FIRST + (start + NEXT.fetch_add(1, Ordering::Relaxed)) % COUNT;
         let port = u16::try_from(port).expect("below 30000");
-        // Free now; nothing else here will ask for it.
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
+        // Free now, and claimed so that no other test program running
+        // meanwhile takes it before this one's server does.
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+            && let Some(claim) = PortClaim::take(port)
+        {
+            return claim;
         }
     }
     panic!("no free port for a test server");
+}
+
+/// A port a test program claimed for its server, by a file the other
+/// test programs see; given back when the server goes. A claim left
+/// behind by a program that was stopped counts for nothing after a
+/// while.
+pub struct PortClaim {
+    pub port: u16,
+    file: PathBuf,
+}
+
+impl PortClaim {
+    const STALE: Duration = Duration::from_secs(15 * 60);
+
+    fn take(port: u16) -> Option<Self> {
+        let dir = std::env::temp_dir().join("hermod-test-ports");
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join(port.to_string());
+        for _ in 0..2 {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&file)
+            {
+                Ok(_) => return Some(Self { port, file }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = std::fs::metadata(&file)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|at| at.elapsed().ok())
+                        .is_some_and(|age| age > Self::STALE);
+                    if !stale {
+                        return None;
+                    }
+                    let _ = std::fs::remove_file(&file);
+                }
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+}
+
+impl Drop for PortClaim {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.file);
+    }
 }
 
 /// The first part of an event, as text.
@@ -1093,6 +1151,9 @@ struct Rogue {
     widens_history: bool,
     /// The account it never asks to hand history, in lower case.
     no_history_dues_to: Option<String>,
+    /// The accounts whose devices it passed a due to hand history, with
+    /// its number, one for each.
+    history_dues_to: Vec<(String, u64)>,
     /// The account whose stored messages it spoils, in lower case, and
     /// whether for good or only until it says a bundle was bad.
     spoils_history_to: Option<(String, bool)>,
@@ -1265,6 +1326,19 @@ impl RogueHub {
     /// say a history bundle was bad, or for good with `always`.
     pub fn spoils_history_to(&self, account: &str, always: bool) {
         self.state.lock().unwrap().spoils_history_to = Some((account.to_lowercase(), always));
+    }
+
+    /// The numbers of the dues to hand history it passed `account`'s
+    /// devices, one for each time.
+    pub fn history_dues_to(&self, account: &str) -> Vec<u64> {
+        let account = account.to_lowercase();
+        let state = self.state.lock().unwrap();
+        state
+            .history_dues_to
+            .iter()
+            .filter(|(a, _)| *a == account)
+            .map(|(_, n)| *n)
+            .collect()
     }
 
     /// How many times `account`'s devices said a history bundle was bad.
@@ -1946,6 +2020,22 @@ async fn rogue_connection(
                     )
                 {
                     continue;
+                }
+                if let Message::Text(text) = &message
+                    && let Ok(ServerMessage::Room {
+                        event:
+                            RoomEvent::Due {
+                                id,
+                                due: hermod_proto::due::Due::History { .. },
+                                ..
+                            },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    state
+                        .lock()
+                        .unwrap()
+                        .history_dues_to
+                        .push((account.clone(), id));
                 }
                 if let Message::Text(text) = &message
                     && state.lock().unwrap().no_rules_to.as_deref() == Some(account.as_str())

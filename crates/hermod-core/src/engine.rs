@@ -1,4 +1,4 @@
-//! The client's connection to a server: logging in, keeping the lists,
+﻿//! The client's connection to a server: logging in, keeping the lists,
 //! talking and listening. It knows nothing about windows; the UI sends it
 //! [`Command`]s and gets [`Event`]s back.
 //!
@@ -3244,6 +3244,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The parts of history bundles that opened, by room and due, with
     /// the epochs they handed.
     handoff_parts: HashMap<(String, u64), handoff::Parts>,
+    /// Hand-offs of history this device was asked to carry, waiting for
+    /// their joiners to check out, by room and due, with when it was
+    /// asked.
+    held_handoffs: HashMap<String, HashMap<u64, (hermod_proto::due::Due, tokio::time::Instant)>>,
     /// The last hand-off of each room's history, while the stored items
     /// it should open are fetched.
     handoff_checks: HashMap<String, handoff::Check>,
@@ -4493,6 +4497,7 @@ async fn session<M: Mic, S: Speaker>(
         keep: Retention::ANY,
         handoff_wanted: HashSet::new(),
         handoff_parts: HashMap::new(),
+        held_handoffs: HashMap::new(),
         handoff_checks: HashMap::new(),
         handoff_retried: HashSet::new(),
         seen_devices: BTreeMap::new(),
@@ -6122,6 +6127,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !committing {
             out.extend(self.carry(id));
         }
+        // History for joiners that were not checked yet.
+        out.extend(self.held_handoffs_now(id));
         out
     }
 

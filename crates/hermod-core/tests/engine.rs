@@ -1,4 +1,4 @@
-//! Drives the client engine against a real server, with a fake microphone
+﻿//! Drives the client engine against a real server, with a fake microphone
 //! and speaker.
 
 mod common;
@@ -4787,7 +4787,7 @@ async fn reactions_reach_the_sender_and_can_be_taken_back() {
     sam.wait(|e| {
         *e == Event::Notify {
             title: "Kim".into(),
-            body: "on my way 😄".into(),
+            body: "on my way ðŸ˜„".into(),
         }
     })
     .await;
@@ -4807,9 +4807,9 @@ async fn reactions_reach_the_sender_and_can_be_taken_back() {
     };
     assert!(own.reactions[0].own);
     assert_eq!(own.reactions[0].name, "You");
-    kim.wait_say("Sam reacted 👍 to your message: on my way 😄")
+    kim.wait_say("Sam reacted ðŸ‘ to your message: on my way ðŸ˜„")
         .await;
-    kim.wait(|e| matches!(e, Event::Notify { title, .. } if title == "Sam reacted 👍"))
+    kim.wait(|e| matches!(e, Event::Notify { title, .. } if title == "Sam reacted ðŸ‘"))
         .await;
     // With a sound of its own, after the notification is offered.
     assert!(kim.played().iter().any(|p| p == "tone Reaction"));
@@ -4823,7 +4823,7 @@ async fn reactions_reach_the_sender_and_can_be_taken_back() {
     assert!(
         theirs
             .line()
-            .ends_with("on my way 😄. Reactions: 👍 from Sam"),
+            .ends_with("on my way ðŸ˜„. Reactions: ðŸ‘ from Sam"),
         "{}",
         theirs.line()
     );
@@ -4832,7 +4832,7 @@ async fn reactions_reach_the_sender_and_can_be_taken_back() {
     sam.send(Command::React {
         conversation: to_kim,
         id: item.id,
-        emoji: "👍".into(),
+        emoji: "ðŸ‘".into(),
         on: false,
     });
     kim.wait(|e| matches!(e, Event::Item { item, .. } if item.id == theirs.id && item.reactions.is_empty()))
@@ -9582,16 +9582,19 @@ async fn a_newcomer_to_an_invite_only_channel_is_handed_nothing() {
     });
     kim.wait(|e| matches!(e, Event::Item { item, .. } if item.own && item.seq > 0))
         .await;
+    // Sam was handed the contact conversation's history already.
+    let handed = hub.bundles_to("Sam");
     kim.send(Command::InviteToChannel {
         channel: "Book club".into(),
         who: "Sam".into(),
     });
     accept_invitation(&mut sam, "Book club").await;
     sam.wait(|e| *e == Event::Secured(club.clone())).await;
-    // The member's device answers, with nothing in it: Sam's device,
-    // which takes what comes in order, says nothing of it before Kim's
-    // next message.
-    bundles_reach(&hub, "Sam", 1).await;
+    // The member's device answers, with nothing in it, once it has Sam in
+    // its group: so Kim's next message is sealed for Sam too. Sam's
+    // device, which takes what comes in order, says nothing of the
+    // bundle before that message.
+    bundles_reach(&hub, "Sam", handed + 1).await;
     kim.send(Command::SendMessage {
         to: club.clone(),
         text: "after you came".into(),
@@ -9685,6 +9688,154 @@ async fn a_channel_that_gives_newcomers_no_history_hands_them_none() {
     })
     .await;
     assert_eq!(texts_of(&mut sam, &testers).await, ["after you came"]);
+}
+
+/// Waits until `what` holds of the hub ([`RogueHub`]), which says
+/// nothing when it changes.
+async fn hub_reaches(what: &str, holds: impl Fn() -> bool) {
+    for _ in 0..600 {
+        if holds() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the hub never saw {what}");
+}
+
+/// Whether `account`'s devices turned down a hand-off of history as one
+/// for a joiner that does not check out.
+fn turned_down_history(hub: &RogueHub, account: &str) -> bool {
+    let asked = hub.history_dues_to(account);
+    hub.refused_by(account)
+        .iter()
+        .any(|(n, why)| *why == hermod_proto::due::DueRefusal::BadBacking && asked.contains(n))
+}
+
+/// Waits until `account`'s devices turned down a hand-off of history
+/// ([`turned_down_history`]).
+async fn history_turned_down(hub: &RogueHub, account: &str) {
+    hub_reaches(&format!("{account} turn down a hand-off"), || {
+        turned_down_history(hub, account)
+    })
+    .await;
+}
+
+/// A member's device hands no history to a device that came into an
+/// invite-only channel with no ticket that checks out, not even none: it
+/// turns the hand-off down. The server ([`RogueHub`]) lets Bo in with
+/// nothing to show, and drops the change of Kim's that takes Bo out, so
+/// Bo is still in the group when Kim's device is asked. Before, it
+/// handed Bo a bundle.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_joiner_whose_ticket_is_refused_is_handed_no_history() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let bo = Client::logged_in(&hub.addr, "Bo").await;
+    let den = Target::Channel("Den".into());
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    send_when_taken(&mut kim, &den, "before you came").await;
+    let (link, _) = invite_link(&mut kim, "Den", engine::LinkTerms::default()).await;
+    hub.lets_in_bare("Bo");
+    hub.drops_changes_of(Some("Kim"));
+    bo.send(Command::JoinLink(link));
+    kim.wait_up_to(Duration::from_secs(60), |e| {
+        matches!(e, Event::Say(said) if said.starts_with("bo came into Den with no invite link to show"))
+    })
+    .await;
+    history_turned_down(&hub, "Kim").await;
+    assert_eq!(hub.bundles_to("Bo"), 0);
+}
+
+/// Nor to a device that is not on its account's signed list of devices,
+/// as the member's device has it. The server ([`RogueHub`]) gives Kim's
+/// device the first list of Sam's devices it saw, from before Sam linked
+/// a phone, and drops the change of Kim's that takes the phone out. Sam's
+/// own devices are not asked: Kim's is. Before, it handed the phone a
+/// bundle.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_joiner_off_its_accounts_device_list_is_handed_no_history() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let den = den_without_contacts(&mut kim, &mut sam).await;
+    hub.hands_old_entry_of("Sam");
+    hub.drops_changes_of(Some("Kim"));
+    hub.keeps_history_dues_from("Sam");
+    let handed = hub.bundles_to("Sam");
+
+    let mut phone = Client::start(&hub.addr, "Sam", PASSWORD);
+    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    else {
+        unreachable!()
+    };
+    sam.wait(|e| *e == Event::LinkRequested).await;
+    sam.send(Command::LinkDevice(code));
+    phone.wait(|e| *e == Event::Linked).await;
+    phone.wait(|e| *e == Event::Secured(den.clone())).await;
+    history_turned_down(&hub, "Kim").await;
+    assert_eq!(hub.bundles_to("Sam"), handed);
+}
+
+/// A verified member whose keys changed is handed no history until the
+/// user accepts the new keys, as their voice is not heard until then;
+/// then they are. Kim's device holds the hand-off meanwhile, and does
+/// not turn it down: Sam's new device is in the group as it should be.
+/// Before, it handed the history at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verified_member_with_new_keys_is_handed_history_once_they_are_accepted() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    befriend(&mut kim, &mut sam).await;
+    kim.send(Command::SetVerified("Sam".into(), true));
+    kim.wait(|e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Sam" && c.verified)))
+        .await;
+    let testers = Target::Channel("Testers".into());
+    kim.send(Command::CreateChannel("Testers".into()));
+    kim.wait(|e| *e == Event::Secured(testers.clone())).await;
+    send_when_taken(&mut kim, &testers, "before you came").await;
+
+    // Sam starts over on a new device, with new keys.
+    let mut phone = Client::start(&hub.addr, "Sam", PASSWORD);
+    phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await;
+    phone.send(Command::StartOver);
+    phone.wait(|e| *e == Event::Linked).await;
+    sam.wait(|e| matches!(e, Event::Closed(_))).await;
+    kim.wait(|e| matches!(e, Event::KeysChanged { verified: true, .. }))
+        .await;
+    let handed = hub.bundles_to("Sam");
+    let asked = hub.history_dues_to("Kim").len();
+    phone.send(Command::AddChannel("testers".into()));
+    phone.wait(|e| *e == Event::Secured(testers.clone())).await;
+    hub_reaches("Kim asked to hand history", || {
+        hub.history_dues_to("Kim").len() > asked
+    })
+    .await;
+    // The floor comes after the due on Kim's connection: by then Kim's
+    // device has taken the due, and sent whatever it was going to.
+    kim.send(Command::TalkStart(echo()));
+    kim.wait(|e| *e == talking(true, &echo())).await;
+    kim.send(Command::TalkStop);
+    kim.wait(|e| *e == talking(false, &echo())).await;
+    assert_eq!(
+        hub.bundles_to("Sam"),
+        handed,
+        "handed before the keys were accepted"
+    );
+    assert!(!turned_down_history(&hub, "Kim"));
+
+    kim.send(Command::AcceptKeys("Sam".into()));
+    bundles_reach(&hub, "Sam", handed + 1).await;
+    phone
+        .wait_up_to(
+            Duration::from_secs(30),
+            |e| matches!(e, Event::Say(t) if t.starts_with("Testers: you can read")),
+        )
+        .await;
 }
 
 /// A new device of either person in a contact conversation is handed

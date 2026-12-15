@@ -1,4 +1,4 @@
-//! History handed to a device that joins a conversation
+﻿//! History handed to a device that joins a conversation
 //! ([`hermod_proto::handoff`]).
 //!
 //! Once the server takes this device's join, it makes a key for the
@@ -8,14 +8,33 @@
 //! word, and seals the keys it holds of that history to the joiner's key
 //! (`history_bundle`). The joiner keeps only what its own rules and
 //! **Keep my history for** allow, and says what it can read and hear.
+//!
+//! A member's device hands nothing to a joiner that has not passed every
+//! check it runs on a join: a ticket that checks out, the device on its
+//! account's signed list of devices, and an identity key this account
+//! trusts for it. One that fails is turned down, and taken out of the
+//! group on that backing; one not checked yet, or a verified member
+//! whose new keys the user has not accepted, waits on this device until
+//! it is ([`Session::held_handoffs`]).
 
 use std::collections::HashMap;
+use std::time::Duration;
+
+use tokio::time::Instant;
 
 use hermod_proto::due::{Due, DueRefusal};
 use hermod_proto::handoff::{Joiner, Window, window};
 use hermod_proto::{RoomRequest, same_address};
 
 use super::{Mic, Out, Session, Speaker, Target, room, unix_now};
+
+/// Where a joiner stands, for its hand-off ([`Session::joiner_stands`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    In,
+    Out,
+    Waiting,
+}
 
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// The server took this device's join of room `id`: it asks to be
@@ -37,9 +56,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// history, as due `n`: what the rules this device holds allow, of
     /// the keys it holds.
     pub(super) fn hand_history(&mut self, id: &str, n: u64, due: Due) -> Vec<Out> {
-        let Due::History { key, keep, .. } = due else {
+        self.hand_history_asked(id, n, due, Instant::now())
+    }
+
+    /// As [`Self::hand_history`], for due `n`, which the server asked of
+    /// this device at `asked`.
+    fn hand_history_asked(&mut self, id: &str, n: u64, due: Due, asked: Instant) -> Vec<Out> {
+        let Due::History { key, keep, .. } = &due else {
             return Vec::new();
         };
+        let (key, keep) = (key.clone(), *keep);
         let refuse = |reason| {
             tracing::debug!(room = %id, due = n, ?reason, "refused a hand-off of history");
             vec![room(RoomRequest::DueRefused {
@@ -55,6 +81,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if !self.keys.is_ready(id) {
             return refuse(DueRefusal::NotYet);
+        }
+        // Not to a joiner that does not pass every check of a join here:
+        // not even nothing, to one not checked yet.
+        match self.joiner_stands(id, &key.address, &key.device) {
+            Stands::Out => {
+                self.forget_held_handoff(id, n);
+                tracing::debug!(room = %id, due = n, "no hand-off to a joiner that does not check out");
+                return refuse(DueRefusal::BadBacking);
+            }
+            Stands::Waiting => {
+                tracing::debug!(room = %id, due = n, "a hand-off waits for its joiner to check out");
+                self.held_handoffs
+                    .entry(id.to_string())
+                    .or_default()
+                    .insert(n, (due, asked));
+                return Vec::new();
+            }
+            Stands::In => self.forget_held_handoff(id, n),
         }
         let Some(server) = self.rooms.get(id).map(|r| r.retention) else {
             return Vec::new();
@@ -107,6 +151,58 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// this device made, or is someone else's. Once every part is in,
     /// the key is forgotten and the person is told what they can read
     /// and hear.
+    /// Where the joiner's device `device` of `address` stands in room
+    /// `id`, as this device checks a join: in the group, and passing
+    /// every check ([`Stands::In`]); failing one, so that it is taken
+    /// out ([`Stands::Out`]); or not checked yet, or a verified member
+    /// with new keys the user has not accepted ([`Stands::Waiting`]). A
+    /// device not in the group as this device has it is left to the
+    /// sealing, which turns it down.
+    fn joiner_stands(&mut self, id: &str, address: &str, device: &str) -> Stands {
+        let Some(joiner) = self
+            .keys
+            .members(id)
+            .into_iter()
+            .find(|m| same_address(&m.address, address) && m.device == device)
+        else {
+            return Stands::In;
+        };
+        let policy = self.policy(id);
+        if !policy.belongs(&joiner) {
+            Stands::Out
+        // The joiner itself, as the directory says now: the room's own
+        // word is not taken again until the next check of everyone in it.
+        } else if policy.known(&joiner) && policy.trusted(&joiner) && self.room_clean(id) {
+            Stands::In
+        } else {
+            Stands::Waiting
+        }
+    }
+
+    fn forget_held_handoff(&mut self, id: &str, n: u64) {
+        if let Some(held) = self.held_handoffs.get_mut(id) {
+            held.remove(&n);
+            if held.is_empty() {
+                self.held_handoffs.remove(id);
+            }
+        }
+    }
+
+    /// The hand-offs of room `id` that waited for their joiners, once
+    /// the room was checked again: handed, turned down, or kept waiting.
+    /// One the server asked of this device longer ago than it waits for
+    /// an answer is dropped: it asks again.
+    pub(super) fn held_handoffs_now(&mut self, id: &str) -> Vec<Out> {
+        let Some(held) = self.held_handoffs.remove(id) else {
+            return Vec::new();
+        };
+        let carry = Duration::from_secs(hermod_proto::due::CARRY_SECONDS);
+        held.into_iter()
+            .filter(|(_, (_, asked))| asked.elapsed() < carry)
+            .flat_map(|(n, (due, asked))| self.hand_history_asked(id, n, due, asked))
+            .collect()
+    }
+
     /// Whether `address` is the contact the conversation `id` is with.
     fn is_the_contact_of(&self, id: &str, address: &str) -> bool {
         match self.rooms.get(id).map(|r| &r.conversation) {
