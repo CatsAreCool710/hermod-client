@@ -245,7 +245,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// it is or is about, which its note must name.
     fn open_stored(&mut self, id: &str, item: &hermod_proto::HistoryItem) -> Option<Opened> {
         let opened = self.keys.open_history_item(id, item.epoch, &item.data);
-        self.handed_key_tried(id, item.epoch, opened.is_some());
+        self.handed_key_tried(id, super::handoff::Kind::Text, item.epoch, opened.is_some());
         let Some(opened) = opened else {
             tracing::debug!("a stored message this device holds no key for");
             return None;
@@ -344,7 +344,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         epoch: u64,
         note: &[u8],
     ) -> Option<(Member, (Turn, crate::audio::Codec), u64)> {
-        let opened = self.keys.open_stored_note(id, epoch, note)?;
+        let opened = self.keys.open_stored_note(id, epoch, note);
+        // Opening the note tells whether the epoch's voice keys open its
+        // talk: nothing of the audio is fetched or played for it.
+        self.handed_key_tried(id, super::handoff::Kind::Voice, epoch, opened.is_some());
+        let opened = opened?;
         let checked = self.check_signed(id, &opened.payload, opened.sender?)?;
         if !self.in_window(checked.at, opened.ended, true) {
             tracing::debug!(
@@ -664,7 +668,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 limit: MAX_HISTORY_BATCH,
             })],
             // All of it is here: the keys a hand-off gave are judged.
-            _ => self.judge_handoff(&id),
+            _ => self.judge_handoff(&id, super::handoff::Kind::Text),
         }
     }
 
@@ -999,7 +1003,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         match (more, last) {
             (true, Some(after)) => vec![room(RoomRequest::Missed { room: id, after })],
-            _ => Vec::new(),
+            // All of it is here: the voice keys a hand-off gave are
+            // judged.
+            _ => self.judge_handoff(&id, super::handoff::Kind::Voice),
         }
     }
 

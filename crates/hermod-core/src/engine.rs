@@ -3218,7 +3218,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     handoff_wanted: HashSet<String>,
     /// The parts of history bundles that opened, by room and due, with
     /// the epochs they handed.
-    handoff_parts: HashMap<(String, u64), (HashSet<u32>, Vec<u64>)>,
+    handoff_parts: HashMap<(String, u64), handoff::Parts>,
     /// The last hand-off of each room's history, while the stored items
     /// it should open are fetched.
     handoff_checks: HashMap<String, handoff::Check>,

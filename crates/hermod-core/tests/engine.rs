@@ -9727,25 +9727,39 @@ async fn a_contacts_new_device_is_handed_the_conversation_by_the_other() {
     );
 }
 
-/// Kim makes Testers and writes in it, Rae joins and is handed it, and
-/// then Sam joins with the hub spoiling Sam's stored messages, for good
-/// with `always`. Sam's hand-off gives keys that open none of them.
-async fn sam_joins_with_spoiled_history(hub: &RogueHub, always: bool) -> (Client, Client, Client) {
+/// Kim makes Testers and writes in it, or with `voice` only talks in it,
+/// Rae joins and is handed it, and then Sam joins with the hub spoiling
+/// what Sam's devices are sent of the history, for good with `always`.
+/// Sam's hand-off gives keys that open none of it.
+async fn sam_joins_with_spoiled_history(
+    hub: &RogueHub,
+    always: bool,
+    voice: bool,
+) -> (Client, Client, Client) {
     let mut kim = Client::logged_in(&hub.addr, "Kim").await;
     let testers = Target::Channel("Testers".into());
     kim.send(Command::CreateChannel("Testers".into()));
     kim.wait(|e| *e == Event::Secured(testers.clone())).await;
-    kim.send(Command::SendMessage {
-        to: testers.clone(),
-        text: "before you came".into(),
-        reply_to: None,
-    });
-    kim.wait(|e| matches!(e, Event::Item { item, .. } if item.own && item.seq > 0))
-        .await;
+    if voice {
+        leave_voice(&mut kim, &testers).await;
+    } else {
+        kim.send(Command::SendMessage {
+            to: testers.clone(),
+            text: "before you came".into(),
+            reply_to: None,
+        });
+        kim.wait(|e| matches!(e, Event::Item { item, .. } if item.own && item.seq > 0))
+            .await;
+    }
     let mut rae = Client::logged_in(&hub.addr, "Rae").await;
     rae.send(Command::AddChannel("testers".into()));
     rae.wait_say("Testers: you can read").await;
-    rae.wait_say("1 new message in Testers.").await;
+    rae.wait_say(if voice {
+        "1 missed voice message in Testers."
+    } else {
+        "1 new message in Testers."
+    })
+    .await;
 
     hub.spoils_history_to("Sam", always);
     let mut sam = Client::logged_in(&hub.addr, "Sam").await;
@@ -9762,7 +9776,7 @@ async fn sam_joins_with_spoiled_history(hub: &RogueHub, always: bool) -> (Client
 async fn a_hand_off_whose_keys_open_nothing_is_made_again_by_another() {
     let server = start_server().await;
     let hub = RogueHub::before(&server).await;
-    let (_kim, _rae, mut sam) = sam_joins_with_spoiled_history(&hub, false).await;
+    let (_kim, _rae, mut sam) = sam_joins_with_spoiled_history(&hub, false, false).await;
     sam.wait_say("1 new message in Testers.").await;
     assert_eq!(hub.bad_bundles_from("Sam"), 1);
     assert!(hub.bundles_to("Sam") >= 2);
@@ -9778,8 +9792,23 @@ async fn a_hand_off_whose_keys_open_nothing_is_made_again_by_another() {
 async fn a_second_hand_off_that_opens_nothing_is_said() {
     let server = start_server().await;
     let hub = RogueHub::before(&server).await;
-    let (_kim, _rae, mut sam) = sam_joins_with_spoiled_history(&hub, true).await;
+    let (_kim, _rae, mut sam) = sam_joins_with_spoiled_history(&hub, true, false).await;
     sam.wait_say("Some history in Testers could not be opened.")
         .await;
     assert_eq!(hub.bad_bundles_from("Sam"), 1);
+}
+
+/// In a channel whose history is only voice, the keys Sam's device was
+/// handed open none of the stored voice messages' talk notes: that is
+/// found without playing them, and another member's device hands the
+/// history again, whose keys open them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hand_off_whose_voice_keys_open_nothing_is_made_again() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let (_kim, _rae, mut sam) = sam_joins_with_spoiled_history(&hub, false, true).await;
+    sam.wait_say("1 missed voice message in Testers.").await;
+    assert_eq!(hub.bad_bundles_from("Sam"), 1);
+    assert!(hub.bundles_to("Sam") >= 2);
+    assert_eq!(frames_played(&sam), 0, "{:?}", sam.played());
 }

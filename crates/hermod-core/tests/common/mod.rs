@@ -1260,9 +1260,9 @@ impl RogueHub {
         self.state.lock().unwrap().no_history_dues_to = Some(account.to_lowercase());
     }
 
-    /// From here on the stored messages it passes `account`'s devices
-    /// are spoiled, so no key opens them: until they say a history
-    /// bundle was bad, or for good with `always`.
+    /// From here on the stored messages and voice messages it passes
+    /// `account`'s devices are spoiled, so no key opens them: until they
+    /// say a history bundle was bad, or for good with `always`.
     pub fn spoils_history_to(&self, account: &str, always: bool) {
         self.state.lock().unwrap().spoils_history_to = Some((account.to_lowercase(), always));
     }
@@ -1909,6 +1909,29 @@ async fn rogue_connection(
                         messages,
                         more,
                     });
+                }
+                if let Message::Text(text) = &message
+                    && state
+                        .lock()
+                        .unwrap()
+                        .spoils_history_to
+                        .as_ref()
+                        .is_some_and(|(a, _)| *a == account)
+                    && let Ok(ServerMessage::Room {
+                        event:
+                            RoomEvent::Missed {
+                                room,
+                                mut turns,
+                                more,
+                            },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    for t in &mut turns {
+                        if let Some(last) = t.note.last_mut() {
+                            *last ^= 1;
+                        }
+                    }
+                    message = event(RoomEvent::Missed { room, turns, more });
                 }
                 if let Message::Text(text) = &message
                     && state.lock().unwrap().no_history_dues_to.as_deref() == Some(account.as_str())

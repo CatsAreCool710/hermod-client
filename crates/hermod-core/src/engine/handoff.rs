@@ -9,6 +9,8 @@
 //! (`history_bundle`). The joiner keeps only what its own rules and
 //! **Keep my history for** allow, and says what it can read and hear.
 
+use std::collections::HashMap;
+
 use hermod_proto::due::{Due, DueRefusal};
 use hermod_proto::handoff::{Joiner, Window, window};
 use hermod_proto::{RoomRequest, same_address};
@@ -146,17 +148,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             tracing::debug!(
                 room = %id,
                 part,
-                epochs = opened.handed.len(),
+                text = opened.text.len(),
+                voice = opened.voice.len(),
                 carrier = %opened.carrier.address,
                 "history was handed"
             );
-            let (got, handed) = self.handoff_parts.entry((id.to_string(), due)).or_default();
-            got.insert(part);
-            handed.extend(opened.handed);
-            if got.len() < parts as usize {
+            let got = self.handoff_parts.entry((id.to_string(), due)).or_default();
+            got.parts.insert(part);
+            got.text.extend(opened.text);
+            got.voice.extend(opened.voice);
+            if got.parts.len() < parts as usize {
                 return Vec::new();
             }
-            let (_, handed) = self
+            let Parts { text, voice, .. } = self
                 .handoff_parts
                 .remove(&(id.to_string(), due))
                 .unwrap_or_default();
@@ -166,7 +170,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 id.to_string(),
                 Check {
                     due,
-                    epochs: handed.into_iter().map(|e| (e, Tried::default())).collect(),
+                    text: text.into_iter().map(|e| (e, Tried::default())).collect(),
+                    voice: voice.into_iter().map(|e| (e, Tried::default())).collect(),
+                    reported: false,
                 },
             );
             let Some(words) = history_handed_words(opened.window, now) else {
@@ -187,39 +193,52 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         Vec::new()
     }
 
-    /// A stored item of `room`'s `epoch` was tried, and `opened` or not:
-    /// counted if a hand-off gave the epoch's keys.
-    pub(super) fn handed_key_tried(&mut self, room: &str, epoch: u64, opened: bool) {
+    /// A stored item of `room`'s `epoch` was tried, text or voice by
+    /// `kind`, and `opened` or not: counted if a hand-off gave the epoch's
+    /// keys of that kind.
+    pub(super) fn handed_key_tried(&mut self, room: &str, kind: Kind, epoch: u64, opened: bool) {
         if let Some(tried) = self
             .handoff_checks
             .get_mut(room)
-            .and_then(|c| c.epochs.get_mut(&epoch))
+            .and_then(|c| c.epochs(kind).get_mut(&epoch))
         {
             tried.items += 1;
             tried.opened += u32::from(opened);
         }
     }
 
-    /// The stored history of `id` is all fetched: a handed key that
-    /// opened none of the items of its epoch, where there were some, makes
-    /// the bundle bad. Its keys are dropped and the server is told, so it
-    /// asks another member's device with this device's new key, once.
-    /// If that one is bad too, the app says so.
-    pub(super) fn judge_handoff(&mut self, id: &str) -> Vec<Out> {
-        let Some(check) = self.handoff_checks.remove(id) else {
+    /// The stored history of `id` of one `kind`, text or voice, is all
+    /// fetched: a handed key that opened none of the items of its epoch,
+    /// where there were some, makes the bundle bad. Its keys are dropped
+    /// and the server is told, so it asks another member's device with
+    /// this device's new key, once. If that one is bad too, the app says
+    /// so. A hand-off is reported once, whichever kind finds it bad.
+    pub(super) fn judge_handoff(&mut self, id: &str, kind: Kind) -> Vec<Out> {
+        let Some(check) = self.handoff_checks.get_mut(id) else {
             return Vec::new();
         };
-        let bad: Vec<u64> = check
-            .epochs
-            .iter()
+        let bad: Vec<u64> = std::mem::take(check.epochs(kind))
+            .into_iter()
             .filter(|(_, t)| t.items > 0 && t.opened == 0)
-            .map(|(e, _)| *e)
+            .map(|(e, _)| e)
             .collect();
+        let due = check.due;
+        let reported = check.reported;
+        check.reported |= !bad.is_empty();
+        if check.text.is_empty() && check.voice.is_empty() {
+            self.handoff_checks.remove(id);
+        }
         if bad.is_empty() {
             return Vec::new();
         }
-        tracing::info!(room = %id, epochs = ?bad, "handed keys opened nothing");
-        self.keys.forget_handed(id, &bad);
+        tracing::info!(room = %id, ?kind, epochs = ?bad, "handed keys opened nothing");
+        match kind {
+            Kind::Text => self.keys.forget_handed(id, &bad, &[]),
+            Kind::Voice => self.keys.forget_handed(id, &[], &bad),
+        }
+        if reported {
+            return Vec::new();
+        }
         if !self.handoff_retried.insert(id.to_string()) {
             if let Some(conversation) = self.conversation_of(id) {
                 let name = self.said_name(&conversation);
@@ -229,11 +248,27 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let mut out = vec![room(RoomRequest::HistoryBundleBad {
             room: id.to_string(),
-            due: check.due,
+            due,
         })];
         out.extend(self.ask_for_history(id));
         out
     }
+}
+
+/// The parts of one history bundle that opened, and the epochs whose
+/// text and voice keys they handed.
+#[derive(Default)]
+pub(super) struct Parts {
+    parts: std::collections::HashSet<u32>,
+    text: Vec<u64>,
+    voice: Vec<u64>,
+}
+
+/// Which keys of an epoch: those of text, or of voice.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Kind {
+    Text,
+    Voice,
 }
 
 /// A hand-off of a room's history, while the stored items its keys
@@ -241,8 +276,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 pub(super) struct Check {
     /// The due it answered.
     due: u64,
-    /// Its epochs, with what their stored items did.
-    epochs: std::collections::HashMap<u64, Tried>,
+    /// The epochs it gave text keys of, with what their stored text did;
+    /// emptied once that is judged.
+    text: HashMap<u64, Tried>,
+    /// The same for voice keys and the notes of stored voice.
+    voice: HashMap<u64, Tried>,
+    /// It was found bad already.
+    reported: bool,
+}
+
+impl Check {
+    fn epochs(&mut self, kind: Kind) -> &mut HashMap<u64, Tried> {
+        match kind {
+            Kind::Text => &mut self.text,
+            Kind::Voice => &mut self.voice,
+        }
+    }
 }
 
 /// The stored items of one handed epoch that were tried, and how many

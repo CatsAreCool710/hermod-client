@@ -244,7 +244,8 @@ Then these buttons, each only for the levels shown, and **Done**:
   rules it holds, and their app says so, as in "Den: you can read and
   hear the last day of history." A new device of your own is handed
   what your account could read, whatever this setting says. If the
-  keys a device hands cannot open the history they are for, the app
+  keys a device hands cannot open the messages or voice messages they
+  are for (the app checks voice messages without playing them), it
   asks another member's device, once, and if those cannot either, it
   says "Some history in Den could not be opened."
 - **Voice quality...** (Admins): the lowest and the highest voice quality
