@@ -2681,19 +2681,37 @@ struct Listing {
 /// that keys stolen from it once stop opening what is said later.
 const RENEW_EVERY: Duration = Duration::from_secs(7 * 24 * 3600);
 
-/// A device also renews its keys in a room after sending this many
-/// messages and turns there.
-const RENEW_AFTER_SENDING: u32 = 100;
+/// A device also renews its keys in a room after sending a number of
+/// messages and turns there, drawn from this range for each room after
+/// each renewal: a count that is always the same would tell the server
+/// how much each device sends.
+const RENEW_AFTER_SENDING: std::ops::RangeInclusive<u32> = 80..=120;
+
+/// How many sends, drawn anew each time, a device renews its keys after.
+fn renew_limit() -> u32 {
+    rand::random_range(RENEW_AFTER_SENDING)
+}
+
+/// After a change to a group, a device tells the room which group it
+/// sees ([`split`]) after a random wait of up to this long, so the marks
+/// do not all show the moment each device applied the change.
+const MARK_DELAY: Duration = Duration::from_secs(3);
+
+/// How long this device waits before it posts an epoch mark.
+fn mark_delay() -> Duration {
+    Duration::from_millis(rand::random_range(0..=MARK_DELAY.as_millis() as u64))
+}
 
 /// How often the rooms are checked for keys due to be renewed.
 const RENEW_CHECK: Duration = Duration::from_secs(600);
 
 /// Whether a device's keys in a room are due to be renewed: `age` since it
-/// last renewed them (or joined), `sent` messages and turns since, and
-/// `spread`, a part of the period that differs per device so that a
-/// room's devices do not all renew at the same moment.
-fn renew_due(age: Duration, sent: u32, spread: Duration) -> bool {
-    sent >= RENEW_AFTER_SENDING || age >= RENEW_EVERY + spread
+/// last renewed them (or joined), `sent` messages and turns since, of the
+/// `limit` drawn for the room ([`renew_limit`]), and `spread`, a part of
+/// the period that differs per device so that a room's devices do not all
+/// renew at the same moment.
+fn renew_due(age: Duration, sent: u32, limit: u32, spread: Duration) -> bool {
+    sent >= limit || age >= RENEW_EVERY + spread
 }
 
 /// Turned-away changes to try again before giving up.
@@ -3057,6 +3075,12 @@ struct Session<'a, M: Mic, S: Speaker> {
     renewed: HashMap<String, u64>,
     renewed_unsaved: HashSet<String>,
     sent_since: HashMap<String, u32>,
+    /// For each room, how many sends this device renews its keys after
+    /// this time ([`renew_limit`]).
+    renew_after: HashMap<String, u32>,
+    /// Rooms whose epoch mark waits to be posted, and when it goes
+    /// ([`mark_delay`]).
+    marks_due: HashMap<String, tokio::time::Instant>,
     /// When to look again for rooms whose keys are due to be renewed.
     renew_at: tokio::time::Instant,
     /// See [`renew_due`]: this session's share of the spread.
@@ -4406,6 +4430,8 @@ async fn session<M: Mic, S: Speaker>(
         renewed: HashMap::new(),
         renewed_unsaved: HashSet::new(),
         sent_since: HashMap::new(),
+        renew_after: HashMap::new(),
+        marks_due: HashMap::new(),
         renew_at: tokio::time::Instant::now() + Duration::from_secs(60),
         renew_spread: Duration::from_secs(rand::random_range(0..24 * 3600)),
         moves: HashMap::new(),
@@ -4536,6 +4562,7 @@ async fn session<M: Mic, S: Speaker>(
         let replay_at = s.replay_due();
         let renew_at = s.renew_at;
         let recheck_at = s.recheck.values().min().copied();
+        let marks_at = s.marks_due.values().min().copied();
         let streams_quiet_at = s
             .streams
             .values()
@@ -4573,6 +4600,8 @@ async fn session<M: Mic, S: Speaker>(
             _ = sleep_until(Some(renew_at)) => s.renew_keys().await?,
 
             _ = sleep_until(recheck_at) => s.recheck_due(),
+
+            _ = sleep_until(marks_at) => s.marks_now(),
 
             _ = sleep_until(s.split_check) => s.split_due(),
 
@@ -6076,8 +6105,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             if greet {
                 out.extend(self.announce(id, None, true));
             }
-            // Which group this device sees, once for each epoch.
-            out.extend(self.mark_epoch(id, None, false));
+            // Which group this device sees, once for each epoch, after a
+            // moment: not at the instant every device applied the change.
+            self.mark_later(id);
             // What waited for the room's server to answer goes now.
             out.extend(self.flush_outbox(id));
             // So does the word that this account is connected again.
@@ -6463,6 +6493,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.renewed.insert(id.clone(), unix_now());
                 self.renewed_unsaved.insert(id.clone());
                 self.sent_since.remove(&id);
+                self.renew_after.remove(&id);
                 let mut out = self.in_sync(&id);
                 if self.handoff_wanted.remove(&id) {
                     out.extend(self.ask_for_history(&id));
@@ -6680,8 +6711,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
             };
             let sent = self.sent_since.get(&id).copied().unwrap_or(0);
+            let limit = self.renew_limit_of(&id);
             let age = Duration::from_secs(now.saturating_sub(last));
-            if !renew_due(age, sent, self.renew_spread) {
+            if !renew_due(age, sent, limit, self.renew_spread) {
                 continue;
             }
             let Some(key) = self.rooms.get(&id).map(|r| r.key.clone()) else {
@@ -6705,14 +6737,49 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Counts something sent to a room, towards renewing this device's
     /// keys there.
     pub(super) fn count_sent(&mut self, id: &str) {
+        let limit = self.renew_limit_of(id);
         let n = self.sent_since.entry(id.to_string()).or_default();
         *n = n.saturating_add(1);
-        if *n >= RENEW_AFTER_SENDING {
+        if *n >= limit {
             // Soon, but not in the middle of what is being sent.
             self.renew_at = self
                 .renew_at
                 .min(tokio::time::Instant::now() + Duration::from_secs(5));
         }
+    }
+
+    /// How many sends this device renews its keys in room `id` after,
+    /// drawn once for each renewal.
+    fn renew_limit_of(&mut self, id: &str) -> u32 {
+        *self
+            .renew_after
+            .entry(id.to_string())
+            .or_insert_with(renew_limit)
+    }
+
+    /// Posts room `id`'s epoch mark after a random wait ([`mark_delay`]),
+    /// unless one waits already.
+    fn mark_later(&mut self, id: &str) {
+        self.marks_due
+            .entry(id.to_string())
+            .or_insert_with(|| tokio::time::Instant::now() + mark_delay());
+    }
+
+    /// Posts the epoch marks whose wait is over.
+    fn marks_now(&mut self) -> Vec<Out> {
+        let now = tokio::time::Instant::now();
+        let due: Vec<String> = self
+            .marks_due
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| id.clone())
+            .collect();
+        due.iter()
+            .filter_map(|id| {
+                self.marks_due.remove(id);
+                self.mark_epoch(id, None, false)
+            })
+            .collect()
     }
 
     // --- presence and notes -------------------------------------------------
@@ -6890,9 +6957,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let ids: Vec<String> = self.rooms.keys().cloned().collect();
         ids.iter()
             .flat_map(|id| {
-                let mut out: Vec<Out> = self.announce(id, None, hello).into_iter().collect();
-                out.extend(self.mark_epoch(id, None, false));
-                out
+                self.mark_later(id);
+                self.announce(id, None, hello)
             })
             .collect()
     }
@@ -11863,11 +11929,24 @@ mod tests {
         use super::{RENEW_AFTER_SENDING, RENEW_EVERY, renew_due};
         use std::time::Duration;
         let spread = Duration::from_secs(3600);
-        assert!(!renew_due(Duration::ZERO, 0, spread));
-        assert!(!renew_due(RENEW_EVERY, 0, spread), "not before its spread");
-        assert!(renew_due(RENEW_EVERY + spread, 0, spread));
-        assert!(!renew_due(Duration::ZERO, RENEW_AFTER_SENDING - 1, spread));
-        assert!(renew_due(Duration::ZERO, RENEW_AFTER_SENDING, spread));
+        assert!(!renew_due(Duration::ZERO, 0, 100, spread));
+        assert!(
+            !renew_due(RENEW_EVERY, 0, 100, spread),
+            "not before its spread"
+        );
+        assert!(renew_due(RENEW_EVERY + spread, 0, 100, spread));
+        assert!(!renew_due(Duration::ZERO, 99, 100, spread));
+        assert!(renew_due(Duration::ZERO, 100, 100, spread));
+        // The count is drawn from 80 to 120, and is not always the same;
+        // nor is the wait before an epoch mark, of up to 3 seconds.
+        let limits: std::collections::HashSet<u32> =
+            (0..200).map(|_| super::renew_limit()).collect();
+        assert!(limits.iter().all(|n| RENEW_AFTER_SENDING.contains(n)));
+        assert!(limits.len() > 10, "{limits:?}");
+        let waits: std::collections::HashSet<Duration> =
+            (0..200).map(|_| super::mark_delay()).collect();
+        assert!(waits.iter().all(|w| *w <= super::MARK_DELAY));
+        assert!(waits.len() > 10);
     }
 
     #[test]
