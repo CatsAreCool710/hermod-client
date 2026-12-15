@@ -1182,7 +1182,11 @@ struct Rogue {
     /// The account whose lookup answers it holds, in lower case, and the
     /// answers held ([`RogueHub::holds_lookups_to`]).
     holds_lookups_to: Option<String>,
+    /// The account whose answers about key logs it holds with them.
+    holds_log_answers_to: Option<String>,
     held_lookups: Vec<tokio_tungstenite::tungstenite::Message>,
+    /// How many of those are answers about key logs.
+    held_log_answers: usize,
     /// The newest version of each account's device list it passed on to
     /// each account, by the two in lower case: to, then whose.
     lists_to: std::collections::HashMap<(String, String), u64>,
@@ -1453,19 +1457,34 @@ impl RogueHub {
         self.state.lock().unwrap().holds_lookups_to = Some(account.to_lowercase());
     }
 
-    /// How many directory answers the hub holds.
+    /// From here on the hub holds every answer about key logs to
+    /// `account`'s devices ([`RoomEvent::LogConsistency`]), with the
+    /// directory answers it holds, until [`RogueHub::lets_lookups_go`].
+    pub fn holds_log_answers_to(&self, account: &str) {
+        self.state.lock().unwrap().holds_log_answers_to = Some(account.to_lowercase());
+    }
+
+    /// How many directory answers, and answers about key logs, the hub
+    /// holds.
     pub fn lookups_held(&self) -> usize {
         self.state.lock().unwrap().held_lookups.len()
     }
 
-    /// Hands on the directory answers held, in the order they came, and
-    /// holds no more.
+    /// How many answers about key logs the hub holds.
+    pub fn log_answers_held(&self) -> usize {
+        self.state.lock().unwrap().held_log_answers
+    }
+
+    /// Hands on the answers held, in the order they came, and holds no
+    /// more.
     pub fn lets_lookups_go(&self) {
         let mut state = self.state.lock().unwrap();
-        let Some(account) = state.holds_lookups_to.take() else {
+        let lookups = state.holds_lookups_to.take();
+        let Some(account) = state.holds_log_answers_to.take().or(lookups) else {
             return;
         };
         let held = std::mem::take(&mut state.held_lookups);
+        state.held_log_answers = 0;
         for (name, device) in &state.devices {
             if *name == account {
                 for message in &held {
@@ -2157,16 +2176,18 @@ async fn rogue_connection(
                     message = event(RoomEvent::Missed { room, turns, more });
                 }
                 if let Message::Text(text) = &message
-                    && matches!(
-                        ServerMessage::from_json(text.as_str()),
-                        Ok(ServerMessage::Room {
-                            event: RoomEvent::DirectoryEntry { .. }
-                        })
-                    )
+                    && let Ok(ServerMessage::Room { event }) = ServerMessage::from_json(text.as_str())
                 {
                     let mut state = state.lock().unwrap();
-                    if state.holds_lookups_to.as_deref() == Some(account.as_str()) {
+                    let log = matches!(event, RoomEvent::LogConsistency { .. });
+                    let holds = match event {
+                        RoomEvent::DirectoryEntry { .. } => &state.holds_lookups_to,
+                        RoomEvent::LogConsistency { .. } => &state.holds_log_answers_to,
+                        _ => &None,
+                    };
+                    if holds.as_deref() == Some(account.as_str()) {
                         state.held_lookups.push(message);
+                        state.held_log_answers += usize::from(log);
                         continue;
                     }
                 }

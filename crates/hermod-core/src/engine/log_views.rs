@@ -28,8 +28,8 @@ use hermod_proto::{RoomRequest, Target};
 use super::{Mic, Out, Session, Speaker, room};
 
 /// A member's head of a log asked about: the room it was seen in, whose it
-/// is, and the head.
-type Waiting = (String, String, TreeHead);
+/// is, the head this device kept when it asked, and theirs.
+type Waiting = (String, String, TreeHead, TreeHead);
 
 /// What the session knows of comparing key logs with other members.
 #[derive(Debug, Default)]
@@ -38,7 +38,7 @@ pub(super) struct Views {
     /// directory answer for one of its accounts carried them.
     pub(super) server_keys: HashMap<String, Vec<ServerKey>>,
     /// Heads of other members asked about, by domain and the two sizes:
-    /// where they were seen, whose they were, and the head.
+    /// where they were seen, whose they were, and the two heads.
     asked: HashMap<(String, u64, u64), Vec<Waiting>>,
     /// Rooms where a member was shown another key log, with its domain:
     /// nothing is sent there.
@@ -159,6 +159,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.log_views.asked.entry(key).or_default().push((
                         id.to_string(),
                         who.to_string(),
+                        kept,
                         head,
                     ));
                     if first {
@@ -199,16 +200,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }) else {
             return Vec::new();
         };
+        // Each is judged from the head this device kept when it asked:
+        // the head it keeps may have grown meanwhile, from lookups.
         let mut out = Vec::new();
         let mut grew = false;
-        for (id, who, theirs) in waiting {
-            if kept.head.size != mine || !one_log(&kept.head, &theirs, &newest, &proofs) {
+        for (id, who, asked_from, theirs) in waiting {
+            if !one_log(&asked_from, &theirs, &newest, &proofs) {
                 tracing::warn!(%domain, mine, theirs = theirs.size, "two heads of a key log are not of one log");
                 self.split_view(&id, &who, &domain);
-            } else {
+            } else if asked_from == kept.head {
                 grew = true;
             }
         }
+        // The newest head is kept only if it grew from the head kept now:
+        // the proofs are from the head asked from.
         if grew && newest.size > kept.head.size {
             let size = newest.size;
             let known = KnownLog {

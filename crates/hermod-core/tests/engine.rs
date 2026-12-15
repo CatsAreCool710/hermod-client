@@ -9699,7 +9699,12 @@ async fn a_channel_that_gives_newcomers_no_history_hands_them_none() {
 /// Waits until `what` holds of the hub ([`RogueHub`]), which says
 /// nothing when it changes.
 async fn hub_reaches(what: &str, holds: impl Fn() -> bool) {
-    for _ in 0..600 {
+    hub_reaches_within(what, 60, holds).await;
+}
+
+/// As [`hub_reaches`], waiting up to `seconds`.
+async fn hub_reaches_within(what: &str, seconds: u32, holds: impl Fn() -> bool) {
+    for _ in 0..seconds * 10 {
         if holds() {
             return;
         }
@@ -9760,6 +9765,11 @@ async fn a_joiner_whose_ticket_is_refused_is_handed_no_history() {
 /// a phone, and drops the change of Kim's that takes the phone out. Sam's
 /// own devices are not asked: Kim's is. Before, it handed the phone a
 /// bundle.
+///
+/// The key log catches the old answer: it is of an older head than Kim's
+/// device kept, so the log looks to it as if it went back, and Sam cannot
+/// be checked. The hand-off waits for the phone to check out, and is
+/// turned down when it has not after a minute.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_joiner_off_its_accounts_device_list_is_handed_no_history() {
     let server = start_server().await;
@@ -9781,7 +9791,10 @@ async fn a_joiner_off_its_accounts_device_list_is_handed_no_history() {
     sam.send(Command::LinkDevice(code));
     phone.wait(|e| *e == Event::Linked).await;
     phone.wait(|e| *e == Event::Secured(den.clone())).await;
-    history_turned_down(&hub, "Kim").await;
+    hub_reaches_within("Kim turn down a hand-off", 3 * 60, || {
+        turned_down_history(&hub, "Kim")
+    })
+    .await;
     assert_eq!(hub.bundles_to("Sam"), handed);
 }
 
@@ -10425,6 +10438,75 @@ async fn two_lookups_of_one_account_at_once_both_check_out() {
     let said = kim.earlier();
     assert!(
         !said.iter().any(|s| s.contains("Could not check")),
+        "{said:?}"
+    );
+}
+
+/// A member's head of a key log of another size than the one Kim's
+/// device keeps is asked about, and the answer judged from the head Kim's
+/// device kept when it asked, though that grew meanwhile from lookups.
+/// Here the hub holds Kim's lookups and the answer about the log while
+/// Kim's device is shown a mark of Sam's with a newer head, then hands
+/// them on in the order they came: the lookups grow Kim's head before the
+/// answer comes. Before, that was taken for a split view.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_head_that_grew_while_asking_is_not_a_split_view() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (kim_store, bo_store) = (dir.path().join("kim.db"), dir.path().join("bo.db"));
+    let lobby = Target::Channel("Lobby".into());
+    let secured = |e: &Event| *e == Event::Secured(Target::Channel("Lobby".into()));
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &kim_store).await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    kim.send(Command::CreateChannel("Lobby".into()));
+    kim.wait(secured).await;
+    sam.send(Command::AddChannel("lobby".into()));
+    sam.wait(secured).await;
+    hub_reaches("both read the key log", || {
+        hub.log_reads("Kim") >= 1 && hub.log_reads("Sam") >= 1
+    })
+    .await;
+    quit(kim).await;
+
+    // The log grows while Kim is away, and Sam's device sees it, and
+    // marks Lobby with its head when Bo joins.
+    let bo = Client::with_keys(&hub.addr, "Bo", &bo_store).await;
+    hub_reaches("Bo's device read the key log", || hub.log_reads("Bo") >= 1).await;
+    quit(bo).await;
+    sam.send(Command::AddContact("Bo".into()));
+    sam.wait(
+        |e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Bo")),
+    )
+    .await;
+    let marks = hub.marks_by("Sam");
+    let mut bo = Client::with_keys(&hub.addr, "Bo", &bo_store).await;
+    bo.send(Command::AddChannel("lobby".into()));
+    bo.wait(secured).await;
+    hub_reaches("Sam's device marked Lobby", || hub.marks_by("Sam") > marks).await;
+
+    // Kim comes back with the older head. Sam's mark is asked about
+    // before any of the lookups of Kim's device is answered.
+    hub.holds_lookups_to("Kim");
+    hub.holds_log_answers_to("Kim");
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &kim_store).await;
+    hub_reaches("Kim's device looked members up", || hub.lookups_held() >= 1).await;
+    // Handed again until Kim's device, back in Lobby, asks about it: it
+    // asks once for a pair of heads.
+    hub_reaches("the answer about the log held", || {
+        hub.replay_last_mark("Sam", "Kim");
+        hub.log_answers_held() >= 1
+    })
+    .await;
+    kim.send(Command::AddContact("Nobody".into()));
+    let held = hub.lookups_held();
+    hub_reaches("the last answer held", || hub.lookups_held() > held).await;
+    hub.lets_lookups_go();
+    kim.wait_say("There is no account called Nobody.").await;
+    send_when_taken(&mut kim, &lobby, "still here").await;
+    let said = kim.earlier();
+    assert!(
+        !said.iter().any(|s| s.contains("different key logs")),
         "{said:?}"
     );
 }
