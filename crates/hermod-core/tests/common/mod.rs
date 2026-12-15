@@ -1093,6 +1093,11 @@ struct Rogue {
     widens_history: bool,
     /// The account it never asks to hand history, in lower case.
     no_history_dues_to: Option<String>,
+    /// The account whose stored messages it spoils, in lower case, and
+    /// whether for good or only until it says a bundle was bad.
+    spoils_history_to: Option<(String, bool)>,
+    /// The accounts that said a history bundle was bad, in lower case.
+    bad_bundles_from: Vec<String>,
     /// The accounts it passed a part of a history bundle to, in lower
     /// case, once for each part.
     bundles_to: Vec<String>,
@@ -1253,6 +1258,24 @@ impl RogueHub {
     /// to a device that joins: the server asks another after a while.
     pub fn keeps_history_dues_from(&self, account: &str) {
         self.state.lock().unwrap().no_history_dues_to = Some(account.to_lowercase());
+    }
+
+    /// From here on the stored messages it passes `account`'s devices
+    /// are spoiled, so no key opens them: until they say a history
+    /// bundle was bad, or for good with `always`.
+    pub fn spoils_history_to(&self, account: &str, always: bool) {
+        self.state.lock().unwrap().spoils_history_to = Some((account.to_lowercase(), always));
+    }
+
+    /// How many times `account`'s devices said a history bundle was bad.
+    pub fn bad_bundles_from(&self, account: &str) -> usize {
+        let account = account.to_lowercase();
+        let state = self.state.lock().unwrap();
+        state
+            .bad_bundles_from
+            .iter()
+            .filter(|a| **a == account)
+            .count()
     }
 
     /// How many parts of history bundles it passed to `account`'s
@@ -1489,6 +1512,19 @@ async fn rogue_connection(
                         {
                             state.lock().unwrap().drops_floor_request_of = None;
                             continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::HistoryBundleBad { .. },
+                        }) => {
+                            let mut state = state.lock().unwrap();
+                            state.bad_bundles_from.push(account.clone());
+                            if state
+                                .spoils_history_to
+                                .as_ref()
+                                .is_some_and(|(a, always)| *a == account && !always)
+                            {
+                                state.spoils_history_to = None;
+                            }
                         }
                         Ok(ClientMessage::Room {
                             request: RoomRequest::Commit { dues, .. },
@@ -1846,6 +1882,33 @@ async fn rogue_connection(
                     && std::mem::replace(told, true)
                 {
                     continue;
+                }
+                if let Message::Text(text) = &message
+                    && state
+                        .lock()
+                        .unwrap()
+                        .spoils_history_to
+                        .as_ref()
+                        .is_some_and(|(a, _)| *a == account)
+                    && let Ok(ServerMessage::Room {
+                        event:
+                            RoomEvent::History {
+                                room,
+                                mut messages,
+                                more,
+                            },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    for m in &mut messages {
+                        if let Some(last) = m.item.data.last_mut() {
+                            *last ^= 1;
+                        }
+                    }
+                    message = event(RoomEvent::History {
+                        room,
+                        messages,
+                        more,
+                    });
                 }
                 if let Message::Text(text) = &message
                     && state.lock().unwrap().no_history_dues_to.as_deref() == Some(account.as_str())

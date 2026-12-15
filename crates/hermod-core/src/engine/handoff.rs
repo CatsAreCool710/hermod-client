@@ -146,17 +146,29 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             tracing::debug!(
                 room = %id,
                 part,
-                epochs = opened.epochs,
+                epochs = opened.handed.len(),
                 carrier = %opened.carrier.address,
                 "history was handed"
             );
-            let got = self.handoff_parts.entry((id.to_string(), due)).or_default();
+            let (got, handed) = self.handoff_parts.entry((id.to_string(), due)).or_default();
             got.insert(part);
+            handed.extend(opened.handed);
             if got.len() < parts as usize {
                 return Vec::new();
             }
-            self.handoff_parts.remove(&(id.to_string(), due));
+            let (_, handed) = self
+                .handoff_parts
+                .remove(&(id.to_string(), due))
+                .unwrap_or_default();
             self.keys.forget_handoff_key(&key);
+            // Each key is to open the stored items of its epoch.
+            self.handoff_checks.insert(
+                id.to_string(),
+                Check {
+                    due,
+                    epochs: handed.into_iter().map(|e| (e, Tried::default())).collect(),
+                },
+            );
             let Some(words) = history_handed_words(opened.window, now) else {
                 return Vec::new();
             };
@@ -174,6 +186,71 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         tracing::debug!(room = %id, part, "a history bundle for another device");
         Vec::new()
     }
+
+    /// A stored item of `room`'s `epoch` was tried, and `opened` or not:
+    /// counted if a hand-off gave the epoch's keys.
+    pub(super) fn handed_key_tried(&mut self, room: &str, epoch: u64, opened: bool) {
+        if let Some(tried) = self
+            .handoff_checks
+            .get_mut(room)
+            .and_then(|c| c.epochs.get_mut(&epoch))
+        {
+            tried.items += 1;
+            tried.opened += u32::from(opened);
+        }
+    }
+
+    /// The stored history of `id` is all fetched: a handed key that
+    /// opened none of the items of its epoch, where there were some, makes
+    /// the bundle bad. Its keys are dropped and the server is told, so it
+    /// asks another member's device with this device's new key, once.
+    /// If that one is bad too, the app says so.
+    pub(super) fn judge_handoff(&mut self, id: &str) -> Vec<Out> {
+        let Some(check) = self.handoff_checks.remove(id) else {
+            return Vec::new();
+        };
+        let bad: Vec<u64> = check
+            .epochs
+            .iter()
+            .filter(|(_, t)| t.items > 0 && t.opened == 0)
+            .map(|(e, _)| *e)
+            .collect();
+        if bad.is_empty() {
+            return Vec::new();
+        }
+        tracing::info!(room = %id, epochs = ?bad, "handed keys opened nothing");
+        self.keys.forget_handed(id, &bad);
+        if !self.handoff_retried.insert(id.to_string()) {
+            if let Some(conversation) = self.conversation_of(id) {
+                let name = self.said_name(&conversation);
+                self.say(format!("Some history in {name} could not be opened."));
+            }
+            return Vec::new();
+        }
+        let mut out = vec![room(RoomRequest::HistoryBundleBad {
+            room: id.to_string(),
+            due: check.due,
+        })];
+        out.extend(self.ask_for_history(id));
+        out
+    }
+}
+
+/// A hand-off of a room's history, while the stored items its keys
+/// should open are fetched.
+pub(super) struct Check {
+    /// The due it answered.
+    due: u64,
+    /// Its epochs, with what their stored items did.
+    epochs: std::collections::HashMap<u64, Tried>,
+}
+
+/// The stored items of one handed epoch that were tried, and how many
+/// opened.
+#[derive(Default)]
+pub(super) struct Tried {
+    items: u32,
+    opened: u32,
 }
 
 /// What people who join a channel get, as its rules say: "can read and

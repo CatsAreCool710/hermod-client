@@ -3216,8 +3216,14 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Rooms whose group this device is joining: once the server takes
     /// the join, it asks to be handed their history.
     handoff_wanted: HashSet<String>,
-    /// The parts of history bundles that opened, by room and due.
-    handoff_parts: HashMap<(String, u64), HashSet<u32>>,
+    /// The parts of history bundles that opened, by room and due, with
+    /// the epochs they handed.
+    handoff_parts: HashMap<(String, u64), (HashSet<u32>, Vec<u64>)>,
+    /// The last hand-off of each room's history, while the stored items
+    /// it should open are fetched.
+    handoff_checks: HashMap<String, handoff::Check>,
+    /// Rooms whose history was handed again after a bad bundle.
+    handoff_retried: HashSet<String>,
     /// The server's channels as staff last listed them, to name one by.
     server_channels: Vec<hermod_proto::ServerChannel>,
     /// Who nudged us lately.
@@ -4454,6 +4460,8 @@ async fn session<M: Mic, S: Speaker>(
         keep: Retention::ANY,
         handoff_wanted: HashSet::new(),
         handoff_parts: HashMap::new(),
+        handoff_checks: HashMap::new(),
+        handoff_retried: HashSet::new(),
         server_channels: Vec::new(),
         nudges: HashMap::new(),
         replay: None,

@@ -244,7 +244,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// else. Its sender's device signed it, with the id of the message
     /// it is or is about, which its note must name.
     fn open_stored(&mut self, id: &str, item: &hermod_proto::HistoryItem) -> Option<Opened> {
-        let Some(opened) = self.keys.open_history_item(id, item.epoch, &item.data) else {
+        let opened = self.keys.open_history_item(id, item.epoch, &item.data);
+        self.handed_key_tried(id, item.epoch, opened.is_some());
+        let Some(opened) = opened else {
             tracing::debug!("a stored message this device holds no key for");
             return None;
         };
@@ -661,7 +663,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 after,
                 limit: MAX_HISTORY_BATCH,
             })],
-            _ => Vec::new(),
+            // All of it is here: the keys a hand-off gave are judged.
+            _ => self.judge_handoff(&id),
         }
     }
 

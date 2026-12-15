@@ -243,7 +243,10 @@ Then these buttons, each only for the levels shown, and **Done**:
   joins, a member's device hands them the keys to that history, by the
   rules it holds, and their app says so, as in "Den: you can read and
   hear the last day of history." A new device of your own is handed
-  what your account could read, whatever this setting says.
+  what your account could read, whatever this setting says. If the
+  keys a device hands cannot open the history they are for, the app
+  asks another member's device, once, and if those cannot either, it
+  says "Some history in Den could not be opened."
 - **Voice quality...** (Admins): the lowest and the highest voice quality
   members send in the channel, or **Any quality: each member's own
   choice**, as it is to start with. Their apps follow it.

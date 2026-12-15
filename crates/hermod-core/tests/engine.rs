@@ -9726,3 +9726,60 @@ async fn a_contacts_new_device_is_handed_the_conversation_by_the_other() {
         ["before your phone"]
     );
 }
+
+/// Kim makes Testers and writes in it, Rae joins and is handed it, and
+/// then Sam joins with the hub spoiling Sam's stored messages, for good
+/// with `always`. Sam's hand-off gives keys that open none of them.
+async fn sam_joins_with_spoiled_history(hub: &RogueHub, always: bool) -> (Client, Client, Client) {
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let testers = Target::Channel("Testers".into());
+    kim.send(Command::CreateChannel("Testers".into()));
+    kim.wait(|e| *e == Event::Secured(testers.clone())).await;
+    kim.send(Command::SendMessage {
+        to: testers.clone(),
+        text: "before you came".into(),
+        reply_to: None,
+    });
+    kim.wait(|e| matches!(e, Event::Item { item, .. } if item.own && item.seq > 0))
+        .await;
+    let mut rae = Client::logged_in(&hub.addr, "Rae").await;
+    rae.send(Command::AddChannel("testers".into()));
+    rae.wait_say("Testers: you can read").await;
+    rae.wait_say("1 new message in Testers.").await;
+
+    hub.spoils_history_to("Sam", always);
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    sam.send(Command::AddChannel("testers".into()));
+    sam.wait_say("Testers: you can read").await;
+    (kim, rae, sam)
+}
+
+/// Sam's device finds that the keys it was handed open none of the
+/// stored messages of their epochs, says so to the server, and is handed
+/// them again by another member's device; the keys of that one open
+/// them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hand_off_whose_keys_open_nothing_is_made_again_by_another() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let (_kim, _rae, mut sam) = sam_joins_with_spoiled_history(&hub, false).await;
+    sam.wait_say("1 new message in Testers.").await;
+    assert_eq!(hub.bad_bundles_from("Sam"), 1);
+    assert!(hub.bundles_to("Sam") >= 2);
+    assert_eq!(
+        texts_of(&mut sam, &Target::Channel("Testers".into())).await,
+        ["before you came"]
+    );
+}
+
+/// When the second hand-off opens nothing either, the app says so, and
+/// asks no more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_hand_off_that_opens_nothing_is_said() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let (_kim, _rae, mut sam) = sam_joins_with_spoiled_history(&hub, true).await;
+    sam.wait_say("Some history in Testers could not be opened.")
+        .await;
+    assert_eq!(hub.bad_bundles_from("Sam"), 1);
+}
