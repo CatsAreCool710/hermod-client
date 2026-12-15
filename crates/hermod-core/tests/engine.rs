@@ -689,6 +689,41 @@ async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
     assert_eq!(talk(&mut kim, &mut sam).await.1, PacketLength::Ms10);
 }
 
+/// The shortest voice packets are the server's, for all its rooms: once
+/// a device is told of a change in one of them, its talks in every one
+/// are held to it. Here the server ([`RogueHub`]) tells Kim's device in
+/// one room only.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_voice_packets_holds_in_every_room_at_once() {
+    use hermod_core::audio::PacketLength;
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut root = Client::logged_in(&server, "Rae").await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    hub.tells_limits_once_to("Kim");
+    root.send(Command::Send(ClientMessage::Admin(
+        AdminRequest::SetSettings {
+            change: hermod_proto::SettingsChange {
+                voice_packet_ms: Some(PacketLength::Ms20),
+                ..Default::default()
+            },
+        },
+    )));
+    root.wait_say("Shortest voice packets are now 20 ms.").await;
+    kim.wait_say("The shortest voice packets on example.org are now 20 ms.")
+        .await;
+    for (to, name) in [(&den, "Den"), (&lobby, "Lobby")] {
+        kim.send(Command::TalkStart(to.clone()));
+        sam.wait_say(&format!("Kim talking in {name}")).await;
+        kim.send(Command::TalkStop);
+        sam.wait_say("Kim done").await;
+        assert_eq!(kim.last_talk().unwrap().1, PacketLength::Ms20, "{name}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn admins_get_the_admin_state_and_status_is_echoed() {
     let server = start_server().await;

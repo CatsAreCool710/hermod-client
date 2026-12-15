@@ -8423,8 +8423,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// The server that hosts a room changed what it allows there: the
     /// talk time limit, the highest voice quality and the shortest
-    /// voice packets. Every open room of the server says so at once, so
-    /// a changed quality is said once for the server, not once for each
+    /// voice packets. Every open room of the server says so, and the
+    /// first one to say it sets the quality and the packets for all of
+    /// them, so a change is said once for the server, not once for each
     /// conversation.
     fn limits_changed(
         &mut self,
@@ -8443,6 +8444,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let was = std::mem::replace(&mut r.quality, quality);
         let was_packets = std::mem::replace(&mut r.packet_ms, packet_ms);
         let server = r.hub.clone().unwrap_or_else(|| self.domain.clone());
+        // The quality and the packets are the server's, for all its
+        // rooms: they hold in every one at once, so a talk started
+        // after the change is said is held to it wherever it goes.
+        for other in self.rooms.values_mut() {
+            if other.hub.as_ref().unwrap_or(&self.domain) == &server {
+                other.quality = quality;
+                other.packet_ms = packet_ms;
+            }
+        }
         if was_packets != packet_ms {
             let told = (server.clone(), packet_ms);
             if self.packets_told.as_ref() != Some(&told) {

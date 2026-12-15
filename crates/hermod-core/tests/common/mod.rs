@@ -1056,6 +1056,9 @@ struct Rogue {
     no_rules_to: Option<String>,
     /// The account it hands no group's ratchet tree, in lower case.
     no_trees_to: Option<String>,
+    /// The account it tells of the server's limits in one room only,
+    /// in lower case, and whether it has.
+    limits_once_to: Option<(String, bool)>,
     /// The account it never hands a channel's rules, in lower case.
     hides_rules_from: Option<String>,
     /// The account whose join tickets it signs itself, in lower case.
@@ -1147,6 +1150,12 @@ impl RogueHub {
     /// it.
     pub fn keeps_trees_from(&self, account: &str) {
         self.state.lock().unwrap().no_trees_to = Some(account.to_lowercase());
+    }
+
+    /// From here on `account`'s devices are told of the server's limits
+    /// (`limits`) in the first room only: the rest are dropped.
+    pub fn tells_limits_once_to(&self, account: &str) {
+        self.state.lock().unwrap().limits_once_to = Some((account.to_lowercase(), false));
     }
 
     /// From here on `account`'s devices are not told of new rules.
@@ -1765,6 +1774,19 @@ async fn rogue_connection(
                         data: Vec::new(),
                         more: false,
                     });
+                }
+                if let Message::Text(text) = &message
+                    && matches!(
+                        ServerMessage::from_json(text.as_str()),
+                        Ok(ServerMessage::Room {
+                            event: RoomEvent::Limits { .. }
+                        })
+                    )
+                    && let Some((to, told)) = &mut state.lock().unwrap().limits_once_to
+                    && *to == account
+                    && std::mem::replace(told, true)
+                {
+                    continue;
                 }
                 if let Message::Text(text) = &message
                     && state.lock().unwrap().no_rules_to.as_deref() == Some(account.as_str())
