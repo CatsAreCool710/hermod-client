@@ -139,6 +139,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
+    permissions:
+      contents: read
+      # To sign the downloads' build provenance on a push (below).
+      id-token: write
+      attestations: write
     env:
       # main holds only releases, so its downloads are release builds,
       # named X.Y.Z rather than X.Y.Z-dev.N (hermod-build).
@@ -162,6 +167,13 @@ jobs:
           }
       - run: scripts/package-windows.ps1
         shell: pwsh
+      # Only what may be published: a push to dev or main.
+      - uses: actions/attest-build-provenance@v2
+        if: github.event_name == 'push'
+        with:
+          subject-path: |
+            dist/*-setup.exe
+            dist/*-portable.zip
       - uses: actions/upload-artifact@v4
         with:
           name: hermod-windows
@@ -171,12 +183,27 @@ jobs:
           if-no-files-found: error
 
   linux-package:
-    name: Linux download
+    name: Linux download (${{ matrix.arch }})
     needs: changes
     # Only for a dev build or a release; the tests above build everything
     # else on Linux.
     if: needs.changes.outputs.code == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          # 64-bit ARM, such as a Raspberry Pi 3, 4 or 5 running a 64-bit system.
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      # To sign the download's build provenance (attest-build-provenance),
+      # which anyone can check with gh attestation verify.
+      id-token: write
+      attestations: write
     env:
       HERMOD_RELEASE: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
     steps:
@@ -184,12 +211,26 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+      # The ARM runner's image may come without rustup; rust-toolchain.toml
+      # then picks the toolchain.
+      - name: Rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+              sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+          fi
       - run: sudo apt-get update && scripts/install-deps.sh
       - uses: Swatinem/rust-cache@v2
       - run: scripts/package-linux.sh
+      - name: Check it is built for ${{ matrix.arch }}
+        run: ls dist/*-linux-${{ matrix.arch }}.tar.gz
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: hermod-linux
+          name: hermod-linux-${{ matrix.arch }}
           path: dist/*.tar.gz*
           if-no-files-found: error
 
@@ -247,7 +288,7 @@ jobs:
           {
             echo "A dev build of commit $GITHUB_SHA, made from the dev branch once its checks passed. It is not a release: it may break, and what it saves may not open in an older Hermod. Stable releases are the ones not marked pre-release."
             echo
-            echo "The Windows installer and program are not code-signed, so Windows may warn before running them. SHA256SUMS lists each download's checksum."
+            echo "The Windows installer and program are not code-signed, so Windows may warn before running them. The Linux downloads are for x86_64 and for 64-bit ARM (aarch64), such as a Raspberry Pi. SHA256SUMS lists each download's checksum, and each download has a build attestation: check it with gh attestation verify FILE --repo $GITHUB_REPOSITORY."
             echo
             echo "## In this build"
             echo
@@ -309,7 +350,7 @@ jobs:
         run: |
           set -eu
           for f in "hermod-$VERSION-windows-setup.exe" "hermod-$VERSION-windows-portable.zip" \
-            "hermod-$VERSION-linux-x86_64.tar.gz"; do
+            "hermod-$VERSION-linux-x86_64.tar.gz" "hermod-$VERSION-linux-aarch64.tar.gz"; do
             if [ ! -f "dist/$f" ]; then
               echo "dist/$f is missing: the builds are not named $VERSION." >&2
               ls dist >&2
@@ -329,7 +370,7 @@ jobs:
           fi
           {
             echo
-            echo "The Windows installer and program are not code-signed, so Windows may warn before running them. SHA256SUMS lists each download's checksum."
+            echo "The Windows installer and program are not code-signed, so Windows may warn before running them. The Linux downloads are for x86_64 and for 64-bit ARM (aarch64), such as a Raspberry Pi. SHA256SUMS lists each download's checksum, and each download has a build attestation: check it with gh attestation verify FILE --repo $GITHUB_REPOSITORY."
           } >>notes.md
           cat notes.md
       - name: Publish

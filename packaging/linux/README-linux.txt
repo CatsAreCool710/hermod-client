@@ -3,6 +3,11 @@ Hermod for Linux
 
 hermod      the desktop app (GTK; works with the Orca screen reader)
 hermod-cli  the terminal client
+hermod-tui  the terminal UI
+
+systemd/ has a user service and socket for running hermod-cli in the
+background (docs/terminal-clients.md in the source tells how); docs/ has
+how Hermod keeps what you say private.
 
 Run either from this folder, or copy them somewhere on your PATH, such as
 ~/.local/bin. Opening the desktop app once registers it for hermod://

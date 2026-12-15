@@ -133,35 +133,33 @@ folder into the new `Hermod` folder, in place of its empty one.
 
 ### Arch Linux packages
 
-The Arch packages are built from a copy of the source, made with
-`git clone --recursive` (see [building from source](#building-from-source)).
+The Arch packages live in their own repository,
+[hermod-pkgbuilds](https://github.com/CatsAreCool710/hermod-pkgbuilds),
+for x86_64 and 64-bit ARM (aarch64, such as a Raspberry Pi). Each comes
+four ways:
 
-For the terminal clients only, with no desktop build:
+| Package | What it installs |
+|---------|------------------|
+| `hermod`, `hermod-cli` | built from the source of the newest stable release |
+| `hermod-git`, `hermod-cli-git` | built from the newest commit on the dev branch |
+| `hermod-bin`, `hermod-cli-bin` | the newest stable release's Linux download |
+| `hermod-dev-bin`, `hermod-cli-dev-bin` | the newest dev pre-release's Linux download |
+
+`hermod` is the desktop app, with a menu entry that opens `hermod://`
+links. `hermod-cli` is the terminal clients, `hermod-cli` and
+`hermod-tui`, with the systemd user units, and needs no desktop. Install
+either or both. To build and install one:
 
 ```sh
-cd packaging/arch/cli
+git clone https://github.com/CatsAreCool710/hermod-pkgbuilds.git
+cd hermod-pkgbuilds/hermod-cli-dev-bin
 makepkg -si
 ```
 
-This installs the `hermod-cli` package: `hermod-cli`, `hermod-tui`
-and the systemd user units.
-
-For the desktop app and the terminal clients:
-
-```sh
-cd packaging/arch/desktop
-makepkg -si
-```
-
-This builds two packages and installs both: `hermod-desktop`, the app,
-with a menu entry, and `hermod-cli`. For the app alone, run `makepkg`
-without `-si`, then install only its package file:
-
-```sh
-sudo pacman -U hermod-desktop-*.pkg.tar.zst
-```
-
-The first desktop build compiles wxWidgets and takes a while.
+There is no stable release yet, so for now use the `-git` or `-dev-bin`
+packages. Building the desktop app from source compiles wxWidgets and
+takes a while. The repository's README has the details, including how
+to check where a download was built.
 
 Optional packages:
 
@@ -178,8 +176,12 @@ The systemd user units are installed but not turned on. See
 
 `scripts/package-linux.sh` builds
 `dist/hermod-VERSION-linux-ARCH.tar.gz`, and a `.sha256` file to check
-it against. It holds `hermod`, `hermod-cli`, `hermod-tui`, a menu
-entry (`hermod.desktop`) and a short README.
+it against; ARCH is `x86_64` or `aarch64`. It holds `hermod`,
+`hermod-cli`, `hermod-tui`, a menu entry (`hermod.desktop`), the systemd
+user units (`systemd/`), the protocol's privacy and encryption documents
+(`docs/`) and a short README. Each release on GitHub has one for both,
+built by CI with a build attestation you can check:
+`gh attestation verify FILE --repo CatsAreCool710/hermod-client`.
 
 1. Unpack it.
 2. Run the programs from the unpacked folder, or copy them to a folder on

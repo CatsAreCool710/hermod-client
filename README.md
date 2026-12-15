@@ -25,8 +25,9 @@ AI help; see [How Hermod is made](#how-hermod-is-made).
   (hermod-android), made callable from Kotlin with UniFFI.
 - `scripts/`: building and packaging on Windows and Linux, installing
   build dependencies, running the tests.
-- `packaging/`: the Windows installer, the Arch packages and the Linux
-  menu entry.
+- `packaging/`: the Windows installer and the Linux menu entry. The Arch
+  packages are in their own repository,
+  [hermod-pkgbuilds](https://github.com/CatsAreCool710/hermod-pkgbuilds).
 - `protocol/`: the wire protocol and encryption shared with the server, a
   git submodule (the hermod-protocol repository).
 - `docs/`: the documentation.
@@ -35,9 +36,12 @@ AI help; see [How Hermod is made](#how-hermod-is-made).
 
 - **Windows:** the installer, or the portable zip, made by
   `scripts\package-windows.ps1`.
-- **Arch Linux:** `cd packaging/arch/cli && makepkg -si` for the terminal
-  clients, or `cd packaging/arch/desktop && makepkg -si` for the desktop
-  app as well.
+- **Linux:** a download for x86_64 and 64-bit ARM (aarch64, such as a
+  Raspberry Pi) with each release, made by `scripts/package-linux.sh`.
+- **Arch Linux:** the packages in
+  [hermod-pkgbuilds](https://github.com/CatsAreCool710/hermod-pkgbuilds):
+  `hermod` for the desktop app and `hermod-cli` for the terminal clients,
+  each built from source or from the download.
 - **From source,** with Rust 1.95 or later: clone with `git clone --recursive`, then
   `scripts\build-windows.ps1` on Windows, or `scripts/install-deps.sh` and
   `cargo build --release -p hermod-gui` on Linux.

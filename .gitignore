@@ -9,11 +9,6 @@
 .idea/
 .vscode/
 
-# makepkg working folders and packages
-/packaging/arch/src/
-/packaging/arch/pkg/
-/packaging/arch/*.pkg.tar*
-
 # Packages (scripts/package-windows.ps1, scripts/package-linux.sh)
 /dist
 

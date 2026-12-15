@@ -114,11 +114,21 @@ released versions; everything else happens on `dev`.
 | Stable | `main` | A push to `main` with a version not released yet publishes a release, `vX.Y.Z` (the `release` job in `ci.yml`) |
 
 Both have the Windows installer, the portable zip and the Linux download
+for x86_64 and for 64-bit ARM (aarch64), built on GitHub's ARM runner
 (`scripts/package-windows.ps1`, `scripts/package-linux.sh`), with a
-`SHA256SUMS`. CI builds the Windows downloads on every push, to check the
-packaging. The newest three dev builds are kept, each with its own tag, so
-one that breaks something can be stepped back from. The Arch packages are
-still built by hand from the release.
+`SHA256SUMS` and a build attestation for each download
+(`actions/attest-build-provenance`). CI builds the Windows downloads on
+every push, to check the packaging. The newest three dev builds are kept,
+each with its own tag, so one that breaks something can be stepped back
+from.
+
+The Arch packages are in
+[hermod-pkgbuilds](https://github.com/CatsAreCool710/hermod-pkgbuilds),
+where a scheduled workflow follows these releases: it checks the
+attestations, pins the checksums and test-installs each package. Keep
+the Linux download's layout (the three programs, `hermod.desktop`,
+`systemd/`, `docs/` and `README.md`) or change the `-bin` packages there
+with it.
 
 ### The changelog
 

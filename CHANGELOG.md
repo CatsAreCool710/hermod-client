@@ -13,7 +13,7 @@ Delete the history, the key store and the settings that a development build left
 ### The apps
 
 - The desktop app, built with native controls so screen readers work with it, speaking announcements through them; hermod-cli, a terminal client made for console screen readers, with plain lines, F1 to talk and F10 to quit; and hermod-tui, a terminal app with heading and status bars.
-- A Windows installer, for the current user with no administrator rights, that updates an installed Hermod in place; a portable zip that keeps all its data in its own folder; a Linux download; and Arch packages.
+- A Windows installer, for the current user with no administrator rights, that updates an installed Hermod in place; a portable zip that keeps all its data in its own folder; a Linux download for x86_64 and 64-bit ARM (aarch64, such as a Raspberry Pi); and Arch packages, from source or from the downloads, in the hermod-pkgbuilds repository. Each download has a GitHub build attestation.
 - A control socket that scripts and other programs use to work a running Hermod.
 - Each build's version, commit and protocol, in `hermod --version` and **Help > About Hermod**.
 - A user guide, in docs/, with a guide to making sound packs.
