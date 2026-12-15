@@ -204,6 +204,32 @@ with the log's past, your app still tells you their keys changed. If
 their server's staff did not restore a backup, compare safety words with
 the people you talk to there.
 
+### What your own devices watch for
+
+A server that gives someone a false key for you has to log it under your
+account, or their app does not take it. So your own devices read your
+server's log: after logging in, every hour, and whenever a lookup shows
+it grew. They know every key and device list your devices made, and say
+at once anything else logged for you:
+
+> Your server, example.org, lists a key for your account that none of
+> your devices made. It may be showing others a false key for you.
+> Compare safety words with your contacts.
+
+> Your server, example.org, lists a device list for your account that
+> none of your devices signed. Check Keys and devices, and compare
+> safety words with your contacts.
+
+A server that will not show your devices its whole log may be hiding
+something there. Your app says this once a day while it lasts:
+
+> Your server, example.org, would not show its whole key log. It may be
+> hiding a false key for you.
+
+If you hear one of these, compare safety words with your contacts, and
+tell them not to trust a new key for you that you did not make. Your
+devices find a false key only when one of them is connected.
+
 The log does not stop a server from giving out a false key, but makes it
 leave a trace. The log names accounts by a code only the server can
 work out, so it does not show who changed keys or when.

@@ -4288,8 +4288,9 @@ async fn talk_heard(talker: &mut Client, hearer: &mut Client, to: &Target, says:
 /// anyone not a contact, so after a restart the older list was taken.
 /// The old answer's key log proof is of an older head than the one Kim's
 /// device kept in the saved lists, so the log looks to it as if it went
-/// back: it says so, and looks Sam up again from no head. The older list
-/// is still not taken.
+/// back: it says so, and looks Sam up again from no head. The hub hands
+/// the old answer again, which has no start of the log to check from, so
+/// the lookup fails. Either way the older list is not taken.
 #[tokio::test(flavor = "multi_thread")]
 async fn after_a_restart_a_channel_members_older_device_list_is_refused() {
     let server = start_server().await;
@@ -4330,7 +4331,7 @@ async fn after_a_restart_a_channel_members_older_device_list_is_refused() {
     hub.hands_old_entry_of("Sam");
     let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
     kim.wait_say("example.org's key log changed its past").await;
-    kim.wait_say("The server gave an older list of Sam's devices than you have seen")
+    kim.wait_say("Could not check Sam's keys against example.org's key log")
         .await;
 }
 
@@ -10112,6 +10113,12 @@ async fn a_key_the_server_did_not_log_is_not_taken() {
     let hub = RogueHub::before(&server).await;
     let mut kim = Client::logged_in(&hub.addr, "Kim").await;
     let _sam = Client::logged_in(&hub.addr, "Sam").await;
+    // Sam's device reads its own log once a lookup of Sam checks out:
+    // Sam's keys are published by then.
+    hub_reaches("Sam's device read the key log", || {
+        hub.log_reads("Sam") >= 1
+    })
+    .await;
     hub.hands_false_key_of("Sam");
     kim.send(Command::AddContact("Sam".into()));
     kim.wait_say("Could not check Sam's keys against example.org's key log. Trying again later.")
@@ -10119,9 +10126,104 @@ async fn a_key_the_server_did_not_log_is_not_taken() {
     kim.wait_say("You cannot add sam@example.org").await;
     // Bo's keys, which the server logged, are taken.
     let _bo = Client::logged_in(&hub.addr, "Bo").await;
+    hub_reaches("Bo's device read the key log", || hub.log_reads("Bo") >= 1).await;
     kim.send(Command::AddContact("Bo".into()));
     kim.wait(
         |e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Bo")),
     )
     .await;
+}
+
+/// Logs, in the stopped `server`'s database, a key and a device list for
+/// `address` that none of its devices made, as a server that gives out a
+/// false key for them has to: under their tag, after what is there.
+async fn log_falsely(server: &Server, address: &str) {
+    use hermod_proto::keylog::{Entry, Tagger};
+    let path = server.config.parent().unwrap().join("hermod.db");
+    let db = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    let secret: Vec<u8> = sqlx::query_scalar("SELECT secret FROM key_log_vrf WHERE id = 1")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let (tag, _) = Tagger::from_bytes(&secret).unwrap().tag(address);
+    let next: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM key_log")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let entries = [
+        Entry::Identity {
+            tag: tag.to_vec(),
+            identity: vec![7; 32],
+            at: 1,
+        },
+        Entry::Devices {
+            tag: tag.to_vec(),
+            version: 99,
+            list: vec![8; 32],
+            at: 1,
+        },
+    ];
+    for (n, entry) in entries.iter().enumerate() {
+        sqlx::query("INSERT INTO key_log (seq, entry) VALUES (?, ?)")
+            .bind(next + n as i64)
+            .bind(entry.to_bytes())
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    db.close().await;
+}
+
+/// A server that gives out a false key for Kim has to log it under Kim's
+/// tag, or nobody's device takes it. Kim's own device reads the log and
+/// says what none of Kim's devices made: a key, and a device list. Its
+/// own keys and lists, logged as it made them, are not said.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_logged_for_you_that_you_did_not_make_is_said() {
+    let mut server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    let kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    hub_reaches("Kim's device read the key log", || {
+        hub.log_reads("Kim") >= 1
+    })
+    .await;
+    quit(kim).await;
+
+    server.kill();
+    log_falsely(&server, "kim@example.org").await;
+    server.start_again().await;
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    kim.wait_all(&[
+        &|e| matches!(e, Event::Say(s) if s.starts_with("Your server, example.org, lists a key for your account that none of your devices made.")),
+        &|e| matches!(e, Event::Say(s) if s.starts_with("Your server, example.org, lists a device list for your account that none of your devices signed.")),
+    ])
+    .await;
+}
+
+/// A server that will not give its own account the entries up to a head
+/// it signed may be hiding a false key: the account's device says so.
+/// Here the server ([`RogueHub`]) gives Kim's device no entries, once a
+/// new device list of Bo's has grown the log.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_withholds_its_key_log_is_said() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    hub_reaches("Kim's device read the key log", || {
+        hub.log_reads("Kim") >= 1
+    })
+    .await;
+    hub.withholds_log_from("Kim");
+    // Bo's first device logs Bo's keys and list, which are published by
+    // the time it reads the log; looking Bo up shows Kim's device the
+    // grown log.
+    let _bo = Client::logged_in(&hub.addr, "Bo").await;
+    hub_reaches("Bo's device read the key log", || hub.log_reads("Bo") >= 1).await;
+    kim.send(Command::AddContact("Bo".into()));
+    kim.wait_say("Your server, example.org, would not show its whole key log. It may be hiding a false key for you.")
+        .await;
 }

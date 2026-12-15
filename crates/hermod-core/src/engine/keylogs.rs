@@ -112,7 +112,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             None => Err(LogProblem::NotLogged),
         };
         match checked {
-            Ok(head) => (Checked::Used, self.head_accepted(&domain, head)),
+            Ok(head) => {
+                let size = head.head.size;
+                let mut out = self.head_accepted(&domain, head);
+                if domain.eq_ignore_ascii_case(&self.domain) {
+                    if address == self.address
+                        && let Some(log) = log
+                    {
+                        out.extend(self.own_entry_checked(&log.tag, list));
+                    }
+                    out.extend(self.own_head_seen(size));
+                }
+                (Checked::Used, out)
+            }
             Err(LogProblem::WentBack) => {
                 let size = known.as_ref().map_or(0, |k| k.head.size);
                 tracing::warn!(%address, %domain, size, "a server's key log went back");
@@ -123,7 +135,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let mut out = Vec::new();
                 if self.vault.key_logs.contains_key(&domain) {
                     let gone = domain.clone();
-                    out.extend(self.edit(move |v| {
+                    out.extend(self.note(move |v| {
                         v.key_logs.remove(&gone);
                     }));
                 }
@@ -143,7 +155,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     let who = self.display(address);
                     self.say(unchecked_text(&who, &domain));
                 }
-                (Checked::Failed, Vec::new())
+                let mut out = Vec::new();
+                if address == self.address {
+                    out.extend(self.settle_unknown_lists());
+                }
+                (Checked::Failed, out)
             }
         }
     }
@@ -161,7 +177,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let domain = domain.to_string();
-        self.edit(move |v| {
+        self.note(move |v| {
             if v.key_logs
                 .get(&domain)
                 .is_none_or(|kept| kept.head.size < size)

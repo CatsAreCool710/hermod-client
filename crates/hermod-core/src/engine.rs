@@ -57,6 +57,7 @@ mod local;
 mod messages;
 mod moderation;
 mod outbox;
+mod own_log;
 mod pairing;
 mod passes;
 mod people;
@@ -2363,6 +2364,10 @@ struct Vault {
     /// head of the log accepted ([`keylogs`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     key_logs: std::collections::BTreeMap<String, hermod_proto::keylog::KnownLog>,
+    /// What this account keeps of its own entries in its server's key
+    /// log ([`own_log`]).
+    #[serde(default)]
+    own_log: own_log::OwnLog,
     /// Contacts taken off the list, by us or by them: the keys trusted for
     /// them, so adding them again, or an invitation from them, with other
     /// keys counts as their keys changing rather than someone new.
@@ -3072,6 +3077,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     list_warned: HashSet<String>,
     /// What lookups asked of servers' key logs ([`keylogs`]).
     key_logs: keylogs::Asked,
+    /// Reading this account's own entries in its server's log
+    /// ([`own_log`]).
+    reading_log: own_log::Reading,
     /// Members taken out of a group by another account, waiting for the
     /// directory's newest word on them before they are looked into.
     removals: Vec<hermod_e2ee::Removal>,
@@ -4438,6 +4446,7 @@ async fn session<M: Mic, S: Speaker>(
         list_sent: None,
         list_warned: HashSet::new(),
         key_logs: keylogs::Asked::default(),
+        reading_log: own_log::Reading::default(),
         removals: Vec::new(),
         removals_told: HashSet::new(),
         renewed: HashMap::new(),
@@ -4618,6 +4627,8 @@ async fn session<M: Mic, S: Speaker>(
             _ = sleep_until(marks_at) => s.marks_now(),
 
             _ = sleep_until(s.split_check) => s.split_due(),
+
+            _ = sleep_until(s.reading_log.next) => s.read_own_log(),
 
             _ = sleep_until(s.listen_at) => {
                 s.listen_due();
@@ -5481,6 +5492,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         out
     }
 
+    /// As [`Session::edit`], for what changes nothing the session does
+    /// with the lists: notes kept for the account's devices only, such as
+    /// what they know of key logs. The lists are saved, and the rooms are
+    /// not looked at again.
+    fn note(&mut self, f: impl Fn(&mut Vault) + Send + 'static) -> Vec<Out> {
+        f(&mut self.vault);
+        self.edits.push(Box::new(f));
+        self.save_vault()
+    }
+
     fn save_vault(&mut self) -> Vec<Out> {
         if self.saving.is_some() || self.edits.is_empty() || !self.vault_loaded || self.vault_unread
         {
@@ -5592,6 +5613,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         // Hidden, if invisible, before any room is opened.
         let mut out: Vec<Out> = self.visibility().into_iter().collect();
+        if first {
+            out.extend(self.read_own_log());
+        }
         out.extend(self.save_vault());
         out.extend(self.vault_changed());
         if status_changed {
@@ -7289,6 +7313,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match list {
             Some(list) if list.version >= seen => {
                 let mut out = self.own_list_seen(&list);
+                if let Some(signed) = &signed {
+                    out.extend(self.made_list(signed));
+                }
                 self.device_list = Some(list);
                 self.own_list = signed;
                 out.extend(self.publish_device_list(false));
@@ -7374,9 +7401,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             devices = wanted.len(),
             "signing this account's device list"
         );
-        out.push(account(ClientMessage::SetDeviceList {
-            list: secret.sign_device_list(&self.address, version, wanted),
-        }));
+        let list = secret.sign_device_list(&self.address, version, wanted);
+        out.extend(self.made_list(&list));
+        out.push(account(ClientMessage::SetDeviceList { list }));
         out
     }
 
@@ -9136,12 +9163,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.keys.set_secret(secret.clone()).await?;
                 let info = secret.identity_info();
                 self.identity = Some(info.clone());
+                let made = info.clone();
                 out.push(account(ClientMessage::SetIdentity {
                     identity: info,
                     replace: false,
                     device: None,
                     device_list: None,
                 }));
+                out.extend(self.made_identity(&made));
                 // Ready once the server answers with the devices.
                 self.provisional = true;
             }
@@ -9299,12 +9328,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.say("Started over with new keys. Your other devices need linking again, and your lists start empty.");
         self.emit(Event::Linked);
         let (cert, device_list) = self.new_keys_devices(&secret);
-        let mut out = vec![account(ClientMessage::SetIdentity {
+        // What was logged for the account before is not its own any more.
+        let mut out = self.own_log_starts_over();
+        out.extend(self.made_identity(&info));
+        out.extend(
+            device_list
+                .iter()
+                .flat_map(|l| self.made_list(l))
+                .collect::<Vec<_>>(),
+        );
+        out.push(account(ClientMessage::SetIdentity {
             identity: info,
             replace: true,
             device: cert,
             device_list,
-        })];
+        }));
         out.extend(self.device_ready());
         // The old recovery key opens the old keys only.
         out.extend(self.set_up_recovery());
@@ -9326,12 +9364,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.devices.clear();
         tracing::info!("changed the account's keys");
         let (cert, device_list) = self.new_keys_devices(&secret);
-        let mut out = vec![account(ClientMessage::SetIdentity {
+        let mut out = self.made_identity(&info);
+        out.extend(
+            device_list
+                .iter()
+                .flat_map(|l| self.made_list(l))
+                .collect::<Vec<_>>(),
+        );
+        out.push(account(ClientMessage::SetIdentity {
             identity: info,
             replace: true,
             device: cert,
             device_list,
-        })];
+        }));
         // The lists, sealed again with the new keys.
         self.edits.push(Box::new(|_| {}));
         out.extend(self.save_vault());
@@ -10761,6 +10806,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 out.extend(ids.iter().filter_map(|id| self.open_room(id)));
                 out.extend(self.process_inbox());
                 out.extend(self.lookup_contacts());
+                out.extend(self.read_own_log());
             }
             RoomEvent::DirectoryEntry {
                 name,
@@ -10947,8 +10993,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
             }
             RoomEvent::Delivered { .. } => {}
+            RoomEvent::LogEntries {
+                head,
+                from,
+                entries,
+                frontier,
+            } => out.extend(self.own_log_entries(head, from, entries, frontier)),
             // Not asked for yet.
-            RoomEvent::LogEntries { .. } | RoomEvent::LogConsistency { .. } => {}
+            RoomEvent::LogConsistency { .. } => {}
             // Not a server out of reach: the account is local to its
             // own, and the room is one other servers can reach.
             RoomEvent::Unreachable {

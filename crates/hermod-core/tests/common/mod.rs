@@ -1171,6 +1171,11 @@ struct Rogue {
     /// The account whose identity key it swaps for one of its own in
     /// every directory answer, in lower case.
     false_key_of: Option<String>,
+    /// How many pages of the key log, or frontiers, it passed on to each
+    /// account, by the account in lower case.
+    log_reads: std::collections::HashMap<String, usize>,
+    /// The account it gives no entries of the key log, in lower case.
+    withholds_log_from: Option<String>,
     /// The newest version of each account's device list it passed on to
     /// each account, by the two in lower case: to, then whose.
     lists_to: std::collections::HashMap<(String, String), u64>,
@@ -1380,6 +1385,25 @@ impl RogueHub {
     /// proof too, as the server gave it.
     pub fn hands_false_key_of(&self, account: &str) {
         self.state.lock().unwrap().false_key_of = Some(account.to_lowercase());
+    }
+
+    /// How many pages of the key log, or frontiers, `account`'s devices
+    /// were given.
+    pub fn log_reads(&self, account: &str) -> usize {
+        let account = account.to_lowercase();
+        self.state
+            .lock()
+            .unwrap()
+            .log_reads
+            .get(&account)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// From here on the hub gives `account`'s devices no entries of the
+    /// key log, though its head holds more than they read.
+    pub fn withholds_log_from(&self, account: &str) {
+        self.state.lock().unwrap().withholds_log_from = Some(account.to_lowercase());
     }
 
     /// Tells `account`'s devices `event`, as if the server had.
@@ -1905,6 +1929,22 @@ async fn rogue_connection(
                         guests,
                         listeners: Vec::new(),
                     });
+                }
+                if let Message::Text(text) = &message
+                    && let Ok(ServerMessage::Room {
+                        event: RoomEvent::LogEntries { head, from, frontier, .. },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    let mut state = state.lock().unwrap();
+                    *state.log_reads.entry(account.clone()).or_default() += 1;
+                    if state.withholds_log_from.as_deref() == Some(account.as_str()) {
+                        message = event(RoomEvent::LogEntries {
+                            head,
+                            from,
+                            entries: Vec::new(),
+                            frontier,
+                        });
+                    }
                 }
                 if let Message::Text(text) = &message
                     && let Ok(ServerMessage::Room {
