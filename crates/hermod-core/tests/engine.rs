@@ -10386,3 +10386,45 @@ async fn a_key_log_that_went_back_is_said_once_and_carried_on_with() {
         "{said:?}"
     );
 }
+
+/// Two lookups of one account can be on their way at once, each sent
+/// with the head of the key log the device kept. Each answer is checked
+/// against the head of its own lookup: the second is not left with
+/// nothing to check from. Here the hub holds Kim's answers until both
+/// lookups of Sam have gone, and a lookup of an account there is none of
+/// after them, whose answer comes last.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_lookups_of_one_account_at_once_both_check_out() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    hub_reaches("Sam's device read the key log", || {
+        hub.log_reads("Sam") >= 1
+    })
+    .await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    // Kim's device keeps a head of the log once it read its own entries.
+    hub_reaches("Kim's device read the key log", || {
+        hub.log_reads("Kim") >= 1
+    })
+    .await;
+    hub.holds_lookups_to("Kim");
+    kim.send(Command::AddContact("Sam".into()));
+    kim.send(Command::AddContact("Sam".into()));
+    hub_reaches("both answers held", || hub.lookups_held() >= 2).await;
+    kim.send(Command::AddContact("Nobody".into()));
+    hub_reaches("the last answer held", || hub.lookups_held() >= 3).await;
+    hub.lets_lookups_go();
+    sam.wait(|e| matches!(e, Event::ContactRequests { waiting } if waiting.len() == 1))
+        .await;
+    kim.wait(
+        |e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Sam")),
+    )
+    .await;
+    kim.wait_say("There is no account called Nobody.").await;
+    let said = kim.earlier();
+    assert!(
+        !said.iter().any(|s| s.contains("Could not check")),
+        "{said:?}"
+    );
+}

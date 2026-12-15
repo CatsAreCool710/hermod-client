@@ -1179,6 +1179,10 @@ struct Rogue {
     /// The epoch marks each account's devices posted to the whole of a
     /// room, by the account in lower case: the room and the mark.
     marks_of: std::collections::HashMap<String, Vec<(String, Vec<u8>)>>,
+    /// The account whose lookup answers it holds, in lower case, and the
+    /// answers held ([`RogueHub::holds_lookups_to`]).
+    holds_lookups_to: Option<String>,
+    held_lookups: Vec<tokio_tungstenite::tungstenite::Message>,
     /// The newest version of each account's device list it passed on to
     /// each account, by the two in lower case: to, then whose.
     lists_to: std::collections::HashMap<(String, String), u64>,
@@ -1443,6 +1447,34 @@ impl RogueHub {
     }
 
     /// Tells `account`'s devices `event`, as if the server had.
+    /// From here on the hub holds every directory answer to `account`'s
+    /// devices, until [`RogueHub::lets_lookups_go`].
+    pub fn holds_lookups_to(&self, account: &str) {
+        self.state.lock().unwrap().holds_lookups_to = Some(account.to_lowercase());
+    }
+
+    /// How many directory answers the hub holds.
+    pub fn lookups_held(&self) -> usize {
+        self.state.lock().unwrap().held_lookups.len()
+    }
+
+    /// Hands on the directory answers held, in the order they came, and
+    /// holds no more.
+    pub fn lets_lookups_go(&self) {
+        let mut state = self.state.lock().unwrap();
+        let Some(account) = state.holds_lookups_to.take() else {
+            return;
+        };
+        let held = std::mem::take(&mut state.held_lookups);
+        for (name, device) in &state.devices {
+            if *name == account {
+                for message in &held {
+                    let _ = device.send(message.clone());
+                }
+            }
+        }
+    }
+
     pub fn tell(&self, account: &str, event: hermod_proto::RoomEvent) {
         let account = account.to_lowercase();
         let message = tokio_tungstenite::tungstenite::Message::text(
@@ -2123,6 +2155,20 @@ async fn rogue_connection(
                         }
                     }
                     message = event(RoomEvent::Missed { room, turns, more });
+                }
+                if let Message::Text(text) = &message
+                    && matches!(
+                        ServerMessage::from_json(text.as_str()),
+                        Ok(ServerMessage::Room {
+                            event: RoomEvent::DirectoryEntry { .. }
+                        })
+                    )
+                {
+                    let mut state = state.lock().unwrap();
+                    if state.holds_lookups_to.as_deref() == Some(account.as_str()) {
+                        state.held_lookups.push(message);
+                        continue;
+                    }
                 }
                 if let Message::Text(text) = &message
                     && state.lock().unwrap().no_history_dues_to.as_deref() == Some(account.as_str())

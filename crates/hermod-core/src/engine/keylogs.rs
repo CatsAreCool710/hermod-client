@@ -35,16 +35,23 @@ const TOLD_EVERY: Duration = Duration::from_secs(86_400);
 /// What a device asked the directory, for the log's sake.
 #[derive(Debug, Default)]
 pub(super) struct Asked {
-    /// By address: the head kept of their server's log when they were
-    /// looked up, which the answer's proof grows from. The answer is
-    /// checked against it, though a newer head came meanwhile, or the
-    /// saved lists came back from the server without it.
-    sizes: HashMap<String, Option<KnownLog>>,
+    /// By address: the heads kept of their server's log when they were
+    /// looked up, oldest first, one for each lookup not answered yet, at
+    /// most [`MOST_ASKED`]. An answer's proof grows from one of them: it
+    /// is checked against each in turn, though a newer head came
+    /// meanwhile, or the saved lists came back from the server without
+    /// it.
+    sizes: HashMap<String, Vec<Option<KnownLog>>>,
     /// When the app last said it could not check an account's keys.
     told: HashMap<String, Instant>,
     /// The domains whose log was found to go back: said once each.
     went_back: std::collections::HashSet<String>,
 }
+
+/// The most lookups of one account whose heads are kept for their
+/// answers. A lookup that is never answered, as when the connection
+/// drops, leaves its head here until newer ones push it out.
+const MOST_ASKED: usize = 8;
 
 /// What came of checking a directory answer against its server's log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +84,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let domain = self.domain_of(address);
         let kept = self.vault.key_logs.get(&domain).cloned();
         let size = kept.as_ref().map(|k| k.head.size);
-        self.key_logs.sizes.insert(address.to_string(), kept);
+        let asked = self.key_logs.sizes.entry(address.to_string()).or_default();
+        if asked.len() == MOST_ASKED {
+            asked.remove(0);
+        }
+        asked.push(kept);
         size
     }
 
@@ -100,16 +111,37 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         server_keys: &[ServerKey],
     ) -> (Checked, Vec<Out>) {
         let domain = self.domain_of(address);
-        let known = self.key_logs.sizes.remove(address).flatten();
+        let mut asked = self.key_logs.sizes.remove(address).unwrap_or_default();
+        if asked.is_empty() {
+            asked.push(None);
+        }
         let keys = if domain.eq_ignore_ascii_case(&self.domain) {
             &self.server_keys
         } else {
             server_keys
         };
-        let checked = match log {
-            Some(log) => log.check(&domain, address, identity, list, keys, known.as_ref()),
-            None => Err(LogProblem::NotLogged),
-        };
+        // The first head the answer checks out from; failing that, what
+        // checking from the oldest gave.
+        let mut first = None;
+        let mut used = None;
+        for (i, known) in asked.iter().enumerate() {
+            let checked = match log {
+                Some(log) => log.check(&domain, address, identity, list, keys, known.as_ref()),
+                None => Err(LogProblem::NotLogged),
+            };
+            if checked.is_ok() {
+                used = Some((i, checked));
+                break;
+            }
+            if first.is_none() {
+                first = Some(checked);
+            }
+        }
+        let (i, checked) = used.unwrap_or_else(|| (0, first.expect("one head at least")));
+        let known = asked.remove(i);
+        if !asked.is_empty() {
+            self.key_logs.sizes.insert(address.to_string(), asked);
+        }
         match checked {
             Ok(head) => {
                 let size = head.head.size;
