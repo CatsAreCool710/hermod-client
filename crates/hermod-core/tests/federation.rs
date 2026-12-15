@@ -2902,8 +2902,7 @@ async fn a_guest_and_a_listener_on_another_server() {
     );
 
     // Bo joins for a few seconds. The channel's server puts him out
-    // when they are over, across servers, and Sam's device changes the
-    // channel's key.
+    // when they are over, across servers.
     sam.send(link(LinkTerms {
         uses: Some(1),
         guest: Some(6),
@@ -2921,15 +2920,21 @@ async fn a_guest_and_a_listener_on_another_server() {
         matches!(e, Event::Say(t) if t.starts_with(&format!("Your guest pass for Den on {ORG} ended.")))
     })
     .await;
-    sam.wait_up_to(Duration::from_secs(20), |e| {
-        matches!(e, Event::Say(t) if t.starts_with("A guest pass for Den ended. The channel's key changes"))
-    })
-    .await;
-    kim.wait_up_to(
-        Duration::from_secs(20),
-        |e| matches!(e, Event::Say(t) if t.contains("changed its key")),
-    )
-    .await;
+    // The members' devices on both servers take him out of the group,
+    // and say why. The channel keeps its key.
+    let ended = |e: &Event| matches!(e, Event::Say(t) if t.contains("'s guest pass for ") && t.contains("Den") && t.ends_with(" ended."));
+    sam.wait_up_to(Duration::from_secs(20), ended).await;
+    kim.wait_up_to(Duration::from_secs(20), ended).await;
+    for client in [&sam, &kim] {
+        assert!(
+            !client
+                .earlier()
+                .iter()
+                .any(|e| e.contains("changed its key")),
+            "{:?}",
+            client.earlier()
+        );
+    }
 }
 
 /// An owner makes a pairing ticket in their app, the other server's

@@ -3119,12 +3119,6 @@ struct Session<'a, M: Mic, S: Speaker> {
     left_sent: HashSet<String>,
     /// This account's own newest device list, as signed.
     own_list: Option<hermod_proto::SignedDeviceList>,
-    /// The channels a move to a new key is due for, and when this
-    /// device makes each unless another has: see
-    /// [`Session::key_move_due`].
-    key_moves: HashMap<String, tokio::time::Instant>,
-    /// The soonest of those.
-    key_move_at: Option<tokio::time::Instant>,
     /// The pairing tickets this device made that the server has not
     /// answered for yet.
     pair_tickets: Vec<hermod_proto::JoinTicket>,
@@ -3403,13 +3397,6 @@ struct Kept {
     /// was going, when the connection ended. The next connection starts
     /// it again with what is still missed, though nothing new is.
     auto_play_owed: bool,
-    /// When this device last changed a channel's key because the
-    /// channel's server said a guest left, by the channel's name as
-    /// names are compared. The next such change waits
-    /// ([`passes::KEY_MOVE_EVERY`]): the server's word alone starts
-    /// these, and a server must not be able to keep a channel changing
-    /// keys. Kept across connections, which the server can end.
-    key_moved: HashMap<String, tokio::time::Instant>,
     /// What accounts signed to join a channel with a ticket, by room, as
     /// the channel's server handed it on, checked or not: the newest
     /// that checks out says whether its account joined to listen only
@@ -3461,7 +3448,6 @@ impl Kept {
             wipe: false,
             report_numbers: Vec::new(),
             auto_play_owed: false,
-            key_moved: HashMap::new(),
             joins: HashMap::new(),
             moved_from: HashMap::new(),
             rejoined: HashMap::new(),
@@ -4383,8 +4369,6 @@ async fn session<M: Mic, S: Speaker>(
         left_sent: HashSet::new(),
         out_why: HashMap::new(),
         own_list: None,
-        key_moves: HashMap::new(),
-        key_move_at: None,
         pair_tickets: Vec::new(),
         key_now: None,
         held_said: None,
@@ -4519,8 +4503,6 @@ async fn session<M: Mic, S: Speaker>(
             }
 
             _ = sleep_until(s.tell_at) => s.tell_due(),
-
-            _ = sleep_until(s.key_move_at) => s.key_moves_due(),
 
             _ = sleep_until(s.outbox_at) => {
                 s.outbox_due();
@@ -10819,7 +10801,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 due,
             } => out.extend(self.due_arrived(&id, n, carry, due)),
             RoomEvent::GuestEnded { room: id } => self.guest_ended(&id),
-            RoomEvent::KeyMoveDue { room: id } => self.key_move_due(&id),
             RoomEvent::ListenOnly { room: id } => self.listen_only(&id),
             RoomEvent::Kicked { room: id } => out.extend(self.kicked(&id)),
             RoomEvent::Banned { room: id } => out.extend(self.banned(&id)),

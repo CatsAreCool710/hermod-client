@@ -35,7 +35,6 @@
 
 use std::time::{Duration, Instant};
 
-use hermod_proto::moderation::Level;
 use hermod_proto::{GuestInfo, JoinAccept, RoomRequest, same_address};
 
 use super::moderation::RuleChange;
@@ -44,18 +43,6 @@ use super::{Mic, Out, Session, Speaker, Target, channel_words, one_line, room};
 /// How long this device keeps a guest whose pass the server said ended
 /// out of a channel's group, if they are not out of it sooner.
 const ENDED_FOR: Duration = Duration::from_secs(300);
-
-/// The longest a device waits before it moves a channel whose move to
-/// a new key is due, in milliseconds. Each device waits its own part of
-/// it, so that the staff's devices connected now do not all move the
-/// channel at the same moment.
-const MOVE_WITHIN_MS: u64 = 10_000;
-
-/// The shortest time between two changes of a channel's key that this
-/// device makes because the channel's server said a guest left. The
-/// server's word alone asks for these, so a server could otherwise
-/// keep a channel changing keys. A change that is due sooner waits.
-pub(super) const KEY_MOVE_EVERY: Duration = Duration::from_secs(300);
 
 /// Most guests, Listeners or ended passes taken from one message of the
 /// server's.
@@ -482,7 +469,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         self.passes.remove(id);
         self.forget_joins(id);
-        self.key_moves.remove(id);
         // Said here: not again when the channel does not open.
         self.ticket_said.insert(id.to_string());
         self.say(format!(
@@ -504,75 +490,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         } else {
             self.say(why);
         }
-    }
-
-    /// The server that hosts channel `id` says a move to a new key is
-    /// due: guests left who still hold the key. One of the channel's
-    /// admins or owners moves it. This device does after a short wait of
-    /// its own, unless another has by then.
-    pub(super) fn key_move_due(&mut self, id: &str) {
-        let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
-            return;
-        };
-        if !self.is_private(&name)
-            || self.my_level(&name) < Some(Level::Admin)
-            || self.moves.contains_key(id)
-            || self.vault.pending_moves.contains_key(id)
-            || self.key_moves.contains_key(id)
-        {
-            return;
-        }
-        let wait = Duration::from_millis(rand::random_range(0..MOVE_WITHIN_MS));
-        // Not sooner after this device's last such change than
-        // KEY_MOVE_EVERY: the server's word is all that asks for it.
-        let now = tokio::time::Instant::now();
-        let at = self
-            .kept
-            .key_moved
-            .get(&hermod_proto::channel_key(&name))
-            .map_or(now, |last| (*last + KEY_MOVE_EVERY).max(now));
-        self.key_moves.insert(id.to_string(), at + wait);
-        self.key_move_at = self.key_moves.values().min().copied();
-    }
-
-    /// Moves the channels whose wait is over to a new key, where nobody
-    /// else has meanwhile.
-    pub(super) fn key_moves_due(&mut self) -> Vec<Out> {
-        let now = tokio::time::Instant::now();
-        let due: Vec<String> = self
-            .key_moves
-            .iter()
-            .filter(|(_, at)| **at <= now)
-            .map(|(id, _)| id.clone())
-            .collect();
-        let mut out = Vec::new();
-        for id in due {
-            self.key_moves.remove(&id);
-            let Some(r) = self.rooms.get(&id) else {
-                continue;
-            };
-            let Target::Channel(name) = r.conversation.clone() else {
-                continue;
-            };
-            if r.moved.is_some()
-                || !r.opened
-                || self.moves.contains_key(&id)
-                || !self.is_private(&name)
-                || self.my_level(&name) < Some(Level::Admin)
-            {
-                continue;
-            }
-            self.say(format!(
-                "A guest pass for {} ended. The channel's key changes, so the guests who left cannot rejoin with the old key.",
-                channel_words(&name)
-            ));
-            self.kept
-                .key_moved
-                .insert(hermod_proto::channel_key(&name), now);
-            out.extend(self.start_move(&id, &name, false));
-        }
-        self.key_move_at = self.key_moves.values().min().copied();
-        out
     }
 
     /// Makes `name` a Listener in `channel`, or a full member again:

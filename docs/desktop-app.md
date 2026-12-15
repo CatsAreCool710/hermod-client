@@ -1258,17 +1258,13 @@ whoever joins a member's place unless you choose otherwise in
   your channels, with its history. To join again, ask one of its Admins
   for a new invite link." The others hear "Sam's guest pass for Den
   ended."
-- A guest who left still holds the channel's key. The channel gets a
-  new key, as after a ban, which the guest's devices do not get. The
-  server asks for this at most once an hour for one channel, so guests
-  whose passes end within the same hour are covered by one change. An
-  Admin's or Owner's app makes the change when it is connected, and
-  says "A guest pass for Den ended. The channel's key changes, so the
-  guests who left cannot rejoin with the old key." The other members
-  hear what they hear at any change of key. Every open invite link to
-  the channel stops working then. Until an Admin's or Owner's app is
-  connected, the key stays: the guests are out of the channel and
-  cannot open it.
+- Taking a guest out of the channel's encryption gives it fresh keys,
+  and the guest's devices get none of them. The channel's key does not
+  change. A guest who left cannot come back with it: the server refuses
+  the used pass, and the members' apps refuse a join on a pass whose
+  time is over, whatever the server does. To take the old key from them
+  too, use **Kick and change key...** on them: it works for someone who
+  is no longer in the channel.
 - As an Admin or Owner, you can make a guest a member whose time does
   not end: **Channel > Channel settings... > Make a guest a
   member...**.
