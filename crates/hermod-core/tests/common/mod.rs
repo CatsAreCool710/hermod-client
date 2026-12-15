@@ -1054,6 +1054,8 @@ struct Rogue {
     floor_to: Option<String>,
     /// The account it keeps new rules from, in lower case.
     no_rules_to: Option<String>,
+    /// The account it hands no group's ratchet tree, in lower case.
+    no_trees_to: Option<String>,
     /// The account it never hands a channel's rules, in lower case.
     hides_rules_from: Option<String>,
     /// The account whose join tickets it signs itself, in lower case.
@@ -1138,6 +1140,13 @@ impl RogueHub {
     /// From here on the hub itself gives `account` the floor.
     pub fn gives_floor_to(&self, account: &str) {
         self.state.lock().unwrap().floor_to = Some(account.to_lowercase());
+    }
+
+    /// From here on `account`'s devices get no group's ratchet tree:
+    /// one empty part, as for a group too large for the server to keep
+    /// it.
+    pub fn keeps_trees_from(&self, account: &str) {
+        self.state.lock().unwrap().no_trees_to = Some(account.to_lowercase());
     }
 
     /// From here on `account`'s devices are not told of new rules.
@@ -1743,6 +1752,19 @@ async fn rogue_connection(
                     {
                         message = Message::text(first.clone());
                     }
+                }
+                if let Message::Text(text) = &message
+                    && state.lock().unwrap().no_trees_to.as_deref() == Some(account.as_str())
+                    && let Ok(ServerMessage::Room {
+                        event: RoomEvent::Tree { room, epoch, .. },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    message = event(RoomEvent::Tree {
+                        room,
+                        epoch,
+                        data: Vec::new(),
+                        more: false,
+                    });
                 }
                 if let Message::Text(text) = &message
                     && state.lock().unwrap().no_rules_to.as_deref() == Some(account.as_str())

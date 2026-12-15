@@ -26,9 +26,9 @@ use hermod_e2ee::{
 use hermod_proto::{
     AccountInfo, AdminRequest, AudioDown, AudioUp, Availability, BlockTarget, ChannelInfo,
     ClientMessage, ContactInfo, DEFAULT_PORT, DeviceCert, DeviceInfo, ECHO, IdentityInfo,
-    InboxItem, InviteInfo, MAX_STATUS_MESSAGE, PROTOCOL_VERSION, PendingBot, PendingSignup,
-    Retention, RoomCommit, RoomEvent, RoomRequest, SecurityEvent, ServerMessage, ServerRole,
-    SortOrder, Status, Target, address_key, is_echo, same_address, user_key,
+    InboxItem, InviteInfo, MAX_STATUS_MESSAGE, MAX_TREE, PROTOCOL_VERSION, PendingBot,
+    PendingSignup, Retention, RoomCommit, RoomEvent, RoomRequest, SecurityEvent, ServerMessage,
+    ServerRole, SortOrder, Status, TREE_PART, Target, address_key, is_echo, same_address, user_key,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -2057,6 +2057,42 @@ fn room(request: RoomRequest) -> Out {
     Out::Room(Frame::Text(ClientMessage::Room { request }.to_json()))
 }
 
+/// A sealed ratchet tree in parts ([`RoomRequest::Tree`]), for the
+/// `Create` or `Commit` of room `id` that makes `epoch`: they go just
+/// before it.
+fn tree_parts(id: &str, epoch: u64, tree: &[u8]) -> Vec<Out> {
+    let parts: Vec<&[u8]> = if tree.is_empty() {
+        vec![&[]]
+    } else {
+        tree.chunks(TREE_PART).collect()
+    };
+    let last = parts.len() - 1;
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(n, part)| {
+            room(RoomRequest::Tree {
+                room: id.to_string(),
+                epoch,
+                data: part.to_vec(),
+                more: n < last,
+            })
+        })
+        .collect()
+}
+
+/// A room's group as the server offers it for joining: its GroupInfo,
+/// and its ratchet tree as the parts come.
+#[derive(Debug)]
+struct Joining {
+    epoch: u64,
+    group_info: Vec<u8>,
+    tree: Vec<u8>,
+}
+
+/// Why a device cannot join a group whose server keeps no tree for it.
+const TOO_LARGE_TO_JOIN: &str = "it has grown too large for anyone new to join";
+
 /// Whose keys seal our turn's audio.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Source {
@@ -2570,6 +2606,9 @@ struct Room {
     avail: HashMap<u32, Availability>,
     /// A `Fetch` is out.
     fetching: bool,
+    /// The group to join, from the server's `State`, while its ratchet
+    /// tree comes in parts ([`RoomEvent::Tree`]).
+    joining: Option<Joining>,
     /// Changes turned away in a row; after a few, give up until something
     /// changes.
     failures: u32,
@@ -5592,6 +5631,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     subs: HashMap::new(),
                     avail: HashMap::new(),
                     fetching: false,
+                    joining: None,
                     failures: 0,
                     removals: 0,
                     announced: false,
@@ -5923,20 +5963,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
-    fn commit_message(id: &str, c: hermod_e2ee::Commit) -> Out {
+    fn commit_message(id: &str, c: hermod_e2ee::Commit) -> Vec<Out> {
         Self::commit_carrying(id, c, Vec::new())
     }
 
     /// The commit `c` for room `id`, which carries out the server's
-    /// dues `dues`.
-    fn commit_carrying(id: &str, c: hermod_e2ee::Commit, dues: Vec<u64>) -> Out {
-        room(RoomRequest::Commit {
+    /// dues `dues`, after the parts of the tree it makes.
+    fn commit_carrying(id: &str, c: hermod_e2ee::Commit, dues: Vec<u64>) -> Vec<Out> {
+        let mut out = tree_parts(id, c.epoch + 1, &c.tree);
+        out.push(room(RoomRequest::Commit {
             room: id.to_string(),
             epoch: c.epoch,
             commit: c.commit,
             group_info: c.group_info,
             dues,
-        })
+        }));
+        out
     }
 
     fn policy(&self, id: &str) -> Policy {
@@ -6040,10 +6082,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // Old places of this device's own, and places whose credentials
         // do not check out, first: no other account's.
         match self.keys.tidy(&key, &|_| true) {
-            Ok(Some(c)) => (vec![Self::commit_message(id, c)], false),
+            Ok(Some(c)) => (Self::commit_message(id, c), false),
             Ok(None) => {
                 if let Some(commit) = self.remove_backed(id, &key) {
-                    return (vec![commit], false);
+                    return (commit, false);
                 }
                 let policy = self.policy(id);
                 // Whoever's guest pass ended is out of the group now,
@@ -6210,11 +6252,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(epoch) = epoch else {
             // Nobody has started this room's group yet.
             return match self.keys.create(&key) {
-                Ok(info) => vec![room(RoomRequest::Create {
-                    room: id,
-                    group_info: info,
-                    closable,
-                })],
+                Ok(started) => {
+                    let mut out = tree_parts(&id, 0, &started.tree);
+                    out.push(room(RoomRequest::Create {
+                        room: id,
+                        group_info: started.group_info,
+                        closable,
+                    }));
+                    out
+                }
                 Err(e) => {
                     self.group_failed(&id, e);
                     Vec::new()
@@ -6250,13 +6296,56 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.keys.forget(&id);
             return self.fetch(&id).into_iter().collect();
         };
+        // The tree comes next, in parts.
+        if let Some(r) = self.rooms.get_mut(&id) {
+            r.joining = Some(Joining {
+                epoch,
+                group_info: info,
+                tree: Vec::new(),
+            });
+        }
+        Vec::new()
+    }
+
+    /// A part of the ratchet tree of the group room `id` is joining
+    /// ([`RoomEvent::Tree`]); with the last, it joins.
+    fn tree_part(&mut self, id: String, epoch: u64, data: Vec<u8>, more: bool) -> Vec<Out> {
+        let Some(r) = self.rooms.get_mut(&id) else {
+            return Vec::new();
+        };
+        let Some(joining) = r.joining.as_mut().filter(|j| j.epoch == epoch) else {
+            return Vec::new();
+        };
+        if joining.tree.len() + data.len() > MAX_TREE {
+            r.joining = None;
+            self.group_failed(&id, "the server sent too large a tree");
+            return Vec::new();
+        }
+        joining.tree.extend_from_slice(&data);
+        if more {
+            return Vec::new();
+        }
+        let Some(joining) = r.joining.take() else {
+            return Vec::new();
+        };
+        let key = r.key.clone();
+        if self.keys.is_waiting(&id) {
+            return Vec::new();
+        }
+        if joining.tree.is_empty() {
+            self.group_failed(&id, TOO_LARGE_TO_JOIN);
+            return Vec::new();
+        }
         // The ticket this account holds for the room goes into the
         // change that brings this device in, for the members' devices
         // to check: they keep nobody in an invite-only channel's group
         // without one.
         let note = self.join_note(&id).to_bytes();
-        match self.keys.join(&key, epoch, &info, &note) {
-            Ok(c) => vec![Self::commit_message(&id, c)],
+        match self
+            .keys
+            .join(&key, epoch, &joining.group_info, &joining.tree, &note)
+        {
+            Ok(c) => Self::commit_message(&id, c),
             Err(e) => {
                 self.group_failed(&id, e);
                 Vec::new()
@@ -6564,7 +6653,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     // (see `room_accepted`); if another change came first,
                     // it is tried again at the next check.
                     tracing::info!(room = %self.room_name(&id), "renewing this device's keys");
-                    out.push(Self::commit_message(&id, c));
+                    out.extend(Self::commit_message(&id, c));
                 }
                 Ok(None) => {}
                 Err(e) => tracing::warn!("renewing keys: {e:#}"),
@@ -10961,6 +11050,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 out.extend(self.watch_room(&id));
                 out.extend(self.room_accepted(id, epoch));
             }
+            RoomEvent::Tree {
+                room: id,
+                epoch,
+                data,
+                more,
+            } => out.extend(self.tree_part(id, epoch, data, more)),
             RoomEvent::Rejected { room: id, reason } => out.extend(self.room_rejected(id, reason)),
             RoomEvent::Committed {
                 room: id,

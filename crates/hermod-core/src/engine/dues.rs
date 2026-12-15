@@ -358,7 +358,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 };
                 self.note_out_why(id, &backing);
             }
-            out.push(Self::commit_carrying(id, commit, carried.dues));
+            out.extend(Self::commit_carrying(id, commit, carried.dues));
         }
         out
     }
@@ -530,7 +530,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Takes out of room `id`'s group the places [`Self::removals_backed`]
     /// finds, in one commit. None when there are none, or a change of
     /// this device's waits.
-    pub(super) fn remove_backed(&mut self, id: &str, key: &hermod_e2ee::RoomKey) -> Option<Out> {
+    pub(super) fn remove_backed(
+        &mut self,
+        id: &str,
+        key: &hermod_e2ee::RoomKey,
+    ) -> Option<Vec<Out>> {
         let dues = self.removals_backed(id);
         if dues.is_empty() {
             return None;

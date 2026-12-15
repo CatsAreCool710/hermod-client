@@ -2389,6 +2389,27 @@ async fn channel_audio_is_sealed_end_to_end() {
     }
 }
 
+/// A channel's server keeps no ratchet tree for its group, as for one
+/// grown too large for it: a device that would join says so, and does
+/// not join.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_with_no_tree_to_join_says_so() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    kim.send(Command::CreateChannel("Lobby".into()));
+    let lobby = Target::Channel("Lobby".into());
+    kim.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    hub.keeps_trees_from("Sam");
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    sam.send(Command::AddChannel("lobby".into()));
+    sam.wait(|e| {
+        assert_ne!(*e, Event::Secured(lobby.clone()), "joined with no tree");
+        matches!(e, Event::Say(t) if t == "Could not set up encryption for Lobby: it has grown too large for anyone new to join.")
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn direct_talk_is_sealed_too() {
     let server = start_server().await;
@@ -9328,6 +9349,18 @@ async fn a_kick_carried_out_an_hour_late_spares_a_device_that_came_back() {
     // An hour on, Kim's device is back, and nothing is dropped.
     server.start_again_with_clock(3600).await;
     hub.drops_changes_of(None);
+    // The phone is back in Den first: the room keeps nothing for a
+    // device that is away.
+    phone
+        .wait_up_to(Duration::from_secs(30), |e| {
+            *e == Event::Say("Reconnected.".into())
+        })
+        .await;
+    phone
+        .wait_up_to(Duration::from_secs(30), |e| {
+            *e == Event::Secured(den.clone())
+        })
+        .await;
     let mut kim = Client::with_keys(&hub.addr, "Kim", &kim_store).await;
     kim.wait(|e| *e == Event::Secured(den.clone())).await;
     devices_of(&mut kim, &den, "sam@example.org", 1).await;

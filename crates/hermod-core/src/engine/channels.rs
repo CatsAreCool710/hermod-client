@@ -1402,7 +1402,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     if let Some(r) = self.rooms.get_mut(id) {
                         r.clean = false;
                     }
-                    vec![Self::commit_message(id, c)]
+                    Self::commit_message(id, c)
                 }
                 Ok(None) => Vec::new(),
                 Err(e) => {
