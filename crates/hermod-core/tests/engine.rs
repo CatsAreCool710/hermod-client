@@ -9682,3 +9682,47 @@ async fn a_channel_that_gives_newcomers_no_history_hands_them_none() {
     .await;
     assert_eq!(texts_of(&mut sam, &testers).await, ["after you came"]);
 }
+
+/// A new device of either person in a contact conversation is handed
+/// all of it the conversation keeps, here by the other person's device:
+/// both of them read all of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contacts_new_device_is_handed_the_conversation_by_the_other() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    befriend(&mut kim, &mut sam).await;
+    let to_sam = Target::Contact("Sam".into());
+    kim.send(Command::SendMessage {
+        to: to_sam.clone(),
+        text: "before your phone".into(),
+        reply_to: None,
+    });
+    kim.wait(|e| matches!(e, Event::Item { item, .. } if item.own && item.seq > 0))
+        .await;
+    sam.wait(|e| matches!(e, Event::Item { item, .. } if !item.own))
+        .await;
+
+    // Sam's own device is never asked, so Kim's carries it.
+    hub.keeps_history_dues_from("Sam");
+    let mut phone = Client::start(&hub.addr, "Sam", PASSWORD);
+    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    else {
+        unreachable!()
+    };
+    sam.wait(|e| *e == Event::LinkRequested).await;
+    sam.send(Command::LinkDevice(code));
+    phone.wait(|e| *e == Event::Linked).await;
+    phone
+        .wait_up_to(
+            Duration::from_secs(60),
+            |e| matches!(e, Event::Say(t) if t.starts_with("Kim: you can read")),
+        )
+        .await;
+    phone.wait_say("1 new message").await;
+    assert_eq!(
+        texts_of(&mut phone, &Target::Contact("Kim".into())).await,
+        ["before your phone"]
+    );
+}

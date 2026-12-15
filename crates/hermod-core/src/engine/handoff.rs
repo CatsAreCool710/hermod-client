@@ -13,7 +13,7 @@ use hermod_proto::due::{Due, DueRefusal};
 use hermod_proto::handoff::{Joiner, Window, window};
 use hermod_proto::{RoomRequest, same_address};
 
-use super::{Mic, Out, Session, Speaker, room, unix_now};
+use super::{Mic, Out, Session, Speaker, Target, room, unix_now};
 
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// The server took this device's join of room `id`: it asks to be
@@ -59,8 +59,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         let rules = self.channel_rules(id);
         // Another device of this account may read what this account
-        // could: this device holds nothing it could not.
-        let joiner = if same_address(&key.address, self.keys.address()) {
+        // could: this device holds nothing it could not. So may a new
+        // device of the contact a conversation is with: both of them
+        // read all of it.
+        let joiner = if same_address(&key.address, self.keys.address())
+            || self.is_the_contact_of(id, &key.address)
+        {
             Joiner::OwnDevice { since: 0 }
         } else {
             Joiner::Newcomer {
@@ -101,6 +105,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// this device made, or is someone else's. Once every part is in,
     /// the key is forgotten and the person is told what they can read
     /// and hear.
+    /// Whether `address` is the contact the conversation `id` is with.
+    fn is_the_contact_of(&self, id: &str, address: &str) -> bool {
+        match self.rooms.get(id).map(|r| &r.conversation) {
+            Some(Target::Contact(name)) => same_address(&self.contact_address(name), address),
+            _ => false,
+        }
+    }
+
     pub(super) fn history_bundle(
         &mut self,
         id: &str,

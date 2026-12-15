@@ -1091,6 +1091,8 @@ struct Rogue {
     hides_joins_from: Option<String>,
     /// It says every joiner keeps all its history, whatever it keeps.
     widens_history: bool,
+    /// The account it never asks to hand history, in lower case.
+    no_history_dues_to: Option<String>,
     /// The accounts it passed a part of a history bundle to, in lower
     /// case, once for each part.
     bundles_to: Vec<String>,
@@ -1245,6 +1247,12 @@ impl RogueHub {
     /// keeps all of it ([`hermod_proto::due::Due::History`]'s `keep`).
     pub fn widens_history(&self) {
         self.state.lock().unwrap().widens_history = true;
+    }
+
+    /// From here on `account`'s devices are never asked to hand history
+    /// to a device that joins: the server asks another after a while.
+    pub fn keeps_history_dues_from(&self, account: &str) {
+        self.state.lock().unwrap().no_history_dues_to = Some(account.to_lowercase());
     }
 
     /// How many parts of history bundles it passed to `account`'s
@@ -1836,6 +1844,20 @@ async fn rogue_connection(
                     && let Some((to, told)) = &mut state.lock().unwrap().limits_once_to
                     && *to == account
                     && std::mem::replace(told, true)
+                {
+                    continue;
+                }
+                if let Message::Text(text) = &message
+                    && state.lock().unwrap().no_history_dues_to.as_deref() == Some(account.as_str())
+                    && matches!(
+                        ServerMessage::from_json(text.as_str()),
+                        Ok(ServerMessage::Room {
+                            event: RoomEvent::Due {
+                                due: hermod_proto::due::Due::History { .. },
+                                ..
+                            }
+                        })
+                    )
                 {
                     continue;
                 }
