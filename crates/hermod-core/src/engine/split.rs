@@ -50,6 +50,16 @@ pub(super) const SPLIT_CONFIRM: Duration = Duration::from_secs(4);
 /// sees again, so that the others can confirm it.
 pub(super) const SPLIT_RECHECK: Duration = Duration::from_secs(6);
 
+/// When this device says again which group it sees, having first seen a
+/// split at `now`: [`SPLIT_RECHECK`] after its own mark to everyone,
+/// which may still be waiting to go (`mark_due`, see
+/// `mark_delay`). The others believe a split only
+/// from two of its marks [`SPLIT_CONFIRM`] apart, and for a member that
+/// has heard nothing from it yet, that mark is the first.
+pub(super) fn recheck_at(now: Instant, mark_due: Option<Instant>) -> Instant {
+    mark_due.map_or(now, |due| due.max(now)) + SPLIT_RECHECK
+}
+
 /// Devices in a room that see another group than this device does.
 #[derive(Debug)]
 pub(super) struct Split {
@@ -339,7 +349,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Seen::Nothing => Vec::new(),
             Seen::Reply => {
                 tracing::warn!(epoch, "a member sees another group in the same epoch");
-                self.split_check = Some(Instant::now() + SPLIT_RECHECK);
+                let at = recheck_at(Instant::now(), self.marks_due.get(id).copied());
+                self.split_check = Some(self.split_check.map_or(at, |c| c.max(at)));
                 self.mark_epoch(id, Some(from), true).into_iter().collect()
             }
             Seen::Warn => {
@@ -735,6 +746,37 @@ mod tests {
             Seen::Healed
         );
         assert!(split.is_none());
+    }
+
+    /// Kim's device sees a split while its own mark to everyone still
+    /// waits, by up to 3 seconds. Sam's
+    /// device, which hears from Kim first by that mark, believes the
+    /// split from Kim's next one all the same.
+    #[tokio::test]
+    async fn a_member_whose_first_mark_was_late_is_still_believed() {
+        let seen_at = Instant::now();
+        for delay in [0, 1000, 2000, 2500, 3000] {
+            let due = seen_at + Duration::from_millis(delay);
+            let again = recheck_at(seen_at, Some(due));
+            let mut split = None;
+            let signed = |at: Instant| at.duration_since(seen_at).as_secs() + 100;
+            assert_eq!(
+                seen(&mut split, 5, at(KIM, signed(due)), GroupView::Split, due),
+                Seen::Reply
+            );
+            assert_eq!(
+                seen(
+                    &mut split,
+                    5,
+                    at(KIM, signed(again)),
+                    GroupView::Split,
+                    again
+                ),
+                Seen::Warn,
+                "first mark {delay} ms late"
+            );
+        }
+        assert_eq!(recheck_at(seen_at, None), seen_at + SPLIT_RECHECK);
     }
 
     #[test]

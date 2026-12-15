@@ -3294,9 +3294,10 @@ async fn a_missed_turn_waits_and_plays_from_the_server() {
     befriend(&mut kim, &mut sam).await;
     let to_kim = Target::Contact("Kim".into());
 
-    // Sam hears only Echo, so misses Kim's turn.
+    // Sam hears only Echo, so misses Kim's turn: once Sam's device says
+    // so, as it may still be busy with what the contact brought.
     sam.send(Command::Solo(Some(echo())));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    sam.wait_say("Solo: only Echo is heard").await;
     kim.send(Command::TalkStart(Target::Contact("Sam".into())));
     tokio::time::sleep(Duration::from_millis(800)).await;
     kim.send(Command::TalkStop);
@@ -4561,11 +4562,13 @@ async fn a_server_stopped_on_purpose_is_waited_for() {
     kim.send(Command::TalkStart(echo()));
     kim.wait(|e| *e == talking(true, &echo())).await;
 
-    // The server says it is restarting, ends the turn and closes.
+    // The server says it is restarting, ends the turn and closes. The
+    // app's wait starts no sooner than this, whenever its events reach
+    // the test.
+    let lost = std::time::Instant::now();
     server.stop();
     kim.wait(|e| *e == talking(false, &echo())).await;
     kim.wait(|e| *e == Event::Reconnecting).await;
-    let lost = std::time::Instant::now();
     server.start_again().await;
     kim.wait(is_resumed).await;
     // Not before the second the server said it would take, and the first
