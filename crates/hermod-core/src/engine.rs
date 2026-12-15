@@ -45,6 +45,7 @@ mod channels;
 mod connect;
 mod contact_links;
 mod dues;
+mod handoff;
 mod joins;
 mod links;
 pub mod listen;
@@ -3208,6 +3209,14 @@ struct Session<'a, M: Mic, S: Speaker> {
     history_shown: u32,
     /// How long the server keeps history at most.
     server_retention: Retention,
+    /// How long this account keeps its history (**Keep my history
+    /// for**), as the server said at login.
+    keep: Retention,
+    /// Rooms whose group this device is joining: once the server takes
+    /// the join, it asks to be handed their history.
+    handoff_wanted: HashSet<String>,
+    /// The parts of history bundles that opened, by room and due.
+    handoff_parts: HashMap<(String, u64), HashSet<u32>>,
     /// The server's channels as staff last listed them, to name one by.
     server_channels: Vec<hermod_proto::ServerChannel>,
     /// Who nudged us lately.
@@ -4441,6 +4450,9 @@ async fn session<M: Mic, S: Speaker>(
         removal_key,
         history_shown: 500,
         server_retention: Retention::NONE,
+        keep: Retention::ANY,
+        handoff_wanted: HashSet::new(),
+        handoff_parts: HashMap::new(),
         server_channels: Vec::new(),
         nudges: HashMap::new(),
         replay: None,
@@ -5723,7 +5735,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             proof,
             watch,
             accept,
-            keep: None,
+            keep: Some(self.keep),
         }))
     }
 
@@ -6346,7 +6358,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .keys
             .join(&key, epoch, &joining.group_info, &joining.tree, &note)
         {
-            Ok(c) => Self::commit_message(&id, c),
+            Ok(c) => {
+                self.handoff_wanted.insert(id.clone());
+                Self::commit_message(&id, c)
+            }
             Err(e) => {
                 self.group_failed(&id, e);
                 Vec::new()
@@ -6428,7 +6443,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.renewed.insert(id.clone(), unix_now());
                 self.renewed_unsaved.insert(id.clone());
                 self.sent_since.remove(&id);
-                self.in_sync(&id)
+                let mut out = self.in_sync(&id);
+                if self.handoff_wanted.remove(&id) {
+                    out.extend(self.ask_for_history(&id));
+                }
+                out
             }
             Err(_) => {
                 self.keys.forget(&id);
@@ -10233,6 +10252,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.emit(Event::Vox(crate::audio_settings::get().vox));
                 self.server_history(history);
                 self.motd(motd, true);
+                self.keep = keep;
                 self.emit(Event::Keep {
                     keep,
                     most: history,
@@ -10259,11 +10279,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // Ends the session before it gets here.
             ServerMessage::Suspended { .. } => {}
             ServerMessage::Motd { motd } => self.motd(motd, false),
-            ServerMessage::Keep { keep } => self.emit(Event::Keep {
-                keep,
-                most: self.server_retention,
-                changed: true,
-            }),
+            ServerMessage::Keep { keep } => {
+                self.keep = keep;
+                self.emit(Event::Keep {
+                    keep,
+                    most: self.server_retention,
+                    changed: true,
+                });
+            }
             ServerMessage::LocalAccount { on, locked } => {
                 out.extend(self.local_account_told(on, locked));
             }
@@ -10881,7 +10904,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ..
             } => self.message(id, seq, data, kept),
             // Asked for by no due this device carries yet.
-            RoomEvent::HistoryBundle { .. } => {}
+            RoomEvent::HistoryBundle {
+                room: id,
+                due,
+                part,
+                parts,
+                data,
+            } => out.extend(self.history_bundle(&id, due, part, parts, &data)),
             RoomEvent::History {
                 room: id,
                 messages,

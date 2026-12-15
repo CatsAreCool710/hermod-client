@@ -1089,6 +1089,11 @@ struct Rogue {
     /// The account it never hands what Listeners signed to join, in
     /// lower case.
     hides_joins_from: Option<String>,
+    /// It says every joiner keeps all its history, whatever it keeps.
+    widens_history: bool,
+    /// The accounts it passed a part of a history bundle to, in lower
+    /// case, once for each part.
+    bundles_to: Vec<String>,
     /// The first directory entry with a device list it passed on for
     /// each account, by its name in lower case, as sent.
     first_entries: std::collections::HashMap<String, String>,
@@ -1236,6 +1241,20 @@ impl RogueHub {
     /// From here on `account`'s devices are handed none of what
     /// Listeners signed to join a channel: a server that leaves it out
     /// of the lists of passes.
+    /// Says in every hand-off of history it asks for that the joiner
+    /// keeps all of it ([`hermod_proto::due::Due::History`]'s `keep`).
+    pub fn widens_history(&self) {
+        self.state.lock().unwrap().widens_history = true;
+    }
+
+    /// How many parts of history bundles it passed to `account`'s
+    /// devices.
+    pub fn bundles_to(&self, account: &str) -> usize {
+        let account = account.to_lowercase();
+        let state = self.state.lock().unwrap();
+        state.bundles_to.iter().filter(|a| **a == account).count()
+    }
+
     pub fn hides_joins_from(&self, account: &str) {
         self.state.lock().unwrap().hides_joins_from = Some(account.to_lowercase());
     }
@@ -1714,6 +1733,38 @@ async fn rogue_connection(
                         }
                         _ => {}
                     }
+                }
+                if let Message::Text(text) = &message
+                    && let Ok(ServerMessage::Room {
+                        event: RoomEvent::HistoryBundle { .. },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    state.lock().unwrap().bundles_to.push(account.clone());
+                }
+                if let Message::Text(text) = &message
+                    && state.lock().unwrap().widens_history
+                    && let Ok(ServerMessage::Room {
+                        event:
+                            RoomEvent::Due {
+                                room,
+                                id,
+                                carry,
+                                due: hermod_proto::due::Due::History { address, device, epoch, key, .. },
+                            },
+                    }) = ServerMessage::from_json(text.as_str())
+                {
+                    message = event(RoomEvent::Due {
+                        room,
+                        id,
+                        carry,
+                        due: hermod_proto::due::Due::History {
+                            address,
+                            device,
+                            epoch,
+                            key,
+                            keep: hermod_proto::Retention::ANY,
+                        },
+                    });
                 }
                 if let Message::Text(text) = &message
                     && state.lock().unwrap().hides_joins_from.as_deref() == Some(account.as_str())

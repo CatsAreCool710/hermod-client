@@ -1,0 +1,238 @@
+//! History handed to a device that joins a conversation
+//! ([`hermod_proto::handoff`]).
+//!
+//! Once the server takes this device's join, it makes a key for the
+//! hand-off and sends it, signed (`history_key`). The server asks one
+//! member's device to hand the history over: that device works out what
+//! the joiner may have from the rules it holds, never from the server's
+//! word, and seals the keys it holds of that history to the joiner's key
+//! (`history_bundle`). The joiner keeps only what its own rules and
+//! **Keep my history for** allow, and says what it can read and hear.
+
+use hermod_proto::due::{Due, DueRefusal};
+use hermod_proto::handoff::{Joiner, Window, window};
+use hermod_proto::{RoomRequest, same_address};
+
+use super::{Mic, Out, Session, Speaker, room, unix_now};
+
+impl<M: Mic, S: Speaker> Session<'_, M, S> {
+    /// The server took this device's join of room `id`: it asks to be
+    /// handed the room's history.
+    pub(super) fn ask_for_history(&mut self, id: &str) -> Vec<Out> {
+        match self.keys.make_handoff_key(id) {
+            Ok(key) => vec![room(RoomRequest::HistoryKey {
+                room: id.to_string(),
+                key,
+            })],
+            Err(e) => {
+                tracing::debug!(room = %id, "no hand-off key: {e:#}");
+                Vec::new()
+            }
+        }
+    }
+
+    /// The server asks this device to hand a joiner of room `id` its
+    /// history, as due `n`: what the rules this device holds allow, of
+    /// the keys it holds.
+    pub(super) fn hand_history(&mut self, id: &str, n: u64, due: Due) -> Vec<Out> {
+        let Due::History { key, keep, .. } = due else {
+            return Vec::new();
+        };
+        let refuse = |reason| {
+            tracing::debug!(room = %id, due = n, ?reason, "refused a hand-off of history");
+            vec![room(RoomRequest::DueRefused {
+                room: id.to_string(),
+                id: n,
+                reason,
+            })]
+        };
+        // Not to itself: the server should not ask, and it has nothing
+        // from before its own join.
+        if same_address(&key.address, self.keys.address()) && key.device == self.keys.id() {
+            return refuse(DueRefusal::BadBacking);
+        }
+        if !self.keys.is_ready(id) {
+            return refuse(DueRefusal::NotYet);
+        }
+        let Some(server) = self.rooms.get(id).map(|r| r.retention) else {
+            return Vec::new();
+        };
+        let rules = self.channel_rules(id);
+        // Another device of this account may read what this account
+        // could: this device holds nothing it could not.
+        let joiner = if same_address(&key.address, self.keys.address()) {
+            Joiner::OwnDevice { since: 0 }
+        } else {
+            Joiner::Newcomer {
+                guest: self.guest_until(id, &key.address).is_some(),
+            }
+        };
+        let now = unix_now();
+        let sealed = self.keys.seal_history_bundle(id, &key, |joined| {
+            window(rules.as_ref(), server, keep, joiner, joined, now)
+        });
+        let bundle = match sealed {
+            Ok(bundle) => bundle,
+            Err(e) => {
+                tracing::debug!(room = %id, "no hand-off of history: {e:#}");
+                return refuse(DueRefusal::BadBacking);
+            }
+        };
+        let parts = bundle.parts.len() as u32;
+        bundle
+            .parts
+            .into_iter()
+            .enumerate()
+            .map(|(part, data)| {
+                room(RoomRequest::HistoryBundle {
+                    room: id.to_string(),
+                    due: n,
+                    leaf: bundle.leaf,
+                    part: part as u32,
+                    parts,
+                    data,
+                })
+            })
+            .collect()
+    }
+
+    /// Part `part` of `parts` of a bundle of history came for room `id`,
+    /// in answer to due `due`. It opens with one of the hand-off keys
+    /// this device made, or is someone else's. Once every part is in,
+    /// the key is forgotten and the person is told what they can read
+    /// and hear.
+    pub(super) fn history_bundle(
+        &mut self,
+        id: &str,
+        due: u64,
+        part: u32,
+        parts: u32,
+        data: &[u8],
+    ) -> Vec<Out> {
+        let Some((server, conversation)) = self
+            .rooms
+            .get(id)
+            .map(|r| (r.retention, r.conversation.clone()))
+        else {
+            return Vec::new();
+        };
+        // No more than this account keeps, nor than the server and the
+        // rules do, whatever the member's device handed.
+        let now = unix_now();
+        let allowed = window(
+            self.channel_rules(id).as_ref(),
+            server,
+            self.keep,
+            Joiner::OwnDevice { since: 0 },
+            now,
+            now,
+        );
+        for key in self.keys.handoff_keys(id) {
+            let Ok(opened) = self.keys.open_history_bundle(id, &key, allowed, data) else {
+                continue;
+            };
+            tracing::debug!(
+                room = %id,
+                part,
+                epochs = opened.epochs,
+                carrier = %opened.carrier.address,
+                "history was handed"
+            );
+            let got = self.handoff_parts.entry((id.to_string(), due)).or_default();
+            got.insert(part);
+            if got.len() < parts as usize {
+                return Vec::new();
+            }
+            self.handoff_parts.remove(&(id.to_string(), due));
+            self.keys.forget_handoff_key(&key);
+            let Some(words) = history_handed_words(opened.window, now) else {
+                return Vec::new();
+            };
+            let name = self.said_name(&conversation);
+            self.say(format!("{name}: {words}"));
+            // What the server keeps from before the join opens now:
+            // fetched again from the start, as what opened already is
+            // not taken twice.
+            let _ = self.history.reset_cursor(id);
+            if let Some(r) = self.rooms.get_mut(id) {
+                r.caught_up = false;
+            }
+            return self.catch_up(id);
+        }
+        tracing::debug!(room = %id, part, "a history bundle for another device");
+        Vec::new()
+    }
+}
+
+/// What a joiner is told it was handed, `now`: "you can read and hear
+/// the last day of history". Nothing if it was handed nothing.
+pub fn history_handed_words(handed: Window, now: u64) -> Option<String> {
+    let span = |from: Option<u64>| from.map(|f| span_words(now.saturating_sub(f), f == 0));
+    match (span(handed.text_from), span(handed.voice_from)) {
+        (None, None) => None,
+        (Some(t), None) => Some(format!("you can read {t}.")),
+        (None, Some(v)) => Some(format!("you can hear {v}.")),
+        (Some(t), Some(v)) if t == v => Some(format!("you can read and hear {t}.")),
+        (Some(t), Some(v)) => Some(format!("you can read {t}, and hear {v}.")),
+    }
+}
+
+/// "the last day of history", for history from `seconds` ago, or
+/// "all the history there is" from the start.
+fn span_words(seconds: u64, all: bool) -> String {
+    if all {
+        return "all the history there is".into();
+    }
+    let hours = (seconds + 1800) / 3600;
+    let days = (hours + 12) / 24;
+    let last = match (hours, days) {
+        (0..=1, _) => "hour".to_string(),
+        (2..=23, _) => format!("{hours} hours"),
+        (_, 1) => "day".to_string(),
+        (_, 7) => "week".to_string(),
+        (_, d) => format!("{d} days"),
+    };
+    format!("the last {last} of history")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_800_000_000;
+
+    #[test]
+    fn what_a_joiner_was_handed_is_said_plainly() {
+        let day = Some(NOW - 86_400);
+        let said = |text_from, voice_from| {
+            history_handed_words(
+                Window {
+                    text_from,
+                    voice_from,
+                },
+                NOW,
+            )
+        };
+        assert_eq!(said(None, None), None);
+        assert_eq!(
+            said(day, day).as_deref(),
+            Some("you can read and hear the last day of history.")
+        );
+        assert_eq!(
+            said(day, Some(NOW - 2 * 3600)).as_deref(),
+            Some("you can read the last day of history, and hear the last 2 hours of history.")
+        );
+        assert_eq!(
+            said(Some(NOW - 7 * 86_400), None).as_deref(),
+            Some("you can read the last week of history.")
+        );
+        assert_eq!(
+            said(None, Some(NOW - 3000)).as_deref(),
+            Some("you can hear the last hour of history.")
+        );
+        assert_eq!(
+            said(Some(0), Some(NOW - 3 * 86_400)).as_deref(),
+            Some("you can read all the history there is, and hear the last 3 days of history.")
+        );
+    }
+}

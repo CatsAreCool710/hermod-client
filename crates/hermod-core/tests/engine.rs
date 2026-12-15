@@ -9489,3 +9489,145 @@ async fn a_device_that_was_away_reads_what_it_missed_through_history_keys() {
         .collect();
     assert_eq!(texts, ["while you were away"]);
 }
+
+/// The texts of a conversation's history as `client` reads it now.
+async fn texts_of(client: &mut Client, target: &Target) -> Vec<String> {
+    client.send(Command::History(target.clone()));
+    let Event::History { items, .. } = client.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    items
+        .iter()
+        .filter_map(|i| match &i.kind {
+            hermod_core::history::ItemKind::Text { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Waits until the hub passed `account`'s devices `parts` parts of
+/// history bundles.
+async fn bundles_reach(hub: &RogueHub, account: &str, parts: usize) {
+    for _ in 0..300 {
+        if hub.bundles_to(account) >= parts {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{account} was handed no history");
+}
+
+/// Someone who joins a public channel is handed the last day of its
+/// history by a member's device, and reads what was written before they
+/// came; a new device of a member's own account is handed what the
+/// account could read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newcomer_to_a_public_channel_is_handed_the_last_day() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let testers = Target::Channel("Testers".into());
+    kim.send(Command::CreateChannel("Testers".into()));
+    kim.wait(|e| *e == Event::Secured(testers.clone())).await;
+    kim.send(Command::SendMessage {
+        to: testers.clone(),
+        text: "before you came".into(),
+        reply_to: None,
+    });
+    kim.wait(|e| matches!(e, Event::Item { item, .. } if item.own && item.seq > 0))
+        .await;
+
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    sam.send(Command::AddChannel("testers".into()));
+    sam.wait_say("Testers: you can read and hear the last day of history.")
+        .await;
+    sam.wait_say("1 new message in Testers.").await;
+    assert_eq!(texts_of(&mut sam, &testers).await, ["before you came"]);
+
+    // Kim's new device, once linked, is in Kim's channels, and reads
+    // what Kim could.
+    let mut phone = Client::start(&server, "Kim", PASSWORD);
+    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    else {
+        unreachable!()
+    };
+    kim.wait(|e| *e == Event::LinkRequested).await;
+    kim.send(Command::LinkDevice(code));
+    phone.wait(|e| *e == Event::Linked).await;
+    phone.wait_say("Testers: you can read").await;
+    phone.wait_say("1 new message in Testers.").await;
+    assert_eq!(texts_of(&mut phone, &testers).await, ["before you came"]);
+}
+
+/// Someone invited into an invite-only channel is handed nothing from
+/// before they came: the channel's rules give newcomers no history.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newcomer_to_an_invite_only_channel_is_handed_nothing() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    befriend(&mut kim, &mut sam).await;
+    let club = Target::Channel("Book club".into());
+    kim.send(Command::CreatePrivateChannel("Book club".into()));
+    kim.wait(|e| *e == Event::Secured(club.clone())).await;
+    kim.send(Command::SendMessage {
+        to: club.clone(),
+        text: "before you came".into(),
+        reply_to: None,
+    });
+    kim.wait(|e| matches!(e, Event::Item { item, .. } if item.own && item.seq > 0))
+        .await;
+    kim.send(Command::InviteToChannel {
+        channel: "Book club".into(),
+        who: "Sam".into(),
+    });
+    accept_invitation(&mut sam, "Book club").await;
+    sam.wait(|e| *e == Event::Secured(club.clone())).await;
+    // The member's device answers, with nothing in it: Sam's device,
+    // which takes what comes in order, says nothing of it before Kim's
+    // next message.
+    bundles_reach(&hub, "Sam", 1).await;
+    kim.send(Command::SendMessage {
+        to: club.clone(),
+        text: "after you came".into(),
+        reply_to: None,
+    });
+    sam.wait(|e| {
+        assert!(
+            !matches!(e, Event::Say(t) if t.starts_with("Book club: you can")),
+            "handed history: {e:?}"
+        );
+        matches!(e, Event::Item { item, .. } if !item.own)
+    })
+    .await;
+    assert_eq!(texts_of(&mut sam, &club).await, ["after you came"]);
+}
+
+/// A server that says a joiner keeps more history than it does gets it
+/// no more: the joiner's device keeps only what its own **Keep my
+/// history for** allows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_widens_a_hand_off_gets_the_joiner_no_more() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    hub.widens_history();
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let testers = Target::Channel("Testers".into());
+    kim.send(Command::CreateChannel("Testers".into()));
+    kim.wait(|e| *e == Event::Secured(testers.clone())).await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    sam.send(Command::SetKeep(hermod_proto::Retention {
+        text_days: 30,
+        text_count: 1000,
+        voice_hours: 1,
+        voice_count: 1000,
+    }));
+    sam.wait(|e| matches!(e, Event::Keep { changed: true, .. }))
+        .await;
+    sam.send(Command::AddChannel("testers".into()));
+    sam.wait_say(
+        "Testers: you can read the last day of history, and hear the last hour of history.",
+    )
+    .await;
+}

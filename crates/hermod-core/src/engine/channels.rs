@@ -1003,6 +1003,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         message: &str,
     ) -> Option<Vec<Out>> {
         match request {
+            // A hand-off of history the server will not take, as for a
+            // device it was handed to already: nothing to say.
+            "history_key" | "history_bundle" | "history_bundle_bad" => {
+                tracing::debug!("a hand-off of history was refused: {message}");
+                Some(Vec::new())
+            }
             "set_welcome" if self.rooms.get(id).is_some_and(|r| r.resealed.is_some()) => {
                 // Another member's copy will do; this one is not tried
                 // again this epoch.

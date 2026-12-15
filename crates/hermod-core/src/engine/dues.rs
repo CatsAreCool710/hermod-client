@@ -232,6 +232,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             out.extend(self.due_told(id, due));
             return out;
         }
+        // History for a joiner is handed, not committed.
+        if let Due::History { .. } = due {
+            out.extend(self.hand_history(id, n, due));
+            return out;
+        }
         if !self.dues.contains_key(id) && self.dues.len() >= MOST_ROOMS_WAITING {
             return out;
         }
