@@ -2048,6 +2048,9 @@ async fn an_admins_setting_changed_under_them_is_not_saved_and_said() {
     kim.send(moderate(Moderate::TalkLimit(20)));
     kim.wait_say("Talk time limit in General: 20 seconds.")
         .await;
+    // Hers is taken first: his is made on the rules before it.
+    kim.wait_say("Talk time limit in General is now 20 seconds.")
+        .await;
     sam.send(moderate(Moderate::TalkLimit(30)));
     sam.wait_up_to(Duration::from_secs(30), |e| {
         matches!(e, Event::Say(t)
@@ -2332,7 +2335,14 @@ async fn eavesdropper(
         },
     };
     ws.send(text(open.to_json())).await.unwrap();
-    ws
+    loop {
+        if let Ok(ServerMessage::Room {
+            event: RoomEvent::Opened { .. },
+        }) = ServerMessage::from_json(&next(&mut ws).await)
+        {
+            break ws;
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2347,7 +2357,6 @@ async fn channel_audio_is_sealed_end_to_end() {
         &RoomKey::for_channel("Lobby", "example.org", hermod_proto::Reach::Local),
     )
     .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
 
     kim.send(Command::TalkStart(lobby));
     sam.wait_say("Kim talking in Lobby").await;
@@ -5565,19 +5574,29 @@ async fn an_invite_link_lets_in_as_many_people_as_it_says() {
     server.kill();
     sam.wait(|e| *e == Event::Reconnecting).await;
     server.start_again().await;
+    // Each is back, with Den open and its keys in hand again.
     for client in [&mut kim, &mut sam] {
+        let (back, secured) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
         client
             .wait_up_to(Duration::from_secs(60), |e| {
                 assert!(
                     !matches!(e, Event::Say(t) if t.contains("invite")),
                     "a member was asked for an invite: {e:?}"
                 );
-                matches!(e, Event::Say(t) if t == engine::RECONNECTED)
+                back.set(back.get() || matches!(e, Event::Say(t) if t == engine::RECONNECTED));
+                secured.set(secured.get() || *e == Event::Secured(den.clone()));
+                back.get() && secured.get()
             })
             .await;
     }
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    sam.send(Command::TalkStart(den.clone()));
+    // Sam's device checks who is in Den again first, and until then
+    // says to try again in a moment.
+    until_taken(
+        &mut sam,
+        || Command::TalkStart(den.clone()),
+        |e| *e == talking(true, &den),
+    )
+    .await;
     kim.wait_say("Sam talking in Den").await;
     sam.send(Command::TalkStop);
     // And a new link brings Bo in.
@@ -9057,7 +9076,16 @@ async fn a_lost_device_is_cut_from_every_channel_by_the_accounts_other_device() 
     laptop.wait(|e| *e == Event::Secured(den.clone())).await;
     join_with_link(&mut laptop, &mut sam, "Den").await;
 
-    let mut phone = Client::start(&server, "Kim", PASSWORD);
+    // The phone stays logged in, so it stays among Kim's devices when it
+    // is gone: a login that does not is let go as it disconnects.
+    let mut phone = Client::start_with(Login {
+        server: server.addr.clone(),
+        username: "Kim".into(),
+        secret: Secret::Password(PASSWORD.into()),
+        remember_as: Some("Kim's phone".into()),
+        key_store: None,
+        keep_trying: false,
+    });
     let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
     else {
         unreachable!()
