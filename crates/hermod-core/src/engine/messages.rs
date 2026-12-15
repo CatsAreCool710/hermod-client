@@ -170,6 +170,33 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         .ok()
     }
 
+    /// Seals `note` for room `id` twice: as the MLS message the people
+    /// online open, and as the history item the server keeps, which
+    /// members open with the keys of its epoch for as long as the
+    /// history is kept. `None` while the room is not ready.
+    pub(super) fn seal_note(
+        &mut self,
+        id: &str,
+        note: &Note,
+    ) -> Option<(Vec<u8>, hermod_proto::HistoryItem)> {
+        let plain = Self::text_plain(note)?;
+        let data = self.keys.seal_text(id, &plain).ok()?;
+        // An item is named by the message it is or is about; a note about
+        // no message by a name of its own.
+        let item_id = match note {
+            Note::Text { id, .. } | Note::Remove { id } | Note::React { id, .. } => id.clone(),
+            _ => uuid::Uuid::now_v7().to_string(),
+        };
+        let (epoch, sealed) = self.keys.seal_history_item(id, &item_id, &plain).ok()?;
+        Some((
+            data,
+            hermod_proto::HistoryItem {
+                epoch,
+                data: sealed,
+            },
+        ))
+    }
+
     /// Checks a note's signature against the member who sealed it. Unlike
     /// live notes, stored ones may be old.
     fn check_signed(&self, id: &str, plain: &[u8], member: Member) -> Option<Checked> {
@@ -187,12 +214,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         })
     }
 
-    /// Opens a message, live or from the server's store. It opens only
-    /// once: a copy that comes again, and this device's own messages, give
-    /// nothing. One signed after its epoch ended was made by someone who
-    /// kept that epoch's keys, and one signed before the server could have
-    /// kept it is an old one sent again: both are refused.
-    fn open_message(&mut self, id: &str, data: &[u8]) -> Option<Opened> {
+    /// Opens a message heard live, an MLS message. It opens only once: a
+    /// copy that comes again, and this device's own messages, give
+    /// nothing.
+    fn open_live(&mut self, id: &str, data: &[u8]) -> Option<Opened> {
         let opened = match self.keys.open_text(id, data) {
             Ok(opened) => opened,
             Err(hermod_e2ee::OpenError::Own | hermod_e2ee::OpenError::Replayed) => {
@@ -211,12 +236,50 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if opened.ended.is_none() {
             self.sealed_in_epoch(id, &member, stamped.at);
         }
+        Self::opened_note(self, stamped, member, opened.ended, None)
+    }
+
+    /// Opens a message the server kept, a history item: with the text
+    /// history key of its epoch, as this device holds it, and nothing
+    /// else. Its sender's device signed it, with the id of the message
+    /// it is or is about, which its note must name.
+    fn open_stored(&mut self, id: &str, item: &hermod_proto::HistoryItem) -> Option<Opened> {
+        let Some(opened) = self.keys.open_history_item(id, item.epoch, &item.data) else {
+            tracing::debug!("a stored message this device holds no key for");
+            return None;
+        };
+        let stamped: Stamped = serde_json::from_slice(&opened.note).ok()?;
+        Self::opened_note(self, stamped, opened.sender, opened.ended, Some(&opened.id))
+    }
+
+    /// What a note opened from `member` says, if it could be what it
+    /// claims. One signed after its epoch ended was made by someone who
+    /// kept that epoch's keys, and one signed before the server could
+    /// have kept it is an old one sent again: both are refused. A stored
+    /// one is about the message its history item names (`named`).
+    fn opened_note(
+        &mut self,
+        stamped: Stamped,
+        member: Member,
+        ended: Option<i64>,
+        named: Option<&str>,
+    ) -> Option<Opened> {
         let checked = Checked {
             note: stamped.note,
             member,
             at: stamped.at,
         };
-        if !self.in_window(checked.at, opened.ended, false) {
+        let about = match &checked.note {
+            Note::Text { id, .. } | Note::Remove { id } | Note::React { id, .. } => Some(id),
+            _ => None,
+        };
+        if let (Some(named), Some(about)) = (named, about)
+            && named != about
+        {
+            tracing::warn!("a stored message about another than its item names");
+            return None;
+        }
+        if !self.in_window(checked.at, ended, false) {
             tracing::debug!("a message signed outside its epoch or the server's window");
             return None;
         }
@@ -566,7 +629,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let mut last = None;
         for m in messages {
             last = Some(m.seq);
-            if self.stored_message(&id, m.seq, &m.data, false).is_some() {
+            let Some(opened) = self.open_stored(&id, &m.item) else {
+                continue;
+            };
+            let kept = hermod_proto::keys::item_hash(&m.item.data);
+            if self
+                .stored_message(&id, m.seq, opened, Some(&kept), false)
+                .is_some()
+            {
                 new += 1;
             }
         }
@@ -595,21 +665,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
-    /// A message, live (`live`) or from the server's store. Returns it if
-    /// it was new here, with whether it is new enough to announce.
+    /// A message opened (`opened`), live (`live`) or from the server's
+    /// store, numbered `seq` there. `kept_hash` is the hash of the
+    /// history item the server keeps for it, if it keeps one. Returns it
+    /// if it was new here.
     fn stored_message(
         &mut self,
         id: &str,
         seq: u64,
-        data: &[u8],
+        opened: Opened,
+        kept_hash: Option<&[u8]>,
         live: bool,
     ) -> Option<HistoryItem> {
-        let Some(opened) = self.open_message(id, data) else {
-            // One of this device's own, coming back with its number: found
-            // by the hash of its sealed bytes, as it cannot be opened here.
-            self.number_own(id, seq, data);
-            return None;
-        };
         let (uid, body, reply_to, checked) = match opened {
             Opened::Text {
                 uid,
@@ -671,7 +738,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let live = live && checked.at.abs_diff(unix_now()) <= NOTE_FRESH_SECONDS;
         let own = checked.member.address == self.address;
         let at = Self::sent_at(checked.at);
-        let kept = self.keep(
+        let new = self.keep(
             id,
             NewItem {
                 room: id,
@@ -687,18 +754,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         );
         // What the servers keep of it, for a channel's staff to name it
         // by where another server hosts the channel.
-        let _ = self
-            .history
-            .set_sealed(id, &uid, &hermod_proto::keys::item_hash(data));
-        kept
+        if let Some(hash) = kept_hash {
+            let _ = self.history.set_sealed(id, &uid, hash);
+        }
+        new
     }
 
-    /// A message relayed live, ours included (with its number).
-    pub(super) fn message(&mut self, id: String, seq: u64, data: Vec<u8>) {
+    /// A message relayed live, ours included (with its number). `kept`
+    /// is the hash of the history item the server stored for it.
+    pub(super) fn message(&mut self, id: String, seq: u64, data: Vec<u8>, kept: Option<Vec<u8>>) {
         if !self.rooms.get(&id).is_some_and(|r| r.opened) {
             return;
         }
-        let item = self.stored_message(&id, seq, &data, true);
+        let item = match self.open_live(&id, &data) {
+            Some(opened) => self.stored_message(&id, seq, opened, kept.as_deref(), true),
+            None => {
+                // One of this device's own, coming back with its number:
+                // found by the hash of its sealed bytes, as it cannot be
+                // opened here.
+                self.number_own(&id, seq, &data);
+                None
+            }
+        };
         if seq > 0 && self.rooms.get(&id).is_some_and(|r| r.caught_up) {
             let _ = self.history.advance(&id, seq, 0);
         }
@@ -805,9 +882,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             emoji: emoji.clone(),
             on,
         };
-        let Some(data) =
-            Self::text_plain(&note).and_then(|plain| self.keys.seal_text(&id, &plain).ok())
-        else {
+        let Some((data, item)) = self.seal_note(&id, &note) else {
             self.say("Encryption for this conversation is not ready. Try again in a moment.");
             return Vec::new();
         };
@@ -823,6 +898,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         vec![room(RoomRequest::Message {
             room: id,
             data,
+            item,
             owner: None,
         })]
     }
@@ -1217,9 +1293,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             body: text.clone(),
             reply_to: reply_uid.clone(),
         };
-        let Some(data) =
-            Self::text_plain(&note).and_then(|plain| self.keys.seal_text(&id, &plain).ok())
-        else {
+        let Some((data, item)) = self.seal_note(&id, &note) else {
             self.say(format!(
                 "Encryption for {} is not ready.",
                 super::target_name(&to)
@@ -1258,6 +1332,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         vec![room(RoomRequest::Message {
             room: id,
             data,
+            item,
             owner,
         })]
     }
@@ -1417,10 +1492,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             let note = Note::Remove {
                 id: found.uid.clone(),
             };
-            match Self::text_plain(&note).and_then(|plain| self.keys.seal_text(&id, &plain).ok()) {
-                Some(data) => out.push(room(RoomRequest::Message {
+            match self.seal_note(&id, &note) {
+                Some((data, item)) => out.push(room(RoomRequest::Message {
                     room: id.clone(),
                     data,
+                    item,
                     owner: None,
                 })),
                 None => {

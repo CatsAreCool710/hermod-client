@@ -5723,6 +5723,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             proof,
             watch,
             accept,
+            keep: None,
         }))
     }
 
@@ -10876,8 +10877,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 room: id,
                 seq,
                 data,
+                kept,
                 ..
-            } => self.message(id, seq, data),
+            } => self.message(id, seq, data, kept),
+            // Asked for by no due this device carries yet.
+            RoomEvent::HistoryBundle { .. } => {}
             RoomEvent::History {
                 room: id,
                 messages,

@@ -224,9 +224,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 body: text.clone(),
                 reply_to: item.reply.as_ref().map(|r| r.uid.clone()),
             };
-            let Some(data) =
-                Self::text_plain(&note).and_then(|plain| self.keys.seal_text(id, &plain).ok())
-            else {
+            let Some((data, kept)) = self.seal_note(id, &note) else {
                 // Still waiting: the next time the room is ready.
                 return out;
             };
@@ -247,6 +245,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             out.push(room(RoomRequest::Message {
                 room: id.to_string(),
                 data,
+                item: kept,
                 owner,
             }));
         }

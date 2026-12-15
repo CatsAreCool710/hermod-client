@@ -166,11 +166,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// The note that tells a channel's members whether this account is
     /// connected, sealed like a message.
     fn connection_note(&mut self, id: &str, connected: bool) -> Option<Out> {
-        let plain = Self::text_plain(&Note::Connection { connected })?;
-        let data = self.keys.seal_text(id, &plain).ok()?;
+        let (data, item) = self.seal_note(id, &Note::Connection { connected })?;
         Some(room(RoomRequest::Message {
             room: id.to_string(),
             data,
+            item,
             owner: None,
         }))
     }

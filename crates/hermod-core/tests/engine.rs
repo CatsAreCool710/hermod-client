@@ -2367,6 +2367,7 @@ async fn eavesdropper(
             proof: room.prove(&challenge),
             watch: None,
             accept: None,
+            keep: None,
         },
     };
     ws.send(text(open.to_json())).await.unwrap();
@@ -9418,4 +9419,73 @@ async fn a_kick_carried_out_an_hour_late_spares_a_device_that_came_back() {
         )
         .await;
     assert_eq!(text_of(&got).as_deref(), Some("welcome back"));
+}
+
+/// A device that was away while the group moved on reads what it missed
+/// through the keys of history alone. Kim writes in Testers while Sam's
+/// device is off; then three changes to the group (Bo and Rae join, Bo
+/// is banned) put it more epochs past Kim's message than MLS keeps
+/// (two). Sam's device comes back, takes the changes, and opens the
+/// message the server kept with the text history key of its epoch.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_was_away_reads_what_it_missed_through_history_keys() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let sam_login = || Login {
+        server: server.to_string(),
+        username: "Sam".into(),
+        secret: Secret::Password(PASSWORD.into()),
+        remember_as: None,
+        key_store: Some(store.clone()),
+        keep_trying: false,
+    };
+    let testers = Target::Channel("Testers".into());
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::start_with(sam_login());
+    sam.wait_logged_in().await;
+    kim.send(Command::CreateChannel("Testers".into()));
+    kim.wait(|e| *e == Event::Secured(testers.clone())).await;
+    sam.send(Command::AddChannel("testers".into()));
+    kim.wait_say("Sam joined Testers").await;
+    sam.wait(|e| *e == Event::Secured(testers.clone())).await;
+    sam.send(Command::Quit);
+    sam.wait(|e| matches!(e, Event::Closed(_))).await;
+
+    kim.send(Command::SendMessage {
+        to: testers.clone(),
+        text: "while you were away".into(),
+        reply_to: None,
+    });
+    kim.wait(|e| matches!(e, Event::Item { item, .. } if item.own && item.seq > 0))
+        .await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    bo.send(Command::AddChannel("testers".into()));
+    kim.wait_say("Bo joined Testers").await;
+    bo.wait(|e| *e == Event::Secured(testers.clone())).await;
+    let mut rae = Client::logged_in(&server, "Rae").await;
+    rae.send(Command::AddChannel("testers".into()));
+    kim.wait_say("Rae joined Testers").await;
+    rae.wait(|e| *e == Event::Secured(testers.clone())).await;
+    kim.send(Command::Moderate {
+        channel: "Testers".into(),
+        what: Moderate::Ban("Bo".into()),
+    });
+    kim.wait_say("Bo left Testers").await;
+
+    let mut sam = Client::start_with(sam_login());
+    sam.wait_say("1 new message in Testers").await;
+    sam.send(Command::History(testers.clone()));
+    let Event::History { items, .. } = sam.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    let texts: Vec<_> = items
+        .iter()
+        .filter_map(|i| match &i.kind {
+            hermod_core::history::ItemKind::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["while you were away"]);
 }
