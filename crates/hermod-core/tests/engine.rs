@@ -2035,7 +2035,7 @@ async fn admins_changing_the_rules_at_once_both_count() {
         for _ in 0..20 {
             client.send(moderate(Moderate::Show));
             if let Event::Say(text) = client
-                .wait(|e| matches!(e, Event::Say(t) if t.starts_with("General:")))
+                .wait(|e| matches!(e, Event::Say(t) if t.starts_with("General:") && t.contains("Owners:")))
                 .await
             {
                 both = text.contains("Talk time limit: 20 seconds") && text.contains("Banned:");
@@ -2096,7 +2096,7 @@ async fn an_admins_setting_changed_under_them_is_not_saved_and_said() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     kim.send(moderate(Moderate::Show));
     let Event::Say(shown) = kim
-        .wait(|e| matches!(e, Event::Say(t) if t.starts_with("General:")))
+        .wait(|e| matches!(e, Event::Say(t) if t.starts_with("General:") && t.contains("Owners:")))
         .await
     else {
         unreachable!()
@@ -2155,7 +2155,7 @@ async fn a_channels_staff_kick_and_ban_only_those_below_them() {
     // banned.
     kim.send(moderate(Moderate::Show));
     let Event::Say(rules) = kim
-        .wait(|e| matches!(e, Event::Say(t) if t.starts_with("General:")))
+        .wait(|e| matches!(e, Event::Say(t) if t.starts_with("General:") && t.contains("Owners:")))
         .await
     else {
         unreachable!()
@@ -9630,4 +9630,55 @@ async fn a_server_that_widens_a_hand_off_gets_the_joiner_no_more() {
         "Testers: you can read the last day of history, and hear the last hour of history.",
     )
     .await;
+}
+
+/// A channel's Admin sets how far back newcomers can read and hear: the
+/// app says so, the summary of the rules says it, and someone who joins
+/// then is handed that, here nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_that_gives_newcomers_no_history_hands_them_none() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let testers = Target::Channel("Testers".into());
+    kim.send(Command::CreateChannel("Testers".into()));
+    kim.wait(|e| *e == Event::Secured(testers.clone())).await;
+    kim.send(Command::Moderate {
+        channel: "Testers".into(),
+        what: Moderate::NewcomerHistory(hermod_proto::moderation::NewcomerHistory::None),
+    });
+    kim.wait_say("People who join Testers get no history from before they joined.")
+        .await;
+    kim.send(Command::Moderate {
+        channel: "Testers".into(),
+        what: Moderate::Show,
+    });
+    kim.wait_say("People who join get no history from before they joined.")
+        .await;
+    kim.send(Command::SendMessage {
+        to: testers.clone(),
+        text: "before you came".into(),
+        reply_to: None,
+    });
+    kim.wait(|e| matches!(e, Event::Item { item, .. } if item.own && item.seq > 0))
+        .await;
+
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    sam.send(Command::AddChannel("testers".into()));
+    sam.wait(|e| *e == Event::Secured(testers.clone())).await;
+    bundles_reach(&hub, "Sam", 1).await;
+    kim.send(Command::SendMessage {
+        to: testers.clone(),
+        text: "after you came".into(),
+        reply_to: None,
+    });
+    sam.wait(|e| {
+        assert!(
+            !matches!(e, Event::Say(t) if t.starts_with("Testers: you can")),
+            "handed history: {e:?}"
+        );
+        matches!(e, Event::Item { item, .. } if !item.own)
+    })
+    .await;
+    assert_eq!(texts_of(&mut sam, &testers).await, ["after you came"]);
 }

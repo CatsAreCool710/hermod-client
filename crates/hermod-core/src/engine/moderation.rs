@@ -69,6 +69,8 @@ pub(super) enum RuleChange {
     /// Nothing but a new version: a new channel's first rules.
     Start,
     History(hermod_proto::Retention),
+    NewcomerHistory(hermod_proto::moderation::NewcomerHistory),
+    GuestHistory(bool),
     Quality(Option<hermod_proto::moderation::QualityRange>),
     /// The hash of the sealed welcome message, or none.
     Welcome(Option<Vec<u8>>),
@@ -118,6 +120,10 @@ impl RuleChange {
         match self {
             RuleChange::TalkLimit(_) => base.talk_limit != newest.talk_limit,
             RuleChange::History(_) => base.history != newest.history,
+            RuleChange::NewcomerHistory(_) => {
+                base.history_for_newcomers != newest.history_for_newcomers
+            }
+            RuleChange::GuestHistory(_) => base.guest_history != newest.guest_history,
             RuleChange::Quality(_) => base.quality != newest.quality,
             RuleChange::Welcome(_) => base.welcome != newest.welcome,
             RuleChange::Reports(_) => base.no_reports != newest.no_reports,
@@ -140,6 +146,17 @@ impl RuleChange {
                 newest.talk_limit
             ),
             RuleChange::History(_) => format!("changed how long {name} keeps its history"),
+            RuleChange::NewcomerHistory(_) => {
+                format!("changed how far back people who join {name} can read and hear")
+            }
+            RuleChange::GuestHistory(_) => format!(
+                "{} history for guests of {name}",
+                if newest.guest_history {
+                    "turned on"
+                } else {
+                    "turned off"
+                }
+            ),
             RuleChange::Quality(_) => format!("changed the voice quality of {name}"),
             RuleChange::Welcome(_) => format!("changed the welcome message of {name}"),
             RuleChange::Reports(_) => format!(
@@ -201,6 +218,8 @@ impl RuleChange {
             }
             RuleChange::Start => {}
             RuleChange::History(r) => p.history = Some(*r),
+            RuleChange::NewcomerHistory(n) => p.history_for_newcomers = Some(*n),
+            RuleChange::GuestHistory(on) => p.guest_history = *on,
             RuleChange::Quality(range) => p.quality = *range,
             RuleChange::Welcome(hash) => p.welcome = hash.clone(),
             RuleChange::AllowServer { server, home } => {
@@ -308,6 +327,12 @@ pub enum Moderate {
     Close,
     /// How long the server keeps the channel's history.
     History(hermod_proto::Retention),
+    /// How far back people who join can read and hear (**History for
+    /// newcomers**).
+    NewcomerHistory(hermod_proto::moderation::NewcomerHistory),
+    /// Whether guests get the history newcomers get (**Guests get it
+    /// too**).
+    GuestHistory(bool),
     /// The least and most voice quality members send at; `None` for any.
     Quality(Option<hermod_proto::moderation::QualityRange>),
     /// What people joining are told; empty for nothing.
@@ -368,6 +393,8 @@ impl Moderate {
             | Moderate::Ban(_)
             | Moderate::Unban(_)
             | Moderate::History(_)
+            | Moderate::NewcomerHistory(_)
+            | Moderate::GuestHistory(_)
             | Moderate::Quality(_)
             | Moderate::Welcome(_)
             | Moderate::AllowServer(_)
@@ -1312,6 +1339,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ));
                 self.publish(&id, RuleChange::History(retention))
             }
+            Moderate::NewcomerHistory(n) => {
+                self.say(format!(
+                    "People who join {channel} {}.",
+                    super::handoff::newcomer_words(n)
+                ));
+                self.publish(&id, RuleChange::NewcomerHistory(n))
+            }
+            Moderate::GuestHistory(on) => {
+                self.say(if on {
+                    format!("Guests in {channel} get the history other newcomers get.")
+                } else {
+                    format!("Guests in {channel} get no history from before they joined.")
+                });
+                self.publish(&id, RuleChange::GuestHistory(on))
+            }
             Moderate::Quality(Some(range)) if range.highest > self.most_quality(&id) => {
                 let server = match self.rooms.get(&id).and_then(|r| r.hub.clone()) {
                     Some(hub) => hub,
@@ -1926,6 +1968,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if let Some(text) = self.welcome_text(id) {
             parts.push(format!("Welcome message: {text}"));
+        }
+        if let Some(r) = &info.rules {
+            parts.push(format!(
+                "People who join {}{}.",
+                super::handoff::newcomer_words(r.newcomer_history()),
+                if r.guest_history { ", guests too" } else { "" }
+            ));
         }
         if info.rules.as_ref().is_some_and(|r| r.no_reports) {
             parts.push("Takes no reports to its Admins.".into());

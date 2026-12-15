@@ -33,6 +33,7 @@ mod global_key;
 mod invite_links;
 mod listening;
 mod new_channel;
+mod newcomers;
 mod notifications;
 #[cfg(target_os = "linux")]
 mod portal_key;
@@ -46,7 +47,7 @@ mod talk_key;
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;
 
-use hermod_proto::moderation::{Level, QualityRange, VoiceQuality};
+use hermod_proto::moderation::{Level, NewcomerHistory, QualityRange, VoiceQuality};
 use hermod_proto::{
     AccountInfo, AdminRequest, Availability, BlockTarget, ChannelInfo, ClientMessage, ContactInfo,
     PendingBot, PendingSignup, Retention, ServerRole, Status, Target, is_echo,
@@ -191,6 +192,7 @@ const ID_CH_UNLISTENER: i32 = 1147;
 const ID_CH_KEEP_GUEST: i32 = 1148;
 const ID_ADMIN_PAIR: i32 = 1149;
 const ID_CH_KICK_KEY: i32 = 1150;
+const ID_CH_NEWCOMERS: i32 = 1151;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -3511,6 +3513,34 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
     let channel = channel.to_string();
     let frame = parent;
     let person = |question: &str, title: &str| ask(frame, question, title);
+    if id == ID_CH_NEWCOMERS {
+        // Only what changed goes into the rules.
+        let now = app.borrow().items.iter().flatten().find_map(|i| match i {
+            Item::Channel(c)
+                if hermod_proto::channel_key(&c.name) == hermod_proto::channel_key(&channel) =>
+            {
+                Some((c.newcomer_history, c.guest_history))
+            }
+            _ => None,
+        });
+        let (was, guests) = now.unwrap_or_default();
+        let was = was.unwrap_or(NewcomerHistory::None);
+        if let Some((chosen, guest)) = newcomers::ask(frame, &channel, was, guests) {
+            if chosen != was {
+                app.borrow().send(Command::Moderate {
+                    channel: channel.clone(),
+                    what: Moderate::NewcomerHistory(chosen),
+                });
+            }
+            if guest != guests {
+                app.borrow().send(Command::Moderate {
+                    channel,
+                    what: Moderate::GuestHistory(guest),
+                });
+            }
+        }
+        return;
+    }
     let what = match id {
         ID_CH_INFO => Some(Moderate::Show),
         ID_CH_LIMIT => ask(

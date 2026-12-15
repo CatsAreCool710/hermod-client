@@ -233,6 +233,17 @@ Then these buttons, each only for the levels shown, and **Done**:
   messages and voice for members who are offline, with the same choices
   as for a contact. A channel follows the server's default to start
   with.
+- **History for newcomers...** (Admins): how far back people who join
+  can read and hear: **Nothing from before they join**, **The last
+  hour**, **The last day**, **The last week**, or **All the history the
+  channel keeps**, never more than the channel and the server keep. With
+  **Guests get it too** checked, guests get the same; otherwise a guest
+  gets nothing from before they joined. A public channel gives the last
+  day to start with, and an invite-only channel nothing. When someone
+  joins, a member's device hands them the keys to that history, by the
+  rules it holds, and their app says so, as in "Den: you can read and
+  hear the last day of history." A new device of your own is handed
+  what your account could read, whatever this setting says.
 - **Voice quality...** (Admins): the lowest and the highest voice quality
   members send in the channel, or **Any quality: each member's own
   choice**, as it is to start with. Their apps follow it.

@@ -164,6 +164,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 }
 
+/// What people who join a channel get, as its rules say: "can read and
+/// hear the last day of history".
+pub fn newcomer_words(n: hermod_proto::moderation::NewcomerHistory) -> &'static str {
+    use hermod_proto::moderation::NewcomerHistory as N;
+    match n {
+        N::None => "get no history from before they joined",
+        N::Hour => "can read and hear the last hour of history",
+        N::Day => "can read and hear the last day of history",
+        N::Week => "can read and hear the last week of history",
+        N::All => "can read and hear all the history it keeps",
+    }
+}
+
 /// What a joiner is told it was handed, `now`: "you can read and hear
 /// the last day of history". Nothing if it was handed nothing.
 pub fn history_handed_words(handed: Window, now: u64) -> Option<String> {

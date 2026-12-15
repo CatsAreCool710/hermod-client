@@ -963,6 +963,13 @@ level, and these buttons, each for the level named and those above it:
   of voice**, **A week of messages, a day of voice**, **A month of
   messages, a day of voice**, or **As long as the server allows**. A
   channel follows the server's limits to start with.
+- **History for newcomers...** (Admins): how far back people who join
+  the channel can read and hear, from a list: **Nothing from before they
+  join**, **The last hour**, **The last day**, **The last week**, or
+  **All the history the channel keeps**. Check **Guests get it too** to
+  give guests the same. A public channel gives the last day to start
+  with, an invite-only channel nothing, and guests nothing. The summary
+  at the top of Channel settings says what it is now.
 - **Voice quality...** (Admins): the lowest and highest voice quality
   members may send in this channel, or no limit. Their apps follow it.
   Where the server's Owners set a highest voice quality below high, only

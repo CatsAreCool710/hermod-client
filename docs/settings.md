@@ -122,6 +122,11 @@ messages, a day of voice**, **A day of messages, an hour of voice** and
 server keeps. When you change it, every device of your account says so,
 as in "Keep my history for is now: A week of messages, a day of voice."
 
+It also caps what you are handed when you join a channel, or a new
+device of yours joins a conversation: a member's device hands you the
+history the channel gives newcomers, and your device keeps no more of
+it than **Keep my history for** allows.
+
 - In the desktop app, it is in **Settings** > **History**.
 - In the terminal clients, `history mine` says it, and `history mine
   week` changes it. `settings set keep-history week` does the same.

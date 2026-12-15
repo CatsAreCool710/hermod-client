@@ -61,6 +61,7 @@ mod people;
 mod pins;
 mod reporting;
 mod split;
+pub use handoff::{history_handed_words, newcomer_words};
 pub use links::{LINK_GUEST, LINK_LASTS, LINK_USES, LinkTerms, link_lines, link_terms_words};
 pub use listing::{
     JoinRequestInfo, join_request_lines, listed_line, listing_notice, public_list_lines,
@@ -5216,6 +5217,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 listed: self.listed.get(&id).map(|l| l.name.clone()),
                 asking: self.join_requests.get(&id).map_or(0, |w| w.len() as u32),
                 no_join_requests: self.channel_rules(&id).is_some_and(|r| r.no_join_requests),
+                newcomer_history: self.channel_rules(&id).map(|r| r.newcomer_history()),
+                guest_history: self.channel_rules(&id).is_some_and(|r| r.guest_history),
                 local: self.reach_of(&name) == hermod_proto::Reach::Local,
                 on: Some(match channel_parts(&name) {
                     (_, Some(domain)) => domain.to_ascii_lowercase(),

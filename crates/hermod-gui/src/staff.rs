@@ -1631,6 +1631,10 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
             crate::ID_CH_KEEP,
         ));
         actions.push((
+            button(&dialog, &row, "History for new&comers..."),
+            crate::ID_CH_NEWCOMERS,
+        ));
+        actions.push((
             button(&dialog, &row, "Voice &quality..."),
             crate::ID_CH_QUALITY,
         ));

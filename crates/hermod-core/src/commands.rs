@@ -1777,7 +1777,7 @@ History: history [NAME] shows what this device saved, each item with a number. h
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Hermod link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover restores keys on an unlinked device with your recovery key's twelve words: hermod-cli asks for them without showing them, and hermod-tui takes them after the command. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the Admins have not resolved it. account reports drafts lists the reports that were not sent, which this device keeps; account reports draft N reads one again and sends it, and account reports draft delete N deletes it.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys shows the same, passkeys included; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
 Channel staff: channel info lists the staff (Owners, Admins and Moderators) and the rules. Moderators: channel kick NAME removes someone. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link. channel reports lists the reports members sent to the channel's Admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
-Channel Admins: channel limit SECONDS sets the talk time limit; channel kick-and-change-key NAME (or kick-key NAME), in an invite-only channel, removes someone and changes the channel's key at once, after asking, so that the server that hosts the channel cannot let them back in: use it when you do not trust that server. channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, and channel any-server deletes the list. channel mod NAME makes someone a Moderator, channel unstaff NAME removes their role; channel staff NAME moderator or none does the same. channel listener NAME makes someone a Listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's Admins, and channel reports on allows it again. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
+Channel Admins: channel limit SECONDS sets the talk time limit; channel kick-and-change-key NAME (or kick-key NAME), in an invite-only channel, removes someone and changes the channel's key at once, after asking, so that the server that hosts the channel cannot let them back in: use it when you do not trust that server. channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, and channel any-server deletes the list. channel mod NAME makes someone a Moderator, channel unstaff NAME removes their role; channel staff NAME moderator or none does the same. channel listener NAME makes someone a Listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's Admins, and channel reports on allows it again. channel set history-for-newcomers followed by none, hour, day, week or all says how far back people who join can read and hear, and channel set guest-history on gives guests the same; off, guests get nothing from before they joined. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
 Channel Owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; Admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
@@ -3619,6 +3619,35 @@ fn moderate(what: &str, arg: &str) -> Result<Moderate, String> {
             None => Err(STAFF_NEEDED.into()),
         },
         "keep" => retention(&args).map(Moderate::History),
+        // channel set history-for-newcomers day, or without set.
+        "set" => match arg.split_once(char::is_whitespace) {
+            Some((setting, value)) if !matches!(setting, "set") => {
+                moderate(&setting.to_lowercase(), value.trim())
+            }
+            _ => Err(
+                "Type channel set followed by history-for-newcomers or guest-history and its value."
+                    .into(),
+            ),
+        },
+        "history-for-newcomers" | "newcomers" => {
+            use hermod_proto::moderation::NewcomerHistory as N;
+            match arg.to_lowercase().as_str() {
+                "none" | "off" => Ok(Moderate::NewcomerHistory(N::None)),
+                "hour" => Ok(Moderate::NewcomerHistory(N::Hour)),
+                "day" => Ok(Moderate::NewcomerHistory(N::Day)),
+                "week" => Ok(Moderate::NewcomerHistory(N::Week)),
+                "all" => Ok(Moderate::NewcomerHistory(N::All)),
+                _ => Err(
+                    "Type channel set history-for-newcomers followed by none, hour, day, week or all."
+                        .into(),
+                ),
+            }
+        }
+        "guest-history" => match arg.to_lowercase().as_str() {
+            "on" => Ok(Moderate::GuestHistory(true)),
+            "off" => Ok(Moderate::GuestHistory(false)),
+            _ => Err("Type channel set guest-history on or off.".into()),
+        },
         "quality" => channel_quality(arg),
         other => Err(format!(
             "No channel command {other}. Type help for the list."
@@ -6192,6 +6221,42 @@ mod tests {
         assert!(matches!(
             run("channel member-invites", Some(&lobby)),
             Input::Say(m) if m == "Type channel member-invites on or off."
+        ));
+        use hermod_proto::moderation::NewcomerHistory;
+        for (typed, chosen) in [
+            (
+                "channel set history-for-newcomers week",
+                NewcomerHistory::Week,
+            ),
+            (
+                "channel set history-for-newcomers None",
+                NewcomerHistory::None,
+            ),
+            ("channel newcomers all in Lab", NewcomerHistory::All),
+        ] {
+            assert!(
+                matches!(
+                    run(typed, Some(&lobby)),
+                    Input::Engine(Command::Moderate { what: Moderate::NewcomerHistory(n), .. })
+                        if n == chosen
+                ),
+                "{typed}"
+            );
+        }
+        assert!(matches!(
+            run("channel set history-for-newcomers month", Some(&lobby)),
+            Input::Say(m) if m.starts_with("Type channel set history-for-newcomers followed by")
+        ));
+        assert!(matches!(
+            run("channel set guest-history on", Some(&lobby)),
+            Input::Engine(Command::Moderate {
+                what: Moderate::GuestHistory(true),
+                ..
+            })
+        ));
+        assert!(matches!(
+            run("channel set", Some(&lobby)),
+            Input::Say(m) if m.starts_with("Type channel set followed by")
         ));
         assert!(matches!(
             run("channel invite Sam in Lab", Some(&lobby)),
