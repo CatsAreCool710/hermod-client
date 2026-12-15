@@ -1173,12 +1173,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Vec::new()
             }
             Moderate::KickRekey(name)
-                if self
-                    .level_of(channel, &self.contact_address(&name))
-                    .is_some() =>
+                if {
+                    let address = self.contact_address(&name);
+                    self.rules_as_sent(&id, channel)
+                        .1
+                        .iter()
+                        .any(|a| hermod_proto::same_address(&a.address, &address))
+                } =>
             {
                 // The staff need no invite link: the signed staff list
-                // lets them into the new room too.
+                // lets them into the new room too. The staff as this
+                // device's changes on their way leave them: someone just
+                // made staff here counts.
                 self.say(format!(
                     "{name} is on {channel}'s staff, and the staff come into the channel without an invite link, whatever its key. Take them off the staff first."
                 ));

@@ -7781,11 +7781,13 @@ async fn a_kick_with_a_change_of_key_is_refused_where_it_keeps_nobody_out() {
         joiner.send(Command::JoinLink(link));
         joiner.wait(|e| *e == Event::Secured(den.clone())).await;
     }
+    // Right away, while the change is still on its way to the server:
+    // Sam counts as staff already.
     make_staff(&mut kim, "Den", "Sam", Level::Moderator).await;
-    sam.wait_say("You are now a Moderator of Den").await;
     kim.send(kick_key("Den", "Sam"));
     kim.wait_say("Sam is on Den's staff, and the staff come into the channel without an invite link, whatever its key. Take them off the staff first.")
         .await;
+    sam.wait_say("You are now a Moderator of Den").await;
     kim.send(kick_key("Den", "Kim"));
     kim.wait_say("You cannot kick yourself.").await;
 
