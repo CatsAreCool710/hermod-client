@@ -17,7 +17,11 @@
 //! A device reads the log after it logs in, every hour, and whenever a
 //! lookup shows a newer head of its server's log. A server that will not
 //! give the entries up to a head it signed, or whose entries do not add
-//! up to it, is withholding them: that is said once a day.
+//! up to it, is withholding them: that is said once a day. A newest head
+//! older than the log read, or of its size with another root, is a log
+//! that went back, as a restored backup makes it: that is said once, as
+//! for any server's log ([`super::keylogs`]), and the device reads on from
+//! the log's newest head.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
@@ -225,8 +229,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // An answer to an older question: the frontier moved on.
             return Vec::new();
         }
-        if head.size < read.size {
-            return self.withholding("its head is older than the log read");
+        if head.size < read.size || (head.size == read.size && !read.matches(&head)) {
+            return self.own_log_went_back(head.size);
         }
         let tag = self
             .vault
@@ -306,6 +310,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         } else {
             Vec::new()
         }
+    }
+
+    /// The server's newest head is older than the log read, or of its
+    /// size with another root: its log went back. As for any log that
+    /// does, the app says so once and carries on: it reads on from the
+    /// log's newest head, from the frontier its server gives there.
+    fn own_log_went_back(&mut self, size: u64) -> Vec<Out> {
+        tracing::warn!(size, "this account's server's key log went back");
+        let domain = self.domain.clone();
+        self.log_went_back(&domain);
+        self.reading_log.unknown_lists.clear();
+        let mut out = self.note(|v| v.own_log.frontier = None);
+        out.extend(self.read_own_log());
+        out
     }
 
     fn withholding(&mut self, why: &str) -> Vec<Out> {

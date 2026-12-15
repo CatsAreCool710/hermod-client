@@ -54,6 +54,7 @@ pub mod listen;
 mod listening;
 mod listing;
 mod local;
+mod log_views;
 mod messages;
 mod moderation;
 mod outbox;
@@ -3080,6 +3081,8 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Reading this account's own entries in its server's log
     /// ([`own_log`]).
     reading_log: own_log::Reading,
+    /// Comparing key logs with other members ([`log_views`]).
+    log_views: log_views::Views,
     /// Members taken out of a group by another account, waiting for the
     /// directory's newest word on them before they are looked into.
     removals: Vec<hermod_e2ee::Removal>,
@@ -4447,6 +4450,7 @@ async fn session<M: Mic, S: Speaker>(
         list_warned: HashSet::new(),
         key_logs: keylogs::Asked::default(),
         reading_log: own_log::Reading::default(),
+        log_views: log_views::Views::default(),
         removals: Vec::new(),
         removals_told: HashSet::new(),
         renewed: HashMap::new(),
@@ -10999,7 +11003,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 entries,
                 frontier,
             } => out.extend(self.own_log_entries(head, from, entries, frontier)),
-            // Not asked for yet.
+            RoomEvent::LogConsistency {
+                domain,
+                sizes,
+                head,
+                proofs,
+                problem: None,
+            } => out.extend(self.log_consistency(domain, sizes, head, proofs)),
+            // A server that could not be asked shows nothing either way.
             RoomEvent::LogConsistency { .. } => {}
             // Not a server out of reach: the account is local to its
             // own, and the room is one other servers can reach.

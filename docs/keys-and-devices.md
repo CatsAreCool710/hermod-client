@@ -199,10 +199,27 @@ log changed its past. Your app says once:
 
 A server restored from a backup looks exactly like one that rewrote its
 log to hide something, so your app carries on with the log as it is now.
-The keys it already trusts for people are kept: if someone's key changed
+This holds for your own server too: your devices read its log on from
+where it is now. The keys it already trusts for people are kept: if someone's key changed
 with the log's past, your app still tells you their keys changed. If
 their server's staff did not restore a backup, compare safety words with
 the people you talk to there.
+
+### Different logs for different people
+
+A server could show you one log and someone else another, each of which
+checks out on its own. So your app shares the newest state of the key
+logs it has with the other people in each conversation, and compares
+theirs with its own. If a server showed the two of you different logs,
+your app says:
+
+> example.org showed you and Sam different key logs. Someone may have
+> been given a false key. Messages to Den are held until this is
+> resolved.
+
+Nothing more is sent to that conversation until your app starts again.
+Compare safety words with the people there, and tell the server's
+staff.
 
 ### What your own devices watch for
 

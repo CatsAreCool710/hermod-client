@@ -301,7 +301,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return None;
         }
         let key = r.key.clone();
-        let data = self.keys.seal_epoch_mark(&key, unix_now())?;
+        let heads = self.mark_heads(id);
+        let data = self.keys.seal_epoch_mark(&key, unix_now(), &heads)?;
         if to.is_none()
             && let Some(r) = self.rooms.get_mut(id)
         {
@@ -323,15 +324,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(epoch) = self.keys.epoch(id) else {
             return Vec::new();
         };
-        let Some((member, view, at)) = self.keys.open_epoch_mark(&key, data, unix_now()) else {
+        let Some(opened) = self.keys.open_epoch_mark(&key, data, unix_now()) else {
             tracing::debug!("an epoch mark that does not open");
             return Vec::new();
         };
+        let hermod_e2ee::OpenedMark {
+            member,
+            view,
+            at,
+            heads,
+        } = opened;
         // Someone who should not be in the group is not believed, as
         // their notes are not.
         if !self.policy(id).trusted(&member) {
             return Vec::new();
         }
+        let mut out = self.heads_seen(id, &member.address, heads);
         let Some(r) = self.rooms.get_mut(id) else {
             return Vec::new();
         };
@@ -346,24 +354,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let differ = r.split.as_ref().map(who_differs).unwrap_or_default();
         let name = self.said_name(&to);
         match seen {
-            Seen::Nothing => Vec::new(),
+            Seen::Nothing => {}
             Seen::Reply => {
                 tracing::warn!(epoch, "a member sees another group in the same epoch");
                 let at = recheck_at(Instant::now(), self.marks_due.get(id).copied());
                 self.split_check = Some(self.split_check.map_or(at, |c| c.max(at)));
-                self.mark_epoch(id, Some(from), true).into_iter().collect()
+                out.extend(self.mark_epoch(id, Some(from), true));
             }
             Seen::Warn => {
                 tracing::warn!(epoch, "the conversation's group has split");
                 let who = self.differ_words(&differ);
                 self.say(split_warning(&to, &name, &who));
-                Vec::new()
             }
-            Seen::Healed => {
-                self.say(split_over(&to, &name));
-                Vec::new()
-            }
+            Seen::Healed => self.say(split_over(&to, &name)),
         }
+        out
     }
 
     /// The people at `addresses`, as the warning names them: by the
@@ -432,6 +437,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// see [`split_why`]. A split seen in an epoch this device has left is
     /// forgotten.
     pub(super) fn split_why(&mut self, id: &str) -> Option<&'static str> {
+        if self.log_views.split.contains_key(id) {
+            return Some(super::log_views::SPLIT_VIEW_WHY);
+        }
         let epoch = self.keys.epoch(id);
         let r = self.rooms.get_mut(id)?;
         if r.split.as_ref().is_some_and(|s| Some(s.epoch) != epoch) {

@@ -42,9 +42,8 @@ pub(super) struct Asked {
     sizes: HashMap<String, Option<KnownLog>>,
     /// When the app last said it could not check an account's keys.
     told: HashMap<String, Instant>,
-    /// The heads, by domain and size, whose log was found to go back:
-    /// said once each.
-    went_back: std::collections::HashSet<(String, u64)>,
+    /// The domains whose log was found to go back: said once each.
+    went_back: std::collections::HashSet<String>,
 }
 
 /// What came of checking a directory answer against its server's log.
@@ -114,6 +113,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match checked {
             Ok(head) => {
                 let size = head.head.size;
+                if !domain.eq_ignore_ascii_case(&self.domain) {
+                    self.log_views
+                        .server_keys
+                        .insert(domain.clone(), server_keys.to_vec());
+                }
                 let mut out = self.head_accepted(&domain, head);
                 if domain.eq_ignore_ascii_case(&self.domain) {
                     if address == self.address
@@ -128,9 +132,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Err(LogProblem::WentBack) => {
                 let size = known.as_ref().map_or(0, |k| k.head.size);
                 tracing::warn!(%address, %domain, size, "a server's key log went back");
-                if self.key_logs.went_back.insert((domain.clone(), size)) {
-                    self.say(went_back_text(&domain));
-                }
+                self.log_went_back(&domain);
                 // Carried on with from no head: the lookup goes again.
                 let mut out = Vec::new();
                 if self.vault.key_logs.contains_key(&domain) {
@@ -161,6 +163,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 (Checked::Failed, out)
             }
+        }
+    }
+
+    /// Says once that `domain`'s log went back.
+    pub(super) fn log_went_back(&mut self, domain: &str) {
+        if self.key_logs.went_back.insert(domain.to_lowercase()) {
+            self.say(went_back_text(domain));
         }
     }
 

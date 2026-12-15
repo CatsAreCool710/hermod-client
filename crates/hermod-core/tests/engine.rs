@@ -10227,3 +10227,162 @@ async fn a_server_that_withholds_its_key_log_is_said() {
     kim.wait_say("Your server, example.org, would not show its whole key log. It may be hiding a false key for you.")
         .await;
 }
+
+/// A server that shows Kim one key log and Sam another is found out when
+/// their epoch marks meet: each mark carries the heads of key logs its
+/// device has. Here the server is restored from a backup between the two:
+/// in one log Rae's first device publishes keys, and Kim's device sees
+/// them; in the other Rae's next first device publishes others, and Sam's
+/// sees them. The two logs are of one size with different roots. Kim's
+/// device marks Lobby when Bo joins, with the first log's head, and the
+/// server ([`RogueHub`]) hands that mark to Sam's device after the
+/// restore, as a server that keeps the two apart would pass it on. Sam is
+/// warned, and nothing more goes to the channel.
+#[tokio::test(flavor = "multi_thread")]
+async fn members_shown_different_key_logs_are_warned_and_send_nothing() {
+    let mut server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (kim_store, sam_store) = (dir.path().join("kim.db"), dir.path().join("sam.db"));
+    let lobby = Target::Channel("Lobby".into());
+    let secured = |e: &Event| *e == Event::Secured(Target::Channel("Lobby".into()));
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &kim_store).await;
+    let mut sam = Client::with_keys(&hub.addr, "Sam", &sam_store).await;
+    kim.send(Command::CreateChannel("Lobby".into()));
+    kim.wait(secured).await;
+    sam.send(Command::AddChannel("lobby".into()));
+    sam.wait(secured).await;
+    hub_reaches("both read the key log", || {
+        hub.log_reads("Kim") >= 1 && hub.log_reads("Sam") >= 1
+    })
+    .await;
+    quit(sam).await;
+    quit(kim).await;
+    server.kill();
+    let before = server.database_copy();
+
+    // One log: Rae's keys, as Kim's device sees them. Kim's device marks
+    // Lobby with its head when Bo joins.
+    server.start_again().await;
+    let rae = Client::logged_in(&hub.addr, "Rae").await;
+    hub_reaches("Rae's device read the key log", || {
+        hub.log_reads("Rae") >= 1
+    })
+    .await;
+    quit(rae).await;
+    let reads = hub.log_reads("Kim");
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &kim_store).await;
+    kim.wait(secured).await;
+    hub_reaches("Kim's device read the key log", || {
+        hub.log_reads("Kim") > reads
+    })
+    .await;
+    let marks = hub.marks_by("Kim");
+    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
+    bo.send(Command::AddChannel("lobby".into()));
+    bo.wait(secured).await;
+    hub_reaches("Kim's device marked Lobby", || hub.marks_by("Kim") > marks).await;
+    quit(bo).await;
+    quit(kim).await;
+
+    // The other: the server forgets all that, and Rae's next device makes
+    // other keys, as Sam's device sees them.
+    server.kill();
+    server.restore_database(&before);
+    server.start_again().await;
+    let reads = hub.log_reads("Rae");
+    let rae = Client::logged_in(&hub.addr, "Rae").await;
+    hub_reaches("Rae's device read the key log", || {
+        hub.log_reads("Rae") > reads
+    })
+    .await;
+    quit(rae).await;
+    let reads = hub.log_reads("Sam");
+    let mut sam = Client::with_keys(&hub.addr, "Sam", &sam_store).await;
+    sam.wait(secured).await;
+    hub_reaches("Sam's device read the key log", || {
+        hub.log_reads("Sam") > reads
+    })
+    .await;
+
+    hub.replay_last_mark("Kim", "Sam");
+    sam.wait_say("example.org showed you and Kim different key logs. Someone may have been given a false key. Messages to Lobby are held until this is resolved.")
+        .await;
+    sam.send(Command::SendMessage {
+        to: lobby.clone(),
+        text: "hello".into(),
+        reply_to: None,
+    });
+    sam.wait_say("Cannot send to Lobby: a server showed people there different key logs")
+        .await;
+}
+
+/// A server restored from an older backup has a key log that went back.
+/// Kim's device says so once, and carries on with the log as it is now:
+/// it reads its own entries on from the newest head, says nothing of a
+/// withheld log, and takes others' keys as the log has them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_log_that_went_back_is_said_once_and_carried_on_with() {
+    let mut server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    let kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    hub_reaches("Kim's device read the key log", || {
+        hub.log_reads("Kim") >= 1
+    })
+    .await;
+    quit(kim).await;
+    server.kill();
+    let before = server.database_copy();
+
+    // The log grows, and Kim's device reads it to its end.
+    server.start_again().await;
+    let rae = Client::logged_in(&hub.addr, "Rae").await;
+    hub_reaches("Rae's device read the key log", || {
+        hub.log_reads("Rae") >= 1
+    })
+    .await;
+    quit(rae).await;
+    let reads = hub.log_reads("Kim");
+    let kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    hub_reaches("Kim's device read the key log", || {
+        hub.log_reads("Kim") > reads
+    })
+    .await;
+    quit(kim).await;
+
+    // The server is restored from before that.
+    server.kill();
+    server.restore_database(&before);
+    server.start_again().await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    hub_reaches("Sam's device read the key log", || {
+        hub.log_reads("Sam") >= 1
+    })
+    .await;
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    kim.wait_say("example.org's key log changed its past. Its owners may have restored a backup, or it may be showing false keys. Keys you checked before are kept.")
+        .await;
+    // It carries on: Sam's keys are taken, and Sam is added.
+    kim.send(Command::AddContact("Sam".into()));
+    sam.wait(|e| matches!(e, Event::ContactRequests { waiting } if waiting.len() == 1))
+        .await;
+    kim.wait(
+        |e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Sam")),
+    )
+    .await;
+    // Once, and nothing of a withheld log.
+    let said = kim.earlier();
+    assert_eq!(
+        said.iter()
+            .filter(|s| s.contains("key log changed its past"))
+            .count(),
+        1,
+        "{said:?}"
+    );
+    assert!(
+        !said.iter().any(|s| s.contains("would not show")),
+        "{said:?}"
+    );
+}

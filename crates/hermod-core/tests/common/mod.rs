@@ -1176,6 +1176,9 @@ struct Rogue {
     log_reads: std::collections::HashMap<String, usize>,
     /// The account it gives no entries of the key log, in lower case.
     withholds_log_from: Option<String>,
+    /// The epoch marks each account's devices posted to the whole of a
+    /// room, by the account in lower case: the room and the mark.
+    marks_of: std::collections::HashMap<String, Vec<(String, Vec<u8>)>>,
     /// The newest version of each account's device list it passed on to
     /// each account, by the two in lower case: to, then whose.
     lists_to: std::collections::HashMap<(String, String), u64>,
@@ -1406,6 +1409,39 @@ impl RogueHub {
         self.state.lock().unwrap().withholds_log_from = Some(account.to_lowercase());
     }
 
+    /// How many epoch marks `account`'s devices posted to whole rooms.
+    pub fn marks_by(&self, account: &str) -> usize {
+        let account = account.to_lowercase();
+        self.state
+            .lock()
+            .unwrap()
+            .marks_of
+            .get(&account)
+            .map_or(0, Vec::len)
+    }
+
+    /// Hands `to`'s devices the last epoch mark `from`'s devices posted,
+    /// as if the server passed it on now.
+    pub fn replay_last_mark(&self, from: &str, to: &str) {
+        let last = self
+            .state
+            .lock()
+            .unwrap()
+            .marks_of
+            .get(&from.to_lowercase())
+            .and_then(|m| m.last().cloned());
+        if let Some((room, data)) = last {
+            self.tell(
+                to,
+                hermod_proto::RoomEvent::Posted {
+                    room,
+                    from: 0,
+                    data,
+                },
+            );
+        }
+    }
+
     /// Tells `account`'s devices `event`, as if the server had.
     pub fn tell(&self, account: &str, event: hermod_proto::RoomEvent) {
         let account = account.to_lowercase();
@@ -1521,6 +1557,22 @@ async fn rogue_connection(
                 };
                 match &message {
                     Message::Text(text) => match ClientMessage::from_json(text.as_str()) {
+                        Ok(ClientMessage::Room {
+                            request:
+                                RoomRequest::Post {
+                                    room,
+                                    to: None,
+                                    data,
+                                },
+                        }) if hermod_e2ee::Device::is_epoch_mark(&data) => {
+                            state
+                                .lock()
+                                .unwrap()
+                                .marks_of
+                                .entry(account.clone())
+                                .or_default()
+                                .push((room, data));
+                        }
                         Ok(ClientMessage::LoginStart { username, .. }) => {
                             account = username.to_lowercase();
                             state
