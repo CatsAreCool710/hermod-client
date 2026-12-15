@@ -1168,6 +1168,9 @@ struct Rogue {
     /// The account whose first directory entry it hands out in place
     /// of every later one, in lower case.
     old_entry_of: Option<String>,
+    /// The account whose identity key it swaps for one of its own in
+    /// every directory answer, in lower case.
+    false_key_of: Option<String>,
     /// The newest version of each account's device list it passed on to
     /// each account, by the two in lower case: to, then whose.
     lists_to: std::collections::HashMap<(String, String), u64>,
@@ -1370,6 +1373,13 @@ impl RogueHub {
     /// the account took off.
     pub fn hands_old_entry_of(&self, account: &str) {
         self.state.lock().unwrap().old_entry_of = Some(account.to_lowercase());
+    }
+
+    /// From here on the hub answers every lookup of `account` with an
+    /// identity key it made, leaving the rest of the answer, its key log
+    /// proof too, as the server gave it.
+    pub fn hands_false_key_of(&self, account: &str) {
+        self.state.lock().unwrap().false_key_of = Some(account.to_lowercase());
     }
 
     /// Tells `account`'s devices `event`, as if the server had.
@@ -1929,6 +1939,21 @@ async fn rogue_connection(
                         && let Some(first) = state.first_entries.get(&name)
                     {
                         message = Message::text(first.clone());
+                    }
+                    if state.false_key_of.as_deref() == Some(name.as_str())
+                        && identity.is_some()
+                        && let Message::Text(text) = &message
+                        && let Ok(mut changed) = ServerMessage::from_json(text.as_str())
+                    {
+                        if let ServerMessage::Room {
+                            event: RoomEvent::DirectoryEntry { identity, .. },
+                        } = &mut changed
+                        {
+                            *identity = Some(
+                                hermod_e2ee::account::AccountSecret::generate().identity_info(),
+                            );
+                        }
+                        message = Message::text(changed.to_json());
                     }
                 }
                 if let Message::Text(text) = &message

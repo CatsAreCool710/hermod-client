@@ -4286,6 +4286,10 @@ async fn talk_heard(talker: &mut Client, hearer: &mut Client, to: &Target, says:
 /// restart, the first list of Sam's devices it saw, from before Sam
 /// linked a phone. Before, the newest version was kept in memory only for
 /// anyone not a contact, so after a restart the older list was taken.
+/// The old answer's key log proof is of an older head than the one Kim's
+/// device kept in the saved lists, so the log looks to it as if it went
+/// back: it says so, and looks Sam up again from no head. The older list
+/// is still not taken.
 #[tokio::test(flavor = "multi_thread")]
 async fn after_a_restart_a_channel_members_older_device_list_is_refused() {
     let server = start_server().await;
@@ -4325,6 +4329,7 @@ async fn after_a_restart_a_channel_members_older_device_list_is_refused() {
 
     hub.hands_old_entry_of("Sam");
     let mut kim = Client::with_keys(&hub.addr, "Kim", &store).await;
+    kim.wait_say("example.org's key log changed its past").await;
     kim.wait_say("The server gave an older list of Sam's devices than you have seen")
         .await;
 }
@@ -10097,4 +10102,26 @@ async fn an_unverified_contacts_new_device_is_not_noted() {
         texts_of(&mut kim, &to_sam).await,
         ["from my phone", "hello, phone"]
     );
+}
+
+/// A server that hands out a false key for Sam must log it: one it did not
+/// log is not taken. Kim's device does not add Sam with it, and says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_the_server_did_not_log_is_not_taken() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let _sam = Client::logged_in(&hub.addr, "Sam").await;
+    hub.hands_false_key_of("Sam");
+    kim.send(Command::AddContact("Sam".into()));
+    kim.wait_say("Could not check Sam's keys against example.org's key log. Trying again later.")
+        .await;
+    kim.wait_say("You cannot add sam@example.org").await;
+    // Bo's keys, which the server logged, are taken.
+    let _bo = Client::logged_in(&hub.addr, "Bo").await;
+    kim.send(Command::AddContact("Bo".into()));
+    kim.wait(
+        |e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Bo")),
+    )
+    .await;
 }

@@ -1,0 +1,173 @@
+//! Each server's key log, as this account's devices check it.
+//!
+//! A server logs the keys and device lists it hands out for its
+//! accounts, and proves with every directory answer that what it gave is
+//! in its log, and that its log only grew since the head this device kept
+//! ([`hermod_proto::keylog`]). A server that hands someone a false key
+//! has to log it, where the account's own devices can see it.
+//!
+//! A device keeps, for each server it has looked accounts up on, the key
+//! the log's tags are checked with and the newest head it accepted, in
+//! the saved lists: every device of the account shares them, and a
+//! restart forgets none of them. An answer that does not check out is not
+//! used: the lookup counts as failed, as when a server cannot be reached,
+//! and the app says so once a day for each account.
+//!
+//! A log whose head does not follow from the one kept went back: its
+//! server may have been restored from a backup, which looks the same as a
+//! server that rewrote its past to hide a false key. The app says so once
+//! and carries on with the log as it is now, looking the account up again
+//! from no head. The keys it pinned for people are kept, so a key that
+//! changed with the log's past is still noticed as a change.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use hermod_proto::IdentityInfo;
+use hermod_proto::federation::ServerKey;
+use hermod_proto::keylog::{KnownLog, LogProblem, LogProof};
+
+use super::{Mic, Out, Session, Speaker};
+
+/// How often the app says it could not check one account's keys.
+const TOLD_EVERY: Duration = Duration::from_secs(86_400);
+
+/// What a device asked the directory, for the log's sake.
+#[derive(Debug, Default)]
+pub(super) struct Asked {
+    /// By address: the head kept of their server's log when they were
+    /// looked up, which the answer's proof grows from. The answer is
+    /// checked against it, though a newer head came meanwhile, or the
+    /// saved lists came back from the server without it.
+    sizes: HashMap<String, Option<KnownLog>>,
+    /// When the app last said it could not check an account's keys.
+    told: HashMap<String, Instant>,
+    /// The heads, by domain and size, whose log was found to go back:
+    /// said once each.
+    went_back: std::collections::HashSet<(String, u64)>,
+}
+
+/// What came of checking a directory answer against its server's log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Checked {
+    /// It checks out.
+    Used,
+    /// It does not, and the lookup counts as failed.
+    Failed,
+    /// The log went back: the account is looked up again.
+    Again,
+}
+
+/// Said when a directory answer does not check out against the log of
+/// the account's server.
+pub fn unchecked_text(who: &str, domain: &str) -> String {
+    format!("Could not check {who}'s keys against {domain}'s key log. Trying again later.")
+}
+
+/// Said when a server's log does not follow from the head kept of it.
+pub fn went_back_text(domain: &str) -> String {
+    format!(
+        "{domain}'s key log changed its past. Its owners may have restored a backup, or it may be showing false keys. Keys you checked before are kept."
+    )
+}
+
+impl<M: Mic, S: Speaker> Session<'_, M, S> {
+    /// The size of the head kept of the log of `address`'s server, to send
+    /// with a lookup of them. It is remembered for their answer.
+    pub(super) fn log_size_for(&mut self, address: &str) -> Option<u64> {
+        let domain = self.domain_of(address);
+        let kept = self.vault.key_logs.get(&domain).cloned();
+        let size = kept.as_ref().map(|k| k.head.size);
+        self.key_logs.sizes.insert(address.to_string(), kept);
+        size
+    }
+
+    fn domain_of(&self, address: &str) -> String {
+        hermod_proto::split_address(address)
+            .1
+            .unwrap_or(&self.domain)
+            .to_lowercase()
+    }
+
+    /// Checks a directory answer for `address` against their server's key
+    /// log. If it does not check out, the app says so, at most once a day
+    /// for an account.
+    pub(super) fn log_checks(
+        &mut self,
+        address: &str,
+        identity: &IdentityInfo,
+        list: Option<&hermod_proto::SignedDeviceList>,
+        log: Option<&LogProof>,
+        server_keys: &[ServerKey],
+    ) -> (Checked, Vec<Out>) {
+        let domain = self.domain_of(address);
+        let known = self.key_logs.sizes.remove(address).flatten();
+        let keys = if domain.eq_ignore_ascii_case(&self.domain) {
+            &self.server_keys
+        } else {
+            server_keys
+        };
+        let checked = match log {
+            Some(log) => log.check(&domain, address, identity, list, keys, known.as_ref()),
+            None => Err(LogProblem::NotLogged),
+        };
+        match checked {
+            Ok(head) => (Checked::Used, self.head_accepted(&domain, head)),
+            Err(LogProblem::WentBack) => {
+                let size = known.as_ref().map_or(0, |k| k.head.size);
+                tracing::warn!(%address, %domain, size, "a server's key log went back");
+                if self.key_logs.went_back.insert((domain.clone(), size)) {
+                    self.say(went_back_text(&domain));
+                }
+                // Carried on with from no head: the lookup goes again.
+                let mut out = Vec::new();
+                if self.vault.key_logs.contains_key(&domain) {
+                    let gone = domain.clone();
+                    out.extend(self.edit(move |v| {
+                        v.key_logs.remove(&gone);
+                    }));
+                }
+                out.extend(self.lookup(address, true));
+                (Checked::Again, out)
+            }
+            Err(problem) => {
+                tracing::warn!(%address, ?problem, "a directory answer is not in its server's key log");
+                let now = Instant::now();
+                let told = self
+                    .key_logs
+                    .told
+                    .get(address)
+                    .is_some_and(|at| now.duration_since(*at) < TOLD_EVERY);
+                if !told {
+                    self.key_logs.told.insert(address.to_string(), now);
+                    let who = self.display(address);
+                    self.say(unchecked_text(&who, &domain));
+                }
+                (Checked::Failed, Vec::new())
+            }
+        }
+    }
+
+    /// Keeps a head of `domain`'s log that checked out, and makes it the
+    /// newest kept if it is.
+    fn head_accepted(&mut self, domain: &str, head: KnownLog) -> Vec<Out> {
+        let size = head.head.size;
+        if self
+            .vault
+            .key_logs
+            .get(domain)
+            .is_some_and(|kept| kept.head.size >= size)
+        {
+            return Vec::new();
+        }
+        let domain = domain.to_string();
+        self.edit(move |v| {
+            if v.key_logs
+                .get(&domain)
+                .is_none_or(|kept| kept.head.size < size)
+            {
+                v.key_logs.insert(domain.clone(), head.clone());
+            }
+        })
+    }
+}

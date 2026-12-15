@@ -48,6 +48,7 @@ mod devices;
 mod dues;
 mod handoff;
 mod joins;
+mod keylogs;
 mod links;
 pub mod listen;
 mod listening;
@@ -2357,6 +2358,11 @@ struct Vault {
     /// contacts, by address ([`pins`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     members: std::collections::BTreeMap<String, pins::MemberPin>,
+    /// For each server whose accounts were looked up, by domain in lower
+    /// case: the key its key log's tags are checked with, and the newest
+    /// head of the log accepted ([`keylogs`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    key_logs: std::collections::BTreeMap<String, hermod_proto::keylog::KnownLog>,
     /// Contacts taken off the list, by us or by them: the keys trusted for
     /// them, so adding them again, or an invitation from them, with other
     /// keys counts as their keys changing rather than someone new.
@@ -3064,6 +3070,8 @@ struct Session<'a, M: Mic, S: Speaker> {
     list_sent: Option<u64>,
     /// Accounts whose device list the server rolled back, said once.
     list_warned: HashSet<String>,
+    /// What lookups asked of servers' key logs ([`keylogs`]).
+    key_logs: keylogs::Asked,
     /// Members taken out of a group by another account, waiting for the
     /// directory's newest word on them before they are looked into.
     removals: Vec<hermod_e2ee::Removal>,
@@ -4429,6 +4437,7 @@ async fn session<M: Mic, S: Speaker>(
         device_list: None,
         list_sent: None,
         list_warned: HashSet::new(),
+        key_logs: keylogs::Asked::default(),
         removals: Vec::new(),
         removals_told: HashSet::new(),
         renewed: HashMap::new(),
@@ -7056,9 +7065,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         self.looked_up.insert(address.clone(), Instant::now());
         tracing::debug!(%address, force, "looking up an account");
+        let log_size = self.log_size_for(&address);
         Some(room(RoomRequest::Directory {
             name: address,
             fresh: force,
+            log_size,
         }))
     }
 
@@ -10765,9 +10776,32 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 bot,
                 closed,
                 server_keys,
+                log,
                 problem: None,
             } => {
                 let address = self.contact_address(&name);
+                // Keys and devices are taken only as their server logged
+                // them.
+                if let Some(identity) = &identity {
+                    let (checked, more) = self.log_checks(
+                        &address,
+                        identity,
+                        device_list.as_ref(),
+                        log.as_deref(),
+                        &server_keys,
+                    );
+                    out.extend(more);
+                    match checked {
+                        keylogs::Checked::Used => {}
+                        keylogs::Checked::Again => return out,
+                        keylogs::Checked::Failed => {
+                            out.extend(
+                                self.lookup_failed(&name, hermod_proto::LookupProblem::Unreachable),
+                            );
+                            return out;
+                        }
+                    }
+                }
                 if let Some(closure) = closed.filter(|_| identity.is_none()) {
                     self.closure_listed(&address, closure, server_keys);
                 }
@@ -10913,6 +10947,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
             }
             RoomEvent::Delivered { .. } => {}
+            // Not asked for yet.
+            RoomEvent::LogEntries { .. } | RoomEvent::LogConsistency { .. } => {}
             // Not a server out of reach: the account is local to its
             // own, and the room is one other servers can reach.
             RoomEvent::Unreachable {

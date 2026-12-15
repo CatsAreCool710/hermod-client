@@ -3,8 +3,9 @@
 Everything said in Hermod is encrypted on the talker's device and
 decrypted only on the listeners' devices. The server never has the keys.
 This page covers the parts of that you deal with yourself: checking a
-contact's keys, your recovery key, linking your devices, logging devices
-out, what to do when a device is lost, and the security of your login.
+contact's keys, what your server's key log tells you, your recovery
+key, linking your devices, logging devices out, what to do when a device
+is lost, and the security of your login.
 
 How it works underneath is in
 [how Hermod encrypts talk](../protocol/docs/encryption.md), especially
@@ -165,6 +166,50 @@ sure."
 Keys that change are announced only from the second time on: Hermod
 trusts the keys it first sees for someone, which comparing safety words
 checks.
+
+## Key logs
+
+When your app looks someone up, their server gives it their keys and
+their list of devices. A server that wanted to listen in could give out
+a key of its own instead. So every server keeps a key log: a public
+record of every key and device list it has given out for its accounts,
+that it can add to and never change. With every lookup, the server
+proves that what it gave is in its log, and that its log only grew since
+your app last saw it. Your app checks that proof before it uses the
+keys, and keeps the newest state of each server's log it has seen with
+your saved lists, so all your devices share it.
+
+A key the server did not log is not used, and the lookup counts as
+failed. Your app says so, at most once a day for each person:
+
+> Could not check Sam's keys against example.org's key log. Trying again
+> later.
+
+Adding them as a contact fails as when their server cannot be reached.
+Your app tries again on its next lookup of them. If this keeps
+happening, compare safety words with them in another way, and tell
+their server's staff.
+
+If a server's log no longer follows from the state your app kept, the
+log changed its past. Your app says once:
+
+> example.org's key log changed its past. Its owners may have restored a
+> backup, or it may be showing false keys. Keys you checked before are
+> kept.
+
+A server restored from a backup looks exactly like one that rewrote its
+log to hide something, so your app carries on with the log as it is now.
+The keys it already trusts for people are kept: if someone's key changed
+with the log's past, your app still tells you their keys changed. If
+their server's staff did not restore a backup, compare safety words with
+the people you talk to there.
+
+The log does not stop a server from giving out a false key, but makes it
+leave a trace. The log names accounts by a code only the server can
+work out, so it does not show who changed keys or when.
+
+How it works underneath is in
+[key transparency](../protocol/docs/encryption.md#key-transparency).
 
 ## Your recovery key
 
