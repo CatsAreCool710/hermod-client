@@ -4271,8 +4271,11 @@ async fn after_a_restart_a_channel_members_older_device_list_is_refused() {
     phone
         .wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
         .await;
-    // Sam's first list had one device, the phone's has two.
+    // Sam's first list had one device, the phone's has two. Kim's
+    // device sends nothing to Den while a member's device does not check
+    // out, so a message taken means it took the newer list in.
     kim.wait(|_| hub.list_handed("Kim", "Sam") >= 2).await;
+    send_when_taken(&mut kim, &Target::Channel("Den".into()), "hello, phone").await;
     kim.send(Command::Quit);
     kim.wait(|e| matches!(e, Event::Closed(_))).await;
 
