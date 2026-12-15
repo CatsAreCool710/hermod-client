@@ -233,7 +233,8 @@ Keys:
 - F6 and Shift+F6 move between **Sections**, the list of the section
   shown and the history.
 - In **Sections**, the arrow keys move between the sections, and the
-  section's page follows.
+  section's page follows while the focus stays in **Sections**. Enter
+  goes into the section's list, and Tab goes on to it as well.
 
 Each section remembers its own selected row. The selected conversation,
 the one you talk and write to, is the selected row of the conversation

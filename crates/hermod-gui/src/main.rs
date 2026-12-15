@@ -232,7 +232,7 @@ const QUIT_ARGUMENT: &str = "--quit";
 const KEYS_HELP: &str = "Ctrl+T starts talking, and Ctrl+T again stops, from anywhere in the window.\n\
 Ctrl+E selects Echo, the test contact that plays back what you say.\n\
 Ctrl+N creates a new channel: private, public or local. Ctrl+Shift+A joins an existing channel. Ctrl+K adds a contact. Ctrl+Shift+I invites a contact to the selected channel. Ctrl+Shift+J shows contact requests and invites waiting.\n\
-Ctrl+D leaves the selected channel or removes the selected contact. Ctrl+W announces who is online in the selected channel. Ctrl+Shift+W lists who can hear the selected conversation, from its encryption, and whether each is verified. Ctrl+Shift+U mutes or unmutes its notifications (messages and nudges); Conversations, Mute voice mutes its voice. Ctrl+Shift+T pins it to the top of the list. Conversations, Conversation settings also sets how loud it plays, whether its messages are read aloud, and its pin and volume on this computer only. Ctrl+Shift+D deafens you: you hear no one until you press it again. Ctrl+Shift+H turns voice activity on or off: talking starts when you speak and stops when you go quiet. The Applications key or Shift+F10 on the conversation list opens its menu. Your conversations are in the sections of the sidebar: Contacts, Private channels, Public channels and Local channels. Requests holds what waits for your answer, and Reports is for the server's staff. Ctrl+1 to Ctrl+6 go to a section. Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous section. F6 and Shift+F6 move between the sections, the list of the section shown and the history. Each section keeps its own selected row, and the selected row of the conversation section shown last is the one you talk to.\n\
+Ctrl+D leaves the selected channel or removes the selected contact. Ctrl+W announces who is online in the selected channel. Ctrl+Shift+W lists who can hear the selected conversation, from its encryption, and whether each is verified. Ctrl+Shift+U mutes or unmutes its notifications (messages and nudges); Conversations, Mute voice mutes its voice. Ctrl+Shift+T pins it to the top of the list. Conversations, Conversation settings also sets how loud it plays, whether its messages are read aloud, and its pin and volume on this computer only. Ctrl+Shift+D deafens you: you hear no one until you press it again. Ctrl+Shift+H turns voice activity on or off: talking starts when you speak and stops when you go quiet. The Applications key or Shift+F10 on the conversation list opens its menu. Your conversations are in the sections of the sidebar: Contacts, Private channels, Public channels and Local channels. Requests holds what waits for your answer, and Reports is for the server's staff. Ctrl+1 to Ctrl+6 go to a section. Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous section. F6 and Shift+F6 move between the sections, the list of the section shown and the history. In the sections, the arrow keys choose a section and the focus stays there; Enter or Tab goes into its list. Each section keeps its own selected row, and the selected row of the conversation section shown last is the one you talk to.\n\
 Ctrl+Shift+V shows the safety words to compare with the selected contact, to verify them.\n\
 Ctrl+M writes a message to the selected conversation. Ctrl+G nudges the selected contact, or the selected channel for its staff.\n\
 Ctrl+P plays the missed voice messages of the selected conversation; Ctrl+Shift+P plays the last one again; Ctrl+Shift+X stops playing. Ctrl+Shift+R reads the newest unread message.\n\
@@ -417,8 +417,13 @@ struct Widgets {
     login_page: Panel,
     /// The sidebar: a row for each section shown, with what waits there.
     sidebar: ListBox,
-    /// A page for each section, all six, one shown at a time.
-    pages: SimpleBook,
+    /// Holds the sections' pages. A plain panel and not a book control:
+    /// a book gives the focus to each page it shows, which threw the
+    /// screen reader out of the sidebar on every arrow key.
+    pages: Panel,
+    /// A page for each section, all six, one shown at a time, by
+    /// [`Section::index`].
+    section_pages: [Panel; 6],
     /// Each section's list label; a conversation section's names the
     /// talk key.
     list_labels: [StaticText; 6],
@@ -439,6 +444,9 @@ pub(crate) struct ChannelLimits {
 }
 
 struct App {
+    /// Each section page's own buttons, by [`Section::index`]: kept
+    /// here, as `Widgets` is `Copy`.
+    page_buttons: [Vec<Button>; 6],
     w: Widgets,
     config: Config,
     speech: Speech,
@@ -851,8 +859,9 @@ impl App {
         if !self.sections.contains(&self.section) {
             // The section shown went away: the first one takes its place.
             let first = self.sections.first().copied().unwrap_or(Section::Contacts);
+            let gone = self.section;
             self.section = first;
-            self.w.pages.change_selection(first.index());
+            self.show_page(gone, first);
             if first.holds_conversations() {
                 self.conversations = first;
             }
@@ -875,14 +884,39 @@ impl App {
             self.w.sidebar.set_selection(row as u32, true);
         }
         if self.section != section {
+            let from = self.section;
             self.section = section;
-            self.w.pages.change_selection(section.index());
+            self.show_page(from, section);
         }
         if section.holds_conversations() && self.conversations != section {
             self.conversations = section;
             self.selection_changed();
         }
         true
+    }
+
+    /// Shows one section's page and hides the others, leaving the focus
+    /// where it is: arrowing through the sidebar stays in the sidebar, and
+    /// Enter or Tab goes on to the page. Only when the focus was on the page
+    /// going away does it move, to the new page's list, so it is never left
+    /// on a hidden control.
+    fn show_page(&self, from: Section, to: Section) {
+        let had_focus = self.w.lists[from.index()].has_focus()
+            || self.page_buttons[from.index()]
+                .iter()
+                .any(|b| b.has_focus());
+        let page = &self.w.section_pages[to.index()];
+        page.show(true);
+        self.w.pages.layout();
+        if had_focus {
+            self.w.lists[to.index()].set_focus();
+        }
+        for (i, other) in self.w.section_pages.iter().enumerate() {
+            if i != to.index() {
+                other.show(false);
+            }
+        }
+        self.w.pages.layout();
     }
 
     /// Another row of the sidebar was selected.
@@ -5857,8 +5891,11 @@ fn main() {
         side.add(&sidebar, 1, SizerFlag::Expand | SizerFlag::All, gap);
         left.add_sizer(&side, 2, SizerFlag::Expand, 0);
         // A page for each section, one shown at a time: the sidebar, or
-        // Ctrl+1 to Ctrl+6, chooses which.
-        let pages = SimpleBook::builder(&main_page).build();
+        // Ctrl+1 to Ctrl+6, chooses which. They share one panel, each
+        // shown or hidden by `App::show_page`, which unlike a book control
+        // leaves the focus where it is.
+        let pages = Panel::builder(&main_page).build();
+        let pages_sizer = BoxSizer::builder(Orientation::Vertical).build();
         let built = Section::ALL.map(|section| {
             let panel = Panel::builder(&pages).build();
             let sizer = BoxSizer::builder(Orientation::Vertical).build();
@@ -5888,13 +5925,19 @@ fn main() {
                 .collect();
             sizer.add_sizer(&row, 0, SizerFlag::Expand, 0);
             panel.set_sizer(sizer, true);
-            pages.add_page(&panel, section.title(), section == Section::Contacts, None);
-            (label, list, buttons)
+            pages_sizer.add(&panel, 1, SizerFlag::Expand, 0);
+            panel.show(section == Section::Contacts);
+            (panel, label, list, buttons)
         });
-        let list_labels = built.each_ref().map(|page| page.0);
-        let conversation_lists = built.each_ref().map(|page| page.1);
+        pages.set_sizer(pages_sizer, true);
+        let section_pages = built.each_ref().map(|page| page.0);
+        let list_labels = built.each_ref().map(|page| page.1);
+        let conversation_lists = built.each_ref().map(|page| page.2);
+        let page_buttons = built
+            .each_ref()
+            .map(|page| page.3.iter().map(|(b, _)| *b).collect::<Vec<Button>>());
         let section_buttons: Vec<(Button, i32)> =
-            built.into_iter().flat_map(|page| page.2).collect();
+            built.into_iter().flat_map(|page| page.3).collect();
         left.add(&pages, 3, SizerFlag::Expand | SizerFlag::All, gap);
         let right = BoxSizer::builder(Orientation::Vertical).build();
         let history = labelled(
@@ -5964,6 +6007,7 @@ fn main() {
             login_page,
             sidebar,
             pages,
+            section_pages,
             list_labels,
             lists: conversation_lists,
             history,
@@ -5972,6 +6016,7 @@ fn main() {
         };
         let app: Shared = Rc::new(RefCell::new(App {
             w,
+            page_buttons,
             config,
             speech: Speech::new(speak),
             engine: None,
@@ -6358,6 +6403,12 @@ fn main() {
                         account::soon(move |app| action(app, id));
                         return;
                     }
+                }
+                // Enter on a section of the sidebar goes into its list;
+                // the arrow keys only choose the section.
+                if matches!(code, Some(WXK_RETURN | WXK_NUMPAD_ENTER)) && a.w.sidebar.has_focus() {
+                    a.focus_pane(Pane::List);
+                    return;
                 }
                 // Enter answers the selected request, or opens the
                 // reports.
