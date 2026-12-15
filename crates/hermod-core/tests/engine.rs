@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -9811,4 +9812,135 @@ async fn a_hand_off_whose_voice_keys_open_nothing_is_made_again() {
     assert_eq!(hub.bad_bundles_from("Sam"), 1);
     assert!(hub.bundles_to("Sam") >= 2);
     assert_eq!(frames_played(&sam), 0, "{:?}", sam.played());
+}
+
+/// Links a new device of `account`, from `by`, one of its devices: the
+/// new one is given back once linked.
+async fn link_new_device(
+    server: &str,
+    account: &str,
+    by: &mut Client,
+    store: Option<&Path>,
+) -> Client {
+    let mut phone = Client::start_with(Login {
+        server: server.into(),
+        username: account.into(),
+        secret: Secret::Password(PASSWORD.into()),
+        remember_as: None,
+        key_store: store.map(Path::to_path_buf),
+        keep_trying: false,
+    });
+    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    else {
+        unreachable!()
+    };
+    by.wait(|e| *e == Event::LinkRequested).await;
+    by.send(Command::LinkDevice(code));
+    phone.wait(|e| *e == Event::Linked).await;
+    phone
+}
+
+/// A device new on the account's signed list is said on its other
+/// devices, named, with when; one that was away says it when it is back,
+/// from the list it saw last. A device says nothing of itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_device_of_ones_own_is_said_even_on_a_device_that_was_away() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut kim = Client::with_keys(&server, "Kim", &dir.path().join("kim.db")).await;
+    let tablet_store = dir.path().join("tablet.db");
+    let mut tablet = link_new_device(&server, "Kim", &mut kim, Some(&tablet_store)).await;
+    let said = |e: &Event| matches!(e, Event::Say(t) if t.starts_with("A new device was linked to your account"));
+    let Event::Say(words) = kim.wait(said).await else {
+        unreachable!()
+    };
+    assert!(words.contains(", today at "), "{words}");
+    assert!(
+        words.ends_with("If this was not you, change your keys in Keys and devices."),
+        "{words}"
+    );
+    close(&mut tablet).await;
+
+    // A phone is linked while the tablet is away.
+    let _phone = link_new_device(&server, "Kim", &mut kim, None).await;
+    kim.wait(said).await;
+    // Started again from its key store; the notice may come with the
+    // login, so it is looked for from the first event.
+    let mut tablet = Client::start_with(Login {
+        server: server.addr.clone(),
+        username: "Kim".into(),
+        secret: Secret::Password(PASSWORD.into()),
+        remember_as: None,
+        key_store: Some(tablet_store),
+        keep_trying: false,
+    });
+    let Event::Say(words) = tablet.wait(said).await else {
+        unreachable!()
+    };
+    assert!(words.contains(", today at "), "{words}");
+}
+
+/// A verified contact's new device is noted in the conversation with
+/// them, quietly: nothing is said of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verified_contacts_new_device_is_noted_quietly() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    befriend(&mut kim, &mut sam).await;
+    kim.send(Command::SetVerified("Sam".into(), true));
+    kim.wait(|e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Sam" && c.verified)))
+        .await;
+
+    let _phone = link_new_device(&server, "Sam", &mut sam, None).await;
+    let to_sam = Target::Contact("Sam".into());
+    kim.wait(|e| {
+        assert!(
+            !matches!(e, Event::Say(t) if t.contains("linked a new device")),
+            "said: {e:?}"
+        );
+        matches!(e, Event::Item { conversation, item, live: false }
+            if *conversation == to_sam
+                && matches!(&item.kind, hermod_core::history::ItemKind::Text { text } if text == "Sam linked a new device."))
+    })
+    .await;
+    assert_eq!(
+        texts_of(&mut kim, &to_sam).await,
+        ["Sam linked a new device."]
+    );
+}
+
+/// An unverified contact's new device is not noted: what comes from it
+/// is all there is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unverified_contacts_new_device_is_not_noted() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    befriend(&mut kim, &mut sam).await;
+    let mut phone = link_new_device(&server, "Sam", &mut sam, None).await;
+    let to_kim = Target::Contact("Kim".into());
+    phone.wait(|e| *e == Event::Secured(to_kim.clone())).await;
+    phone.send(Command::SendMessage {
+        to: to_kim,
+        text: "from my phone".into(),
+        reply_to: None,
+    });
+    let to_sam = Target::Contact("Sam".into());
+    kim.wait(|e| matches!(e, Event::Item { item, .. } if !item.own))
+        .await;
+    // What Kim sends reaches the phone only once Kim has taken Sam's
+    // list with it: any note of it would be kept by then.
+    kim.send(Command::SendMessage {
+        to: to_sam.clone(),
+        text: "hello, phone".into(),
+        reply_to: None,
+    });
+    phone
+        .wait(|e| matches!(e, Event::Item { item, .. } if !item.own))
+        .await;
+    assert_eq!(
+        texts_of(&mut kim, &to_sam).await,
+        ["from my phone", "hello, phone"]
+    );
 }

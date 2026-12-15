@@ -6399,6 +6399,7 @@ mod tests {
                 created_at: 0,
                 last_seen: None,
                 this_device: false,
+                key_device: None,
             },
             DeviceInfo {
                 id: 3,
@@ -6406,6 +6407,7 @@ mod tests {
                 created_at: 0,
                 last_seen: Some(5),
                 this_device: true,
+                key_device: None,
             },
         ];
         let (command, question) = forget_device(1, &devices).unwrap();

@@ -3032,6 +3032,7 @@ mod tests {
                 created_at: 0,
                 last_seen: None,
                 this_device: false,
+                key_device: None,
             },
             DeviceInfo {
                 id: 3,
@@ -3039,6 +3040,7 @@ mod tests {
                 created_at: 0,
                 last_seen: None,
                 this_device: true,
+                key_device: None,
             },
         ]
     }

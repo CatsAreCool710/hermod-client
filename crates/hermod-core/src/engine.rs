@@ -13,7 +13,7 @@
 //! (see `hermod-e2ee`), says it is here with sealed notes, and seals every
 //! audio frame, so the server passes on only what it cannot open.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -44,6 +44,7 @@ use crate::transport::{self, Frame, QuicDoc};
 mod channels;
 mod connect;
 mod contact_links;
+mod devices;
 mod dues;
 mod handoff;
 mod joins;
@@ -3224,6 +3225,12 @@ struct Session<'a, M: Mic, S: Speaker> {
     handoff_checks: HashMap<String, handoff::Check>,
     /// Rooms whose history was handed again after a bad bundle.
     handoff_retried: HashSet<String>,
+    /// The devices on each account's signed device list as this device
+    /// last saw it, by address: its own and its contacts'.
+    seen_devices: BTreeMap<String, BTreeSet<String>>,
+    /// Devices new on this account's list, to be said once the server's
+    /// list of logins names them.
+    new_own_devices: Vec<String>,
     /// The server's channels as staff last listed them, to name one by.
     server_channels: Vec<hermod_proto::ServerChannel>,
     /// Who nudged us lately.
@@ -4462,6 +4469,8 @@ async fn session<M: Mic, S: Speaker>(
         handoff_parts: HashMap::new(),
         handoff_checks: HashMap::new(),
         handoff_retried: HashSet::new(),
+        seen_devices: BTreeMap::new(),
+        new_own_devices: Vec::new(),
         server_channels: Vec::new(),
         nudges: HashMap::new(),
         replay: None,
@@ -7150,6 +7159,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // A contact's is remembered for every device of this account, and
         // a pinned member's with their pin.
         out.extend(self.remember_member_list(address, key, list.version));
+        if self
+            .vault
+            .contacts
+            .iter()
+            .any(|c| self.contact_address(&c.name) == address)
+        {
+            self.contact_list_seen(address, &list);
+        }
         let contact = self
             .vault
             .contacts
@@ -7187,8 +7204,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .max(self.own_list_version());
         match list {
             Some(list) if list.version >= seen => {
+                let mut out = self.own_list_seen(&list);
                 self.device_list = Some(list);
                 self.own_list = signed;
+                out.extend(self.publish_device_list(false));
+                return out;
             }
             Some(list) => {
                 tracing::warn!(
@@ -10596,6 +10616,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 });
             }
             ServerMessage::DeviceList { devices } => {
+                self.name_new_devices(&devices);
                 let devices = devices
                     .into_iter()
                     .map(|d| DeviceInfo {

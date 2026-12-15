@@ -180,6 +180,10 @@ pub(super) struct Kept {
     /// This device's own order for the lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sort: Option<SortOrder>,
+    /// The devices on each account's signed device list as this device
+    /// last saw it: its own and its contacts', to tell new ones.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    devices: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// Where [`Kept`] is kept.
@@ -201,6 +205,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.keys_changed_in = kept.changed.into_iter().collect();
         self.local_pins = kept.pins.into_iter().collect();
         self.local_sort = kept.sort;
+        self.seen_devices = kept.devices;
         Ok(())
     }
 
@@ -231,6 +236,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 .map(|(k, p)| (k.clone(), *p))
                 .collect(),
             sort: self.local_sort,
+            devices: self.seen_devices.clone(),
         };
         self.keys
             .remember(KEPT, &serde_json::to_string(&kept)?)

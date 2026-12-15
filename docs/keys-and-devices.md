@@ -241,6 +241,19 @@ all of them.
 When a new device is waiting, your other devices say "A new device is
 waiting to be linked. Choose Link a device and type the code it shows."
 
+### When a new device is linked
+
+Once a device is linked, your other devices say, for example, "A new
+device was linked to your account: Kim's phone, today at 18:02. If this
+was not you, change your keys in Keys and devices." The name is the one
+the device logged in with. A device that was offline says it when it
+connects again. If you did not link it, see
+[a lost or stolen device](#a-lost-or-stolen-device-changing-keys).
+
+When a contact you verified links a new device, a note is kept in your
+conversation with them, with no sound and nothing spoken: "Sam linked a
+new device." Nothing is noted for contacts you have not verified.
+
 ## Devices that stay logged in
 
 Each device and browser that stays logged in to your account is listed,

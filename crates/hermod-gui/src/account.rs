@@ -2157,6 +2157,7 @@ mod tests {
             created_at: 0,
             last_seen: None,
             this_device,
+            key_device: None,
         };
         assert!(forgettable(Some(&device(false))));
         assert!(!forgettable(Some(&device(true))));
