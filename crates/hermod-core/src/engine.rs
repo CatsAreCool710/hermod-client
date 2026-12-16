@@ -3579,6 +3579,12 @@ struct Kept {
     /// was going, when the connection ended. The next connection starts
     /// it again with what is still missed, though nothing new is.
     auto_play_owed: bool,
+    /// Changes to the lists not saved yet when the connection ended: the
+    /// next connection makes them again on top of the copy it loads, as
+    /// it does over another device's. Otherwise a change whose save the
+    /// server never took, such as dropping an invite link it refused, is
+    /// lost, and the old copy comes back.
+    edits: Vec<Edit>,
     /// What accounts signed to join a channel with a ticket, by room, as
     /// the channel's server handed it on, checked or not: the newest
     /// that checks out says whether its account joined to listen only
@@ -3632,6 +3638,7 @@ impl Kept {
             on_quic: false,
             report_numbers: Vec::new(),
             auto_play_owed: false,
+            edits: Vec::new(),
             joins: HashMap::new(),
             moved_from: HashMap::new(),
             rejoined: HashMap::new(),
@@ -4482,6 +4489,8 @@ async fn session<M: Mic, S: Speaker>(
         }
     };
 
+    // What the last connection had not saved yet.
+    let edits = std::mem::take(&mut kept.edits);
     let mut s = Session {
         kept,
         resumed,
@@ -4551,7 +4560,7 @@ async fn session<M: Mic, S: Speaker>(
         vault_version: 0,
         vault_loaded: false,
         vault_unread: false,
-        edits: Vec::new(),
+        edits,
         saving: None,
         rooms: HashMap::new(),
         idle: false,
@@ -4940,6 +4949,9 @@ async fn session<M: Mic, S: Speaker>(
     // Whatever was on stops with the connection: our turn, and the turns
     // being heard.
     s.connection_gone();
+    // However it ended, the changes to the lists it had not saved go to
+    // the next connection's.
+    s.kept.edits = std::mem::take(&mut s.edits);
     if let Some((_, at)) = &s.kept.told
         && at.elapsed() > TOLD_BEFORE_CLOSING
     {

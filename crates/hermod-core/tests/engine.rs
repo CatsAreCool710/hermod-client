@@ -5887,6 +5887,60 @@ async fn an_invite_link_lets_in_as_many_people_as_it_says() {
     bo.wait(|e| *e == Event::Secured(den.clone())).await;
 }
 
+/// A change to the lists whose save never reached the server, as the
+/// connection ended, is made again on the next connection: the refused
+/// link is not tried again, and a new one lets Bo in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_the_lost_connection_did_not_save_is_not_lost() {
+    use engine::LinkTerms;
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    // Keys kept, so Bo comes back as the same device.
+    let dir = tempfile::tempdir().unwrap();
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut bo = Client::with_keys(&hub.addr, "Bo", &dir.path().join("bo.db")).await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    let (short, _) = invite_link(
+        &mut kim,
+        "Den",
+        LinkTerms {
+            expires_in: Some(1),
+            ..LinkTerms::default()
+        },
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+
+    // Refused, and the save that drops the link from Bo's lists is lost
+    // with the connection.
+    hub.loses_save_after_refusal_of("Bo");
+    bo.send(Command::JoinLink(short));
+    bo.wait_say("This invite link has expired. Ask one of the Admins of Den for a new one.")
+        .await;
+    bo.wait_up_to(LOGIN_WAIT, |e| *e == Event::Reconnecting)
+        .await;
+    bo.wait_up_to(
+        LOGIN_WAIT,
+        |e| matches!(e, Event::Say(t) if t == engine::RECONNECTED),
+    )
+    .await;
+
+    // Back, Bo's device does not try the refused link again, and a new
+    // one lets Bo in.
+    let (link, _) = invite_link(&mut kim, "Den", LinkTerms::default()).await;
+    bo.send(Command::JoinLink(link));
+    bo.wait(|e| {
+        assert!(
+            !matches!(e, Event::Say(t) if t.contains("expired")),
+            "the refused link was tried again: {e:?}"
+        );
+        *e == Event::Secured(den.clone())
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn invite_links_are_listed_and_revoked() {
     use engine::LinkTerms;

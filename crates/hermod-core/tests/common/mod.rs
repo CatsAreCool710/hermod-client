@@ -1238,6 +1238,11 @@ struct Rogue {
     spoils_history_to: Option<(String, bool)>,
     /// The accounts that said a history bundle was bad, in lower case.
     bad_bundles_from: Vec<String>,
+    /// The account whose first save of its lists after a join ticket of
+    /// its was refused it drops, cutting the connection, as a server
+    /// that went down before it saved; in lower case, and whether a
+    /// ticket was refused yet.
+    loses_save_after_refusal: Option<(String, bool)>,
     /// The accounts it passed a part of a history bundle to, in lower
     /// case, once for each part.
     bundles_to: Vec<String>,
@@ -1332,6 +1337,12 @@ impl RogueHub {
     /// (`limits`) in the first room only: the rest are dropped.
     pub fn tells_limits_once_to(&self, account: &str) {
         self.state.lock().unwrap().limits_once_to = Some((account.to_lowercase(), false));
+    }
+
+    /// Once a join ticket of `account`'s is refused, its next save of
+    /// its lists never reaches the server: the connection ends instead.
+    pub fn loses_save_after_refusal_of(&self, account: &str) {
+        self.state.lock().unwrap().loses_save_after_refusal = Some((account.to_lowercase(), false));
     }
 
     /// From here on `account`'s devices are not told of new rules.
@@ -1769,6 +1780,15 @@ async fn rogue_connection(
                         }
                     }
                 };
+                if let Message::Text(text) = &message
+                    && let Ok(ClientMessage::VaultPut { .. }) = ClientMessage::from_json(text.as_str())
+                {
+                    let mut st = state.lock().unwrap();
+                    if matches!(&st.loses_save_after_refusal, Some((who, true)) if *who == account) {
+                        st.loses_save_after_refusal = None;
+                        break;
+                    }
+                }
                 match &message {
                     Message::Text(text) => match ClientMessage::from_json(text.as_str()) {
                         Ok(ClientMessage::Room {
@@ -1964,6 +1984,16 @@ async fn rogue_connection(
                         .unwrap()
                         .devices
                         .push((account.clone(), inject.clone()));
+                }
+                if let Message::Text(text) = &message
+                    && let Ok(ServerMessage::Room {
+                        event: RoomEvent::TicketRefused { .. },
+                    }) = ServerMessage::from_json(text.as_str())
+                    && let Some((who, refused)) =
+                        &mut state.lock().unwrap().loses_save_after_refusal
+                    && *who == account
+                {
+                    *refused = true;
                 }
                 if state.lock().unwrap().never_ends_talks_for.as_deref() == Some(account.as_str()) {
                     match &message {
