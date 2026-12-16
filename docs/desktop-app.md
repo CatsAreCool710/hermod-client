@@ -324,7 +324,8 @@ Each conversation section lists its conversations in the order
 **Conversations** > **Sort and show...** (Ctrl+J), **Sort and show...**
 in a conversation's menu, or the **Sort and show** button under each
 conversation list opens a menu at the list. The button's name says what
-is in force, as in "Sort and show: by name, online only". The menu has:
+is in force, as in "Sort and show: by name, unread first, unread
+only". The menu has:
 
 - The order, one checked: **In the order added** (to start with), **By
   name**, **Online first, then by name**, or **Most recent first**.
@@ -332,11 +333,18 @@ is in force, as in "Sort and show: by name, online only". The menu has:
   changes the order that counts here: your account's, on every device,
   or this device's own while it keeps one. The app says which, as in
   "Lists sorted by name on every device of your account."
-- **Show all** (to start with) or **Show online only**, for the section
-  shown: only the contacts who are online, and the channels with anyone
-  else online. The conversation you have selected stays in the list
+- **Unread first**: off to start with. After the pinned ones, the
+  conversations with anything unread or missed come first, each group in
+  the order chosen. What is unread is the same on all your devices. Like
+  the order, it changes your account's, or this device's own while it
+  keeps one.
+- **Show all** (to start with), **Show unread only** (Ctrl+U, which also
+  turns it off again from anywhere) or **Show online only**, for the
+  section shown: only the conversations with anything unread or missed,
+  or only the contacts who are online and the channels with anyone else
+  online. The conversation you have selected stays in the list
   until you move off it. It holds on this computer until Hermod starts
-  again; it is a view, not a setting. The app says "Showing online only
+  again; it is a view, not a setting. The app says "Showing unread only
   in Contacts. 3 conversations."
 - **Use this order on this device only**: off to start with. On, this
   computer keeps an order of its own, starting from your account's;

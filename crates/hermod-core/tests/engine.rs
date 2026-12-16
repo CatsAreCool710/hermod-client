@@ -2812,7 +2812,8 @@ async fn pins_and_the_sort_order_put_the_lists_in_order() {
             e,
             Event::Sort {
                 account: SortOrder::Name,
-                here: None
+                here: None,
+                ..
             }
         )
     })
@@ -2842,7 +2843,8 @@ async fn pins_and_the_sort_order_put_the_lists_in_order() {
             e,
             Event::Sort {
                 account: SortOrder::Name,
-                here: Some(SortOrder::Added)
+                here: Some(SortOrder::Added),
+                ..
             }
         )
     })

@@ -813,7 +813,11 @@ pub enum Input {
     TalkTo(Target),
     Stop,
     Go(Target),
-    List,
+    /// The conversations, numbered; with `unread_only`, only those with
+    /// anything unread or missed, keeping their numbers.
+    List {
+        unread_only: bool,
+    },
     Help,
     /// Straight to the engine.
     Engine(Command),
@@ -1798,6 +1802,15 @@ pub fn security_lines(event: &SecurityEvent) -> String {
     }
 }
 
+/// Whether anything waits in `target`: unread messages or missed voice
+/// messages, by the engine's counts.
+pub fn waiting(target: &Target, missed: &[(Target, u32)], unread: &[(Target, u32)]) -> bool {
+    missed
+        .iter()
+        .chain(unread)
+        .any(|(t, n)| t == target && *n > 0)
+}
+
 /// What a line is read against.
 pub struct Context<'a> {
     pub items: &'a [Item],
@@ -1818,7 +1831,7 @@ Channels: channel create NAME creates an invite-only channel: only those invited
   channel disconnect [CHANNEL] stops everything from a channel on all your devices while you stay a member: no voice, no messages and no notifications come from it, and you do not count among those who can hear. channel connect [CHANNEL] opens it again, and what was said meanwhile comes from its history.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
-Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. contact link makes a link that lets 1 person send you a contact request for 7 days, whatever requests you take otherwise; contact link create takes expires, uses and label as channel link create does; contact link list lists your open contact links; contact link revoke N or contact link revoke all ends them. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server, and what they say or write in any channel is not played, shown or kept; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report [NAME] reports someone, by name or address, to your server's Admins; channel report [in CHANNEL] reports a channel. history report shows them what was said. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. sort added, name, online or recent orders the lists on every device, as settings set sort does; sort here NAME does it on this device only, and sort here account follows the account's again. sort alone, or sort here, says which order is in force.
+Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. contact link makes a link that lets 1 person send you a contact request for 7 days, whatever requests you take otherwise; contact link create takes expires, uses and label as channel link create does; contact link list lists your open contact links; contact link revoke N or contact link revoke all ends them. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server, and what they say or write in any channel is not played, shown or kept; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report [NAME] reports someone, by name or address, to your server's Admins; channel report [in CHANNEL] reports a channel. history report shows them what was said. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. sort added, name, online or recent orders the lists on every device, as settings set sort does; sort here NAME does it on this device only, and sort here account follows the account's again. sort alone, or sort here, says which order is in force. sort unread on puts the conversations with anything unread or missed first, after the pinned ones; sort unread off stops that. list unread lists only those.
 History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history play N plays voice message N of the history last shown, downloading it first if it is not on this device. history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N reports whoever sent item N to your server's Admins, with that item and up to 4 earlier ones of theirs; history report N N N sends exactly those items. Words go as plain text and voice messages as plain recordings, never as signed messages. After any report command, add as and what happened (spam, harassment, hate, sexual, impersonation, illegal or other), then note and your own words. A report stays on your server. For someone, or a conversation, on another server, pass-on lets your server's Admins pass it on to that server's Admins, named lets your name be passed on with it, and with-note your note; no-recordings leaves recordings out. In a channel, admins also sends the words to the channel's Admins without your name, and admins-named with it. block also blocks the person when the report is sent. The report is shown first: yes sends it. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. History on this device has no time limit: settings set history-messages, history-voice-messages and history-megabytes set how much it keeps. contact keep [NAME] none, day, week, month or all sets how long the server keeps a contact conversation's messages and voice (channel keep for a channel's Admins); days of messages and hours of voice also work, as in contact keep Sam 7 24. history keep does the same for either. account keep says Keep on the server for, how long your server keeps your history in every conversation, for your devices to catch up and for a new device to take on; account keep none, day, week, month or all changes it, within what your server keeps. history mine is the same.
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Hermod link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover restores keys on an unlinked device with your recovery key's twelve words: hermod-cli asks for them without showing them, and hermod-tui takes them after the command. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account keep says or sets Keep on the server for (see History). account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the Admins have not resolved it. account reports drafts lists the reports that were not sent, which this device keeps; account reports draft N reads one again and sends it, and account reports draft delete N deletes it.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys shows the same, passkeys included; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
@@ -1942,6 +1955,15 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
         "block" | "unblock" | "blocked" => return blocking(&word, rest),
         "listen" | "listening" => return listening(rest),
         "scan" => return scanning(rest, ctx),
+        // Unread first: sort unread on or off.
+        "sort" if split_word(rest).0 == "unread" => {
+            let value = split_word(rest).1.trim().to_string();
+            return Input::Settings(if value.is_empty() {
+                crate::settings::Ask::Get("unread-first".into())
+            } else {
+                crate::settings::Ask::Set("unread-first".into(), value)
+            });
+        }
         // Sort and show's order: sort NAME for the account, sort here
         // NAME for this device only, sort here account to follow the
         // account again.
@@ -2072,7 +2094,14 @@ fn command(group: &str, word: &str, rest: &str, ctx: &Context) -> Input {
         }
         "" | "talk" | "t" => Input::Toggle,
         "stop" | "s" => Input::Stop,
-        "list" | "l" | "ls" => Input::List,
+        "list" | "l" | "ls" => match rest.trim().to_lowercase().as_str() {
+            "" | "all" => Input::List { unread_only: false },
+            "unread" | "waiting" => Input::List { unread_only: true },
+            _ => Input::Say(
+                "Type list, or list unread for only the conversations with something unread or missed."
+                    .into(),
+            ),
+        },
         "help" | "h" | "?" => Input::Help,
         "quit" | "exit" | "q" => Input::Quit,
         "login" => Input::Login,
@@ -4286,6 +4315,19 @@ mod tests {
             ask("sort here account"),
             Ask::Set("sort-here".into(), "account".into())
         );
+        assert_eq!(
+            ask("sort unread on"),
+            Ask::Set("unread-first".into(), "on".into())
+        );
+        assert_eq!(ask("sort unread"), Ask::Get("unread-first".into()));
+        assert!(matches!(
+            parse("list unread", &ctx),
+            Input::List { unread_only: true }
+        ));
+        assert!(matches!(
+            parse("list", &ctx),
+            Input::List { unread_only: false }
+        ));
     }
 
     #[test]

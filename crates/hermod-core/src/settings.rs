@@ -104,6 +104,12 @@ pub const SETTINGS: &[Setting] = &[
         account: true,
     },
     Setting {
+        name: "unread-first",
+        about: "After the pinned conversations, those with anything unread or missed come first, each group in the sort order. It changes this device's own while it keeps its own order (sort-here), or else the account's.",
+        values: "on or off",
+        account: true,
+    },
+    Setting {
         name: "sort-here",
         about: "How the conversation lists are ordered on this device, whatever the account says.",
         values: "added, name, online or recent, or account to follow the account's",
@@ -287,6 +293,8 @@ pub struct Values {
     pub keep_most: Retention,
     pub sort: SortOrder,
     pub sort_here: Option<SortOrder>,
+    /// Unread first, as it counts here.
+    pub unread_first: bool,
     pub say_listeners: bool,
     pub say_servers: bool,
     pub voice_ahead: bool,
@@ -309,6 +317,7 @@ impl Default for Values {
             keep_most: Retention::ANY,
             sort: SortOrder::default(),
             sort_here: None,
+            unread_first: false,
             say_listeners: true,
             say_servers: false,
             voice_ahead: true,
@@ -457,6 +466,7 @@ impl Values {
                     |c| c.word.to_string(),
                 ),
             "sort" => self.sort.name().into(),
+            "unread-first" => shown(self.unread_first).into(),
             "sort-here" => self.sort_here.map_or("account", SortOrder::name).into(),
             "say-listeners" => shown(self.say_listeners).into(),
             "say-servers" => shown(self.say_servers).into(),
@@ -599,6 +609,10 @@ impl Values {
             "sort" => {
                 self.sort = SortOrder::named(value).ok_or_else(bad)?;
                 Change::Engine(Command::SetSort(self.sort))
+            }
+            "unread-first" => {
+                self.unread_first = on_off(value).ok_or_else(bad)?;
+                Change::Engine(Command::SetUnreadFirst(self.unread_first))
             }
             "sort-here" => {
                 self.sort_here =

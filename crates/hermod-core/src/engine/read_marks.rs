@@ -701,6 +701,10 @@ impl<M: super::Mic, S: super::Speaker> Session<'_, M, S> {
             .filter_map(|(id, n)| Some((self.conversation_of(&id)?, n)))
             .collect();
         self.emit(Event::Unread(counts));
+        // Unread first moves what now waits, or no longer does.
+        if self.unread_first_here() {
+            self.lists_changed();
+        }
     }
 
     /// The conversation the person has in front of them, if any: what

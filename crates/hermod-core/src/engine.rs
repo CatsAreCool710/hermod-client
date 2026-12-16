@@ -755,6 +755,11 @@ pub enum Command {
     /// This device's own order, which counts instead of the account's;
     /// `None` follows the account's again.
     SetLocalSort(Option<SortOrder>),
+    /// Unread first: after the pinned ones, conversations with anything
+    /// unread or missed come first, each group in the order chosen. It
+    /// changes the order that counts here: this device's own while it
+    /// keeps one, or else the account's.
+    SetUnreadFirst(bool),
     /// Mute or unmute a conversation's voices: turns there are dropped
     /// unheard. A contact's is their voice everywhere, channels included.
     SetVoiceMuted(Target, bool),
@@ -1435,6 +1440,9 @@ pub enum Event {
     Sort {
         account: SortOrder,
         here: Option<SortOrder>,
+        /// Unread first, as it counts here.
+        #[serde(default)]
+        unread_first: bool,
     },
     /// A link to a channel, to copy or show. For an invite-only channel
     /// it holds the channel's key and a join ticket, and `about` says
@@ -2527,6 +2535,10 @@ struct Vault {
     /// How the lists are ordered, after the pinned conversations.
     #[serde(default)]
     sort: SortOrder,
+    /// Unread first: conversations with anything unread or missed come
+    /// before the rest, after the pinned ones.
+    #[serde(default)]
+    unread_first: bool,
     /// The test contact Echo was taken off the contacts list; adding a
     /// contact named echo brings it back.
     #[serde(default)]
@@ -3510,8 +3522,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     local_pins: HashMap<String, bool>,
     /// This device's own order for the lists, if it has one.
     local_sort: Option<SortOrder>,
+    /// This device's own Unread first, while it keeps its own order.
+    local_unread_first: Option<bool>,
     /// The order last told the app, to tell it again only on a change.
-    sort_told: Option<(SortOrder, Option<SortOrder>)>,
+    sort_told: Option<(SortOrder, Option<SortOrder>, bool)>,
     /// `profiles`, `spoke` or the pins and order changed and are to be
     /// kept.
     people_changed: bool,
@@ -4845,6 +4859,7 @@ async fn session<M: Mic, S: Speaker>(
         keys_changed_in: HashMap::new(),
         local_pins: HashMap::new(),
         local_sort: None,
+        local_unread_first: None,
         sort_told: None,
         people_changed: false,
         group_accounts: HashMap::new(),
@@ -10624,6 +10639,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 out
             }
             Command::SetLocalSort(order) => {
+                // This device's own order starts with the account's
+                // Unread first, and following the account again drops it.
+                self.local_unread_first = match order {
+                    Some(_) => self.local_unread_first.or(Some(self.vault.unread_first)),
+                    None => None,
+                };
                 self.local_sort = order;
                 self.people_changed = true;
                 self.say(match order {
@@ -10635,6 +10656,27 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 });
                 self.lists_changed();
                 Vec::new()
+            }
+            Command::SetUnreadFirst(on) => {
+                let out = if self.local_sort.is_some() {
+                    self.local_unread_first = Some(on);
+                    self.people_changed = true;
+                    Vec::new()
+                } else {
+                    self.edit(move |v| v.unread_first = on)
+                };
+                let whose = if self.local_sort.is_some() {
+                    "on this device"
+                } else {
+                    "on every device of your account"
+                };
+                self.say(if on {
+                    format!("Unread first, {whose}.")
+                } else {
+                    format!("Unread no longer first, {whose}.")
+                });
+                self.lists_changed();
+                out
             }
             Command::SetLocalVolume(to, percent) => {
                 self.set_local_volume(to, percent.map(|p| p.min(hermod_proto::MAX_VOLUME)));

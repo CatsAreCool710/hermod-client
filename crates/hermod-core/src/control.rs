@@ -96,6 +96,7 @@ pub fn allowed(command: &Command) -> bool {
             | Command::SetLocalPinned(..)
             | Command::SetSort(_)
             | Command::SetLocalSort(_)
+            | Command::SetUnreadFirst(_)
             | Command::SetDeafened(_)
             | Command::SetVox(_)
             | Command::UseDevices { .. }
@@ -1425,6 +1426,7 @@ mod tests {
         let sort = Event::Sort {
             account: hermod_proto::SortOrder::Name,
             here: None,
+            unread_first: false,
         };
         for event in [
             requests("sam"),

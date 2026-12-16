@@ -110,6 +110,10 @@ const ID_SHOW_ONLINE: i32 = 1166;
 const ID_SORT_HERE_ONLY: i32 = 1167;
 /// Opens Settings at Output, where this computer's voice downloads are.
 const ID_SETTINGS_OUTPUT: i32 = 1168;
+const ID_SHOW_UNREAD: i32 = 1169;
+const ID_UNREAD_FIRST: i32 = 1170;
+/// Ctrl+U: Show unread only in the section shown, or everyone again.
+const ID_TOGGLE_UNREAD: i32 = 1171;
 const ID_CLEAR_HISTORY: i32 = 1049;
 const ID_CLEAR_ALL_HISTORY: i32 = 1050;
 const ID_CH_KEEP: i32 = 1052;
@@ -254,7 +258,7 @@ const QUIT_ARGUMENT: &str = "--quit";
 const KEYS_HELP: &str = "Ctrl+T starts talking, and Ctrl+T again stops, from anywhere in the window. Ctrl+R talks to whoever talked last. Ctrl+Shift+O hears only the selected contact (solo), and again hears everyone.\n\
 Ctrl+E selects Echo, the test contact that plays back what you say.\n\
 Each section has its own menu, after Conversations, with its own keys. Ctrl+N makes something new in the section shown: on Contacts it adds a contact, and on Private channels it creates a private channel; on Public channels and Local channels it creates one of those, if the server lets you. Ctrl+F on Public channels and Local channels finds channels to join, and Ctrl+B on Requests lists the people and servers you blocked. Ctrl+Shift+N creates a channel of any kind you may, from anywhere. Ctrl+Shift+A joins an existing channel. Ctrl+K adds a contact. Ctrl+Shift+I invites a contact to the selected channel. Ctrl+Shift+J shows contact requests and invites waiting.\n\
-Ctrl+D leaves the selected channel or removes the selected contact. Ctrl+I gives the selected channel's information. Ctrl+W announces who is online in the selected channel. Ctrl+Shift+W lists who can hear the selected conversation, from its encryption, and whether each is verified. Ctrl+Shift+U mutes or unmutes its notifications (messages and nudges); Ctrl+Shift+E marks everything waiting, in every conversation, as read and heard on all your devices, and Ctrl+Shift+Z undoes that within 10 seconds; Conversations, Mute voice mutes its voice. Ctrl+Shift+T pins it to the top of the list. Ctrl+Shift+G opens its Conversation settings: its pin, notifications, voice, volume and history, for your account and on this computer. Ctrl+J opens Sort and show: how the lists are sorted, on every device or this one, and whether the section shown shows only who is online. Ctrl+Shift+D deafens you: you hear no one until you press it again. Ctrl+Shift+H turns voice activity on or off: talking starts when you speak and stops when you go quiet. The Applications key or Shift+F10 on the conversation list opens its menu. Your conversations are in the sections of the sidebar: Contacts, Private channels, Public channels and Local channels. Requests holds what waits for your answer, and Reports is for the server's staff. Ctrl+1 to Ctrl+6 go to a section. Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous section. F6 and Shift+F6 move between the sections, the list of the section shown and the history. In the sections, the arrow keys choose a section and the focus stays there; Enter or Tab goes into its list. Each section keeps its own selected row, and the selected row of the conversation section shown last is the one you talk to.\n\
+Ctrl+D leaves the selected channel or removes the selected contact. Ctrl+I gives the selected channel's information. Ctrl+W announces who is online in the selected channel. Ctrl+Shift+W lists who can hear the selected conversation, from its encryption, and whether each is verified. Ctrl+Shift+U mutes or unmutes its notifications (messages and nudges); Ctrl+Shift+E marks everything waiting, in every conversation, as read and heard on all your devices, and Ctrl+Shift+Z undoes that within 10 seconds; Conversations, Mute voice mutes its voice. Ctrl+Shift+T pins it to the top of the list. Ctrl+Shift+G opens its Conversation settings: its pin, notifications, voice, volume and history, for your account and on this computer. Ctrl+J opens Sort and show: how the lists are sorted, on every device or this one, unread first, and whether the section shown shows everyone, only those with anything unread or missed, or only who is online. Ctrl+U shows unread only in the section shown, and again shows everyone. Ctrl+Shift+D deafens you: you hear no one until you press it again. Ctrl+Shift+H turns voice activity on or off: talking starts when you speak and stops when you go quiet. The Applications key or Shift+F10 on the conversation list opens its menu. Your conversations are in the sections of the sidebar: Contacts, Private channels, Public channels and Local channels. Requests holds what waits for your answer, and Reports is for the server's staff. Ctrl+1 to Ctrl+6 go to a section. Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous section. F6 and Shift+F6 move between the sections, the list of the section shown and the history. In the sections, the arrow keys choose a section and the focus stays there; Enter or Tab goes into its list. Each section keeps its own selected row, and the selected row of the conversation section shown last is the one you talk to.\n\
 Ctrl+Shift+V shows the safety words to compare with the selected contact, to verify them.\n\
 The message field is under the history, while a conversation is selected: type and press Enter to send. Ctrl+M goes to it. Replying to a message in the history puts its reply in the field; Escape there makes it a message again. Ctrl+G nudges the selected contact, or the selected channel for its staff.\n\
 Ctrl+P plays the missed voice messages of the selected conversation; Ctrl+Shift+P plays the last one again; Ctrl+Shift+X stops playing. Ctrl+Shift+R reads the newest unread message.\n\
@@ -497,9 +501,11 @@ struct App {
     items: [Vec<Item>; 6],
     /// Each section's conversations before Sort and show's filter.
     all_items: [Vec<Item>; 6],
-    /// Each section's Show online only, on this computer until Hermod
-    /// starts again: a view, not a setting.
-    online_only: [bool; 6],
+    /// What each section shows, on this computer until Hermod starts
+    /// again: a view, not a setting.
+    show: [Show; 6],
+    /// Unread first, as it counts here.
+    unread_first: bool,
     /// The rows of the Requests section.
     requests: Vec<Request>,
     /// The sections in the sidebar, in order.
@@ -2018,9 +2024,14 @@ impl App {
                     bar.check_item(ID_VOX, on);
                 }
             }
-            Event::Sort { account, here } => {
+            Event::Sort {
+                account,
+                here,
+                unread_first,
+            } => {
                 self.sort = account;
                 self.sort_here = here;
+                self.unread_first = unread_first;
                 self.show_sort_state();
             }
             Event::ServerLists { local } => {
@@ -2169,10 +2180,12 @@ impl App {
             Event::Missed(counts) => {
                 self.missed = counts.into_iter().collect();
                 self.relabel();
+                self.refilter_unread();
             }
             Event::Unread(counts) => {
                 self.unread = counts.into_iter().collect();
                 self.relabel();
+                self.refilter_unread();
             }
             Event::Nudged { .. }
             | Event::Announcement { .. }
@@ -2445,25 +2458,36 @@ impl App {
             .and_then(|i| self.items[tab].get(i as usize))
             .map(Item::target);
         self.all_items[tab] = items.clone();
-        // Show online only keeps the selected conversation, so the row
-        // you are on never goes from under you.
-        let items: Vec<Item> = if self.online_only[tab] {
-            items
-                .into_iter()
-                .filter(|i| item_online(i) || Some(i.target()) == keep)
-                .collect()
-        } else {
-            items
-        };
+        // A filter keeps the selected conversation, so the row you are
+        // on never goes from under you.
+        let show = self.show[tab];
+        let items: Vec<Item> = items
+            .into_iter()
+            .filter(|i| {
+                let target = i.target();
+                Some(&target) == keep.as_ref()
+                    || match show {
+                        Show::All => true,
+                        Show::Online => item_online(i),
+                        Show::Unread => {
+                            self.unread.get(&target).is_some_and(|n| *n > 0)
+                                || self.missed.get(&target).is_some_and(|n| *n > 0)
+                        }
+                    }
+            })
+            .collect();
         let mut labels: Vec<String> = items.iter().map(|i| self.row_label(i)).collect();
         if let Some(section) = Section::at(tab).filter(|_| labels.is_empty()) {
-            labels.push(if self.online_only[tab] {
-                format!(
+            labels.push(match show {
+                Show::All => section.empty_words().to_string(),
+                Show::Online => format!(
                     "Nobody is online in {}. Sort and show, Ctrl+J, shows everyone.",
                     section.title()
-                )
-            } else {
-                section.empty_words().to_string()
+                ),
+                Show::Unread => format!(
+                    "Nothing unread or missed in {}. Ctrl+U shows everyone.",
+                    section.title()
+                ),
             });
         }
         self.items[tab] = items;
@@ -2485,27 +2509,40 @@ impl App {
         }
     }
 
-    /// Show online only, or everyone, in the section shown.
-    fn set_online_only(&mut self, on: bool) {
+    /// What the section shown shows: everyone, those with anything
+    /// unread or missed, or those online.
+    fn set_show(&mut self, show: Show) {
         let tab = self.conversations.index();
-        self.online_only[tab] = on;
+        self.show[tab] = show;
         let items = self.all_items[tab].clone();
         self.fill(tab, items);
         self.show_sort_state();
         let title = self.conversations.title();
         let count = self.items[tab].len();
-        self.say(&if on {
-            format!(
-                "Showing online only in {title}. {count} {}.",
-                if count == 1 {
-                    "conversation"
-                } else {
-                    "conversations"
-                }
-            )
-        } else {
-            format!("Showing all conversations in {title}.")
+        let count = format!(
+            "{count} {}",
+            if count == 1 {
+                "conversation"
+            } else {
+                "conversations"
+            }
+        );
+        self.say(&match show {
+            Show::All => format!("Showing all conversations in {title}."),
+            Show::Online => format!("Showing online only in {title}. {count}."),
+            Show::Unread => format!("Showing unread only in {title}. {count}."),
         });
+    }
+
+    /// Unread or missed counts changed: a section showing unread only
+    /// follows them.
+    fn refilter_unread(&mut self) {
+        for tab in 0..self.show.len() {
+            if self.show[tab] == Show::Unread {
+                let items = self.all_items[tab].clone();
+                self.fill(tab, items);
+            }
+        }
     }
 
     /// Sort and show's state in `section`, for its button.
@@ -2515,8 +2552,13 @@ impl App {
         if self.sort_here.is_some() {
             words.push_str(", on this device only");
         }
-        if self.online_only[section.index()] {
-            words.push_str(", online only");
+        if self.unread_first {
+            words.push_str(", unread first");
+        }
+        match self.show[section.index()] {
+            Show::All => {}
+            Show::Online => words.push_str(", online only"),
+            Show::Unread => words.push_str(", unread only"),
         }
         words
     }
@@ -3863,8 +3905,31 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
         }
         ID_SETTINGS_OUTPUT => settings::settings_dialog_at(app, 2),
         ID_SORT_SHOW => sort_show_menu(app),
-        ID_SHOW_ALL => app.borrow_mut().set_online_only(false),
-        ID_SHOW_ONLINE => app.borrow_mut().set_online_only(true),
+        ID_SHOW_ALL => app.borrow_mut().set_show(Show::All),
+        ID_SHOW_ONLINE => app.borrow_mut().set_show(Show::Online),
+        ID_SHOW_UNREAD => app.borrow_mut().set_show(Show::Unread),
+        // Ctrl+U: unread only, or everyone again.
+        ID_TOGGLE_UNREAD => {
+            let mut a = app.borrow_mut();
+            if !a.conversations.holds_conversations() {
+                return;
+            }
+            let now = a.show[a.conversations.index()];
+            a.set_show(if now == Show::Unread {
+                Show::All
+            } else {
+                Show::Unread
+            });
+        }
+        ID_UNREAD_FIRST => {
+            let a = app.borrow();
+            if !a.logged_in() {
+                drop(a);
+                app.borrow_mut().say("Log in first.");
+                return;
+            }
+            a.send(Command::SetUnreadFirst(!a.unread_first));
+        }
         // The device's own order starts from the account's; off follows
         // the account again. The engine says which.
         ID_SORT_HERE_ONLY => {
@@ -3901,6 +3966,14 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
     }
 }
 
+/// What a conversation section shows: a view, not a setting.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Show {
+    All,
+    Unread,
+    Online,
+}
+
 /// Whether a conversation counts as online for Show online only: a
 /// contact who is, or a channel with anyone else online in it.
 fn item_online(item: &Item) -> bool {
@@ -3935,8 +4008,18 @@ fn sort_show_items(app: &App) -> Menu {
         );
     }
     let menu = menu
+        .append_check_item(
+            ID_UNREAD_FIRST,
+            "&Unread first",
+            "After the pinned ones, the conversations with anything unread or missed come first",
+        )
         .append_separator()
         .append_radio_item(ID_SHOW_ALL, "Show &all", "Every conversation in this section")
+        .append_radio_item(
+            ID_SHOW_UNREAD,
+            "Show unrea&d only\tCtrl+U",
+            "Only the conversations with anything unread or missed, in this section, until Hermod starts again",
+        )
         .append_radio_item(
             ID_SHOW_ONLINE,
             "Show onl&ine only",
@@ -3952,9 +4035,11 @@ fn sort_show_items(app: &App) -> Menu {
     for (i, o) in hermod_proto::SortOrder::ALL.iter().enumerate() {
         menu.check_item(ID_SORT_ORDER + i as i32, *o == order);
     }
-    let online = app.online_only[app.conversations.index()];
-    menu.check_item(ID_SHOW_ALL, !online);
-    menu.check_item(ID_SHOW_ONLINE, online);
+    let show = app.show[app.conversations.index()];
+    menu.check_item(ID_UNREAD_FIRST, app.unread_first);
+    menu.check_item(ID_SHOW_ALL, show == Show::All);
+    menu.check_item(ID_SHOW_UNREAD, show == Show::Unread);
+    menu.check_item(ID_SHOW_ONLINE, show == Show::Online);
     menu.check_item(ID_SORT_HERE_ONLY, app.sort_here.is_some());
     menu
 }
@@ -5774,8 +5859,13 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_item(
             ID_SORT_SHOW,
-            "&Sort and show...\tCtrl+J",
-            "How the lists are sorted, on every device or this one, and whether the section shown shows only who is online",
+            "Sort and show...\tCtrl+J",
+            "How the lists are sorted, on every device or this one, unread first, and what the section shown shows",
+        )
+        .append_item(
+            ID_TOGGLE_UNREAD,
+            "Show unread only, or everyone\tCtrl+U",
+            "Only the conversations with anything unread or missed in the section shown, or all of them again",
         )
         .append_check_item(
             ID_PIN,
@@ -6725,7 +6815,8 @@ fn main() {
             events_tx,
             items: Default::default(),
             all_items: Default::default(),
-            online_only: [false; 6],
+            show: [Show::All; 6],
+            unread_first: false,
             requests: Vec::new(),
             sections: Vec::new(),
             section: Section::Contacts,

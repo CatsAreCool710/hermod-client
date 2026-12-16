@@ -736,7 +736,9 @@ echo brings it back." The lists' order is set with `sort` (`added`,
 `name`, `online` or `recent`) on every device, as `settings set sort`
 does, or `sort here NAME` on this computer only; `sort here account`
 follows the account's order again. `sort` alone, or `sort here`, says
-which is in force. See [verifying
+which is in force. `sort unread on` puts the conversations with anything
+unread or missed first, after the pinned ones, and `sort unread off`
+stops that; `list unread` lists only those, with their usual numbers. See [verifying
 contacts](keys-and-devices.md#verifying-contacts).
 
 ### history

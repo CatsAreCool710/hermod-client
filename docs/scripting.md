@@ -172,6 +172,7 @@ An item's `id` is its number on this computer, from an `Item` or
 | `{"SetLocalPinned":[TARGET,true]}` | Pins it on this computer only, or not; `null` follows the account's. |
 | `{"SetSort":"added"}` | Orders the lists on every device: `added`, `name`, `online_first` or `recent`. `added` is the order to start with. |
 | `{"SetLocalSort":"name"}` | Orders them on this computer only; `null` follows the account's. |
+| `{"SetUnreadFirst":true}` | Puts the conversations with anything unread or missed first, after the pinned ones: on this computer while it keeps its own order, or else on every device. |
 | `{"ChannelStaff":"Lobby"}` | Asks for a channel's staff and rules, as a `ChannelStaff` event, and says nothing. |
 | `{"Report":{"who":"sam@example.org","conversation":TARGET,"reason":"...","quoted":"..."}}` | Tells the server's moderators about someone. `conversation` and `quoted` are optional. |
 
@@ -354,7 +355,7 @@ as `{"Say":"..."}`.
 | `LocalAccount` | Whether your account is local to its server: `on`, `locked` (the server's admins set it) and `domain`. |
 | `PlayMissed` | Whether missed voice messages from contacts play by themselves: `true` or `false`. |
 | `Deafened`, `Vox` | Whether you are deafened, and whether voice activity is on: `true` or `false`. |
-| `Sort` | How the lists are ordered: `account`, and `here` for this computer's own order, or `null`. |
+| `Sort` | How the lists are ordered: `account`, and `here` for this computer's own order, or `null`; `unread_first` when Unread first counts here. |
 | `Talking` | Whether you are talking: `on`, `to` and `scripted`. |
 | `TalkTargets` | Where talking goes: `mode`, `selected`, `last_heard`, and `held`, the channel the push-to-talk key talks to for now while you scan or talk back. |
 | `Listening` | How your account listens to its channels: `mode`, `scan`, `priority`, `hold`, `talk_back` and `announce`. |

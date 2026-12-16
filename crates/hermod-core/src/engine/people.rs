@@ -180,6 +180,9 @@ pub(super) struct Kept {
     /// This device's own order for the lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sort: Option<SortOrder>,
+    /// This device's own Unread first, with its own order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unread_first: Option<bool>,
     /// The devices on each account's signed device list as this device
     /// last saw it: its own and its contacts', to tell new ones.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -205,6 +208,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.keys_changed_in = kept.changed.into_iter().collect();
         self.local_pins = kept.pins.into_iter().collect();
         self.local_sort = kept.sort;
+        self.local_unread_first = kept.unread_first;
         self.seen_devices = kept.devices;
         Ok(())
     }
@@ -236,6 +240,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 .map(|(k, p)| (k.clone(), *p))
                 .collect(),
             sort: self.local_sort,
+            unread_first: self.local_unread_first,
             devices: self.seen_devices.clone(),
         };
         self.keys
@@ -812,6 +817,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.local_sort.unwrap_or(self.vault.sort)
     }
 
+    /// Whether Unread first counts here: this device's own while it
+    /// keeps its own order, or else the account's.
+    pub(super) fn unread_first_here(&self) -> bool {
+        self.local_unread_first.unwrap_or(self.vault.unread_first)
+    }
+
     /// Puts the lists in display order: the pinned first, then the rest
     /// in the order chosen, Echo always first; and tells the app the
     /// order, if it changed.
@@ -820,15 +831,39 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         channels: &mut [ChannelInfo],
         contacts: &mut [ContactInfo],
     ) {
-        let told = (self.vault.sort, self.local_sort);
+        let told = (self.vault.sort, self.local_sort, self.unread_first_here());
         if self.sort_told != Some(told) {
             self.sort_told = Some(told);
             self.emit(Event::Sort {
                 account: told.0,
                 here: told.1,
+                unread_first: told.2,
             });
         }
         let order = self.sort_here();
+        // What waits to be read or played, per room, only when it is
+        // wanted.
+        let waiting: std::collections::HashSet<String> = if told.2 {
+            let mut rooms: std::collections::HashSet<String> = self
+                .history
+                .unread_counts()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, n)| *n > 0)
+                .map(|(room, _)| room)
+                .collect();
+            rooms.extend(
+                self.history
+                    .missed_counts()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|(_, n)| *n > 0)
+                    .map(|(room, _)| room),
+            );
+            rooms
+        } else {
+            Default::default()
+        };
         // The latest activity per room, only when it is wanted.
         let latest: HashMap<String, i64> = if order == SortOrder::Recent {
             self.history
@@ -843,6 +878,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .iter()
             .map(|c| SortKey {
                 unpinned: !c.is_pinned(),
+                nothing_waiting: told.2 && !waiting.contains(&self.channel_room(&c.name).id()),
                 offline: c.online == 0,
                 latest: latest
                     .get(&self.channel_room(&c.name).id())
@@ -855,6 +891,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .iter()
             .map(|c| SortKey {
                 unpinned: !c.is_pinned(),
+                nothing_waiting: told.2
+                    && !self
+                        .contact(&c.name)
+                        .and_then(|saved| saved.room_key())
+                        .is_some_and(|k| waiting.contains(&k.id())),
                 offline: !c.online,
                 latest: self
                     .contact(&c.name)
@@ -1044,6 +1085,9 @@ pub(super) fn status_bump(v: &mut super::Vault, before: &hermod_proto::Status) {
 struct SortKey {
     /// Not pinned, so after those that are.
     unpinned: bool,
+    /// Under Unread first, nothing unread or missed: after those with
+    /// something.
+    nothing_waiting: bool,
     /// Nobody there online: after those with someone.
     offline: bool,
     /// When the latest message or turn was sent.
@@ -1057,12 +1101,17 @@ struct SortKey {
 fn sort_by_keys<T: Clone>(items: &mut [T], keys: &[SortKey], order: SortOrder) {
     let mut both: Vec<(&SortKey, T)> = keys.iter().zip(items.iter().cloned()).collect();
     both.sort_by(|(a, _), (b, _)| {
-        a.unpinned.cmp(&b.unpinned).then_with(|| match order {
-            SortOrder::Added => std::cmp::Ordering::Equal,
-            SortOrder::Name => a.name.cmp(&b.name),
-            SortOrder::OnlineFirst => a.offline.cmp(&b.offline).then_with(|| a.name.cmp(&b.name)),
-            SortOrder::Recent => b.latest.cmp(&a.latest).then_with(|| a.name.cmp(&b.name)),
-        })
+        a.unpinned
+            .cmp(&b.unpinned)
+            .then(a.nothing_waiting.cmp(&b.nothing_waiting))
+            .then_with(|| match order {
+                SortOrder::Added => std::cmp::Ordering::Equal,
+                SortOrder::Name => a.name.cmp(&b.name),
+                SortOrder::OnlineFirst => {
+                    a.offline.cmp(&b.offline).then_with(|| a.name.cmp(&b.name))
+                }
+                SortOrder::Recent => b.latest.cmp(&a.latest).then_with(|| a.name.cmp(&b.name)),
+            })
     });
     for (slot, (_, item)) in items.iter_mut().zip(both) {
         *slot = item;
@@ -1117,5 +1166,27 @@ mod tests {
         );
         status_bump(&mut v, &before);
         assert_eq!(version(&v), 4);
+    }
+
+    /// Under Unread first, what waits comes after the pinned ones and
+    /// before the rest, each group in the order chosen.
+    #[test]
+    fn unread_first_puts_what_waits_after_the_pinned() {
+        let key = |unpinned, nothing_waiting, name: &str| super::SortKey {
+            unpinned,
+            nothing_waiting,
+            offline: false,
+            latest: 0,
+            name: name.into(),
+        };
+        let keys = [
+            key(true, true, "alpha"),
+            key(true, false, "delta"),
+            key(false, true, "gamma"),
+            key(true, false, "beta"),
+        ];
+        let mut items = ["alpha", "delta", "gamma", "beta"];
+        super::sort_by_keys(&mut items, &keys, SortOrder::Name);
+        assert_eq!(items, ["gamma", "beta", "delta", "alpha"]);
     }
 }

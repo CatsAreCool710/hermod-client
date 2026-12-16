@@ -280,11 +280,11 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
             remote.send(command);
             wait = true;
         }
-        Input::List => {
+        Input::List { unread_only } => {
             // Nothing is chosen for a single command.
             let mut s = state.lock();
             s.current = None;
-            list(&s);
+            list(&s, unread_only);
         }
         Input::Help => {
             let s = state.lock();

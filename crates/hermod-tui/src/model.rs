@@ -1666,7 +1666,7 @@ impl Model {
                 }
                 return actions;
             }
-            Input::List => {
+            Input::List { unread_only } => {
                 if self.items.is_empty() {
                     self.say("No conversations yet.");
                 } else {
@@ -1674,8 +1674,15 @@ impl Model {
                         .items
                         .iter()
                         .enumerate()
+                        .filter(|(_, item)| {
+                            !unread_only
+                                || commands::waiting(&item.target(), &self.missed, &self.unread)
+                        })
                         .map(|(i, item)| format!("{}. {}", i + 1, self.item_label(item)))
                         .collect();
+                    if lines.is_empty() {
+                        self.say("Nothing unread or missed. Type list for every conversation.");
+                    }
                     for line in lines {
                         self.say(line);
                     }
@@ -2029,9 +2036,14 @@ impl Model {
             Event::Blocked { .. } => {}
             Event::Deafened(on) => self.deafened = on,
             Event::Vox(on) => self.vox = on,
-            Event::Sort { account, here } => {
+            Event::Sort {
+                account,
+                here,
+                unread_first,
+            } => {
                 self.settings.sort = account;
                 self.settings.sort_here = here;
+                self.settings.unread_first = unread_first;
             }
             Event::Item {
                 conversation,

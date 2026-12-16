@@ -227,6 +227,8 @@ pub(crate) struct State {
     /// How the lists are ordered: the account's, and this device's own.
     pub(crate) sort: hermod_proto::SortOrder,
     pub(crate) sort_here: Option<hermod_proto::SortOrder>,
+    /// Unread first, as it counts here.
+    pub(crate) unread_first: bool,
     pub(crate) auto_join: bool,
     /// The account is local to its server, as the server last said.
     pub(crate) local_account: bool,
@@ -304,6 +306,7 @@ pub(crate) fn settings(
             keep_most: s.keep_most,
             sort: s.sort,
             sort_here: s.sort_here,
+            unread_first: s.unread_first,
             ..Saved::load().settings()
         }
     };
@@ -1509,7 +1512,7 @@ fn input_loop(
                 state.lock().current = Some(target);
                 tell_selected(&state, &engine);
             }
-            Input::List => list(&state.lock()),
+            Input::List { unread_only } => list(&state.lock(), unread_only),
             Input::Help => {
                 let s = state.lock();
                 out!(
@@ -1767,12 +1770,18 @@ pub(crate) fn missed(s: &State) {
     }
 }
 
-pub(crate) fn list(s: &State) {
+pub(crate) fn list(s: &State, unread_only: bool) {
     if s.items.is_empty() {
         out!("No conversations yet.");
         return;
     }
-    for (i, item) in s.items.iter().enumerate() {
+    let shown =
+        |item: &Item| !unread_only || commands::waiting(&item.target(), &s.missed, &s.unread);
+    if !s.items.iter().any(shown) {
+        out!("Nothing unread or missed. Type list for every conversation.");
+        return;
+    }
+    for (i, item) in s.items.iter().enumerate().filter(|(_, item)| shown(item)) {
         let chosen = if s.current.as_ref() == Some(&item.target()) {
             ", selected"
         } else {
@@ -2276,10 +2285,15 @@ pub(crate) fn on_event(
         Event::Blocked { .. } => {}
         Event::Deafened(on) => state.lock().deafened = on,
         Event::Vox(_) => {}
-        Event::Sort { account, here } => {
+        Event::Sort {
+            account,
+            here,
+            unread_first,
+        } => {
             let mut s = state.lock();
             s.sort = account;
             s.sort_here = here;
+            s.unread_first = unread_first;
         }
         Event::Secured(_) | Event::Linked => {}
         Event::Item {
