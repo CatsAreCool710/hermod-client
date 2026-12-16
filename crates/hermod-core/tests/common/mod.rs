@@ -1268,6 +1268,10 @@ struct Rogue {
     /// that went down before it saved; in lower case, and whether a
     /// ticket was refused yet.
     loses_save_after_refusal: Option<(String, bool)>,
+    /// The account whose read notes it drops, and whose next save of its
+    /// read marks it drops too, cutting the connection: what it read
+    /// reaches nobody on the way; in lower case.
+    loses_marks_of: Option<String>,
     /// The accounts it passed a part of a history bundle to, in lower
     /// case, once for each part.
     bundles_to: Vec<String>,
@@ -1373,6 +1377,12 @@ impl RogueHub {
     /// its lists never reaches the server: the connection ends instead.
     pub fn loses_save_after_refusal_of(&self, account: &str) {
         self.state.lock().unwrap().loses_save_after_refusal = Some((account.to_lowercase(), false));
+    }
+
+    /// `account`'s read notes are dropped, and its next save of its read
+    /// marks never reaches the server: the connection ends instead.
+    pub fn loses_marks_of(&self, account: &str) {
+        self.state.lock().unwrap().loses_marks_of = Some(account.to_lowercase());
     }
 
     /// From here on `account`'s devices are not told of new rules.
@@ -1841,6 +1851,18 @@ async fn rogue_connection(
                         }
                     }
                 };
+                if let Message::Text(text) = &message
+                    && state.lock().unwrap().loses_marks_of.as_deref() == Some(account.as_str())
+                {
+                    match ClientMessage::from_json(text.as_str()) {
+                        Ok(ClientMessage::MarksNote { .. }) => continue,
+                        Ok(ClientMessage::MarksPut { .. }) => {
+                            state.lock().unwrap().loses_marks_of = None;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
                 if let Message::Text(text) = &message
                     && let Ok(ClientMessage::VaultPut { .. }) = ClientMessage::from_json(text.as_str())
                 {

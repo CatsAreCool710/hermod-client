@@ -3749,6 +3749,60 @@ async fn read_and_heard_follow_from_one_device_to_the_other() {
         .await;
 }
 
+/// What a device read while its save of the read marks was lost with
+/// the connection reaches the account's other devices with the next one:
+/// its unsaved marks are made again on top of the copy it loads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mark_whose_save_was_lost_with_the_connection_is_saved_with_the_next() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let phone_store = dir.path().join("phone.db");
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut laptop = Client::with_keys(&hub.addr, "Sam", &dir.path().join("laptop.db")).await;
+    befriend(&mut kim, &mut laptop).await;
+    let mut phone = link_new_device(&server, "Sam", &mut laptop, Some(&phone_store)).await;
+    let to_kim = Target::Contact("Kim".into());
+    let to_sam = Target::Contact("Sam".into());
+    phone
+        .wait_up_to(LOGIN_WAIT, |e| *e == Event::Secured(to_kim.clone()))
+        .await;
+    kim.send(Command::SendMessage {
+        to: to_sam.clone(),
+        text: "hello both".into(),
+        reply_to: None,
+    });
+    for device in [&mut phone, &mut laptop] {
+        let of = to_kim.clone();
+        device
+            .wait_up_to(LOGIN_WAIT, move |e| unread_is(e, &of, 1))
+            .await;
+    }
+
+    // The phone is away. Read on the laptop, whose save is lost as its
+    // connection ends.
+    close(&mut phone).await;
+    hub.loses_marks_of("Sam");
+    laptop.send(Command::MarkRead(None));
+    laptop.wait_say("Marked as read and heard").await;
+    laptop
+        .wait_up_to(LOGIN_WAIT, |e| *e == Event::Reconnecting)
+        .await;
+    laptop
+        .wait_up_to(
+            LOGIN_WAIT,
+            |e| matches!(e, Event::Say(t) if t == engine::RECONNECTED),
+        )
+        .await;
+
+    // Back, the phone finds it read.
+    let mut phone = Client::with_keys(&server, "Sam", &phone_store).await;
+    let of = to_kim.clone();
+    phone
+        .wait_up_to(LOGIN_WAIT, move |e| unread_is(e, &of, 0))
+        .await;
+}
+
 /// Two devices marking different conversations at the same moment: both
 /// marks stay, on both devices, whichever save the server took first.
 #[tokio::test(flavor = "multi_thread")]
