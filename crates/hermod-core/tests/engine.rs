@@ -7287,10 +7287,14 @@ async fn a_lost_connection_lets_go_of_the_held_channel() {
     kim.send(Command::TalkStart(den.clone()));
     sam.wait(held(Some(den.clone()))).await;
 
-    // The server goes while Kim talks. Den is held no longer, well
-    // before the 30 seconds are over.
+    // The server goes while Kim talks. Den is held no longer, before
+    // the 30 seconds are over.
     server.kill();
-    sam.wait_up_to(Duration::from_secs(20), held(None)).await;
+    // A server gone without a word is noticed once nothing came from it
+    // for QUIC_SILENCE, twenty seconds, looked at every two: about 22 to
+    // 26 seconds after it went here. The hold runs from Kim's last voice,
+    // before then, and cannot be over before 30.
+    sam.wait_up_to(Duration::from_secs(29), held(None)).await;
 }
 
 /// Scanning and talking back: after a voice on a channel, the
