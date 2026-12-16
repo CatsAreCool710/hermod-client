@@ -2558,6 +2558,48 @@ async fn a_recovery_key_restores_the_account_on_a_new_device() {
         .await;
 }
 
+/// Lists another device saved with the old keys, just before they
+/// changed here, do not empty this device's lists: they are kept, and
+/// saved again with the new keys.
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_saved_elsewhere_with_the_old_keys_do_not_empty_them() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut laptop = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    befriend(&mut laptop, &mut sam).await;
+    let mut phone = link_new_device(&hub.addr, "Kim", &mut laptop, None).await;
+
+    // The phone saves the lists with the keys it has; the laptop hears
+    // of it only after it changed them.
+    phone
+        .wait_lists(|_, contacts| contacts.iter().any(|c| c.name == "Sam"))
+        .await;
+    hub.holds_lists_to("Kim");
+    phone.send(Command::SetInvitesFrom(engine::InvitesFrom::Contacts));
+    hub_reaches("the phone's lists held for the laptop", || {
+        hub.lists_held() >= 1
+    })
+    .await;
+    laptop.send(Command::ChangeKeys);
+    phone.wait(|e| matches!(e, Event::Closed(_))).await;
+    hub.lets_lists_go();
+
+    // Still Sam's contact: Sam hears the new keys, and the laptop's
+    // lists, saved again, have Sam.
+    sam.wait_say("Kim's keys changed").await;
+    laptop
+        .wait(|e| *e == Event::Secured(Target::Contact("Sam".into())))
+        .await;
+    laptop
+        .wait_lists(|_, contacts| contacts.iter().any(|c| c.name == "Sam"))
+        .await;
+    assert!(
+        !laptop.saw("no longer has"),
+        "the laptop said its lists start empty"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn changing_keys_shuts_out_other_devices_and_keeps_the_lists() {
     let server = start_server().await;

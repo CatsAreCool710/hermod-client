@@ -559,6 +559,14 @@ impl Client {
     }
 }
 
+impl Client {
+    /// Whether an event waited through so far was said with `text` in
+    /// its start.
+    pub fn saw(&self, text: &str) -> bool {
+        self.earlier.iter().any(|e| e.contains(text))
+    }
+}
+
 fn start_of(event: &Event) -> String {
     format!("{event:?}").chars().take(120).collect()
 }
@@ -1274,6 +1282,11 @@ struct Rogue {
     /// ([`RogueHub::holds_commits_to`]).
     holds_commits_to: Option<String>,
     held_commits: Vec<tokio_tungstenite::tungstenite::Message>,
+    /// The account whose devices it tells only later of lists another
+    /// of its devices saved, in lower case, and those held
+    /// ([`RogueHub::holds_lists_to`]).
+    holds_lists_to: Option<String>,
+    held_lists: Vec<tokio_tungstenite::tungstenite::Message>,
     /// How many of those are answers about key logs.
     held_log_answers: usize,
     /// The newest version of each account's device list it passed on to
@@ -1644,6 +1657,36 @@ impl RogueHub {
     /// [`RogueHub::lets_commits_go`]: as a link that is slow.
     pub fn holds_commits_to(&self, account: &str) {
         self.state.lock().unwrap().holds_commits_to = Some(account.to_lowercase());
+    }
+
+    /// From here on the hub holds the word that one of `account`'s
+    /// devices saved the lists, on its way to the others
+    /// ([`ServerMessage::VaultChanged`]), until [`RogueHub::lets_lists_go`]:
+    /// as a link that is slow. They fetch the lists on that word.
+    pub fn holds_lists_to(&self, account: &str) {
+        self.state.lock().unwrap().holds_lists_to = Some(account.to_lowercase());
+    }
+
+    /// How many words of saved lists the hub holds.
+    pub fn lists_held(&self) -> usize {
+        self.state.lock().unwrap().held_lists.len()
+    }
+
+    /// Hands on the words held, in the order they came, and holds no
+    /// more.
+    pub fn lets_lists_go(&self) {
+        let mut state = self.state.lock().unwrap();
+        let Some(account) = state.holds_lists_to.take() else {
+            return;
+        };
+        let held = std::mem::take(&mut state.held_lists);
+        for (name, device) in &state.devices {
+            if *name == account {
+                for message in &held {
+                    let _ = device.send(message.clone());
+                }
+            }
+        }
     }
 
     /// How many changes to groups the hub holds.
@@ -2367,6 +2410,16 @@ async fn rogue_connection(
                         }
                     }
                     message = event(RoomEvent::Missed { room, turns, more });
+                }
+                if let Message::Text(text) = &message
+                    && let Ok(ServerMessage::VaultChanged { .. }) =
+                        ServerMessage::from_json(text.as_str())
+                {
+                    let mut state = state.lock().unwrap();
+                    if state.holds_lists_to.as_deref() == Some(account.as_str()) {
+                        state.held_lists.push(message);
+                        continue;
+                    }
                 }
                 if let Message::Text(text) = &message
                     && let Ok(ServerMessage::Room { event }) = ServerMessage::from_json(text.as_str())

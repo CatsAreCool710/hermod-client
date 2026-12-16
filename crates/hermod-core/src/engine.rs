@@ -3038,6 +3038,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// A copy of the lists opened with this account's key and was not
     /// lists this build reads: nothing is saved over it.
     vault_unread: bool,
+    /// This session changed the account's keys: a copy of the lists that
+    /// does not open with them was saved with the old ones, by a device
+    /// the change shuts out, and is older than this device's.
+    keys_changed: bool,
     /// Changes not yet saved, applied again on top of what another device
     /// saved meanwhile.
     edits: Vec<Edit>,
@@ -4560,6 +4564,7 @@ async fn session<M: Mic, S: Speaker>(
         vault_version: 0,
         vault_loaded: false,
         vault_unread: false,
+        keys_changed: false,
         edits,
         saving: None,
         rooms: HashMap::new(),
@@ -5779,6 +5784,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .remember("vault", &hermod_proto::to_b64(sealed))
                     .await?;
                 theirs
+            }
+            // Saved with the keys this session replaced, by another device
+            // just before: this device's lists are newer, and are saved
+            // over it.
+            (Some((None, _)), _) if self.keys_changed && self.vault_loaded => {
+                tracing::info!("a copy of the lists saved with the old keys");
+                overwrite = true;
+                self.vault.clone()
             }
             // Missing, older or unreadable while ours opens: the server
             // lost it or is handing back an old copy. Ours wins.
@@ -9739,6 +9752,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             device_list,
         }));
         // The lists, sealed again with the new keys.
+        self.keys_changed = true;
         self.edits.push(Box::new(|_| {}));
         out.extend(self.save_vault());
         // Our places in the groups carry the old keys: join each again.
