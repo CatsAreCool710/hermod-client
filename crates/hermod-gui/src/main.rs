@@ -214,11 +214,12 @@ const ID_NEW_PUBLIC: i32 = 1153;
 const ID_NEW_LOCAL: i32 = 1154;
 const ID_SEND_MESSAGE: i32 = 1155;
 const ID_MESSAGE_EMOJI: i32 = 1156;
-const ID_MARK_ALL: i32 = 1157;
-const ID_MARK_READ: i32 = 1158;
-const ID_MARK_UNREAD: i32 = 1159;
-const ID_UNDO_MARK: i32 = 1160;
-const ID_H_UNREAD: i32 = 1161;
+// Numbered past Sort and show's, which came from another branch.
+const ID_MARK_ALL: i32 = 1172;
+const ID_MARK_READ: i32 = 1173;
+const ID_MARK_UNREAD: i32 = 1174;
+const ID_UNDO_MARK: i32 = 1175;
+const ID_H_UNREAD: i32 = 1176;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
