@@ -21,18 +21,25 @@ Hermod keeps two kinds of settings:
 - **This computer's**: the push-to-talk key, audio, speech, sounds, how
   much history this computer keeps, scripting and the diagnostic log.
 
+Each app keeps an account setting in one place, under **Account** in the
+desktop app, and this computer's under **Settings**. A conversation's
+own settings are with the conversation. Where this device can differ
+from your account, as a conversation's pin or volume can, the two sit
+together, labeled **your account** and **on this device**. A menu item
+or button that leads to a setting kept elsewhere opens it there rather
+than holding a second copy.
+
 The audio settings hold for every Hermod app on this computer, and
 change at once: the microphone and its volume, the speakers and the
 output volume, deafening, voice activity, noise suppression, echo
 cancellation, automatic gain, what happens when the device is too slow,
-duplex, other voices while you talk, hearing yourself, syncing volumes,
-the speed of missed voice messages, voice quality and voice packets, the
+duplex, other voices while you talk, hearing yourself, the speed of missed voice messages, voice quality and voice packets, the
 sound style, the sound volume, which sounds are off, each conversation's
 own volume here, and the time before you show as away. They are saved in
 `audio.json` in the data folder.
 
-**Talk** > **Reply mode: the push-to-talk key talks to whoever talked
-last** in the desktop app makes the push-to-talk key talk to whoever
+**Settings** > **Talking** > **Reply mode: the push-to-talk key talks
+to whoever talked last** in the desktop app, also in the **Talk** menu, makes the push-to-talk key talk to whoever
 talked to you last. In the terminal clients it is `talk mode reply`, and
 `talk mode selected` turns it off. It is off to start with.
 
@@ -75,7 +82,6 @@ clients](terminal-clients.md#settings).
 | `replay-speed` | this computer | `100` (to start with), `125`, `150`, `175` or `200` percent |
 | `while-talking` | this computer | `play`, `quieter` (to start with) or `silent` |
 | `hear-yourself` | this computer | `on` or `off` (to start with) |
-| `sync-volumes` | this computer | `on` (to start with) or `off` |
 | `quality` | this computer | `auto` (to start with), `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high` |
 | `voice-packets` | this computer | `auto` (to start with), `10`, `20` or `40` milliseconds |
 | `sounds` | this computer | a pack's name, or `built-in` (to start with) |
@@ -175,8 +181,9 @@ not change, so going invisible looks the same as going offline.
 
 ## Away when idle
 
-**Status > Away when idle...** in the desktop app shows you as away when
-nobody has used this computer for a while. It counts only while your
+**Settings > Talking > Away when idle** in the desktop app shows you as
+away when nobody has used this computer for a while; **Status > Away
+when idle...** opens it. It counts only while your
 status is available. You choose 5, 10, 15, 30 or 60 minutes, or never.
 It is 10 minutes by default. The setting is this computer's.
 
@@ -303,7 +310,7 @@ voice messages are only downloaded when you play them.
 ### Playing what you missed when you come back
 
 Hermod can play the voice messages from contacts that you missed, by
-itself, when you come back. Turn on **Settings** > **Output** > **Play
+itself, when you come back. Turn on **Account** > **Listening** > **Play
 missed voice messages from contacts when you come back** in the desktop
 app, or run `settings set play-missed on`. It is off to start with. The
 setting belongs to your account, so it holds on every device you use.
@@ -550,17 +557,19 @@ Echo is sorted like any other; pin it to keep it first.
 Pins and the order go to every device of your account. A device can also
 have its own, which counts there instead: a conversation pinned or not
 pinned here, and an order of its own, until set back to **Same as your
-account** (`account` in the terminal clients).
+account** (`account` in the terminal clients). Pinning says which pin it
+changed, as in "Kim: pinned on all your devices.", and adds "This
+device has its own pin, and keeps it unpinned." when this device's own
+pin still counts here.
 
 - In the desktop app: **Conversations** > **Pin to the top**
-  (Ctrl+Shift+T), and **Pinned on this computer** in a conversation's
-  **Conversation settings...**; **Account** > **Lists** > **Sort
-  conversations** and **Settings** > **Lists** > **Sort conversations on
-  this computer** for the order.
+  (Ctrl+Shift+T), and **Pinned to the top, on this device** in a conversation's
+  **Conversation settings...**; **Conversations** > **Sort and show...**
+  (Ctrl+J) for the order, with **Use this order on this device only**.
 - In the terminal clients: `contact pin`, `contact unpin`, `contact pin
   here`, `contact unpin here` and `contact pin here account` (or `contact
-  pin here same`), the same under `channel`, and `settings set sort` and
-  `settings set sort-here`.
+  pin here same`), the same under `channel`, and `sort NAME` and `sort
+  here NAME` (or `settings set sort` and `settings set sort-here`).
 
 Rows say ", pinned", ", pinned here" or ", not pinned here".
 
@@ -773,38 +782,33 @@ wherever you hear it, in channels too. A channel's volume is everyone in
 it, and multiplies with each contact's own: a channel at 50% and Kim at
 150% plays Kim at 75% there. **Mute voice** does not change the volume.
 
-While **Sync conversation volumes across your devices** is on (to start
-with; **Settings** > **Output**, or `settings set sync-volumes`), a
-conversation's volume goes to every device of your account, unless this
-device has its own: **Volume applies to** in the desktop app's
+A conversation's volume goes to every device of your account, unless
+this device has its own: **Volume on this device** in the desktop app's
 **Conversation settings...**, or `contact volume here` and `channel
 volume here` in the terminal clients, with `here account` (or `here
-same`, `here off`) to follow the account's again. With syncing off, the
-account's volumes do not count on this device, and every volume set here
-stays here. This device's own are saved in its `audio.json`, for each
-account separately.
+same`, `here off`) to follow the account's again. This device's own are
+saved in its `audio.json`, for each account separately. Setting one
+says which it changed, as in "Kim: volume 80% on this device, whatever
+your account says (100%)."
 
 In the desktop app, **Conversations** > **Conversation settings...** has
-these controls for the selected conversation:
+these controls for the selected conversation, in groups:
 
-- **Pinned to the top of the list, on every device of your account**: off
-  to start with.
-- **Pinned on this computer**: **Same as your account** (to start with),
-  **Pinned here** or **Not pinned here**.
-- **Mute notifications: its messages and nudges make no sound and are
-  not spoken**: off to start with. For a contact it reads **Mute
-  notifications: their messages and nudges make no sound and are not
-  spoken**.
-- **Mute voice: nobody in it is heard**: off to start with. For a contact
-  it reads **Mute voice: heard nowhere, channels included**.
-- **Volume of everyone in it, as well as each contact's own volume, in
-  percent (100 is unchanged)**: a slider from 0 to 200; 100 to start
-  with. For a contact it reads **Volume of their voice, here and in
-  channels, in percent (100 is unchanged)**.
-- **Volume applies to**: **All your devices** (to start with) or **This
-  device only**. It is there only while **Sync conversation volumes
-  across your devices** is on.
-- **Read its messages aloud**: **Use app setting** (to start with),
-  **Always read aloud** or **Never read aloud**. **Use app setting** says
-  what the app's setting is now, as in **Use app setting (now read
-  aloud)**. For a contact it reads **Read their messages aloud**.
+- **On the list**: **Pinned to the top, your account**, off to start
+  with; and **Pinned to the top, on this device**: **Same as your
+  account** (to start with), **Pinned on this device** or **Not pinned
+  on this device**.
+- **Notifications**: **Mute notifications: its messages and nudges make
+  no sound and are not spoken**, off to start with (**their** for a
+  contact); and **Read its messages aloud**: **Use the default** (to
+  start with), **Always read aloud** or **Never read aloud**. **Use the
+  default** says what the default is now, as in **Use the default (now
+  read aloud)**.
+- **Voice**: **Mute voice: nobody in it is heard**, off to start with
+  (for a contact, **Mute voice: heard nowhere, channels included**);
+  **Volume, your account**, a slider from 0 to 200, 100 to start with;
+  **Volume on this device**: **Same as your account** (to start with) or
+  **Its own volume on this device**, with **Volume on this device, in
+  percent**.
+- **History**: **Keep on the server for**, and **Clear this
+  conversation's history on this device...**.

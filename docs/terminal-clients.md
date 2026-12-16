@@ -727,9 +727,11 @@ front:
 Those you block or decline are not told.
 
 Removing Echo asks "Remove echo, the test contact? Adding a contact named
-echo brings it back." The lists' order is set with `settings set sort`
-(`added`, `name`, `online` or `recent`) on every device, or
-`settings set sort-here` on this computer only. See [verifying
+echo brings it back." The lists' order is set with `sort` (`added`,
+`name`, `online` or `recent`) on every device, as `settings set sort`
+does, or `sort here NAME` on this computer only; `sort here account`
+follows the account's order again. `sort` alone, or `sort here`, says
+which is in force. See [verifying
 contacts](keys-and-devices.md#verifying-contacts).
 
 ### history

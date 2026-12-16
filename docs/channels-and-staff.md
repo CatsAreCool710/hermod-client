@@ -217,14 +217,34 @@ to join...** lists them, with **Let in** and **Decline**.
 
 **Channel** > **Channel settings...** is there only for the channel's
 staff. It opens **Channel settings:** and the channel's name, with a line
-saying what your level lets you do, then:
+saying what your level lets you do. It has a tab for each subject, which Ctrl+Tab and Ctrl+Shift+Tab move
+between, and the tabs have the focus when it opens:
+
+- **For you**: your own settings for the channel, kept where they are
+  for every conversation: **Conversation settings...** (Ctrl+Shift+G
+  from the list) and **Nickname...**.
+- **Members and staff**: the summary, the staff list, **Add to
+  staff...**, **Change level...**, **Remove from staff...**, and the
+  kicks, bans, Listeners and guests.
+- **Rules** (Admins): **Talk time limit...**, **Keep on the server
+  for...**, **History for newcomers...**, **Voice quality...**,
+  **Welcome message...** and **Reports to the Admins...**.
+- **Joining and servers** (Admins): **Who can invite...** and
+  **Requests to join...** for an invite-only channel, and the servers
+  it takes people from.
+- **Owner** (Owners): making it public or invite-only, opening it to
+  other servers, the public list, and **Delete channel...**.
+
+The dialog can be made larger.
+
+**Members and staff** has:
 
 - **Summary**: the channel's staff, rules, bans, welcome message, how
   long its history is kept, and the most the server allows.
 - **Staff**: each person on the staff with their level. It follows
   changes as they come.
 
-Then these buttons, each only for the levels shown, and **Done**:
+Then these buttons, on the tabs above, each only for the levels shown, and **Done**:
 
 - **Add to staff...** (Admins): asks who, then what they can do:
   **Owner: everything, including deleting the channel**, **Admin: bans,

@@ -193,12 +193,6 @@ pub const SETTINGS: &[Setting] = &[
         account: false,
     },
     Setting {
-        name: "sync-volumes",
-        about: "Conversations' volumes follow your account on every device, unless this device has its own. When off, volumes set here stay here, and the account's do not count here.",
-        values: "on or off",
-        account: false,
-    },
-    Setting {
         name: "quality",
         about: "How clearly your voice is sent, and so how much data it takes: minimal is about 6 kbit/s, robotic and a quarter of a second later, ultra low 10 and robotic, very low 30, low 38, medium 53, standard 110, high 134. Standard is 67 and high 91 in 20 ms packets, and standard 45 in 40 ms packets (voice-packets). Below standard, each packet carries the one before it too, so a lost packet is heard whole. Auto is standard, lowered automatically on a poor connection.",
         values: "auto, minimal, ultra-low, very-low, low, medium, standard or high",
@@ -298,18 +292,18 @@ pub enum Change {
     /// This computer's setting, kept with the terminal clients' state; for
     /// some, the engine is told too.
     Local(Option<Command>),
+    /// Choose a sound pack (`sounds NAME`).
+    Sounds(String),
+    /// Set the diagnostic log's level.
+    Log(Level),
+}
+
 /// The sounds command's own words, which `settings set sounds` does not
 /// take as a pack's name.
 const SOUNDS_WORDS: &[&str] = &[
     "list", "style", "styles", "new", "play", "test", "show", "each", "on", "off", "set", "change",
     "reset", "volume",
 ];
-
-    /// Choose a sound pack (`sounds NAME`).
-    Sounds(String),
-    /// Set the diagnostic log's level.
-    Log(Level),
-}
 
 /// Names a setting had before, still taken: scripts may use them.
 const OLD_NAMES: &[(&str, &str)] = &[("keep-history", "keep-on-server")];
@@ -433,7 +427,6 @@ impl Values {
             "hear-yourself" => shown(crate::audio_settings::get().hear_yourself).into(),
             "noise-suppression" => crate::audio_settings::get().noise_suppression.name().into(),
             "while-talking" => crate::audio_settings::get().while_talking.name().into(),
-            "sync-volumes" => shown(crate::audio_settings::get().sync_volumes).into(),
             "quality" => crate::audio_settings::get().quality.name().into(),
             "voice-packets" => crate::audio_settings::get().packet_ms.name(),
             "duplex" => crate::audio_settings::get().duplex.name().into(),
@@ -590,12 +583,6 @@ impl Values {
                     .map_err(|e| e.to_string())?;
                 Change::Local(None)
             }
-            "sync-volumes" => {
-                let on = on_off(value).ok_or_else(bad)?;
-                crate::audio_settings::update(|s| s.sync_volumes = on)
-                    .map_err(|e| e.to_string())?;
-                Change::Local(None)
-            }
             "quality" => {
                 let quality = crate::audio_settings::QualityChoice::named(value).ok_or_else(bad)?;
                 crate::audio_settings::update(|s| s.quality = quality)
@@ -737,17 +724,6 @@ impl Values {
                     "normal" => Level::Normal,
                     "detailed" => Level::Detailed,
                     "everything" | "trace" => Level::Everything,
-    #[test]
-    fn sounds_takes_a_pack_not_the_sounds_commands_words() {
-        let mut v = Values::default();
-        assert!(v.set("sounds", "off").is_err());
-        assert!(v.set("sounds", "style quiet").is_err());
-        assert_eq!(
-            v.set("sounds", "Chimes").unwrap(),
-            Change::Sounds("Chimes".into())
-        );
-    }
-
                     _ => return Err(bad()),
                 };
                 self.log = level;
@@ -760,6 +736,17 @@ impl Values {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sounds_takes_a_pack_not_the_sounds_commands_words() {
+        let mut v = Values::default();
+        assert!(v.set("sounds", "off").is_err());
+        assert!(v.set("sounds", "style quiet").is_err());
+        assert_eq!(
+            v.set("sounds", "Chimes").unwrap(),
+            Change::Sounds("Chimes".into())
+        );
+    }
 
     #[test]
     fn keep_my_history_for_stays_within_what_the_server_keeps() {

@@ -2777,7 +2777,7 @@ async fn pins_and_the_sort_order_put_the_lists_in_order() {
 
     // Pinned first, on the account.
     kim.send(Command::SetPinned(Target::Channel("Gamma".into()), true));
-    kim.wait_say("Gamma: pinned;").await;
+    kim.wait_say("Gamma: pinned on all your devices.").await;
     let (channels, _) = kim.wait_lists(order(&["Gamma", "Alpha", "Beta"])).await;
     assert!(channels[0].pinned && channels[0].is_pinned());
 

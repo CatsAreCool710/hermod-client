@@ -253,14 +253,17 @@ section you showed last. It stays the selected conversation while
 
 The buttons under each list:
 
-- **Contacts**: **Add contact...**, **Share a contact link...** and
-  **Remove contact**.
+- **Contacts**: **Add contact...**, **Share a contact link...**,
+  **Remove contact** and **Sort and show...**.
 - **Private channels**: **New private channel...**, **Join channel...**,
-  **Invite someone...**, **Who is online** and **Leave channel**.
+  **Invite someone...**, **Who is online**, **Leave channel** and
+  **Sort and show...**.
 - **Public channels**: **Find public channels...**, **Join channel...**,
-  **New public channel...**, **Who is online** and **Leave channel**.
+  **New public channel...**, **Who is online**, **Leave channel** and
+  **Sort and show...**.
 - **Local channels**: **Find local channels...**, **Join channel...**,
-  **New local channel...**, **Who is online** and **Leave channel**.
+  **New local channel...**, **Who is online**, **Leave channel** and
+  **Sort and show...**.
 - **Requests**: **Answer...** and **Blocked people and servers...**.
 - **Reports**: **Open reports...**.
 
@@ -307,14 +310,39 @@ on...**, **Act on the account...**, **Delete...** and **Done**. See
 
 ### The conversation list
 
-Each conversation section lists its conversations in the order your
-sorting setting gives. A row reads like these:
+Each conversation section lists its conversations in the order
+**Sort and show** gives. A row reads like these:
 
 - `Testers, public, this server only: channel, 4 can hear, 2 online`
 - `Lab, private, made by Kim, this server only: channel, you are a Moderator, nobody else can hear, nobody online`
 - `Sam Jones (sam@example.org): contact, online`
 - `Kim (kim@example.org): contact, online, away, back at 3, verified`
 - `Echo: test contact, plays back what you say`
+
+#### Sort and show
+
+**Conversations** > **Sort and show...** (Ctrl+J), **Sort and show...**
+in a conversation's menu, or the **Sort and show** button under each
+conversation list opens a menu at the list. The button's name says what
+is in force, as in "Sort and show: by name, online only". The menu has:
+
+- The order, one checked: **In the order added** (to start with), **By
+  name**, **Online first, then by name**, or **Most recent first**.
+  Pinned conversations come first, then the rest in this order. It
+  changes the order that counts here: your account's, on every device,
+  or this device's own while it keeps one. The app says which, as in
+  "Lists sorted by name on every device of your account."
+- **Show all** (to start with) or **Show online only**, for the section
+  shown: only the contacts who are online, and the channels with anyone
+  else online. The conversation you have selected stays in the list
+  until you move off it. It holds on this computer until Hermod starts
+  again; it is a view, not a setting. The app says "Showing online only
+  in Contacts. 3 conversations."
+- **Use this order on this device only**: off to start with. On, this
+  computer keeps an order of its own, starting from your account's;
+  off, it follows your account again.
+
+See [pinning and sorting](settings.md#pinning-and-sorting).
 
 A channel's row starts with its name and its kind, so that two channels
 of one name are not taken for each other:
@@ -375,7 +403,8 @@ select the row first. The menu has:
 - **Mute notifications** or **Unmute notifications** (Ctrl+Shift+U)
 - **Mute voice** or **Unmute voice**
 - **Pin to the top** or **Unpin** (Ctrl+Shift+T)
-- **Conversation settings...**
+- **Sort and show...** (Ctrl+J): see [sort and show](#sort-and-show).
+- **Conversation settings...** (Ctrl+Shift+G)
 - for a contact: **Verify...** (Ctrl+Shift+V), except for Echo, and
   **Report to the server's Admins...**
 - for a channel: **Report someone to the server's Admins...**,
@@ -413,9 +442,10 @@ select the row first. The menu has:
 - **Talk** > **Reply: talk to whoever talked last** (Ctrl+R) talks to the
   conversation you last heard; again stops.
 - **Talk** > **Reply mode: the push-to-talk key talks to whoever talked
-  last** makes the push-to-talk key, the global push-to-talk key and
-  Ctrl+T talk to whoever talked last, or to the selected conversation
-  until someone has. It is off to start with.
+  last**, also in **Settings** > **Talking**, makes the push-to-talk
+  key, the global push-to-talk key and Ctrl+T talk to whoever talked
+  last, or to the selected conversation until someone has. It is off to
+  start with.
 
 While you talk, a sound plays when you can start, and the right part of
 the status bar says "Talking to" and the conversation's name. Starting
@@ -570,7 +600,7 @@ missed.
   comes first: playing pauses for it.
 - **Talk** > **Play again** (Ctrl+Shift+P) plays the last one again.
 - **Talk** > **Stop playing** (Ctrl+Shift+X) stops.
-- With **Settings** > **Output** > **Play missed voice messages from
+- With **Account** > **Listening** > **Play missed voice messages from
   contacts when you come back** on, the voice messages from contacts that
   you missed play by themselves when Hermod connects, oldest first. It is
   off to start with. Talking or Ctrl+Shift+X ends that, and the rest stay
@@ -860,11 +890,12 @@ Every shortcut works from anywhere in the main window. **Help** >
   talking is not announced. Muting a contact's voice mutes them
   everywhere, channels included; muting a channel's voice mutes everyone
   in it.
+- **Sort and show...** (Ctrl+J): see [sort and show](#sort-and-show).
 - **Pin to the top** (Ctrl+Shift+T): keeps the selected conversation at
   the top of its list. This computer's own pin changes if it has one,
   otherwise the account's. See [pinning and
   sorting](settings.md#pinning-and-sorting).
-- **Conversation settings...**: see [conversation
+- **Conversation settings...** (Ctrl+Shift+G): see [conversation
   settings](#conversation-settings).
 - **Clear activity log**: empties **Activity**.
 - **Sections**: the sections and the keys that move between the parts of
@@ -884,39 +915,48 @@ Every shortcut works from anywhere in the main window. **Help** >
 
 #### Conversation settings
 
-**Conversation settings...** opens the selected conversation's settings.
-All but **Pinned on this computer** and **Volume applies to** go to every
-device of your account. [Mute notifications, Mute voice, volume and read
+**Conversation settings...** opens the selected conversation's settings,
+in named groups. Each setting that can differ on this computer sits
+with its account setting: the first is labeled **your account** and
+goes to every device of your account, the second is labeled **on this
+device**. [Mute notifications, Mute voice, volume and read
 aloud](settings.md#mute-notifications-mute-voice-volume-and-read-aloud)
-gives each label in full.
+gives each label in full. The dialog can be made larger.
 
-- **Pinned to the top of the list, on every device of your account**: off
-  to start with.
-- **Pinned on this computer**: **Same as your account** (to start with),
-  **Pinned here** or **Not pinned here**.
-- **Mute notifications**: off to start with.
-- **Mute voice**: off to start with.
-- **Volume**, a slider in percent, from 0 to 200; 100, unchanged, to
-  start with. A contact's volume is their voice everywhere, channels
-  included. A channel's volume is everyone in it, and multiplies with
-  each contact's own.
-- **Volume applies to**: **All your devices** (to start with) or **This
-  device only**. It is there only while **Sync conversation volumes
-  across your devices** is on, in **Settings** > **Output**. It is on to
-  start with.
-- **Read its messages aloud**: **Use app setting** (to start with),
-  **Always read aloud** or **Never read aloud**.
-- **Keep on the server for**: how long the server keeps the
-  conversation's messages and voice messages for whichever of you is
-  away: **Nothing**, **A day of messages, an hour of voice**, **A week of
-  messages, a day of voice**, **A month of messages, a day of voice**, or
-  **As long as the server allows** (to start with), only those within
-  what your server keeps. It shows the conversation's setting now. For a
-  contact, the shorter of your two choices counts. A channel's is set by
-  its Admins, in **Channel settings...**; for everyone else it is a
-  read-only box, **Keep on the server for, set by the channel's
-  Admins**. Your account's **Keep on the server for** still applies,
-  and your devices keep their own history whatever this says.
+- **On the list**:
+  - **Pinned to the top, your account**: off to start with.
+  - **Pinned to the top, on this device**: **Same as your account**,
+    which says what your account's is (to start with), **Pinned on this
+    device** or **Not pinned on this device**.
+- **Notifications**:
+  - **Mute notifications**: off to start with.
+  - **Read its messages aloud** (**their** for a contact): **Use the
+    default**, which says what the default is now (to start with),
+    **Always read aloud** or **Never read aloud**.
+- **Voice**:
+  - **Mute voice**: off to start with.
+  - **Volume, your account**, a slider in percent, from 0 to 200; 100,
+    unchanged, to start with. A contact's volume is their voice
+    everywhere, channels included. A channel's volume is everyone in
+    it, and multiplies with each contact's own.
+  - **Volume on this device**: **Same as your account** (to start with)
+    or **Its own volume on this device**, which turns on **Volume on
+    this device, in percent**, a slider like the one above.
+- **History**:
+  - **Keep on the server for**: how long the server keeps the
+    conversation's messages and voice messages for whichever of you is
+    away: **Nothing**, **A day of messages, an hour of voice**, **A week
+    of messages, a day of voice**, **A month of messages, a day of
+    voice**, or **As long as the server allows** (to start with), only
+    those within what your server keeps. It shows the conversation's
+    setting now. For a contact, the shorter of your two choices counts.
+    A channel's is set by its Admins, here or in **Channel
+    settings...**; for everyone else it is a read-only box, **Keep on
+    the server for, set by the channel's Admins**. Your account's
+    **Keep on the server for** still applies, and your devices keep
+    their own history whatever this says.
+  - **Clear this conversation's history on this device...**: as
+    **Conversations** > **Clear history...**.
 
 ### Channel
 
@@ -960,8 +1000,8 @@ These act on the selected channel.
   settings](#channel-settings).
 - **Reports about this channel...**: only for the channel's staff. The
   reports members sent to the channel's Admins, which this computer
-  keeps. **Read** shows one in full, and **Delete** deletes it from this
-  computer. See [reports to a channel's
+  keeps. **Read...** shows one in full, and **Delete...** deletes it from
+  this computer. See [reports to a channel's
   Admins](reporting.md#reports-to-a-channels-admins).
 
 #### Channel settings
@@ -976,10 +1016,30 @@ Owner out first changes that person's level in the staff list. See also
 [channels and staff](channels-and-staff.md#channel-settings).
 
 **Channel settings...** shows what your level allows and nothing else.
-It has a line saying what you may do, a read-only summary of the
-channel (staff, rules, bans, welcome message, how long its history is
-kept and the most the server allows), the staff list with each one's
-level, and these buttons, each for the level named and those above it:
+It has a line saying what you may do. It has a tab for each subject, which Ctrl+Tab and Ctrl+Shift+Tab move
+between, and the tabs have the focus when it opens:
+
+- **For you**: your own settings for the channel, kept where they are
+  for every conversation: **Conversation settings...** (Ctrl+Shift+G
+  from the list) and **Nickname...**.
+- **Members and staff**: the summary, the staff list, **Add to
+  staff...**, **Change level...**, **Remove from staff...**, and the
+  kicks, bans, Listeners and guests.
+- **Rules** (Admins): **Talk time limit...**, **Keep on the server
+  for...**, **History for newcomers...**, **Voice quality...**,
+  **Welcome message...** and **Reports to the Admins...**.
+- **Joining and servers** (Admins): **Who can invite...** and
+  **Requests to join...** for an invite-only channel, and the servers
+  it takes people from.
+- **Owner** (Owners): making it public or invite-only, opening it to
+  other servers, the public list, and **Delete channel...**.
+
+The dialog can be made larger.
+
+**Members and staff** has a read-only summary of the channel (staff,
+rules, bans, welcome message, how long its history is kept and the most
+the server allows) and the staff list with each one's level. These are
+the buttons, each for the level named and those above it:
 
 - **Kick someone...** (Moderators): removes someone from the channel.
   From a public channel they can rejoin at once. From an invite-only
@@ -1602,10 +1662,10 @@ There is no setting for this.
   status message. It does not hide everything: the server still knows you
   are connected, and the members of your conversations still see that
   you are in them. See [being invisible](settings.md#being-invisible).
-- **Away when idle...**: shows you as away while your status is Available
-  and nobody has used this computer for **After 5 minutes**, **After 10
-  minutes** (to start with), **After 15 minutes**, **After 30 minutes**,
-  **After 60 minutes**, or **Never**.
+- **Away when idle...**: opens **Settings** at **Talking**, where
+  **Away when idle** shows you as away while your status is Available
+  and nobody has used this computer for a while: after 10 minutes to
+  start with.
 - **Status message...** (Ctrl+Shift+M): a short message for your
   contacts, up to 100 characters. Leave it empty for none.
 
@@ -1816,7 +1876,15 @@ have. The server sees only your address.
   disturb** or **Invisible, shown offline to contacts**.
 - **Status message**: up to 100 characters; empty to start with.
 
-### Invites
+### Listening
+
+How voice messages reach you, on every device of your account.
+
+- **Play missed voice messages from contacts when you come back**: off to
+  start with. See [playing what you missed when you come
+  back](settings.md#playing-what-you-missed-when-you-come-back).
+
+### Contacts and invites
 
 - **Auto-join channels when a verified contact invites you**: off to
   start with. Otherwise each invite waits in **Conversations** >
@@ -1833,48 +1901,6 @@ have. The server sees only your address.
 Inviting someone to the server itself is in **File** > **Invite someone
 to this server...**, or **Admin** > **Invite someone to this server...**
 for the server's Admins and Owners.
-
-### Security
-
-- **Change password...**: asks for your current password and the new one
-  twice, all hidden. This device stays logged in; your other devices and
-  browsers are logged out. The app then says "Password changed. Your
-  other devices are logged out."
-- **Authenticator app, backup codes and passkeys...**: opens **Login
-  security**, which shows the two-step verification status. Setting up an
-  authenticator app shows the setup key as text, with **Copy key**, and
-  its `otpauth://` setup link; enter a code from the app to turn it on.
-  The backup codes are then shown once, to copy and save. Passkeys are
-  listed, and **Remove passkey...** removes one. **Add a passkey in the
-  browser**, when the server has web pages, opens your account page,
-  where you add one. **Approve a browser's login...** logs in a browser
-  that shows a code.
-- **Open my account page**, when the server has web pages: your account
-  on the server's web page.
-
-See [login security](keys-and-devices.md#login-security).
-
-### Keys and devices
-
-- **Devices...**: the devices and browsers logged in to your account,
-  with this one marked. **Log out device...** logs the selected one out,
-  after asking.
-- **Link a device...**.
-- **Create a new recovery key...**: your current one stops working.
-- **Change keys and unlink other devices...**: for a lost or stolen
-  device.
-- **Start over with new keys...**: only on a device that is not linked
-  yet, for when you have no other device to link it with.
-
-[Keys and devices](keys-and-devices.md) explains each of them.
-
-### Lists
-
-- **Sort conversations**: on every device of your account. **In the
-  order added** (to start with), **By name**, **Online first, then by
-  name**, or **Most recent first**. Pinned conversations come first, then
-  the rest in this order. See [pinning and
-  sorting](settings.md#pinning-and-sorting).
 
 ### History on the server
 
@@ -1898,6 +1924,40 @@ See [login security](keys-and-devices.md#login-security).
   about it, and it reaches no other server. If the server's Admins set
   it, the check box cannot be changed. See [an account that is local to
   your server](other-servers.md#an-account-that-is-local-to-your-server).
+
+### Security
+
+- **Change password...**: asks for your current password and the new one
+  twice, all hidden. This device stays logged in; your other devices and
+  browsers are logged out. The app then says "Password changed. Your
+  other devices are logged out."
+- **Authenticator app, backup codes and passkeys...**: opens **Login
+  security**, which shows the two-step verification status. Setting up an
+  authenticator app shows the setup key as text, with **Copy key**, and
+  its `otpauth://` setup link; enter a code from the app to turn it on.
+  The backup codes are then shown once, to copy and save. Passkeys are
+  listed, and **Remove passkey...** removes one. **Add a passkey in the
+  browser**, when the server has web pages, opens your account page,
+  where you add one. **Approve a browser's login...** logs in a browser
+  that shows a code.
+- **Open my account page**, when the server has web pages: your account
+  on the server's web page.
+
+See [login security](keys-and-devices.md#login-security).
+
+### Devices and keys
+
+- **Devices...**: the devices and browsers logged in to your account,
+  with this one marked. **Log out device...** logs the selected one out,
+  after asking.
+- **Link a device...**.
+- **Create a new recovery key...**: your current one stops working.
+- **Change keys and unlink other devices...**: for a lost or stolen
+  device.
+- **Start over with new keys...**: only on a device that is not linked
+  yet, for when you have no other device to link it with.
+
+[Keys and devices](keys-and-devices.md) explains each of them.
 
 ## The Settings dialog
 
@@ -1932,6 +1992,13 @@ Hermod app on this computer, and change at once.
 - **Always say which server someone on another server is on, as in Kim
   from example.net**: off to start with. See [people on other
   servers](other-servers.md#addresses).
+- **Reply mode: the push-to-talk key talks to whoever talked last**: off
+  to start with; the same as **Talk** > **Reply mode**.
+- **Away when idle: show as away after not using this computer for**:
+  **Never**, **After 5 minutes**, **After 10 minutes** (to start with),
+  **After 15 minutes**, **After 30 minutes**, or **After 60 minutes**.
+  Only while your status is Available. **Status** > **Away when
+  idle...** opens this page. See [away when idle](settings.md#away-when-idle).
 
 ### Input
 
@@ -1983,14 +2050,11 @@ them.
   quieter** (to start with) or **Silent**.
 - **Hear yourself when you talk from another device of your account**:
   off to start with.
-- **Sync conversation volumes across your devices**: on to start with.
 - **Speed of missed voice messages**: **Normal speed** (to start with), or
   1.25, 1.5, 1.75 or 2 times as fast.
-- **Play missed voice messages from contacts when you come back**: off to
-  start with. It belongs to your account and holds on every device, and
-  you can change it only while logged in. See [playing what you missed
-  when you come
-  back](settings.md#playing-what-you-missed-when-you-come-back).
+- **Play missed voice messages, for your account...**: opens the
+  [Account dialog's Listening tab](#listening), where that setting
+  lives.
 
 A device that is not connected is remembered, and used again when it is
 back; the system's default plays meanwhile.
@@ -2046,16 +2110,6 @@ what the server keeps does not change what this device keeps.
   starts**. The log stays on this computer. A detailed log names your
   conversations, so share it only with someone you trust.
 - **Open the log folder**.
-
-### Lists
-
-- **Sort conversations on this computer**: **Same as your account** (to
-  start with), which names the account's order, as in **Same as your
-  account (in the order added)**. The others give this computer an order
-  of its own: **In the order added**, **By name**, **Online first, then
-  by name**, or **Most recent first**. A conversation can be pinned on
-  this computer only in its [conversation
-  settings](#conversation-settings).
 
 ### Window
 
