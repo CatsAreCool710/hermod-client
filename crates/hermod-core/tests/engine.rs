@@ -8,7 +8,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use common::*;
-use hermod_core::engine::{self, Command, Event, Hidden, Login, Moderate, Refusal, Secret};
+use hermod_core::engine::{
+    self, Command, Event, Hidden, Login, Moderate, Refusal, Secret, VoiceAhead,
+};
 use hermod_e2ee::RoomKey;
 use hermod_proto::moderation::{QualityRange, VoiceQuality};
 use hermod_proto::{AdminRequest, Availability, ClientMessage, Retention, Status, Target};
@@ -9108,6 +9110,62 @@ async fn a_run_of_missed_voice_messages_starts_again_when_the_connection_comes_b
     server.start_again().await;
     sam.wait(is_resumed).await;
     sam.wait(|e| plays_from(e, "kim")).await;
+    sam.wait_say("No more missed voice messages.").await;
+    assert_eq!(frames_played(&sam), 3, "{:?}", sam.played());
+}
+
+/// With downloading ahead on, a missed voice message's audio comes as
+/// the device catches up: playing it asks the server for nothing. On a
+/// metered network with it on for Wi-Fi only, nothing comes ahead, and
+/// playing downloads it.
+#[tokio::test(flavor = "multi_thread")]
+async fn missed_voice_messages_are_downloaded_ahead_when_allowed() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    befriend(&mut kim, &mut sam).await;
+    let to_sam = Target::Contact("Sam".into());
+    let to_kim = Target::Contact("Kim".into());
+    let ahead = |when| Command::SetVoiceAhead {
+        when,
+        cap_mb: hermod_core::engine::MOBILE_CAP_MB,
+    };
+    let no_download = |e: &Event| {
+        assert_ne!(
+            *e,
+            Event::Say("Downloading the voice message.".into()),
+            "it was not downloaded ahead"
+        );
+        plays_from(e, "kim")
+    };
+
+    // On Wi-Fi only, on mobile data: nothing ahead.
+    close(&mut sam).await;
+    leave_voice(&mut kim, &to_sam).await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.send(Command::SetMetered(true));
+    sam.send(ahead(VoiceAhead::OnWifi));
+    sam.wait_say("1 missed voice message in Kim.").await;
+    // What would have gone ahead had time to: a turn of three short
+    // packets comes in well under a second.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    sam.send(Command::PlayMissed(to_kim.clone()));
+    sam.wait_say("Downloading the voice message.").await;
+    sam.wait(|e| plays_from(e, "kim")).await;
+    sam.wait_say("No more missed voice messages.").await;
+
+    // Always, on mobile data: ahead, within the day's cap.
+    close(&mut sam).await;
+    leave_voice(&mut kim, &to_sam).await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.send(Command::SetMetered(true));
+    sam.send(ahead(VoiceAhead::Always));
+    sam.wait_say("1 missed voice message in Kim.").await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    sam.send(Command::PlayMissed(to_kim.clone()));
+    sam.wait(no_download).await;
     sam.wait_say("No more missed voice messages.").await;
     assert_eq!(frames_played(&sam), 3, "{:?}", sam.played());
 }

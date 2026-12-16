@@ -627,6 +627,10 @@ struct App {
     say_listeners: bool,
     /// Always say which server someone on another server is on.
     say_servers: bool,
+    /// Download missed voice messages as the app catches up, not when
+    /// played ([`Command::SetVoiceAhead`]). A computer's network is never
+    /// metered, so it is on or off.
+    voice_ahead: bool,
     /// Talking goes to the conversation last heard from.
     reply_mode: bool,
     /// How many channels of each kind the account has and can have, as
@@ -1643,6 +1647,7 @@ impl App {
         // This computer's settings the engine uses.
         handle.send(Command::SayListeners(self.say_listeners));
         handle.send(Command::SayServers(self.say_servers));
+        handle.send(self.voice_ahead_command());
         handle.send(Command::SetTalkMode(self.talk_mode_now()));
         handle.send(Command::HistoryLimits(self.history_limits));
         self.engine = Some(handle);
@@ -2504,6 +2509,7 @@ impl App {
             ("read-messages".into(), on(self.read_messages)),
             ("say-listeners".into(), on(self.say_listeners)),
             ("say-servers".into(), on(self.say_servers)),
+            ("voice-ahead".into(), on(self.voice_ahead)),
             (
                 "sounds".into(),
                 sounds::current().unwrap_or_else(|| "built-in".into()),
@@ -2541,6 +2547,28 @@ impl App {
                 .into(),
             ),
         ]
+    }
+
+    fn voice_ahead_command(&self) -> Command {
+        Command::SetVoiceAhead {
+            when: if self.voice_ahead {
+                hermod_core::engine::VoiceAhead::Always
+            } else {
+                hermod_core::engine::VoiceAhead::Off
+            },
+            cap_mb: hermod_core::engine::MOBILE_CAP_MB,
+        }
+    }
+
+    fn set_voice_ahead(&mut self, on: bool) {
+        self.voice_ahead = on;
+        self.keep_bool("voice_ahead", on);
+        self.send(self.voice_ahead_command());
+        self.say(if on {
+            "Missed voice messages are downloaded as Hermod catches up."
+        } else {
+            "Missed voice messages are downloaded when you play them."
+        });
     }
 
     fn set_say_servers(&mut self, on: bool) {
@@ -6149,6 +6177,7 @@ fn main() {
         let notifications = config.read_bool("notifications", true);
         let say_listeners = config.read_bool("say_listeners", true);
         let say_servers = config.read_bool("say_servers", false);
+        let voice_ahead = config.read_bool("voice_ahead", true);
         let reply_mode = config.read_bool("reply_mode", false);
         let tray_settings = TraySettings {
             close: config.read_bool("tray_close", false),
@@ -6542,6 +6571,7 @@ fn main() {
             active: true,
             say_listeners,
             say_servers,
+            voice_ahead,
             reply_mode,
             channel_limits: None,
             last_heard: None,

@@ -41,6 +41,7 @@ use crate::history::{History, HistoryItem, Limits};
 pub use crate::secret::Hidden;
 use crate::transport::{self, Frame, QuicDoc};
 
+mod ahead;
 mod channels;
 mod connect;
 mod contact_links;
@@ -65,6 +66,7 @@ mod passes;
 mod people;
 mod pins;
 pub(crate) mod read_marks;
+pub use ahead::{MOBILE_CAP_MB, VoiceAhead};
 mod reporting;
 mod split;
 pub use handoff::{history_handed_words, newcomer_words};
@@ -523,6 +525,19 @@ pub enum Command {
     /// play to the end stays missed. A channel's voice messages never
     /// play by themselves. Answered with [`Event::PlayMissed`].
     SetPlayMissed(bool),
+    /// When this device downloads the voice messages it missed: as it
+    /// catches up, or when each is played ([`VoiceAhead`]). On a metered
+    /// network ([`Command::SetMetered`]) under [`VoiceAhead::Always`], at
+    /// most `cap_mb` megabytes a day ([`MOBILE_CAP_MB`] to start with).
+    /// Kept for this device only, off to start with: the app keeps it and
+    /// gives it on start.
+    SetVoiceAhead {
+        when: VoiceAhead,
+        cap_mb: u32,
+    },
+    /// Whether the network this device is on now is metered, such as
+    /// mobile data. The desktop never says so.
+    SetMetered(bool),
     /// Turn down someone who added you as a contact (by name or address,
     /// from [`Event::ContactRequests`]). They are not told. To accept,
     /// add them back: [`Command::AddContact`].
@@ -3405,6 +3420,8 @@ struct Session<'a, M: Mic, S: Speaker> {
     said_play_missed: Option<bool>,
     /// A stored talk being downloaded: room and number.
     downloading: Option<(String, u64)>,
+    /// Missed voice messages downloaded ahead of playing ([`ahead`]).
+    ahead: ahead::Ahead,
     /// The frames of the stored talk being downloaded that came so far:
     /// it comes in parts ([`RoomEvent::Turn`]).
     downloaded: Vec<Vec<u8>>,
@@ -3720,6 +3737,8 @@ impl Kept {
                 | Command::Solo(_)
                 | Command::Select(_)
                 | Command::SetTalkMode(_)
+                | Command::SetVoiceAhead { .. }
+                | Command::SetMetered(_)
         )
     }
 
@@ -4761,6 +4780,7 @@ async fn session<M: Mic, S: Speaker>(
         auto_skipped: Vec::new(),
         said_play_missed: None,
         downloading: None,
+        ahead: ahead::Ahead::default(),
         downloaded: Vec::new(),
         last_played: None,
         own_frames: Vec::new(),
@@ -4820,6 +4840,7 @@ async fn session<M: Mic, S: Speaker>(
         let warn_at = s.warn_at;
         let replay_at = s.replay_due();
         let read_state_at = s.read_state_due();
+        let ahead_at = s.ahead_due();
         let renew_at = s.renew_at;
         let recheck_at = s.recheck.values().min().copied();
         let marks_at = s.marks_due.values().min().copied();
@@ -4843,6 +4864,8 @@ async fn session<M: Mic, S: Speaker>(
             _ = sleep_until(replay_at) => s.replay_tick(),
 
             _ = sleep_until(read_state_at) => s.read_state_tick(),
+
+            _ = sleep_until(ahead_at) => s.ahead_tick(),
 
             _ = sleep_until(floor_deadline) => {
                 s.floor_timeout()
@@ -10172,6 +10195,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::DeclineInvitation(id) => self.answer_invitation(&id, false),
             Command::SetAutoJoin(on) => self.set_auto_join(on),
             Command::SetPlayMissed(on) => self.set_play_missed(on),
+            Command::SetVoiceAhead { when, cap_mb } => {
+                self.set_voice_ahead(when, cap_mb);
+                Vec::new()
+            }
+            Command::SetMetered(metered) => {
+                self.set_metered(metered);
+                Vec::new()
+            }
             Command::AddContactLink(text) => self.follow_contact_link(&text, false),
             Command::ContactLink(act) => self.contact_link(act),
             // A contact link given where a channel's is taken.

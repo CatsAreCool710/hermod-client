@@ -1177,6 +1177,16 @@ impl History {
     }
 
     /// Keeps a downloaded turn's frames.
+    /// How many more bytes the history keeps before it drops the oldest
+    /// voice messages' audio.
+    pub fn free_bytes(&mut self) -> anyhow::Result<u64> {
+        let total: i64 = block(
+            sqlx::query_scalar("SELECT COALESCE(SUM(size), 0) FROM items")
+                .fetch_one(&mut self.conn),
+        )?;
+        Ok(self.limits.total_bytes.saturating_sub(total.max(0) as u64))
+    }
+
     pub fn set_frames(&mut self, id: i64, frames: &[Vec<u8>]) -> anyhow::Result<()> {
         let Some(item) = self.item(id)? else {
             return Ok(());

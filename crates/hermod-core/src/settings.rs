@@ -15,6 +15,19 @@ use crate::engine::{Command, InvitesFrom};
 use crate::history::Limits;
 use crate::logs::Level;
 
+/// The command for a computer's download ahead: on is always, since a
+/// computer's network is never metered.
+pub fn voice_ahead(on: bool) -> Command {
+    Command::SetVoiceAhead {
+        when: if on {
+            crate::engine::VoiceAhead::Always
+        } else {
+            crate::engine::VoiceAhead::Off
+        },
+        cap_mb: crate::engine::MOBILE_CAP_MB,
+    }
+}
+
 /// One setting, as listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setting {
@@ -99,6 +112,12 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         name: "say-servers",
         about: "Always say which server someone on another server is on when they talk, write or nudge, as in Kim from example.net. Off says it the first time in each conversation, and whenever two people there share a name.",
+        values: "on or off",
+        account: false,
+    },
+    Setting {
+        name: "voice-ahead",
+        about: "Download missed voice messages as this computer catches up, so they play at once and the server does not learn which you play; off downloads each when played.",
         values: "on or off",
         account: false,
     },
@@ -263,6 +282,7 @@ pub struct Values {
     pub sort_here: Option<SortOrder>,
     pub say_listeners: bool,
     pub say_servers: bool,
+    pub voice_ahead: bool,
     pub sounds: Option<String>,
     pub history: Limits,
     pub log: Level,
@@ -283,6 +303,7 @@ impl Default for Values {
             sort_here: None,
             say_listeners: true,
             say_servers: false,
+            voice_ahead: true,
             sounds: None,
             history: Limits::default(),
             log: Level::Normal,
@@ -415,6 +436,7 @@ impl Values {
             "sort-here" => self.sort_here.map_or("account", SortOrder::name).into(),
             "say-listeners" => shown(self.say_listeners).into(),
             "say-servers" => shown(self.say_servers).into(),
+            "voice-ahead" => shown(self.voice_ahead).into(),
             "hear-yourself" => shown(crate::audio_settings::get().hear_yourself).into(),
             "noise-suppression" => crate::audio_settings::get().noise_suppression.name().into(),
             "while-talking" => crate::audio_settings::get().while_talking.name().into(),
@@ -696,6 +718,10 @@ impl Values {
                 self.say_servers = on_off(value).ok_or_else(bad)?;
                 Change::Local(Some(Command::SayServers(self.say_servers)))
             }
+            "voice-ahead" => {
+                self.voice_ahead = on_off(value).ok_or_else(bad)?;
+                Change::Local(Some(voice_ahead(self.voice_ahead)))
+            }
             "sounds" => {
                 let pack = value.trim();
                 if pack.is_empty() {
@@ -802,6 +828,13 @@ mod tests {
             Change::Local(Some(Command::SayServers(true)))
         );
         assert_eq!(v.get("say-servers").unwrap(), "on");
+        // On to start with, and this computer's.
+        assert_eq!(v.get("voice-ahead").unwrap(), "on");
+        assert_eq!(
+            v.set("voice-ahead", "off").unwrap(),
+            Change::Local(Some(voice_ahead(false)))
+        );
+        assert_eq!(v.get("voice-ahead").unwrap(), "off");
         // Other tests play and record meanwhile: set only what they expect.
         crate::audio_settings::in_memory_only();
         v.set("mic-volume", "100%").unwrap();

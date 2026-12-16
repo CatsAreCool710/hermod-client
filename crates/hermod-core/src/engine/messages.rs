@@ -1139,8 +1139,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match (more, last) {
             (true, Some(after)) => vec![room(RoomRequest::Missed { room: id, after })],
             // All of it is here: the voice keys a hand-off gave are
-            // judged.
-            _ => self.judge_handoff(&id, super::handoff::Kind::Voice),
+            // judged, and what was missed may be downloaded ahead.
+            _ => {
+                self.ahead_soon();
+                self.judge_handoff(&id, super::handoff::Kind::Voice)
+            }
         }
     }
 
@@ -1820,6 +1823,29 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let ItemKind::Voice { millis, .. } = item.kind else {
             return Vec::new();
         };
+        // Being downloaded ahead: it plays once it is here.
+        if fetched.is_none() && item.seq > 0 && self.fetching_ahead(&id, item.seq) {
+            self.ahead_asked();
+            if let Some(r) = self.replay.take()
+                && r.started
+            {
+                self.speaker.voice_ended(REPLAY_STREAM);
+            }
+            self.say("Downloading the voice message.");
+            self.replay = Some(Replay {
+                room: id,
+                item: item.id,
+                frames: VecDeque::new(),
+                codec: crate::audio::Codec::Opus,
+                speed: 100,
+                pushed: 0,
+                next: Instant::now(),
+                started: false,
+                then,
+                asked: Some(Instant::now()),
+            });
+            return Vec::new();
+        }
         self.stop_replay();
         // Downloaded already: never asked for again from here.
         let paused_download = fetched.is_some();
@@ -1898,10 +1924,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.downloading.as_ref() != Some(&(id.clone(), seq)) {
             return Vec::new();
         }
+        // Downloaded ahead, not asked for: nothing is said of it.
+        let ahead = self.fetching_ahead(&id, seq);
         // Each part follows the one before it, and the whole is no more
         // than a server keeps of one talk.
         let bytes: usize = self.downloaded.iter().chain(&frames).map(Vec::len).sum();
         if from as usize != self.downloaded.len() || bytes > MAX_STORED_TURN {
+            if ahead {
+                return self.ahead_failed();
+            }
             self.say("The voice message could not be downloaded.");
             return self.replay_failed();
         }
@@ -1916,6 +1947,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.downloading = None;
         let frames = std::mem::take(&mut self.downloaded);
         let Ok(Some(item)) = self.history.by_seq(&id, seq) else {
+            if ahead {
+                return self.ahead_failed();
+            }
             return self.replay_failed();
         };
         // It must be the turn asked for: the same id and talker as the one
@@ -1924,6 +1958,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .open_turn_note(&id, epoch, &note)
             .filter(|(m, (t, _), _)| to_b64(t) == item.uid && m.address == item.from)
         else {
+            if ahead {
+                return self.ahead_failed();
+            }
             self.say("That voice message could not be opened.");
             return self.replay_failed();
         };
@@ -1943,11 +1980,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         opened.dedup_by_key(|(n, _)| *n);
         let frames: Vec<Vec<u8>> = opened.into_iter().map(|(_, f)| f).collect();
         if frames.is_empty() {
+            if ahead {
+                return self.ahead_failed();
+            }
             self.say("That voice message could not be opened.");
             return self.replay_failed();
         }
         if let Err(e) = self.history.set_frames(item.id, &frames) {
             tracing::warn!("could not keep a downloaded voice message: {e:#}");
+        }
+        if ahead {
+            self.ahead_finished(bytes as u64);
         }
         let then = self.replay.as_ref().map_or(Then::Stop, |r| r.then);
         if self.replay.as_ref().is_some_and(|r| r.item == item.id) {
@@ -1977,6 +2020,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.missed_changed();
             }
         }
+        self.ahead_interrupted();
         self.downloading = None;
         self.downloaded.clear();
     }

@@ -1405,6 +1405,15 @@ mod tests {
         assert_eq!(read(r#""UndoMark""#), Command::UndoMark);
         assert_eq!(read(r#"{"Viewing":null}"#), Command::Viewing(None));
         assert_eq!(read(r#"{"Background":true}"#), Command::Background(true));
+        // What the phone sends for downloading missed voice ahead.
+        assert_eq!(
+            read(r#"{"SetVoiceAhead":{"when":"OnWifi","cap_mb":20}}"#),
+            Command::SetVoiceAhead {
+                when: hermod_core::engine::VoiceAhead::OnWifi,
+                cap_mb: 20
+            }
+        );
+        assert_eq!(read(r#"{"SetMetered":true}"#), Command::SetMetered(true));
         assert_eq!(
             read(&format!(
                 r#"{{"ReadItem":{{"conversation":{lobby_json},"id":7}}}}"#

@@ -101,6 +101,8 @@ pub fn allowed(command: &Command) -> bool {
             | Command::UseDevices { .. }
             | Command::SetAutoJoin(_)
             | Command::SetPlayMissed(_)
+            | Command::SetVoiceAhead { .. }
+            | Command::SetMetered(_)
             | Command::JoinLink(_)
             | Command::AskJoinLink(_)
             | Command::AddContactLink(_)

@@ -351,6 +351,16 @@ pub(crate) fn account_dialog(app: &Shared) {
         local_check.enable(false);
     }
     paged.text(5, &local_words(&local_domain, local, local_locked));
+    // This computer's, not the account's.
+    let ahead = paged.check(
+        5,
+        "Download missed voice messages &ahead, as Hermod catches up",
+        app.borrow().voice_ahead,
+    );
+    paged.text(
+        5,
+        "On this computer. Missed voice messages play at once, and your server does not learn which ones you play. Off: each is downloaded when you play it.",
+    );
 
     let app = app.clone();
     paged.run(move || {
@@ -417,6 +427,9 @@ pub(crate) fn account_dialog(app: &Shared) {
                 on: local_check.get_value(),
                 leave: false,
             });
+        }
+        if ahead.get_value() != a.voice_ahead {
+            a.set_voice_ahead(ahead.get_value());
         }
         true
     });

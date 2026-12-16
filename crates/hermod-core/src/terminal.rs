@@ -27,6 +27,9 @@ pub struct Saved {
     /// Always say which server someone on another server is on.
     #[serde(default)]
     pub say_servers: bool,
+    /// Download missed voice messages as the client catches up.
+    #[serde(default = "crate::yes")]
+    pub voice_ahead: bool,
     /// How much this computer keeps of its conversations' history.
     #[serde(default)]
     pub history: crate::history::Limits,
@@ -40,6 +43,7 @@ impl Default for Saved {
             log: String::new(),
             say_listeners: true,
             say_servers: false,
+            voice_ahead: true,
             history: crate::history::Limits::default(),
         }
     }
@@ -52,6 +56,7 @@ impl Saved {
         crate::settings::Values {
             say_listeners: self.say_listeners,
             say_servers: self.say_servers,
+            voice_ahead: self.voice_ahead,
             history: self.history,
             log: self.log_level(),
             sounds: crate::sounds::current(),
@@ -69,6 +74,7 @@ impl Saved {
     pub fn keep_settings(&mut self, values: &crate::settings::Values) {
         self.say_listeners = values.say_listeners;
         self.say_servers = values.say_servers;
+        self.voice_ahead = values.voice_ahead;
         self.history = values.history;
         self.log = values.log.name().to_string();
     }
@@ -79,6 +85,7 @@ impl Saved {
         vec![
             crate::engine::Command::SayListeners(self.say_listeners),
             crate::engine::Command::SayServers(self.say_servers),
+            crate::settings::voice_ahead(self.voice_ahead),
             crate::engine::Command::HistoryLimits(self.history),
         ]
     }

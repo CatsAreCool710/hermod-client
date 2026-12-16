@@ -59,6 +59,7 @@ clients](terminal-clients.md#settings).
 | `sort` | account | `added` (to start with), `name`, `online` or `recent` |
 | `sort-here` | this computer | `added`, `name`, `online` or `recent`, or `account` (to start with) |
 | `say-listeners` | this computer | `on` (to start with) or `off`: announce how many can hear when you start talking |
+| `voice-ahead` | this computer | `on` (to start with) or `off`: download missed voice messages as the app catches up, one at a time, so they play at once and your server does not learn which ones you play. Voice in conversations whose voice is muted is left for when you play it, and nothing is downloaded past what the history keeps (`history-megabytes`). `off` downloads each when you play it |
 | `say-servers` | this computer | `on` or `off` (to start with): always say which server someone on another server is on when they talk, write or nudge. When it is off, the server is said the first time in each conversation, and whenever two people there share a name. See [people on other servers](other-servers.md#addresses) |
 | `noise-suppression` | this computer | `off` (to start with), `low`, `medium` or `high` |
 | `echo-cancellation` | this computer | `on` or `off` (to start with) |
@@ -275,8 +276,14 @@ stays on when Hermod starts again. Off to start with.
 
 **Speed of missed voice messages** (`replay-speed`) plays them 1.25 to 2
 times as fast, at the same pitch, so voices do not sound high. Normal
-speed to start with. Live voice always plays at normal speed. Missed
-voice messages are only downloaded when you play them.
+speed to start with. Live voice always plays at normal speed.
+
+Missed voice messages are downloaded as the app catches up, one at a
+time, so they play at once and your server does not learn which ones you
+play (`voice-ahead`, **File > Account > Privacy** in the desktop app). On
+to start with on a computer; on a phone, on Wi-Fi only to start with, or
+always with at most 20 MB a day on mobile data. Off, each is downloaded
+when you play it.
 
 ### Playing what you missed when you come back
 
