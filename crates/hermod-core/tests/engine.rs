@@ -492,7 +492,10 @@ async fn a_browser_login_kept_on_this_device_gets_a_login_to_save() {
         keep_trying: false,
     };
     let mut c = Client::start_with(login(token.clone(), true));
-    let Event::DeviceToken(saved) = c.wait(|e| matches!(e, Event::DeviceToken(_))).await else {
+    let Event::DeviceToken(saved) = c
+        .wait_after_login(|e| matches!(e, Event::DeviceToken(_)))
+        .await
+    else {
         unreachable!()
     };
     c.wait(|e| matches!(e, Event::Connected { .. })).await;
@@ -501,10 +504,13 @@ async fn a_browser_login_kept_on_this_device_gets_a_login_to_save() {
 
     // Next time, the saved login gets in; the browser's does not.
     let mut again = Client::start_with(login(saved, false));
-    again.wait(|e| matches!(e, Event::Connected { .. })).await;
+    again
+        .wait_after_login(|e| matches!(e, Event::Connected { .. }))
+        .await;
     drop(again);
     let mut used = Client::start_with(login(token, false));
-    used.wait(|e| matches!(e, Event::LoginRefused(_))).await;
+    used.wait_after_login(|e| matches!(e, Event::LoginRefused(_)))
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2476,7 +2482,9 @@ async fn a_second_device_is_linked_and_gets_the_lists() {
 
     // The phone has no keys yet: it shows a code to type on the laptop.
     let mut phone = Client::start(&server, "Kim", PASSWORD);
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -2484,8 +2492,9 @@ async fn a_second_device_is_linked_and_gets_the_lists() {
 
     // A wrong code does not link it.
     laptop.send(Command::LinkDevice("1111 1111".into()));
-    let Event::NeedsLink { code: again } =
-        phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code: again } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -2531,7 +2540,9 @@ async fn a_recovery_key_restores_the_account_on_a_new_device() {
     drop(laptop);
 
     let mut phone = Client::start(&server, "Kim", PASSWORD);
-    phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await;
+    phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await;
     let mut wrong = words.clone();
     wrong.swap(0, 1);
     phone.send(Command::Recover(wrong.join(" ").into()));
@@ -2557,7 +2568,9 @@ async fn changing_keys_shuts_out_other_devices_and_keeps_the_lists() {
 
     // A second device, linked: the one that will go missing.
     let mut phone = Client::start(&server, "Kim", PASSWORD);
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -2591,7 +2604,9 @@ async fn changing_keys_shuts_out_other_devices_and_keeps_the_lists() {
     // The lists survive, sealed with the new keys: a new device linked
     // afterwards reads them.
     let mut tablet = Client::start(&server, "Kim", PASSWORD);
-    let Event::NeedsLink { code } = tablet.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = tablet
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -2644,7 +2659,7 @@ async fn a_verified_contact_whose_keys_change_is_held_until_accepted() {
     // Sam loses his device and starts over on a new one.
     let mut new_phone = Client::start(&server, "Sam", PASSWORD);
     new_phone
-        .wait(|e| matches!(e, Event::NeedsLink { .. }))
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
         .await;
     new_phone.send(Command::StartOver);
     new_phone.wait(|e| *e == Event::Linked).await;
@@ -2672,7 +2687,7 @@ async fn an_unverified_contact_whose_keys_change_gets_a_gentle_notice() {
 
     let mut new_phone = Client::start(&server, "Sam", PASSWORD);
     new_phone
-        .wait(|e| matches!(e, Event::NeedsLink { .. }))
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
         .await;
     new_phone.send(Command::StartOver);
     assert_eq!(
@@ -3604,7 +3619,7 @@ async fn a_removed_contact_back_with_other_keys_is_a_key_change() {
     // Then "Sam" comes back with other keys and adds Kim.
     let mut new_phone = Client::start(&server, "Sam", PASSWORD);
     new_phone
-        .wait(|e| matches!(e, Event::NeedsLink { .. }))
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
         .await;
     new_phone.send(Command::StartOver);
     new_phone.wait(|e| *e == Event::Linked).await;
@@ -3648,7 +3663,7 @@ async fn channel_keys_never_go_to_or_come_from_a_contact_s_changed_keys() {
     // Sam starts over with new keys: the server could have done the same.
     let mut new_phone = Client::start(&server, "Sam", PASSWORD);
     new_phone
-        .wait(|e| matches!(e, Event::NeedsLink { .. }))
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
         .await;
     new_phone.send(Command::StartOver);
     new_phone.wait(|e| *e == Event::Linked).await;
@@ -4455,7 +4470,9 @@ async fn after_a_restart_a_channel_members_older_device_list_is_refused() {
     // Sam links a phone, which joins Den: Kim looks Sam up again and
     // sees the newer list.
     let mut phone = Client::start(&hub.addr, "Sam", PASSWORD);
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -4762,9 +4779,13 @@ async fn a_login_ended_meanwhile_is_not_tried_again() {
     server.start_again().await;
 
     // The kept login is refused for good: back to the login page, with
-    // the saved login to be forgotten, and no more tries.
-    kim.wait(|e| *e == Event::LoginRefused(Refusal::Invalid))
-        .await;
+    // the saved login to be forgotten, and no more tries. That is once
+    // the app tries again, after a pause that grew while the server was
+    // down: a second, then two, four... with a random part.
+    kim.wait_up_to(Duration::from_secs(30), |e| {
+        *e == Event::LoginRefused(Refusal::Invalid)
+    })
+    .await;
     kim.wait(|e| matches!(e, Event::Closed(_))).await;
     assert!(dir.path().join("kim.db").exists(), "the keys stay");
 }
@@ -5027,7 +5048,9 @@ async fn an_idle_device_shows_away_unless_another_is_in_use() {
 
     // Sam's phone comes, in use: Sam shows available again.
     let mut phone = Client::start(&server, "Sam", PASSWORD);
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -6612,7 +6635,9 @@ async fn channels_of_one_name_are_told_apart() {
 
     // Another device of the account gets it, and who made the channel.
     let mut phone = Client::start(&server, "Kim", PASSWORD);
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -6848,7 +6873,9 @@ async fn every_device_of_an_account_follows_a_disconnected_channel() {
     let mut laptop = Client::logged_in(&server, "Sam").await;
     let lobby = share_channel(&mut kim, &mut laptop, "Lobby").await;
     let mut phone = Client::start(&server, "Sam", PASSWORD);
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -7275,7 +7302,9 @@ async fn every_device_of_an_account_listens_the_same_way() {
     let mut laptop = Client::logged_in(&server, "Sam").await;
     let _lobby = share_channel(&mut kim, &mut laptop, "Lobby").await;
     let mut phone = Client::start(&server, "Sam", PASSWORD);
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -9340,7 +9369,9 @@ async fn a_lost_device_is_cut_from_every_channel_by_the_accounts_other_device() 
         key_store: None,
         keep_trying: false,
     });
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -9562,7 +9593,9 @@ async fn a_kick_carried_out_an_hour_late_spares_a_device_that_came_back() {
         key_store: Some(dir.path().join("phone.db")),
         keep_trying: false,
     });
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -9733,7 +9766,9 @@ async fn a_newcomer_to_a_public_channel_is_handed_the_last_day() {
     // Kim's new device, once linked, is in Kim's channels, and reads
     // what Kim could.
     let mut phone = Client::start(&server, "Kim", PASSWORD);
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -9962,7 +9997,9 @@ async fn a_joiner_off_its_accounts_device_list_is_handed_no_history() {
     let handed = hub.bundles_to("Sam");
 
     let mut phone = Client::start(&hub.addr, "Sam", PASSWORD);
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -9999,7 +10036,9 @@ async fn a_verified_member_with_new_keys_is_handed_history_once_they_are_accepte
 
     // Sam starts over on a new device, with new keys.
     let mut phone = Client::start(&hub.addr, "Sam", PASSWORD);
-    phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await;
+    phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await;
     phone.send(Command::StartOver);
     phone.wait(|e| *e == Event::Linked).await;
     sam.wait(|e| matches!(e, Event::Closed(_))).await;
@@ -10060,7 +10099,9 @@ async fn a_contacts_new_device_is_handed_the_conversation_by_the_other() {
     // Sam's own device is never asked, so Kim's carries it.
     hub.keeps_history_dues_from("Sam");
     let mut phone = Client::start(&hub.addr, "Sam", PASSWORD);
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };
@@ -10182,7 +10223,9 @@ async fn link_new_device(
         key_store: store.map(Path::to_path_buf),
         keep_trying: false,
     });
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };

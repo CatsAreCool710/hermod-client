@@ -122,7 +122,9 @@ async fn your_other_device_says_your_turn_but_does_not_play_it() {
     befriend(&mut laptop, &mut sam).await;
     let general = share_channel(&mut laptop, &mut sam, "General").await;
     let mut phone = Client::start(&server, "Kim", PASSWORD);
-    let Event::NeedsLink { code } = phone.wait(|e| matches!(e, Event::NeedsLink { .. })).await
+    let Event::NeedsLink { code } = phone
+        .wait_after_login(|e| matches!(e, Event::NeedsLink { .. }))
+        .await
     else {
         unreachable!()
     };

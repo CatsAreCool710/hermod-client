@@ -757,6 +757,14 @@ impl Client {
             .await;
     }
 
+    /// As [`Client::wait`], for the first event that comes once a login
+    /// is through: a login stretches the password or checks the token on
+    /// both sides, which on a busy test machine can take longer than
+    /// other waits allow ([`LOGIN_WAIT`]).
+    pub async fn wait_after_login(&mut self, want: impl Fn(&Event) -> bool) -> Event {
+        self.wait_up_to(LOGIN_WAIT, want).await
+    }
+
     /// Waits for an event matching `want`, returning it.
     pub async fn wait(&mut self, want: impl Fn(&Event) -> bool) -> Event {
         self.wait_up_to(Duration::from_secs(5), want).await
