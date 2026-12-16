@@ -3100,6 +3100,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// A copy of the lists opened with this account's key and was not
     /// lists this build reads: nothing is saved over it.
     vault_unread: bool,
+    /// This session changed the account's keys: a copy of the lists that
+    /// does not open with them was saved with the old ones, by a device
+    /// the change shuts out, and is older than this device's.
+    keys_changed: bool,
     /// Changes not yet saved, applied again on top of what another device
     /// saved meanwhile.
     edits: Vec<Edit>,
@@ -4675,6 +4679,7 @@ async fn session<M: Mic, S: Speaker>(
         vault_version: 0,
         vault_loaded: false,
         vault_unread: false,
+        keys_changed: false,
         edits,
         read_marks: read_marks::ReadMarks::default(),
         read_marks_version: 0,
@@ -4859,6 +4864,9 @@ async fn session<M: Mic, S: Speaker>(
     // are given until then to be saved, so a setting changed just before
     // quitting is not lost.
     let mut quit_by: Option<tokio::time::Instant> = None;
+    // Whether the server left them unsaved till then: it has stopped
+    // answering, and is not waited for again on the way out.
+    let mut unanswered = false;
     let ended: anyhow::Result<End> = async {
     s.load_people().await?;
     // What an earlier session left waiting to be sent.
@@ -4950,7 +4958,10 @@ async fn session<M: Mic, S: Speaker>(
                 Vec::new()
             }
 
-            _ = sleep_until(quit_by) => return Ok(End::Final(LOGGED_OUT.into())),
+            _ = sleep_until(quit_by) => {
+                unanswered = true;
+                return Ok(End::Final(LOGGED_OUT.into()));
+            }
 
             msg = next_frame(&mut pending, &mut link) => {
                 let msg = match msg {
@@ -5110,22 +5121,34 @@ async fn session<M: Mic, S: Speaker>(
     {
         s.kept.told = None;
     }
-    if matches!(&ended, Ok(End::Final(_))) && s.kept.session_only && !s.me.is_empty() && !s.wipe {
+    if matches!(&ended, Ok(End::Final(_)))
+        && s.kept.session_only
+        && !s.me.is_empty()
+        && !s.wipe
+        && !unanswered
+    {
         // The session ends for good, and its login was only for coming
         // back with: the server is told to forget it.
         // The server answers by closing the connection, which is waited
         // for: closing it from here could overtake the message.
         let end = Frame::Text(ClientMessage::EndLogin.to_json());
-        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        unanswered = tokio::time::timeout(Duration::from_secs(2), async {
             if link.send(end).await.is_ok() {
                 while let Some(Ok(_)) = link.recv().await {}
             }
         })
-        .await;
+        .await
+        .is_err();
         s.kept.token = None;
     }
-    // Not waiting long on a server that has stopped answering.
-    let _ = tokio::time::timeout(Duration::from_secs(3), link.close()).await;
+    // Not waiting long on a server that has stopped answering, and not
+    // at all on one that already left a wait unanswered: the waits on
+    // the way out would add up past what quitting may take.
+    if unanswered {
+        link.abort();
+    } else {
+        let _ = tokio::time::timeout(Duration::from_secs(3), link.close()).await;
+    }
     // The history file is closed before it may be deleted.
     if let Err(e) = s.history.close().await {
         tracing::warn!("closing the history: {e:#}");
@@ -5919,6 +5942,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .remember("vault", &hermod_proto::to_b64(sealed))
                     .await?;
                 theirs
+            }
+            // Saved with the keys this session replaced, by another device
+            // just before: this device's lists are newer, and are saved
+            // over it.
+            (Some((None, _)), _) if self.keys_changed && self.vault_loaded => {
+                tracing::info!("a copy of the lists saved with the old keys");
+                overwrite = true;
+                self.vault.clone()
             }
             // Missing, older or unreadable while ours opens: the server
             // lost it or is handing back an old copy. Ours wins.
@@ -9880,6 +9911,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             device_list,
         }));
         // The lists, sealed again with the new keys.
+        self.keys_changed = true;
         self.edits.push(Box::new(|_| {}));
         out.extend(self.save_vault());
         // Our places in the groups carry the old keys: join each again.

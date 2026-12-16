@@ -174,11 +174,23 @@ async fn other_voices_are_lowered_or_silent_while_you_talk() {
             .collect::<Vec<_>>()
     };
     let talk = async |kim: &mut Client| {
+        let before = kim.played().len();
         kim.send(Command::TalkStart(echo.clone()));
         kim.wait(is_talking).await;
         kim.send(Command::TalkStop);
         kim.wait(is_talking).await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The app is told the turn is over when it is let go of; the
+        // others are as loud again once its last frame is out, a moment
+        // later, with nothing said.
+        let start = tokio::time::Instant::now();
+        while !kim.played()[before..].iter().any(|p| p == "duck off") {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                &kim.played()[before..]
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     };
 
     // Quieter at first, and back as usual once the turn is over.

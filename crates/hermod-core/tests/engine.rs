@@ -2560,6 +2560,48 @@ async fn a_recovery_key_restores_the_account_on_a_new_device() {
         .await;
 }
 
+/// Lists another device saved with the old keys, just before they
+/// changed here, do not empty this device's lists: they are kept, and
+/// saved again with the new keys.
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_saved_elsewhere_with_the_old_keys_do_not_empty_them() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut laptop = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    befriend(&mut laptop, &mut sam).await;
+    let mut phone = link_new_device(&hub.addr, "Kim", &mut laptop, None).await;
+
+    // The phone saves the lists with the keys it has; the laptop hears
+    // of it only after it changed them.
+    phone
+        .wait_lists(|_, contacts| contacts.iter().any(|c| c.name == "Sam"))
+        .await;
+    hub.holds_lists_to("Kim");
+    phone.send(Command::SetInvitesFrom(engine::InvitesFrom::Contacts));
+    hub_reaches("the phone's lists held for the laptop", || {
+        hub.lists_held() >= 1
+    })
+    .await;
+    laptop.send(Command::ChangeKeys);
+    phone.wait(|e| matches!(e, Event::Closed(_))).await;
+    hub.lets_lists_go();
+
+    // Still Sam's contact: Sam hears the new keys, and the laptop's
+    // lists, saved again, have Sam.
+    sam.wait_say("Kim's keys changed").await;
+    laptop
+        .wait(|e| *e == Event::Secured(Target::Contact("Sam".into())))
+        .await;
+    laptop
+        .wait_lists(|_, contacts| contacts.iter().any(|c| c.name == "Sam"))
+        .await;
+    assert!(
+        !laptop.saw("no longer has"),
+        "the laptop said its lists start empty"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn changing_keys_shuts_out_other_devices_and_keeps_the_lists() {
     let server = start_server().await;
@@ -5133,6 +5175,28 @@ async fn a_login_kept_for_the_session_only_ends_with_it() {
     panic!("the session's login was still listed after it closed");
 }
 
+/// Quitting while the server has stopped answering, with a change to the
+/// lists it never saved, takes as long as the change is waited for, not
+/// that and every other goodbye to the server after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_when_the_server_stopped_answering_is_not_slower_still() {
+    let mut server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut kim = Client::with_keys(&server, "Kim", &dir.path().join("kim.db")).await;
+    // Gone without a word: the app cannot tell yet.
+    server.kill();
+    kim.send(Command::SetInvitesFrom(engine::InvitesFrom::Contacts));
+    kim.wait_say(engine::InvitesFrom::Contacts.said()).await;
+    let start = std::time::Instant::now();
+    kim.send(Command::Quit);
+    kim.wait_up_to(Duration::from_secs(20), |e| matches!(e, Event::Closed(_)))
+        .await;
+    let took = start.elapsed();
+    // The three seconds the change is given, and not the two the server
+    // is given to forget the login and the one it is given to close.
+    assert!(took < Duration::from_millis(4500), "quitting took {took:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fault_in_the_engine_is_said_and_the_session_carries_on() {
     let server = start_server().await;
@@ -7514,10 +7578,14 @@ async fn a_lost_connection_lets_go_of_the_held_channel() {
     kim.send(Command::TalkStart(den.clone()));
     sam.wait(held(Some(den.clone()))).await;
 
-    // The server goes while Kim talks. Den is held no longer, well
-    // before the 30 seconds are over.
+    // The server goes while Kim talks. Den is held no longer, before
+    // the 30 seconds are over.
     server.kill();
-    sam.wait_up_to(Duration::from_secs(20), held(None)).await;
+    // A server gone without a word is noticed once nothing came from it
+    // for QUIC_SILENCE, twenty seconds, looked at every two: about 22 to
+    // 26 seconds after it went here. The hold runs from Kim's last voice,
+    // before then, and cannot be over before 30.
+    sam.wait_up_to(Duration::from_secs(29), held(None)).await;
 }
 
 /// Scanning and talking back: after a voice on a channel, the

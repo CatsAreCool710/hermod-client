@@ -571,6 +571,15 @@ impl Link {
         }
     }
 
+    /// Closes the connection without waiting for the server: for one
+    /// that has stopped answering. Over QUIC it is told, if it can still
+    /// hear; a WebSocket is just dropped.
+    pub(crate) fn abort(&mut self) {
+        if let Link::Quic { conn, .. } = self {
+            conn.close(0u32.into(), b"bye");
+        }
+    }
+
     pub(crate) async fn close(&mut self) {
         match self {
             Link::Ws { tx, .. } => {
