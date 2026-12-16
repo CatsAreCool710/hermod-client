@@ -753,9 +753,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 continue;
             };
             let kept = hermod_proto::keys::item_hash(&m.item.data);
+            // The account's own, written on another device, is not news.
             if self
                 .stored_message(&id, m.seq, opened, Some(&kept), false)
-                .is_some()
+                .is_some_and(|item| !item.own)
             {
                 new += 1;
             }

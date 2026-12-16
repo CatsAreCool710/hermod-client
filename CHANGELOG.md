@@ -246,6 +246,7 @@ Delete the history, the key store and the settings that a development build left
 
 ### Fixed
 
+- A message you wrote on another of your devices is not counted among the new messages a device says when it catches up: it said "1 new message in Kim." for your own message from the laptop.
 - A device waits for the server's answer to its own change to a conversation's encryption only while the way to the server that hosts it is open: when that server cannot be reached it gives the change up, and after a minute with no answer while nobody talks there it gives it up too and fetches the group again. A device whose change was on its way when the hosting server restarted read and sent nothing in the conversation, and talked to nobody there, until it connected again.
 - A message written just before a change to who is in a conversation reached the device is sealed again once the change is in, and goes, when the server turns it away for having been sealed for the group as it was: nothing is said of it.
 - Voice sealed for the group as it is after a change, which can come from a server that hosts the conversation before the change itself does, is kept a moment and played, instead of being lost as audio this device could not decrypt.

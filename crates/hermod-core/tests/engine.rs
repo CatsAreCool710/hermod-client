@@ -3449,11 +3449,9 @@ async fn a_turn_heard_on_another_device_is_not_missed_on_this_one() {
 }
 
 /// A message this account wrote on another device is not news: the
-/// phone, connecting later, counts it among the "new messages" it says
-/// (`history_page` in engine/messages.rs counts every item new to this
-/// device, its account's own included).
+/// phone, connecting later, keeps it and does not count it among the new
+/// messages it says.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "bug: an own message from another device is said as a new message"]
 async fn an_own_message_from_another_device_is_not_said_as_new() {
     let server = start_server().await;
     let dir = tempfile::tempdir().unwrap();
@@ -9743,7 +9741,10 @@ async fn a_newcomer_to_a_public_channel_is_handed_the_last_day() {
     kim.send(Command::LinkDevice(code));
     phone.wait(|e| *e == Event::Linked).await;
     phone.wait_say("Testers: you can read").await;
-    phone.wait_say("1 new message in Testers.").await;
+    // Kim's own message, from the laptop: fetched, never said as new.
+    phone
+        .wait(|e| matches!(e, Event::Item { item, live: false, .. } if item.own))
+        .await;
     assert_eq!(texts_of(&mut phone, &testers).await, ["before you came"]);
 }
 
