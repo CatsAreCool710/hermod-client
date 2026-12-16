@@ -34,7 +34,8 @@ its own keys. Log in as `NAME@hermod.test` against the test server from
 hermod-server's `scripts/dev.sh`.
 
 Windows builds need Strawberry Perl and NASM for SQLCipher's OpenSSL (see
-the README). Agents build and test; do not start the desktop app unless the
+the README), or a prebuilt OpenSSL; `docs/install.md`, "Faster rebuilds
+on Windows", says how to make rebuilds faster. Agents build and test; do not start the desktop app unless the
 maintainer asks.
 
 Terminal commands go in subject groups (`channel`, `contact`, `history`,
@@ -69,6 +70,17 @@ line or kept in shell history.
   products, and do not compare Hermod with them.
 - **Never commit local data.** `dev/`, databases, `.env` files, keys and
   passwords stay out; the pre-commit hook refuses them.
+
+## Tests and failures
+
+- A failing test is a finding. Trace it to its real cause in the code or
+  the test, and fix that. Do not rerun until it passes, loosen what it
+  checks, or call it flaky without saying why it fails.
+- Tests wait for the event they expect, with a deadline; they never sleep
+  a fixed time and hope. Allow for a busy machine: timing that holds on an
+  idle one may not hold while other builds run.
+- Run one heavy build or full check at a time on a machine. Two at once
+  make each other's timing tests fail.
 
 ## How to work here
 
