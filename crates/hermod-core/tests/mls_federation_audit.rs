@@ -358,8 +358,8 @@ async fn a_change_the_server_never_answers_is_given_up_on() {
         .await;
 }
 
-/// The group changes while Kim talks: Rae bans Bo, and her device takes
-/// him out. Kim's device takes the change in at once and seals what
+/// The group changes while Kim talks: Rae bans Bo, and a device that
+/// has the new rules takes him out. Kim's device takes the change in at once and seals what
 /// follows in the new epoch, while the change reaches Sam's device a
 /// second late, as it can over federation, where audio and changes come
 /// different ways. Sam's device keeps those frames and opens them once

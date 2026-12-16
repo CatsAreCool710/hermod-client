@@ -1639,8 +1639,9 @@ impl RogueHub {
     }
 
     /// From here on the hub holds the changes to groups it passes
-    /// `account`'s devices ([`RoomEvent::Committed`], and the room's
-    /// state, [`RoomEvent::State`], which brings them too), until
+    /// `account`'s devices ([`RoomEvent::Committed`], the room's state,
+    /// [`RoomEvent::State`], which brings them too, and new rules, which
+    /// would have the device make the change itself), until
     /// [`RogueHub::lets_commits_go`]: as a link that is slow.
     pub fn holds_commits_to(&self, account: &str) {
         self.state.lock().unwrap().holds_commits_to = Some(account.to_lowercase());
@@ -2385,8 +2386,19 @@ async fn rogue_connection(
                     }
                     // A device that learns of a change some other way
                     // fetches the room's state, which would bring it too.
-                    if matches!(event, RoomEvent::Committed { .. } | RoomEvent::State { .. })
-                        && state.holds_commits_to.as_deref() == Some(account.as_str())
+                    // New rules would have it make the change itself:
+                    // after a ban each device that reads them takes the
+                    // banned account out, and the change would not reach
+                    // it late.
+                    if matches!(
+                        event,
+                        RoomEvent::Committed { .. }
+                            | RoomEvent::State { .. }
+                            | RoomEvent::Due {
+                                due: hermod_proto::due::Due::Rules,
+                                ..
+                            }
+                    ) && state.holds_commits_to.as_deref() == Some(account.as_str())
                     {
                         state.held_commits.push(message);
                         continue;
