@@ -3530,6 +3530,68 @@ async fn a_read_note_takes_what_one_device_read_to_the_other_at_once() {
     );
 }
 
+/// With read receipts on for both, a message of one's own that the
+/// contact read ends its line with "read": at once while both are
+/// connected, and from the receipt the server kept when the sender comes
+/// back. Turned off, nobody's are shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn read_receipts_show_on_your_message_when_the_contact_read_it() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let kim_store = dir.path().join("kim.db");
+    let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
+    let mut sam = Client::with_keys(&server, "Sam", &dir.path().join("sam.db")).await;
+    befriend(&mut kim, &mut sam).await;
+    let to_kim = Target::Contact("Kim".into());
+    let to_sam = Target::Contact("Sam".into());
+    for client in [&mut kim, &mut sam] {
+        client.send(Command::SetReceipts(true));
+        client.wait(|e| *e == Event::Receipts(true)).await;
+    }
+    let read = |text: &'static str| {
+        move |e: &Event| {
+            matches!(e, Event::Item { item, .. }
+                if item.own && item.seen && item.line().ends_with(&format!(", read: {text}")))
+        }
+    };
+
+    // Both connected.
+    kim.send(Command::SendMessage {
+        to: to_sam.clone(),
+        text: "read me".into(),
+        reply_to: None,
+    });
+    sam.wait_up_to(LOGIN_WAIT, |e| text_of(e).as_deref() == Some("read me"))
+        .await;
+    sam.send(Command::Viewing(Some(to_kim.clone())));
+    kim.wait(read("read me")).await;
+
+    // Read while Kim is away, and Sam's app closes at once: the receipt
+    // goes as it closes, and is kept for when Kim comes back.
+    sam.send(Command::Viewing(None));
+    kim.send(Command::SendMessage {
+        to: to_sam.clone(),
+        text: "and me".into(),
+        reply_to: None,
+    });
+    sam.wait(|e| text_of(e).as_deref() == Some("and me")).await;
+    close(&mut kim).await;
+    sam.send(Command::Viewing(Some(to_kim.clone())));
+    let of = to_kim.clone();
+    sam.wait(move |e| unread_is(e, &of, 0)).await;
+    close(&mut sam).await;
+    let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
+    kim.wait_up_to(LOGIN_WAIT, read("and me")).await;
+
+    // Off: none shown.
+    kim.send(Command::SetReceipts(false));
+    kim.wait(|e| {
+        matches!(e, Event::Item { item, .. }
+            if item.own && !item.seen && item.line().ends_with(": and me"))
+    })
+    .await;
+}
+
 /// What one device of the account hears, reads or marks, the other
 /// follows while connected: missed and unread counts go on both. Mark
 /// all can be undone, and a conversation marked unread is unread on both.

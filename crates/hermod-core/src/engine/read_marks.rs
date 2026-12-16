@@ -382,6 +382,15 @@ impl<M: super::Mic, S: super::Speaker> Session<'_, M, S> {
     /// or heard also goes to the account's other devices connected now.
     pub(super) fn mark(&mut self, edit: Edit) {
         self.read_marks.apply(&edit);
+        if let Edit::Through { room, kind, .. } = &edit {
+            // The position as it now stands: an edit behind it moves nothing.
+            let seq = self
+                .read_marks
+                .rooms
+                .get(room)
+                .map_or(0, |m| m.position(*kind));
+            self.receipt_moved(room, *kind, seq);
+        }
         if self.others_connected && matches!(edit, Edit::Through { .. } | Edit::One { .. }) {
             self.read_notes.push(edit.clone());
             if self.read_notes_at.is_none() {

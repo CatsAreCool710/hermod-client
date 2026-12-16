@@ -446,6 +446,7 @@ impl State {
             Event::Blocked { .. } => "4 blocked",
             Event::LocalAccount { .. } => "4 local account",
             Event::PlayMissed(_) => "4 play missed",
+            Event::Receipts(_) => "4 receipts",
             Event::Missed(_) => "5 missed",
             Event::Unread(_) => "5 unread",
             Event::Talking { .. } => "6 talking",

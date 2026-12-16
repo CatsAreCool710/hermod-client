@@ -237,6 +237,8 @@ pub(crate) struct State {
     /// Missed voice messages from contacts play by themselves when the
     /// app connects again, as the engine last said.
     pub(crate) play_missed: bool,
+    /// Read receipts, as the engine last said.
+    pub(crate) read_receipts: bool,
     /// Whose contact requests and channel invites reach the account.
     pub(crate) invites_from: hermod_core::engine::InvitesFrom,
     /// The user is leaving, or the program says what to do next itself:
@@ -295,6 +297,7 @@ pub(crate) fn settings(
             status: s.status.clone(),
             auto_join: s.auto_join,
             play_missed: s.play_missed,
+            read_receipts: s.read_receipts,
             invites_from: s.invites_from,
             local_account: s.local_account,
             keep: s.keep,
@@ -2059,6 +2062,7 @@ pub(crate) fn on_event(
             s.keep_most = most;
         }
         Event::PlayMissed(on) => state.lock().play_missed = on,
+        Event::Receipts(on) => state.lock().read_receipts = on,
         // Kept by the State's tokens.
         Event::DeviceToken(_) => {}
         // Said by event_lines.

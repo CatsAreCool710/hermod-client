@@ -2837,6 +2837,7 @@ mod tests {
             reactions: Vec::new(),
             unsent: None,
             spoken: None,
+            seen: false,
         }
     }
 

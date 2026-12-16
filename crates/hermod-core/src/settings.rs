@@ -74,6 +74,12 @@ pub const SETTINGS: &[Setting] = &[
         account: true,
     },
     Setting {
+        name: "read-receipts",
+        about: "Contacts see when you read their messages and hear their voice messages, and you see theirs; both must turn it on. Your server sees when you read in which conversation.",
+        values: "on or off",
+        account: true,
+    },
+    Setting {
         name: "invites-from",
         about: "Whose contact requests and channel invites reach you: anyone, only people on your server, or only your contacts. Others are dropped, and their senders are not told.",
         values: "anyone, server or contacts",
@@ -268,6 +274,7 @@ pub struct Values {
     pub status: Status,
     pub auto_join: bool,
     pub play_missed: bool,
+    pub read_receipts: bool,
     pub invites_from: InvitesFrom,
     /// Whether the account is local to its server, as the server last
     /// said: asking to change it does not change this.
@@ -295,6 +302,7 @@ impl Default for Values {
             status: Status::default(),
             auto_join: false,
             play_missed: false,
+            read_receipts: false,
             invites_from: InvitesFrom::default(),
             local_account: false,
             keep: Retention::ANY,
@@ -423,6 +431,7 @@ impl Values {
             "status-message" => none(&self.status.message),
             "auto-join" => shown(self.auto_join).into(),
             "play-missed" => shown(self.play_missed).into(),
+            "read-receipts" => shown(self.read_receipts).into(),
             "invites-from" => self.invites_from.name().into(),
             "local-account" => shown(self.local_account).into(),
             "keep-history" => crate::engine::KEEP_CHOICES
@@ -554,6 +563,10 @@ impl Values {
             "play-missed" => {
                 self.play_missed = on_off(value).ok_or_else(bad)?;
                 Change::Engine(Command::SetPlayMissed(self.play_missed))
+            }
+            "read-receipts" => {
+                self.read_receipts = on_off(value).ok_or_else(bad)?;
+                Change::Engine(Command::SetReceipts(self.read_receipts))
             }
             "invites-from" => {
                 self.invites_from = InvitesFrom::named(value).ok_or_else(bad)?;
@@ -822,6 +835,12 @@ mod tests {
         );
         assert_eq!(v.get("play-missed").unwrap(), "on");
         assert!(v.set("play-missed", "sometimes").is_err());
+        // Off until asked for, and the account's.
+        assert_eq!(v.get("read-receipts").unwrap(), "off");
+        assert_eq!(
+            v.set("read-receipts", "on").unwrap(),
+            Change::Engine(Command::SetReceipts(true))
+        );
         assert_eq!(v.get("say-servers").unwrap(), "off");
         assert_eq!(
             v.set("say-servers", "on").unwrap(),

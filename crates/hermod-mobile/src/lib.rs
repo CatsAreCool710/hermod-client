@@ -1301,6 +1301,7 @@ mod tests {
             reactions: Vec::new(),
             unsent: None,
             spoken: None,
+            seen: false,
         };
         let lobby = hermod_proto::Target::Channel("Lobby".into());
         let lines: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -1414,6 +1415,7 @@ mod tests {
             }
         );
         assert_eq!(read(r#"{"SetMetered":true}"#), Command::SetMetered(true));
+        assert_eq!(read(r#"{"SetReceipts":true}"#), Command::SetReceipts(true));
         assert_eq!(
             read(&format!(
                 r#"{{"ReadItem":{{"conversation":{lobby_json},"id":7}}}}"#

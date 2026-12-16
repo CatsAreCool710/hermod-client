@@ -498,6 +498,8 @@ struct App {
     /// Missed voice messages from contacts play by themselves when the
     /// app connects again, as the engine last said.
     play_missed: bool,
+    /// Read receipts in contact conversations, as the engine last said.
+    read_receipts: bool,
     /// Keep my history for, and the most the server keeps, as the server
     /// last said.
     keep: (Retention, Retention),
@@ -2003,6 +2005,7 @@ impl App {
             }
             // Shown in File, Settings, Output; the engine says a change.
             Event::PlayMissed(on) => self.play_missed = on,
+            Event::Receipts(on) => self.read_receipts = on,
             // Shown in File, Settings, History.
             Event::Keep {
                 keep,
@@ -2253,6 +2256,7 @@ impl App {
         self.server_local = false;
         self.local_account = (false, false);
         self.play_missed = false;
+        self.read_receipts = false;
         self.keep = (Retention::ANY, Retention::ANY);
         self.refresh_sidebar();
         self.status = Status::default();
@@ -6510,6 +6514,7 @@ fn main() {
             local_account: (false, false),
             local_domain: String::new(),
             play_missed: false,
+            read_receipts: false,
             keep: (Retention::ANY, Retention::ANY),
             talking: false,
             engine_talking: false,

@@ -547,6 +547,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.display(from)
             };
         }
+        item.seen = self.seen(&item);
         item
     }
 
@@ -1142,7 +1143,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // judged, and what was missed may be downloaded ahead.
             _ => {
                 self.ahead_soon();
-                self.judge_handoff(&id, super::handoff::Kind::Voice)
+                let mut out = self.ask_seen(&id);
+                out.extend(self.judge_handoff(&id, super::handoff::Kind::Voice));
+                out
             }
         }
     }

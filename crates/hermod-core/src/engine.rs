@@ -66,6 +66,7 @@ mod passes;
 mod people;
 mod pins;
 pub(crate) mod read_marks;
+mod receipts;
 pub use ahead::{MOBILE_CAP_MB, VoiceAhead};
 mod reporting;
 mod split;
@@ -525,6 +526,12 @@ pub enum Command {
     /// play to the end stays missed. A channel's voice messages never
     /// play by themselves. Answered with [`Event::PlayMissed`].
     SetPlayMissed(bool),
+    /// Read receipts in contact conversations, kept with the account and
+    /// off to start with. Reciprocal: on, the contact's devices learn
+    /// how far you read and heard, and you see how far they did, if they
+    /// have them on too; off, neither. Never in channels, and never
+    /// announced. Answered with [`Event::Receipts`].
+    SetReceipts(bool),
     /// When this device downloads the voice messages it missed: as it
     /// catches up, or when each is played ([`VoiceAhead`]). On a metered
     /// network ([`Command::SetMetered`]) under [`VoiceAhead::Always`], at
@@ -1493,6 +1500,9 @@ pub enum Event {
     /// when the app connects again ([`Command::SetPlayMissed`]): sent
     /// after login, and when it changes on any device of the account.
     PlayMissed(bool),
+    /// Whether read receipts are on ([`Command::SetReceipts`]): sent after
+    /// login, and when it changes on any device of the account.
+    Receipts(bool),
     /// The engine did not do what a command asked, and asks first:
     /// `question` is put to the user, and `command` is sent if they say
     /// yes. Nothing is sent otherwise. An invite-only channel whose name
@@ -2300,6 +2310,10 @@ enum Note {
     /// not open the room, so the others do not count the account among
     /// those who can hear.
     Connection { connected: bool },
+    /// A read receipt: when the newest of the contact's messages read,
+    /// and of their voice messages heard, were sent, by their clock.
+    /// Sealed only as a history item ([`hermod_proto::RoomRequest::Seen`]).
+    Seen { read: i64, heard: i64 },
 }
 
 fn is_opus(codec: &crate::audio::Codec) -> bool {
@@ -2498,6 +2512,9 @@ struct Vault {
     /// app connects again.
     #[serde(default)]
     play_missed: bool,
+    /// Read receipts in contact conversations, both ways ([`receipts`]).
+    #[serde(default)]
+    receipts: bool,
     /// Whose contact requests and channel invites are taken.
     #[serde(default)]
     invites_from: InvitesFrom,
@@ -3418,6 +3435,17 @@ struct Session<'a, M: Mic, S: Speaker> {
     auto_skipped: Vec<i64>,
     /// What [`Event::PlayMissed`] last said.
     said_play_missed: Option<bool>,
+    /// What [`Event::Receipts`] last said.
+    said_receipts: Option<bool>,
+    /// Read receipts gathering to be sent, by room, and when they go.
+    receipts_pending: BTreeMap<String, receipts::Seen>,
+    receipts_at: Option<tokio::time::Instant>,
+    /// The last receipt sent in each room this session.
+    receipts_sent: HashMap<String, receipts::Seen>,
+    /// The contact's newest receipt in each room.
+    seen_by: HashMap<String, receipts::Seen>,
+    /// Rooms whose kept receipt was asked for this session.
+    seen_asked: HashSet<String>,
     /// A stored talk being downloaded: room and number.
     downloading: Option<(String, u64)>,
     /// Missed voice messages downloaded ahead of playing ([`ahead`]).
@@ -4779,6 +4807,12 @@ async fn session<M: Mic, S: Speaker>(
         auto_play_at: None,
         auto_skipped: Vec::new(),
         said_play_missed: None,
+        said_receipts: None,
+        receipts_pending: BTreeMap::new(),
+        receipts_at: None,
+        receipts_sent: HashMap::new(),
+        seen_by: HashMap::new(),
+        seen_asked: HashSet::new(),
         downloading: None,
         ahead: ahead::Ahead::default(),
         downloaded: Vec::new(),
@@ -4841,6 +4875,7 @@ async fn session<M: Mic, S: Speaker>(
         let replay_at = s.replay_due();
         let read_state_at = s.read_state_due();
         let ahead_at = s.ahead_due();
+        let receipts_at = s.receipts_due();
         let renew_at = s.renew_at;
         let recheck_at = s.recheck.values().min().copied();
         let marks_at = s.marks_due.values().min().copied();
@@ -4866,6 +4901,8 @@ async fn session<M: Mic, S: Speaker>(
             _ = sleep_until(read_state_at) => s.read_state_tick(),
 
             _ = sleep_until(ahead_at) => s.ahead_tick(),
+
+            _ = sleep_until(receipts_at) => s.send_receipts(),
 
             _ = sleep_until(floor_deadline) => {
                 s.floor_timeout()
@@ -4987,8 +5024,11 @@ async fn session<M: Mic, S: Speaker>(
                     }
                     None | Some(Command::Quit) => {
                         quit_by = Some(tokio::time::Instant::now() + QUIT_SAVING);
-                        // What was read and heard goes now, not in a while.
-                        s.save_marks()
+                        // What was read and heard goes now, not in a while,
+                        // and so do read receipts.
+                        let mut out = s.save_marks();
+                        out.extend(s.send_receipts());
+                        out
                     }
                     // Coming back, and not logged in again yet: answered
                     // as while the connection was down.
@@ -5690,6 +5730,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             if !self.vault.play_missed {
                 self.end_auto_play();
             }
+        }
+        if self.said_receipts != Some(self.vault.receipts) {
+            self.said_receipts = Some(self.vault.receipts);
+            self.emit(Event::Receipts(self.vault.receipts));
+            self.receipts_changed();
         }
         let requests = self.contact_requests();
         self.emit(Event::ContactRequests { waiting: requests });
@@ -10195,6 +10240,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::DeclineInvitation(id) => self.answer_invitation(&id, false),
             Command::SetAutoJoin(on) => self.set_auto_join(on),
             Command::SetPlayMissed(on) => self.set_play_missed(on),
+            Command::SetReceipts(on) => self.set_receipts(on),
             Command::SetVoiceAhead { when, cap_mb } => {
                 self.set_voice_ahead(when, cap_mb);
                 Vec::new()
@@ -10350,7 +10396,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 Vec::new()
             }
-            Command::Background(_) => self.save_marks(),
+            Command::Background(_) => {
+                let mut out = self.save_marks();
+                out.extend(self.send_receipts());
+                out
+            }
             Command::DeleteItem {
                 conversation,
                 id,
@@ -11594,6 +11644,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 out.extend(self.catch_up(&id));
             }
             RoomEvent::Nudged { room: id, data, .. } => self.nudged(id, data),
+            RoomEvent::Seen { room: id, item, .. } => self.got_seen(id, item),
             RoomEvent::Message {
                 room: id,
                 seq,

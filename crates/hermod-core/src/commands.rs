@@ -4704,6 +4704,7 @@ mod tests {
             reactions: Vec::new(),
             unsent: None,
             spoken: None,
+            seen: false,
         };
         let sam_at = "sam@example.org";
         let theirs = item(7, sam_at, false);
@@ -5599,6 +5600,7 @@ mod tests {
             reactions: Vec::new(),
             unsent: None,
             spoken: None,
+            seen: false,
         };
         let lobby_shown = Some(Target::Channel("Lobby".into()));
         assert!(matches!(
@@ -5653,6 +5655,7 @@ mod tests {
             reactions: Vec::new(),
             unsent: None,
             spoken: None,
+            seen: false,
         };
         let answers = |original| {
             Some(Reply {

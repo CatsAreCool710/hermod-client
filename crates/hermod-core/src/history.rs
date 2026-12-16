@@ -258,6 +258,11 @@ pub struct HistoryItem {
     /// always show "Kim (example.net)". Never kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoken: Option<String>,
+    /// For a message of one's own in a contact conversation, with read
+    /// receipts on: the contact read it, or heard it for a voice message.
+    /// Never kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seen: bool,
 }
 
 impl HistoryItem {
@@ -329,6 +334,9 @@ impl HistoryItem {
         match &self.kind {
             ItemKind::Text { text } => {
                 let mut line = format!("{}, {when}", self.name);
+                if self.seen {
+                    line.push_str(", read");
+                }
                 if let Some(unsent) = self.unsent {
                     line.push_str(", ");
                     line.push_str(unsent.words());
@@ -352,6 +360,9 @@ impl HistoryItem {
                 );
                 if !heard {
                     line.push_str(", missed");
+                }
+                if self.seen {
+                    line.push_str(", heard");
                 }
                 if !downloaded {
                     line.push_str(", not downloaded");
@@ -904,6 +915,7 @@ impl History {
             reactions,
             unsent: Unsent::of(row.get("unsent")),
             spoken: None,
+            seen: false,
         })
     }
 
@@ -1254,6 +1266,27 @@ impl History {
             .bind(kind.number())
             .bind(through as i64)
             .fetch_all(&mut self.conn),
+        )?)
+    }
+
+    /// When the newest of others' items of `kind` in `room` numbered up to
+    /// `through` was sent, by its sender's clock: what a read receipt
+    /// says, since the numbers are each server's own.
+    pub(crate) fn newest_at_from_others(
+        &mut self,
+        room: &str,
+        kind: crate::engine::read_marks::Kind,
+        through: u64,
+    ) -> anyhow::Result<Option<i64>> {
+        Ok(block(
+            sqlx::query_scalar(
+                "SELECT MAX(at) FROM items WHERE room = ? AND kind = ? AND own = 0
+                 AND seq > 0 AND seq <= ?",
+            )
+            .bind(room)
+            .bind(kind.number())
+            .bind(through as i64)
+            .fetch_one(&mut self.conn),
         )?)
     }
 
@@ -2619,6 +2652,7 @@ mod tests {
             reactions: vec![r("Sam", "👍"), r("Bo", "❤️"), r("You", "👍")],
             unsent: None,
             spoken: None,
+            seen: false,
         };
         assert_eq!(
             item.reactions_words().unwrap(),

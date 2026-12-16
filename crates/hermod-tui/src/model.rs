@@ -1858,6 +1858,7 @@ impl Model {
             // What `settings` shows; the engine says a change.
             Event::LocalAccount { on, .. } => self.settings.local_account = on,
             Event::PlayMissed(on) => self.settings.play_missed = on,
+            Event::Receipts(on) => self.settings.read_receipts = on,
             // event_lines says it when it changed.
             Event::Keep { keep, most, .. } => {
                 self.settings.keep = keep;
@@ -2346,6 +2347,7 @@ mod tests {
             reactions: Vec::new(),
             unsent: None,
             spoken: None,
+            seen: false,
         }
     }
 

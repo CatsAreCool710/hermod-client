@@ -351,6 +351,12 @@ pub(crate) fn account_dialog(app: &Shared) {
         local_check.enable(false);
     }
     paged.text(5, &local_words(&local_domain, local, local_locked));
+    // The account's, on every device.
+    let receipts = paged.check(5, "Read &receipts", app.borrow().read_receipts);
+    paged.text(
+        5,
+        "With contacts only, on every device you use. When on, your contacts see when you read their messages or hear their voice messages, and you see theirs: your messages end with read, or heard. Both of you must turn it on. Your server sees when you read, in which conversation.",
+    );
     // This computer's, not the account's.
     let ahead = paged.check(
         5,
@@ -427,6 +433,9 @@ pub(crate) fn account_dialog(app: &Shared) {
                 on: local_check.get_value(),
                 leave: false,
             });
+        }
+        if receipts.get_value() != a.read_receipts {
+            a.send(Command::SetReceipts(receipts.get_value()));
         }
         if ahead.get_value() != a.voice_ahead {
             a.set_voice_ahead(ahead.get_value());
