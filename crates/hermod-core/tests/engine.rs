@@ -10628,6 +10628,10 @@ async fn two_lookups_of_one_account_at_once_both_check_out() {
 /// Kim's device is shown a mark of Sam's with a newer head, then hands
 /// them on in the order they came: the lookups grow Kim's head before the
 /// answer comes. Before, that was taken for a split view.
+///
+/// Sam's device marks every room it is in, the conversation with Bo
+/// too, in whatever order their groups change: what is handed on is
+/// its last mark in Lobby, not its last mark.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_head_that_grew_while_asking_is_not_a_split_view() {
     let server = start_server().await;
@@ -10646,6 +10650,12 @@ async fn a_head_that_grew_while_asking_is_not_a_split_view() {
         hub.log_reads("Kim") >= 1 && hub.log_reads("Sam") >= 1
     })
     .await;
+    // Lobby is the only room Sam's device is in yet.
+    hub_reaches("Sam's device marked Lobby", || hub.marks_by("Sam") >= 1).await;
+    let rooms = hub.rooms_marked_by("Sam");
+    let [lobby_room] = rooms.as_slice() else {
+        panic!("Sam's device marked {rooms:?}");
+    };
     quit(kim).await;
 
     // The log grows while Kim is away, and Sam's device sees it, and
@@ -10658,11 +10668,14 @@ async fn a_head_that_grew_while_asking_is_not_a_split_view() {
         |e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Bo")),
     )
     .await;
-    let marks = hub.marks_by("Sam");
+    let marks = hub.marks_in("Sam", lobby_room);
     let mut bo = Client::with_keys(&hub.addr, "Bo", &bo_store).await;
     bo.send(Command::AddChannel("lobby".into()));
     bo.wait(secured).await;
-    hub_reaches("Sam's device marked Lobby", || hub.marks_by("Sam") > marks).await;
+    hub_reaches("Sam's device marked Lobby again", || {
+        hub.marks_in("Sam", lobby_room) > marks
+    })
+    .await;
 
     // Kim comes back with the older head. Sam's mark is asked about
     // before any of the lookups of Kim's device is answered.
@@ -10673,7 +10686,7 @@ async fn a_head_that_grew_while_asking_is_not_a_split_view() {
     // Handed again until Kim's device, back in Lobby, asks about it: it
     // asks once for a pair of heads.
     hub_reaches("the answer about the log held", || {
-        hub.replay_last_mark("Sam", "Kim");
+        hub.replay_last_mark_in("Sam", "Kim", lobby_room);
         hub.log_answers_held() >= 1
     })
     .await;

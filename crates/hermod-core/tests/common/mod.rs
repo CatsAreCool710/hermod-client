@@ -1489,6 +1489,55 @@ impl RogueHub {
             .map_or(0, Vec::len)
     }
 
+    /// The rooms `account`'s devices posted epoch marks to, each once,
+    /// in the order of their first.
+    pub fn rooms_marked_by(&self, account: &str) -> Vec<String> {
+        let mut rooms: Vec<String> = Vec::new();
+        let state = self.state.lock().unwrap();
+        for (room, _) in state
+            .marks_of
+            .get(&account.to_lowercase())
+            .into_iter()
+            .flatten()
+        {
+            if !rooms.contains(room) {
+                rooms.push(room.clone());
+            }
+        }
+        rooms
+    }
+
+    /// How many epoch marks `account`'s devices posted to room `room`.
+    pub fn marks_in(&self, account: &str, room: &str) -> usize {
+        let state = self.state.lock().unwrap();
+        state
+            .marks_of
+            .get(&account.to_lowercase())
+            .map_or(0, |marks| marks.iter().filter(|(r, _)| r == room).count())
+    }
+
+    /// Hands `to`'s devices the last epoch mark `from`'s devices posted
+    /// to room `room`, as if the server passed it on now.
+    pub fn replay_last_mark_in(&self, from: &str, to: &str, room: &str) {
+        let last = self
+            .state
+            .lock()
+            .unwrap()
+            .marks_of
+            .get(&from.to_lowercase())
+            .and_then(|m| m.iter().rev().find(|(r, _)| r == room).cloned());
+        if let Some((room, data)) = last {
+            self.tell(
+                to,
+                hermod_proto::RoomEvent::Posted {
+                    room,
+                    from: 0,
+                    data,
+                },
+            );
+        }
+    }
+
     /// Hands `to`'s devices the last epoch mark `from`'s devices posted,
     /// as if the server passed it on now.
     pub fn replay_last_mark(&self, from: &str, to: &str) {
