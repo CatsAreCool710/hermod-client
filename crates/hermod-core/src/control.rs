@@ -124,6 +124,10 @@ pub fn allowed(command: &Command) -> bool {
             | Command::PairTicket { .. }
             | Command::AddContact(_)
             | Command::Remove(_)
+            // What leaving a channel means, and handing it over first:
+            // what `channel leave` and `channel hand-over` send.
+            | Command::Leaving(_)
+            | Command::HandOver { .. }
             | Command::Who(_)
             | Command::Moderate { .. }
             | Command::Solo(_)
@@ -1578,6 +1582,12 @@ mod tests {
                 channel: "Den".into(),
                 who: "sam@example.org".into(),
                 let_in: true,
+            },
+            // `channel leave` and `channel hand-over`.
+            Command::Leaving("Den".into()),
+            Command::HandOver {
+                channel: "Den".into(),
+                to: "sam@example.org".into(),
             },
         ] {
             assert!(allowed(&command), "{command:?}");
