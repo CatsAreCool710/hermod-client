@@ -627,6 +627,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match (&conversation, before) {
             (Target::Channel(name), Some(before)) if !first => {
                 let (joined, left) = audience::changes(&before, &now);
+                // One sound for all who came, and one for all who went.
+                if !joined.is_empty() {
+                    self.speaker.tone(crate::audio::Tone::SomeoneJoined);
+                }
+                if !left.is_empty() {
+                    self.speaker.tone(crate::audio::Tone::SomeoneLeft);
+                }
                 for a in joined {
                     let who = self.display(&a);
                     self.say(format!("{who} joined {name}."));

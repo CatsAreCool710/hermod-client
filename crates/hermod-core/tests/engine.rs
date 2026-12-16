@@ -4541,6 +4541,8 @@ async fn a_session_carries_on_when_the_server_comes_back() {
         client.wait(is_resumed).await;
     }
     assert!(kim.played().iter().any(|p| p == "tone ConnectionLost"));
+    // Back, it sounds as coming back, not as a new login.
+    assert!(kim.played().iter().any(|p| p == "tone Reconnected"));
 
     // The channel is joined again and its keys still fit: talk works.
     kim.wait_online("Lobby", 1).await;
@@ -5960,6 +5962,7 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     sam.wait_say("Asked to join Den. Its Admins see your address and that you asked. If one of them lets you in, you get an invitation to it.")
         .await;
     kim.wait_say("Sam asks to join Den.").await;
+    assert!(kim.played().iter().any(|p| p == "tone JoinRequest"));
     kim.wait(|e| {
         matches!(e, Event::Lists { channels, .. }
             if channels.iter().any(|c| c.name == "Den" && c.asking == 1))
@@ -8052,6 +8055,7 @@ async fn a_member_kicked_from_an_invite_only_channel_needs_a_new_link() {
         |e| matches!(e, Event::Say(said) if said == "Sam joined Den."),
     )
     .await;
+    assert!(kim.played().iter().any(|p| p == "tone SomeoneJoined"));
     tokio::time::sleep(Duration::from_secs(3)).await;
     kim.send(Command::SendMessage {
         to: den.clone(),
@@ -10512,4 +10516,104 @@ async fn a_head_that_grew_while_asking_is_not_a_split_view() {
         !said.iter().any(|s| s.contains("different key logs")),
         "{said:?}"
     );
+}
+
+/// The only Owner of a channel others are in is told to hand it over or
+/// delete it, and leaving alone leaves nothing. Handing it over makes
+/// the member its Owner in her place, in one change of its staff, and
+/// then she leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_only_owner_hands_a_channel_over_before_leaving() {
+    use engine::LeaveKind;
+    use hermod_proto::moderation::Level;
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    share_channel(&mut kim, &mut sam, "General").await;
+    let general = Target::Channel("General".into());
+    let leaving = |client: &mut Client| client.send(Command::Leaving("General".into()));
+    async fn told(client: &mut Client) -> engine::LeaveInfo {
+        let Event::Leaving(info) = client.wait(|e| matches!(e, Event::Leaving(_))).await else {
+            unreachable!()
+        };
+        info
+    }
+
+    // Sam is no Owner: he would only leave.
+    leaving(&mut sam);
+    assert_eq!(told(&mut sam).await.kind, LeaveKind::Leave);
+    // Kim is the only one, and Sam is in it.
+    leaving(&mut kim);
+    let info = told(&mut kim).await;
+    assert_eq!(info.kind, LeaveKind::HandOver);
+    assert_eq!(info.members.len(), 1);
+    assert_eq!(info.members[0].address, "sam@example.org");
+    assert!(
+        info.question
+            .starts_with("You are the only Owner of General.")
+    );
+    // Leaving all the same says so again, and she stays.
+    kim.send(Command::Remove(general.clone()));
+    assert_eq!(told(&mut kim).await.kind, LeaveKind::HandOver);
+    kim.wait_lists(|channels, _| channels.iter().any(|c| c.name == "General"))
+        .await;
+
+    ask_until_looked_up(
+        &mut kim,
+        || Command::HandOver {
+            channel: "General".into(),
+            to: "Sam".into(),
+        },
+        "Making Sam the Owner of General, then leaving it. You stay on its staff list until its Owner takes you off.",
+    )
+    .await;
+    kim.wait_say("Left General.").await;
+    kim.wait_lists(|channels, _| !channels.iter().any(|c| c.name == "General"))
+        .await;
+    sam.wait_say("You are now an Owner of General").await;
+    // Both are its Owners, as nobody signs themself off; Sam can take
+    // her off.
+    sam.send(Command::ChannelStaff("General".into()));
+    sam.wait(|e| {
+        matches!(e, Event::ChannelStaff { staff, .. }
+            if staff.len() == 2 && staff.iter().all(|s| s.level == Level::Owner))
+    })
+    .await;
+    for _ in 0..100 {
+        leaving(&mut sam);
+        if told(&mut sam).await.kind == LeaveKind::LastOwner {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("Kim never left Sam's group");
+}
+
+/// The last member of an invite-only channel deletes it by leaving: its
+/// server keeps nothing of it, and its slot is free.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_member_of_an_invite_only_channel_deletes_it_by_leaving() {
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    kim.send(Command::Leaving("Den".into()));
+    let Event::Leaving(info) = kim.wait(|e| matches!(e, Event::Leaving(_))).await else {
+        unreachable!()
+    };
+    assert_eq!(info.kind, engine::LeaveKind::LastPrivate);
+    assert_eq!(
+        info.question,
+        "You are the last member of Den. Leaving deletes it for good. Leave and delete Den?"
+    );
+    kim.send(Command::Remove(den));
+    kim.wait_say("Den was deleted.").await;
+    kim.wait_lists(|channels, _| !channels.iter().any(|c| c.name == "Den"))
+        .await;
+    kim.send(Command::ChannelLimits);
+    kim.wait(
+        |e| matches!(e, Event::ChannelLimits { private, asked: true, .. } if private.used == 0),
+    )
+    .await;
 }

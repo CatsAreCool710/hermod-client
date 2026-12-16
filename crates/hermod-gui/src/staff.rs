@@ -1022,6 +1022,7 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
             list.append(&report_line(item));
             list.check(n as u32, *ticked);
         }
+        crate::account::first_item_on_focus(&list);
         sizer.add(&list, 1, SizerFlag::Expand | SizerFlag::All, gap);
         list
     });

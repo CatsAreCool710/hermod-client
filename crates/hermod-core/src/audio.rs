@@ -1874,6 +1874,10 @@ pub enum Tone {
     Connected,
     /// The connection was lost, or the server ended the session.
     ConnectionLost,
+    /// The connection came back after it was lost.
+    Reconnected,
+    /// You logged out, or the app disconnected on purpose.
+    Disconnected,
     /// One or more contacts came online.
     ContactOnline,
     /// One or more contacts went offline.
@@ -1883,8 +1887,14 @@ pub enum Tone {
     CutOff,
     /// A few seconds of your turn are left.
     TimeWarning,
+    /// Someone joined a channel you are in.
+    SomeoneJoined,
+    /// Someone left a channel you are in, or was put out of it.
+    SomeoneLeft,
     /// Someone invited you to a channel.
     Invitation,
+    /// Someone asked to join a channel you are an Admin or Owner of.
+    JoinRequest,
     /// Someone asked to add you as a contact.
     ContactRequest,
     /// A contact's keys changed.
@@ -1922,7 +1932,7 @@ impl Tone {
     }
 
     /// Every sound, in the order they are listed to the user.
-    pub const ALL: [Tone; 24] = [
+    pub const ALL: [Tone; 29] = [
         Tone::Granted,
         Tone::OwnEnd,
         Tone::Busy,
@@ -1935,9 +1945,14 @@ impl Tone {
         Tone::IncomingEnd,
         Tone::Connected,
         Tone::ConnectionLost,
+        Tone::Reconnected,
+        Tone::Disconnected,
         Tone::ContactOnline,
         Tone::ContactOffline,
+        Tone::SomeoneJoined,
+        Tone::SomeoneLeft,
         Tone::Invitation,
+        Tone::JoinRequest,
         Tone::ContactRequest,
         Tone::KeysChanged,
         Tone::Message,
@@ -1964,6 +1979,11 @@ impl Tone {
             Tone::Busy => "You cannot talk: someone else is, or it was refused",
             Tone::Connected => "Logged in",
             Tone::ConnectionLost => "The connection is lost or the session ends",
+            Tone::Reconnected => "The connection comes back after it was lost",
+            Tone::Disconnected => "You log out",
+            Tone::SomeoneJoined => "Someone joins a channel you are in",
+            Tone::SomeoneLeft => "Someone leaves a channel you are in, or is put out of it",
+            Tone::JoinRequest => "Someone asks to join a channel you run",
             Tone::ContactOnline => "A contact comes online",
             Tone::ContactOffline => "A contact goes offline",
             Tone::CutOff => {
@@ -2692,9 +2712,14 @@ mod tests {
             Tone::IncomingEnd,
             Tone::Connected,
             Tone::ConnectionLost,
+            Tone::Reconnected,
+            Tone::Disconnected,
             Tone::ContactOnline,
             Tone::ContactOffline,
+            Tone::SomeoneJoined,
+            Tone::SomeoneLeft,
             Tone::Invitation,
+            Tone::JoinRequest,
             Tone::ContactRequest,
             Tone::KeysChanged,
             Tone::Message,
@@ -2715,8 +2740,13 @@ mod tests {
                 | Tone::Busy
                 | Tone::Connected
                 | Tone::ConnectionLost
+                | Tone::Reconnected
+                | Tone::Disconnected
                 | Tone::ContactOnline
                 | Tone::ContactOffline
+                | Tone::SomeoneJoined
+                | Tone::SomeoneLeft
+                | Tone::JoinRequest
                 | Tone::CutOff
                 | Tone::TimeWarning
                 | Tone::Invitation

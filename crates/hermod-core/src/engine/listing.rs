@@ -498,7 +498,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(format!("{name} asks to join {shown}."));
         }
         if new {
-            self.speaker.tone(Tone::Invitation);
+            self.speaker.tone(Tone::JoinRequest);
         }
         let changed = self.join_requests.get(id).map(Vec::as_slice) != Some(waiting.as_slice());
         if waiting.is_empty() {

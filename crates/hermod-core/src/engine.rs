@@ -49,6 +49,7 @@ mod dues;
 mod handoff;
 mod joins;
 mod keylogs;
+mod leaving;
 mod links;
 pub mod listen;
 mod listening;
@@ -66,6 +67,7 @@ mod pins;
 mod reporting;
 mod split;
 pub use handoff::{history_handed_words, newcomer_words};
+pub use leaving::{LeaveInfo, LeaveKind, LeaveMember, leave_question};
 pub use links::{LINK_GUEST, LINK_LASTS, LINK_USES, LinkTerms, link_lines, link_terms_words};
 pub use listing::{
     JoinRequestInfo, join_request_lines, listed_line, listing_notice, public_list_lines,
@@ -618,8 +620,19 @@ pub enum Command {
     /// Make, list or revoke this account's contact links.
     ContactLink(ContactLinkAct),
     /// Take a channel or contact off the list. A contact's conversation is
-    /// closed for both sides.
+    /// closed for both sides. A channel is left for good, unless this
+    /// account is its only Owner among members who stay: then the
+    /// engine says so ([`Event::Leaving`]) and leaves nothing.
     Remove(Target),
+    /// Ask what leaving a channel means, to ask the user the right
+    /// question: [`Event::Leaving`].
+    Leaving(String),
+    /// As an Owner of `channel`: make the member `to` its Owner in this
+    /// account's place, then leave it.
+    HandOver {
+        channel: String,
+        to: String,
+    },
     /// Say who is online in a channel.
     Who(String),
     /// Say who can hear a conversation, from its encrypted group
@@ -1448,6 +1461,10 @@ pub enum Event {
         question: String,
         command: Box<Command>,
     },
+    /// What leaving a channel means, in answer to [`Command::Leaving`],
+    /// or to [`Command::Remove`] when this account must first make
+    /// someone else its Owner or delete it.
+    Leaving(LeaveInfo),
     /// Who waits to join a channel this account is an admin or owner
     /// of, with `lines` to say or show. Sent when it changes, and, with
     /// `asked`, in answer to [`Command::JoinRequests`]. Each new
@@ -3121,6 +3138,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Channel rule changes this device made that the server has not
     /// taken yet, by room.
     pending_rules: HashMap<String, moderation::PendingRules>,
+    /// Channels to leave once this device's changes to their staff are
+    /// taken, by room: the channel's name.
+    leave_after_rules: HashMap<String, String>,
     /// Welcome messages this device set as an admin, by room, as their
     /// JSON. Each goes to the server sealed once it has taken rules that
     /// pin it, as it keeps no other.
@@ -3881,11 +3901,14 @@ pub async fn run<M: Mic, S: Speaker>(
         tracing::warn!("deleting this device's keys and history: {e:#}");
     }
     let lost = reason != LOGGED_OUT && reason != LOGIN_CANCELLED;
+    let logged_out = reason == LOGGED_OUT;
     if lost {
         speaker.tone(Tone::ConnectionLost);
+    } else if logged_out {
+        speaker.tone(Tone::Disconnected);
     }
     events(Event::Closed(reason));
-    if lost {
+    if lost || logged_out {
         // Long enough for the sound to play before the speakers close.
         tokio::time::sleep(Duration::from_millis(600)).await;
     }
@@ -4544,6 +4567,7 @@ async fn session<M: Mic, S: Speaker>(
         renew_spread: Duration::from_secs(rand::random_range(0..24 * 3600)),
         moves: HashMap::new(),
         pending_rules: HashMap::new(),
+        leave_after_rules: HashMap::new(),
         welcome_waiting: HashMap::new(),
         shut_out: HashMap::new(),
         solo: None,
@@ -5999,7 +6023,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .values()
             .filter(|r| r.hub.as_deref() == Some(hub))
             .count();
-        self.speaker.tone(Tone::Connected);
+        self.speaker.tone(Tone::Reconnected);
         self.say(if there == 1 {
             let name = self.rooms.get(id).map(|r| r.conversation.clone());
             let name = name.map(|c| self.said_name(&c)).unwrap_or_default();
@@ -9797,6 +9821,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             },
             Command::ChannelStaff(channel) => Command::ChannelStaff(self.typed_channel(&channel)?),
             Command::Who(channel) => Command::Who(self.typed_channel(&channel)?),
+            Command::Leaving(channel) => Command::Leaving(self.typed_channel(&channel)?),
+            Command::HandOver { channel, to } => Command::HandOver {
+                channel: self.typed_channel(&channel)?,
+                to: person(to)?,
+            },
             Command::ChannelReports { channel, act } => Command::ChannelReports {
                 channel: self.typed_channel(&channel)?,
                 act,
@@ -10012,27 +10041,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Command::NewChannel(new) => self.new_channel(new),
             Command::AddContact(name) => self.add_contact(&name),
-            Command::Remove(Target::Channel(name)) => {
-                let id = self.channel_id(&name);
-                self.forget_history(&id);
-                self.forget_away(&id);
-                let private = self.is_private(&name);
-                self.say(if private {
-                    format!("Left {name}. To rejoin, you need a new invite.")
+            Command::Remove(Target::Channel(name)) => self.remove_channel(&name),
+            Command::Leaving(name) => {
+                if self.has_channel(&name) {
+                    let info = self.leave_info(&name);
+                    self.emit(Event::Leaving(info));
                 } else {
-                    format!("Left {name}.")
-                });
-                // For good: the channel's server forgets the membership,
-                // so the place is free for someone else. Sent before
-                // the room is closed, while the request still finds its
-                // way to a channel's server elsewhere.
-                let mut out = self.leave_for_good(&id);
-                out.extend(self.edit(move |v| {
-                    channels::decline(v, &id);
-                    channels::forget_channel(v, &name, &id);
-                }));
-                out
+                    self.say(format!("{name} is not in your channels."));
+                }
+                Vec::new()
             }
+            Command::HandOver { channel, to } => self.hand_over(&channel, &to),
             Command::Remove(Target::Contact(name)) => {
                 if is_echo(&name) {
                     if self.vault.echo_removed {
@@ -10633,7 +10652,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.kept.got_in = true;
                 self.kept.in_now = true;
                 self.kept.told = None;
-                self.speaker.tone(Tone::Connected);
+                self.speaker.tone(if self.resumed {
+                    Tone::Reconnected
+                } else {
+                    Tone::Connected
+                });
                 self.emit(Event::Connected {
                     name: name.clone(),
                     address,

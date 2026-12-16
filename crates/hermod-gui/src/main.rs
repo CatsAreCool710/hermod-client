@@ -17,8 +17,8 @@ use std::time::Instant;
 use hermod_core::commands::{self, Item};
 use hermod_core::control;
 use hermod_core::engine::{
-    self, Command, ContactRequestInfo, Event, Handle, InvitationInfo, InvitesFrom, Login,
-    LoginLink, Moderate, Secret, describe_status,
+    self, Command, ContactRequestInfo, Event, Handle, InvitationInfo, InvitesFrom, LeaveInfo,
+    LeaveKind, Login, LoginLink, Moderate, Secret, describe_status,
 };
 use hermod_core::history::{HistoryItem, ItemKind, Placed};
 use hermod_core::links;
@@ -193,6 +193,11 @@ const ID_CH_KEEP_GUEST: i32 = 1148;
 const ID_ADMIN_PAIR: i32 = 1149;
 const ID_CH_KICK_KEY: i32 = 1150;
 const ID_CH_NEWCOMERS: i32 = 1151;
+const ID_NEW_PRIVATE: i32 = 1152;
+const ID_NEW_PUBLIC: i32 = 1153;
+const ID_NEW_LOCAL: i32 = 1154;
+const ID_SEND_MESSAGE: i32 = 1155;
+const ID_MESSAGE_EMOJI: i32 = 1156;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -231,12 +236,12 @@ const QUIT_ARGUMENT: &str = "--quit";
 /// The keys help, after the line about the push-to-talk key.
 const KEYS_HELP: &str = "Ctrl+T starts talking, and Ctrl+T again stops, from anywhere in the window.\n\
 Ctrl+E selects Echo, the test contact that plays back what you say.\n\
-Ctrl+N creates a new channel: private, public or local. Ctrl+Shift+A joins an existing channel. Ctrl+K adds a contact. Ctrl+Shift+I invites a contact to the selected channel. Ctrl+Shift+J shows contact requests and invites waiting.\n\
+Each section has its own menu, after Conversations, with its own keys. Ctrl+N makes something new in the section shown: on Contacts it adds a contact, and on Private channels it creates a private channel; on Public channels and Local channels it creates one of those, if the server lets you. Ctrl+F on Public channels and Local channels finds channels to join, and Ctrl+B on Requests lists the people and servers you blocked. Ctrl+Shift+N creates a channel of any kind you may, from anywhere. Ctrl+Shift+A joins an existing channel. Ctrl+K adds a contact. Ctrl+Shift+I invites a contact to the selected channel. Ctrl+Shift+J shows contact requests and invites waiting.\n\
 Ctrl+D leaves the selected channel or removes the selected contact. Ctrl+W announces who is online in the selected channel. Ctrl+Shift+W lists who can hear the selected conversation, from its encryption, and whether each is verified. Ctrl+Shift+U mutes or unmutes its notifications (messages and nudges); Conversations, Mute voice mutes its voice. Ctrl+Shift+T pins it to the top of the list. Conversations, Conversation settings also sets how loud it plays, whether its messages are read aloud, and its pin and volume on this computer only. Ctrl+Shift+D deafens you: you hear no one until you press it again. Ctrl+Shift+H turns voice activity on or off: talking starts when you speak and stops when you go quiet. The Applications key or Shift+F10 on the conversation list opens its menu. Your conversations are in the sections of the sidebar: Contacts, Private channels, Public channels and Local channels. Requests holds what waits for your answer, and Reports is for the server's staff. Ctrl+1 to Ctrl+6 go to a section. Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous section. F6 and Shift+F6 move between the sections, the list of the section shown and the history. In the sections, the arrow keys choose a section and the focus stays there; Enter or Tab goes into its list. Each section keeps its own selected row, and the selected row of the conversation section shown last is the one you talk to.\n\
 Ctrl+Shift+V shows the safety words to compare with the selected contact, to verify them.\n\
-Ctrl+M writes a message to the selected conversation. Ctrl+G nudges the selected contact, or the selected channel for its staff.\n\
+The message field is under the history, while a conversation is selected: type and press Enter to send. Ctrl+M goes to it. Replying to a message in the history puts its reply in the field; Escape there makes it a message again. Ctrl+G nudges the selected contact, or the selected channel for its staff.\n\
 Ctrl+P plays the missed voice messages of the selected conversation; Ctrl+Shift+P plays the last one again; Ctrl+Shift+X stops playing. Ctrl+Shift+R reads the newest unread message.\n\
-The history list below the conversations shows what this computer saved of the selected one. Enter plays a voice message or replies to a message, Escape stops playing, and the Applications key or Shift+F10 opens its menu. A reply says which message it answers, and reads as \"replying to\" with the start of that message; Ctrl+O on a reply goes to the message it answers. With a mouse, double-click an item for what Enter does, and right-click a list for its menu.\n\
+The history list beside the conversations shows what this computer saved of the selected one. Enter plays a voice message or replies to a message, Escape stops playing, and the Applications key or Shift+F10 opens its menu. A reply says which message it answers, and reads as \"replying to\" with the start of that message; Ctrl+O on a reply goes to the message it answers. With a mouse, double-click an item for what Enter does, and right-click a list for its menu.\n\
 Ctrl+Shift+L links a new device to your account, with the code it shows.\n\
 Ctrl+Shift+K opens the Hermod link on the clipboard: a channel link joins the channel, a login link logs in after asking, and an invite link is for creating a new account.\n\
 Ctrl+Shift+1, Ctrl+Shift+2, Ctrl+Shift+3 and Ctrl+Shift+4 set your status to Available, Away, Busy or Invisible. Ctrl+Shift+M sets a status message.\n\
@@ -403,7 +408,7 @@ struct AdminView {
     blocked_names: Vec<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Widgets {
     frame: Frame,
     book: SimpleBook,
@@ -433,6 +438,19 @@ struct Widgets {
     history: ListBox,
     talk_button: Button,
     activity: TextCtrl,
+    /// What is written to the selected conversation, under its history:
+    /// Enter sends it.
+    message: TextCtrl,
+    message_label: StaticText,
+    /// The buttons that act on the selected conversation, shown only
+    /// while one is selected, as the message field is.
+    conversation_buttons: Vec<Button>,
+    /// The page the conversation controls are on, laid out again when
+    /// they show or hide.
+    main_page: Panel,
+    /// The New channel buttons of the Public and Local sections, shown
+    /// only to those the server lets make such channels.
+    new_buttons: Vec<(Section, Button)>,
 }
 
 /// How many channels of each kind the account created on its server
@@ -676,6 +694,8 @@ struct App {
     /// from scripts, key bindings and the terminal clients; `None` before
     /// this engine was told anything.
     told_selected: Option<Option<Target>>,
+    /// The message the message field answers, chosen in the history.
+    replying: Option<(Target, HistoryItem)>,
 }
 
 type Shared = Rc<RefCell<App>>;
@@ -716,8 +736,74 @@ impl App {
                 deafened: self.deafened,
                 status: &self.status,
                 listening: &self.listening,
+                section: self.section,
+                new_public: self.may_make(new_channel::Kind::Public),
+                new_local: self.may_make(new_channel::Kind::Local),
             },
         );
+    }
+
+    /// This account may make a channel of that kind, as far as the server
+    /// has said.
+    fn may_make(&self, kind: new_channel::Kind) -> bool {
+        !new_channel::Kind::offered(
+            Some(kind),
+            self.channel_limits.as_ref(),
+            self.local_account.0,
+        )
+        .is_empty()
+    }
+
+    /// Shows what acts on a conversation only while one is selected: the
+    /// message field and the buttons for it. The Public and Local
+    /// sections' New channel buttons show only to those who may make
+    /// such channels. The message field is named for where it goes.
+    fn refresh_conversation_controls(&mut self) {
+        let selected = self.selected().cloned().filter(|_| self.logged_in());
+        let up = selected.is_some();
+        if let (Some((to, _)), Some(item)) = (&self.replying, &selected)
+            && *to != item.target()
+        {
+            self.replying = None;
+        }
+        let label = match (&self.replying, &selected) {
+            (Some((_, item)), _) => format!(
+                "&Write a reply to {}, \"{}\"",
+                if item.own {
+                    "yourself"
+                } else {
+                    item.name.as_str()
+                },
+                item.excerpt()
+            ),
+            (None, Some(item)) => format!("&Write to {}", item.name()),
+            (None, None) => "&Write a message".to_string(),
+        };
+        if self.w.message_label.get_label() != label {
+            self.w.message_label.set_label(&label);
+        }
+        fn show(w: &impl WxWidget, on: bool, changed: &mut bool) {
+            if w.is_shown() != on {
+                w.show(on);
+                *changed = true;
+            }
+        }
+        let mut changed = false;
+        for b in &self.w.conversation_buttons {
+            show(b, up, &mut changed);
+        }
+        show(&self.w.message, up, &mut changed);
+        show(&self.w.message_label, up, &mut changed);
+        for (section, b) in &self.w.new_buttons {
+            let kind = match section {
+                Section::Public => new_channel::Kind::Public,
+                _ => new_channel::Kind::Local,
+            };
+            show(b, self.may_make(kind), &mut changed);
+        }
+        if changed {
+            self.w.main_page.layout();
+        }
     }
 
     /// The selected conversation is pinned here.
@@ -792,6 +878,7 @@ impl App {
         if self.logged_in() {
             self.show_history_of_selection();
         }
+        self.refresh_conversation_controls();
         self.tell_selected();
     }
 
@@ -887,6 +974,8 @@ impl App {
             let from = self.section;
             self.section = section;
             self.show_page(from, section);
+            // Each section has its own menu and keys.
+            self.refresh_menus();
         }
         if section.holds_conversations() && self.conversations != section {
             self.conversations = section;
@@ -938,7 +1027,7 @@ impl App {
             Some(Pane::Sidebar)
         } else if self.w.lists.iter().any(|l| l.has_focus()) {
             Some(Pane::List)
-        } else if self.w.history.has_focus() {
+        } else if self.w.history.has_focus() || self.w.message.has_focus() {
             Some(Pane::Conversation)
         } else {
             None
@@ -1840,7 +1929,11 @@ impl App {
             // Kept for the New channel dialog.
             Event::ChannelLimits {
                 public, private, ..
-            } => self.channel_limits = Some(ChannelLimits { public, private }),
+            } => {
+                self.channel_limits = Some(ChannelLimits { public, private });
+                self.refresh_menus();
+                self.refresh_conversation_controls();
+            }
             Event::ChannelReports { channel, reports } => {
                 self.channel_reports_came(&channel, reports)
             }
@@ -1916,6 +2009,8 @@ impl App {
                 self.local_account = (on, locked);
                 self.local_domain = domain;
                 self.refresh_sidebar();
+                self.refresh_menus();
+                self.refresh_conversation_controls();
             }
             Event::ChannelLink {
                 channel,
@@ -1962,6 +2057,7 @@ impl App {
                     }
                 });
             }
+            Event::Leaving(info) => account::soon(move |app| leave_dialog(app, info)),
             Event::JoinRequests { .. } => {}
             Event::Talking { on, to, scripted } => {
                 // Follows the engine, so a turn a script starts or stops
@@ -2109,6 +2205,9 @@ impl App {
         self.give_back_browser_login();
         self.engine = None;
         self.channel_limits = None;
+        self.replying = None;
+        self.w.message.clear();
+        self.refresh_conversation_controls();
         self.reconnecting = false;
         self.w.frame.set_title("Hermod");
         self.update_control();
@@ -2596,6 +2695,81 @@ fn choose(
     usize::try_from(dialog.get_selection()).ok()
 }
 
+/// What deleting `channel` asks.
+fn delete_question(channel: &str) -> String {
+    format!(
+        "Delete {channel} for everyone? Its history and settings are deleted on the server, and this cannot be undone."
+    )
+}
+
+/// Asks what to do on leaving a channel, as the engine said leaving it
+/// means: leave or not; delete it as its last member; or, as its only
+/// Owner with others in it, make one of them the Owner, or delete it.
+fn leave_dialog(app: &Shared, info: LeaveInfo) {
+    let frame = app.borrow().w.frame;
+    let channel = info.channel.clone();
+    let leave = Command::Remove(Target::Channel(channel.clone()));
+    let delete = |frame: &Frame| {
+        confirm(frame, &delete_question(&channel), "Delete channel").then(|| Command::Moderate {
+            channel: channel.clone(),
+            what: Moderate::Close,
+        })
+    };
+    let chosen = match info.kind {
+        LeaveKind::Leave => confirm(&frame, &info.question, "Leave channel").then_some(leave),
+        LeaveKind::LastPrivate => {
+            confirm(&frame, &info.question, "Delete channel").then_some(leave)
+        }
+        LeaveKind::LastOwner => {
+            let choices = ["Leave it".to_string(), "Delete channel".to_string()];
+            match choose(&frame, &info.question, "Leave channel", &choices, 0) {
+                Some(0) => Some(leave),
+                Some(_) => delete(&frame),
+                None => None,
+            }
+        }
+        LeaveKind::HandOver => {
+            let choices = [
+                "Make someone else the Owner, then leave".to_string(),
+                "Delete channel".to_string(),
+            ];
+            match choose(&frame, &info.question, "Leave channel", &choices, 0) {
+                Some(0) => {
+                    let names: Vec<String> = info
+                        .members
+                        .iter()
+                        .map(|m| {
+                            if m.name == m.address {
+                                m.name.clone()
+                            } else {
+                                format!("{} ({})", m.name, m.address)
+                            }
+                        })
+                        .collect();
+                    choose(
+                        &frame,
+                        &format!("Who is to be the Owner of {channel}?"),
+                        "Make someone the Owner",
+                        &names,
+                        0,
+                    )
+                    .and_then(|i| info.members.get(i))
+                    .map(|m| Command::HandOver {
+                        channel: channel.clone(),
+                        to: m.address.clone(),
+                    })
+                }
+                Some(_) => delete(&frame),
+                None => None,
+            }
+        }
+    };
+    match chosen {
+        Some(command) => app.borrow().send(command),
+        None => app.borrow_mut().say("Nothing changed."),
+    }
+}
+
 /// Admin menu commands. Each shows dialogs, then sends one request; the
 /// server answers with the new state and a line saying what happened.
 fn admin_action(app: &Shared, id: i32) {
@@ -2774,7 +2948,26 @@ fn action(app: &Shared, id: i32) {
                 "Reply mode off: talking goes to the selected conversation."
             });
         }
-        ID_NEW_CHANNEL => {
+        ID_NEW_CHANNEL | ID_NEW_PRIVATE | ID_NEW_PUBLIC | ID_NEW_LOCAL => {
+            use new_channel::Kind;
+            // From a channel section, a channel of its kind; from the
+            // Conversations menu, any kind the account may make.
+            let only = match id {
+                ID_NEW_PRIVATE => Some(Kind::Private),
+                ID_NEW_PUBLIC => Some(Kind::Public),
+                ID_NEW_LOCAL => Some(Kind::Local),
+                _ => None,
+            };
+            let (limits, local_account) = {
+                let a = app.borrow();
+                (a.channel_limits.clone(), a.local_account.0)
+            };
+            let offered = Kind::offered(only, limits.as_ref(), local_account);
+            if offered.is_empty() {
+                app.borrow_mut()
+                    .say("Only the server's staff can create channels like that here.");
+                return;
+            }
             let contacts: Vec<String> = app.borrow().items[CONTACTS]
                 .iter()
                 .filter_map(|i| match i {
@@ -2782,11 +2975,7 @@ fn action(app: &Shared, id: i32) {
                     _ => None,
                 })
                 .collect();
-            let limits = app.borrow().channel_limits.clone();
-            // The kind of the section shown is offered first, or else
-            // invite-only.
-            let kind = new_channel::Kind::first(app.borrow().section);
-            if let Some(new) = new_channel::ask(&frame, &contacts, limits.as_ref(), kind) {
+            if let Some(new) = new_channel::ask(&frame, &contacts, limits.as_ref(), &offered) {
                 app.borrow().send(Command::NewChannel(new));
             }
         }
@@ -2997,7 +3186,12 @@ fn action(app: &Shared, id: i32) {
                             ),
                             "Remove contact",
                         ),
-                        Item::Channel(_) => (format!("Leave {name}?"), "Leave channel"),
+                        // The engine says what leaving means for it,
+                        // and the question is put then.
+                        Item::Channel(c) => {
+                            app.borrow().send(Command::Leaving(c.name.clone()));
+                            return;
+                        }
                         Item::Contact(_) => (
                             format!(
                                 "Remove {name} from your contacts? Your conversation with them is closed for both of you."
@@ -3334,44 +3528,46 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
             }
         }
         ID_INVISIBLE => app.borrow().set_availability(Availability::Invisible),
+        // The message field, under the history: Ctrl+M goes to it; a
+        // reply in the history's menu goes to it to answer that message.
         ID_MESSAGE | ID_H_REPLY => {
-            // A reply answers the item selected in the history list, in
-            // the conversation that list shows.
-            let (selected, replying) = {
-                let a = app.borrow();
-                match (id == ID_H_REPLY).then(|| a.selected_history()).flatten() {
-                    Some(item) => (a.history_of.clone(), Some(item)),
-                    None => (a.selected().map(Item::target), None),
-                }
+            let mut a = app.borrow_mut();
+            if a.selected().is_none() {
+                a.say("Select a conversation first.");
+                return;
+            }
+            if id == ID_H_REPLY
+                && let (Some(to), Some(item)) = (a.history_of.clone(), a.selected_history())
+            {
+                a.replying = Some((to, item));
+            }
+            a.refresh_conversation_controls();
+            a.w.message.set_focus();
+        }
+        ID_SEND_MESSAGE => {
+            let mut a = app.borrow_mut();
+            let text = a.w.message.get_value().trim().to_string();
+            if text.is_empty() {
+                a.say("Write the message first.");
+                return;
+            }
+            let (to, reply_to) = match a.replying.take() {
+                Some((to, item)) => (Some(to), Some(item.id)),
+                None => (a.selected().map(Item::target), None),
             };
-            let Some(to) = selected else {
-                app.borrow_mut().say("Select a conversation first.");
+            let Some(to) = to else {
+                a.say("Select a conversation first.");
                 return;
             };
-            let question = match &replying {
-                Some(item) => format!(
-                    "Reply to {}, \"{}\":",
-                    if item.own {
-                        "yourself"
-                    } else {
-                        item.name.as_str()
-                    },
-                    item.excerpt()
-                ),
-                None => format!("Message to {}:", engine::target_name(&to)),
-            };
-            let title = if replying.is_some() {
-                "Reply"
-            } else {
-                "Message"
-            };
-            if let Some(text) = compose::message(&frame, &question, title) {
-                app.borrow().send(Command::SendMessage {
-                    to,
-                    text,
-                    reply_to: replying.map(|item| item.id),
-                });
+            a.w.message.clear();
+            a.send(Command::SendMessage { to, text, reply_to });
+            a.refresh_conversation_controls();
+        }
+        ID_MESSAGE_EMOJI => {
+            if let Some(found) = compose::pick(&frame) {
+                app.borrow().w.message.write_text(&found);
             }
+            app.borrow().w.message.set_focus();
         }
         ID_H_ORIGINAL => app.borrow_mut().go_to_original(),
         ID_MOTD => {
@@ -3789,14 +3985,8 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
                 .then_some(Moderate::OpenToServers)
             })
         }
-        ID_CH_CLOSE => confirm(
-            frame,
-            &format!(
-                "Delete {channel} for everyone? Its history and settings are deleted on the server, and this cannot be undone."
-            ),
-            "Delete channel",
-        )
-        .then_some(Moderate::Close),
+        ID_CH_CLOSE => confirm(frame, &delete_question(&channel), "Delete channel")
+            .then_some(Moderate::Close),
         _ => None,
     };
     if let Some(what) = what {
@@ -3965,7 +4155,7 @@ fn conversation_menu(app: &Shared) {
         .append_item(ID_TALK, "&Talk\tCtrl+T", "Talk to this conversation")
         .append_item(
             ID_MESSAGE,
-            "Write a &message...\tCtrl+M",
+            "Write a &message\tCtrl+M",
             "Send a text message",
         )
         .append_item(
@@ -4366,7 +4556,7 @@ fn buttons_of(section: Section) -> &'static [(&'static str, i32)] {
             ("Remove contact", ID_REMOVE),
         ],
         Section::Private => &[
-            ("New channel...", ID_NEW_CHANNEL),
+            ("New private channel...", ID_NEW_PRIVATE),
             ("Join channel...", ID_ADD_CHANNEL),
             ("Invite someone...", ID_CH_INVITE),
             ("Who is online", ID_WHO),
@@ -4375,14 +4565,14 @@ fn buttons_of(section: Section) -> &'static [(&'static str, i32)] {
         Section::Public => &[
             ("Find public channels...", ID_PUBLIC_CHANNELS),
             ("Join channel...", ID_ADD_CHANNEL),
-            ("New channel...", ID_NEW_CHANNEL),
+            ("New public channel...", ID_NEW_PUBLIC),
             ("Who is online", ID_WHO),
             ("Leave channel", ID_REMOVE),
         ],
         Section::Local => &[
             ("Find local channels...", ID_PUBLIC_CHANNELS),
             ("Join channel...", ID_ADD_CHANNEL),
-            ("New channel...", ID_NEW_CHANNEL),
+            ("New local channel...", ID_NEW_LOCAL),
             ("Who is online", ID_WHO),
             ("Leave channel", ID_REMOVE),
         ],
@@ -4825,12 +5015,121 @@ struct Menus<'a> {
     status: &'a Status,
     /// How the account listens to its channels.
     listening: &'a listening::Listening,
+    /// The section shown: its own menu, with its keys.
+    section: Section,
+    /// This account may make public channels, and local ones.
+    new_public: bool,
+    new_local: bool,
 }
 
 /// The menu bar. Staff items are there only for what this account may do:
 /// the Admin menu for the server's staff, with what their role allows,
 /// and the Channel menu's Channel settings for the selected channel's
 /// staff.
+/// The section menu's title, with its mnemonic: none is that of
+/// another menu, or of the window's own labels.
+fn section_menu_title(section: Section) -> &'static str {
+    match section {
+        Section::Contacts => "C&ontacts",
+        Section::Private => "&Private channels",
+        Section::Public => "Pu&blic channels",
+        Section::Local => "&Local channels",
+        Section::Requests => "&Requests",
+        Section::Reports => "R&eports",
+    }
+}
+
+/// What the section shown offers in its own menu: its id, its label with
+/// its key, and its help. Ctrl+N makes something new in each: a contact,
+/// or a channel of the section's kind for those who may make one.
+fn section_actions(
+    section: Section,
+    new_public: bool,
+    new_local: bool,
+) -> Vec<(i32, &'static str, &'static str)> {
+    let join = (
+        ID_ADD_CHANNEL,
+        "&Join channel...\tCtrl+Shift+A",
+        "Join an existing channel by name or link",
+    );
+    match section {
+        Section::Contacts => vec![
+            (
+                ID_ADD_CONTACT,
+                "&Add contact...\tCtrl+N",
+                "Add a person to your contacts",
+            ),
+            (
+                ID_CONTACT_LINK,
+                "&Share a contact link...",
+                "Make a link that lets its holder send you a contact request",
+            ),
+            (
+                ID_CONTACT_LINKS,
+                "Contact lin&ks...",
+                "Your open contact links, to revoke",
+            ),
+        ],
+        Section::Private => vec![
+            (
+                ID_NEW_PRIVATE,
+                "&New private channel...\tCtrl+N",
+                "Create an invite-only channel, and invite contacts to it",
+            ),
+            join,
+        ],
+        Section::Public => [
+            new_public.then_some((
+                ID_NEW_PUBLIC,
+                "&New public channel...\tCtrl+N",
+                "Create a channel listed for anyone to find",
+            )),
+            Some((
+                ID_PUBLIC_CHANNELS,
+                "&Find public channels...\tCtrl+F",
+                "The channels on your server's public list, or another server's, to join or ask to join",
+            )),
+            Some(join),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        Section::Local => [
+            new_local.then_some((
+                ID_NEW_LOCAL,
+                "&New local channel...\tCtrl+N",
+                "Create a channel listed for this server's people only",
+            )),
+            Some((
+                ID_PUBLIC_CHANNELS,
+                "&Find local channels...\tCtrl+F",
+                "The channels on your server's list, to join or ask to join",
+            )),
+            Some(join),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        Section::Requests => vec![
+            (
+                ID_REQUEST_ANSWER,
+                "&Answer...",
+                "Answer the selected request",
+            ),
+            (
+                ID_BLOCKED,
+                "&Blocked people and servers...\tCtrl+B",
+                "Whose contact requests and channel invites do not reach you",
+            ),
+        ],
+        Section::Reports => vec![(
+            ID_ADMIN_REPORTS,
+            "&Open reports...",
+            "The reports that wait for the server's staff",
+        )],
+    }
+}
+
 fn build_menus(frame: &Frame, menus: Menus<'_>) {
     let Menus {
         speak,
@@ -4843,6 +5142,9 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         deafened,
         status,
         listening,
+        section,
+        new_public,
+        new_local,
     } = menus;
     let mut file = Menu::builder()
         .append_item(
@@ -4943,8 +5245,8 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_separator()
         .append_item(
             ID_MESSAGE,
-            "Write a &message...\tCtrl+M",
-            "Send a text message to the selected conversation",
+            "Write a &message\tCtrl+M",
+            "Go to the message field under the history, to write to the selected conversation; Enter sends",
         )
         .append_item(
             ID_NUDGE,
@@ -5080,7 +5382,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
     }
     let channel = channel.build();
     let lists = Menu::builder()
-        .append_item(ID_NEW_CHANNEL, "&New channel...\tCtrl+N", "Create a channel")
+        .append_item(
+            ID_NEW_CHANNEL,
+            "&New channel...\tCtrl+Shift+N",
+            "Create a channel of any kind you may",
+        )
         .append_item(
             ID_ADD_CHANNEL,
             "&Join channel...\tCtrl+Shift+A",
@@ -5271,6 +5577,15 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append(file, "&File")
         .append(talk, "&Talk")
         .append(lists, "&Conversations")
+        .append(
+            section_actions(section, new_public, new_local)
+                .into_iter()
+                .fold(Menu::builder(), |menu, (id, label, help)| {
+                    menu.append_item(id, label, help)
+                })
+                .build(),
+            section_menu_title(section),
+        )
         .append(channel, "Cha&nnel")
         .append(status_menu, "&Status");
     if let Some(role) = role {
@@ -5787,6 +6102,9 @@ fn main() {
                 deafened: hermod_core::audio_settings::get().deafened,
                 status: &Status::default(),
                 listening: &listening::Listening::default(),
+                section: Section::Contacts,
+                new_public: false,
+                new_local: false,
             },
         );
 
@@ -5927,7 +6245,7 @@ fn main() {
             panel.set_sizer(sizer, true);
             pages_sizer.add(&panel, 1, SizerFlag::Expand, 0);
             panel.show(section == Section::Contacts);
-            (panel, label, list, buttons)
+            (panel, label, list, buttons, section)
         });
         pages.set_sizer(pages_sizer, true);
         let section_pages = built.each_ref().map(|page| page.0);
@@ -5936,6 +6254,12 @@ fn main() {
         let page_buttons = built
             .each_ref()
             .map(|page| page.3.iter().map(|(b, _)| *b).collect::<Vec<Button>>());
+        let new_buttons: Vec<(Section, Button)> = built
+            .iter()
+            .flat_map(|page| page.3.iter().map(move |(b, id)| (page.4, *b, *id)))
+            .filter(|(_, _, id)| matches!(*id, ID_NEW_PUBLIC | ID_NEW_LOCAL))
+            .map(|(section, b, _)| (section, b))
+            .collect();
         let section_buttons: Vec<(Button, i32)> =
             built.into_iter().flat_map(|page| page.3).collect();
         left.add(&pages, 3, SizerFlag::Expand | SizerFlag::All, gap);
@@ -5946,6 +6270,36 @@ fn main() {
             "Histor&y of the selected conversation",
             |p| ListBox::builder(p).build(),
             1,
+        );
+        // What is written to the selected conversation, under its
+        // history as in other chat apps: Enter sends it. Its label says
+        // to whom, or which message it answers.
+        let message_label = StaticText::builder(&main_page)
+            .with_label("&Write a message")
+            .build();
+        right.add(
+            &message_label,
+            0,
+            SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+            gap,
+        );
+        let message_row = BoxSizer::builder(Orientation::Horizontal).build();
+        let message = TextCtrl::builder(&main_page)
+            .with_style(TextCtrlStyle::ProcessEnter)
+            .build();
+        message_row.add(&message, 1, SizerFlag::Expand | SizerFlag::All, gap / 2);
+        let message_button = |label: &str, id: i32| {
+            let b = Button::builder(&main_page).with_label(label).build();
+            message_row.add(&b, 0, SizerFlag::All, gap / 2);
+            (b, id)
+        };
+        let emoji_button = message_button("Emoji...", ID_MESSAGE_EMOJI);
+        let send_button = message_button("Send", ID_SEND_MESSAGE);
+        right.add_sizer(
+            &message_row,
+            0,
+            SizerFlag::Expand | SizerFlag::Left | SizerFlag::Right,
+            gap / 2,
         );
         // What to do in the selected conversation, under its history.
         // They wrap onto a second row when the window is narrow or the
@@ -5964,11 +6318,31 @@ fn main() {
         }
         buttons.add_spacer(gap);
         let mut others = vec![
-            button("Message...", ID_MESSAGE),
             button("Nudge", ID_NUDGE),
             button("Conversation settings...", ID_CONVERSATION_SWITCHES),
+            emoji_button,
+            send_button,
         ];
         others.extend(section_buttons);
+        // Shown only while a conversation is selected: those that act on
+        // it, here and under each section's list.
+        let conversation_buttons: Vec<Button> = std::iter::once(talk_button)
+            .chain(others.iter().cloned())
+            .filter(|(_, id)| {
+                matches!(
+                    *id,
+                    ID_TALK
+                        | ID_NUDGE
+                        | ID_CONVERSATION_SWITCHES
+                        | ID_MESSAGE_EMOJI
+                        | ID_SEND_MESSAGE
+                        | ID_REMOVE
+                        | ID_CH_INVITE
+                        | ID_WHO
+                )
+            })
+            .map(|(b, _)| b)
+            .collect();
         right.add_sizer(
             &buttons,
             0,
@@ -6013,6 +6387,11 @@ fn main() {
             history,
             talk_button: talk_button.0,
             activity,
+            message,
+            message_label,
+            conversation_buttons,
+            main_page,
+            new_buttons,
         };
         let app: Shared = Rc::new(RefCell::new(App {
             w,
@@ -6119,6 +6498,7 @@ fn main() {
             global_held: false,
             talk_global: false,
             told_selected: None,
+            replying: None,
             #[cfg(target_os = "linux")]
             portal: None,
             portal_name: None,
@@ -6351,6 +6731,12 @@ fn main() {
             let app = app.clone();
             b.on_click(move |_| action(&app, id));
         }
+        {
+            let app = app.clone();
+            message.on_text_enter(move |_| action(&app, ID_SEND_MESSAGE));
+        }
+        // Nothing is selected yet: no message field, no buttons for it.
+        app.borrow_mut().refresh_conversation_controls();
 
         // Hold the talk key (backtick unless changed) anywhere on the
         // conversation page to talk. Key presses reach the frame's char
@@ -6372,10 +6758,15 @@ fn main() {
                 if a.key_held && matches!(code, Some(WXK_ALT | WXK_MENU | WXK_F10)) {
                     a.stop_talking_because("the menu bar took the keyboard.");
                 }
+                // A talk key that types a character types it in the
+                // message field.
+                let typing =
+                    a.w.message.has_focus() && code.is_some_and(|c| (0x20..0x7f).contains(&c));
                 if code == Some(a.talk_key)
                     && !key.control_down()
                     && !key.alt_down()
                     && a.logged_in()
+                    && !typing
                 {
                     if !a.key_held {
                         a.talk_key_down();
@@ -6434,6 +6825,13 @@ fn main() {
                 {
                     drop(a);
                     account::soon(conversation_menu);
+                    return;
+                }
+                // Escape in the message field: no longer a reply.
+                if code == Some(WXK_ESCAPE) && a.w.message.has_focus() && a.replying.is_some() {
+                    a.replying = None;
+                    a.refresh_conversation_controls();
+                    a.say("Not a reply any more.");
                     return;
                 }
                 // The history list's own keys: Enter plays or replies,
@@ -6504,6 +6902,7 @@ fn main() {
         // Key releases only go to the focused control, so every control on
         // the page listens for them.
         release_talk_on(&history, &app);
+        release_talk_on(&message, &app);
         release_talk_on(&activity, &app);
         release_talk_on(&main_page, &app);
         release_talk_on(&book, &app);
@@ -6582,6 +6981,63 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The keys of the section shown's own menu.
+    fn section_keys(section: Section, new_public: bool, new_local: bool) -> Vec<&'static str> {
+        section_actions(section, new_public, new_local)
+            .into_iter()
+            .filter_map(|(_, label, _)| label.split_once('\t').map(|(_, key)| key))
+            .collect()
+    }
+
+    /// Ctrl+N makes something new in each section that has something to
+    /// make, and only for those who may: no public or local channel for
+    /// those the server does not let make them. The section keys are
+    /// free in the rest of the menu bar, which uses no Ctrl+N, Ctrl+F or
+    /// Ctrl+B.
+    #[test]
+    fn each_section_has_its_own_keys() {
+        for section in [Section::Contacts, Section::Private] {
+            assert!(section_keys(section, false, false).contains(&"Ctrl+N"));
+        }
+        for section in [Section::Public, Section::Local] {
+            assert!(section_keys(section, true, true).contains(&"Ctrl+N"));
+            assert!(!section_keys(section, false, false).contains(&"Ctrl+N"));
+            assert!(section_keys(section, false, false).contains(&"Ctrl+F"));
+        }
+        let ids = |section| -> Vec<i32> {
+            section_actions(section, false, false)
+                .into_iter()
+                .map(|(id, _, _)| id)
+                .collect()
+        };
+        assert!(!ids(Section::Public).contains(&ID_NEW_PUBLIC));
+        assert!(!ids(Section::Local).contains(&ID_NEW_LOCAL));
+        assert_eq!(section_keys(Section::Requests, false, false), ["Ctrl+B"]);
+        for section in Section::ALL {
+            let keys = section_keys(section, true, true);
+            for key in &keys {
+                assert_eq!(keys.iter().filter(|k| *k == key).count(), 1, "{key}");
+                assert!(
+                    ["Ctrl+N", "Ctrl+F", "Ctrl+B", "Ctrl+Shift+A"].contains(key),
+                    "{key} in {section:?}"
+                );
+            }
+        }
+        // Each menu title's letter is its own.
+        let letters: Vec<char> = Section::ALL
+            .into_iter()
+            .map(|s| {
+                let title = section_menu_title(s);
+                let at = title.find('&').unwrap();
+                title[at + 1..].chars().next().unwrap().to_ascii_lowercase()
+            })
+            .collect();
+        for letter in &letters {
+            // File, Talk, Conversations, Channel, Status, Admin, Help.
+            assert!(!"ftcnsdh".contains(*letter), "{letter}");
+        }
+    }
 
     fn utf16(text: &str) -> Vec<u8> {
         text.encode_utf16().flat_map(u16::to_le_bytes).collect()

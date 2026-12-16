@@ -1952,6 +1952,24 @@ impl Model {
                 self.pending = Some(Pending::Command(command));
                 self.focus = Focus::Command;
             }
+            // Leaving a channel: asked as above, or the only Owner told
+            // how to hand it over or delete it.
+            Event::Leaving(info) => {
+                let (lines, command) = commands::leaving(&info);
+                let ask = command.is_some();
+                for line in lines {
+                    self.say(line);
+                }
+                if let Some(command) = command {
+                    if info.kind != hermod_core::engine::LeaveKind::LastOwner {
+                        self.say("Type yes to go ahead.");
+                    }
+                    self.pending = Some(Pending::Command(Box::new(command)));
+                }
+                if ask {
+                    self.focus = Focus::Command;
+                }
+            }
             Event::SentReports { lines, .. } => {
                 for line in commands::sent_report_lines(lines) {
                     self.say(line);

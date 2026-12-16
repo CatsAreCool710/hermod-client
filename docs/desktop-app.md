@@ -128,8 +128,10 @@ the **Address, like kim@example.org** box of the login window. See
 
 Once you are logged in, the window has, from top to bottom:
 
-1. **The menu bar**: **File**, **Talk**, **Conversations**, **Channel**,
-   **Status**, **Admin** (only for the server's staff) and **Help**.
+1. **The menu bar**: **File**, **Talk**, **Conversations**, the menu of
+   the section shown (such as **Private channels**), **Channel**,
+   **Status**, **Admin** (only for the server's staff) and **Help**. See
+   [the section menu](#the-section-menu).
 2. **Sections** (Alt+I), the list of the section shown, and **History of
    the selected conversation** (Alt+Y), side by side:
    - **Sections** has a row for each section: **Contacts**, **Private
@@ -138,12 +140,16 @@ Once you are logged in, the window has, from top to bottom:
    - The list of the section shown is named after the section and your
      push-to-talk key, such as "Private channels (hold ` to talk)". The
      section's own buttons are under it.
-   - The history, on the right, is the widest. Under it are the buttons
-     for the selected conversation: **Talk**, **Message...**, **Nudge**
-     and **Conversation settings...**.
+   - The history, on the right, is the widest. Under it is the message
+     field, named for where it goes, as in "Write to Kim" (Alt+W), with
+     **Emoji...** and **Send** beside it. Type and press Enter to send.
+     Under those are the buttons for the selected conversation: **Talk**,
+     **Nudge** and **Conversation settings...**.
 
-   Each button does what the menu item of the same name does. In a narrow
-   window the buttons wrap onto another row.
+   The message field and the buttons that act on a conversation, here
+   and under each section's list, show only while a conversation is
+   selected. Each button does what the menu item of the same name does.
+   In a narrow window the buttons wrap onto another row.
 3. **Activity** (Alt+A): a read-only box with a line for everything the
    app announced, newest at the bottom. Everything the app says through
    your screen reader is written there too, so nothing is only spoken or
@@ -153,10 +159,10 @@ Once you are logged in, the window has, from top to bottom:
    conversation's name.
 
 Tab goes through the parts in that order: the sections, the list of the
-section shown and its buttons, the history and its buttons, and
-**Activity**. F6 moves from the sections to the list, from the list to
-the history, and from the history to the sections again. Shift+F6 goes
-the other way.
+section shown and its buttons, the history, the message field and the
+buttons under it, and **Activity**. F6 moves from the sections to the
+list, from the list to the history, and from the history or the message
+field to the sections again. Shift+F6 goes the other way.
 
 The window's title is "Hermod -" and your address, followed by "on" and
 the server's name when the server has one.
@@ -249,18 +255,42 @@ The buttons under each list:
 
 - **Contacts**: **Add contact...**, **Share a contact link...** and
   **Remove contact**.
-- **Private channels**: **New channel...**, **Join channel...**,
+- **Private channels**: **New private channel...**, **Join channel...**,
   **Invite someone...**, **Who is online** and **Leave channel**.
 - **Public channels**: **Find public channels...**, **Join channel...**,
-  **New channel...**, **Who is online** and **Leave channel**.
+  **New public channel...**, **Who is online** and **Leave channel**.
 - **Local channels**: **Find local channels...**, **Join channel...**,
-  **New channel...**, **Who is online** and **Leave channel**.
+  **New local channel...**, **Who is online** and **Leave channel**.
 - **Requests**: **Answer...** and **Blocked people and servers...**.
 - **Reports**: **Open reports...**.
 
-**New channel...** offers the kind of the section shown first.
-**Find public channels...** and **Find local channels...** open your
-server's public list.
+**Remove contact**, **Invite someone...**, **Who is online** and **Leave
+channel** show only while a row is selected. **New public channel...**
+and **New local channel...** show only if the server lets you create
+those channels: on most servers, only its staff can. A local account
+creates no public channels. **New private channel...** makes an
+invite-only channel, with no choice of kind. **Find public channels...**
+and **Find local channels...** open your server's public list.
+
+### The section menu
+
+The menu after **Conversations** is that of the section shown, named
+after it, and changes when the section does. Ctrl+N makes something new
+in each:
+
+- **Contacts** (Alt+O): **Add contact...** (Ctrl+N), **Share a contact
+  link...** and **Contact links...**.
+- **Private channels** (Alt+P): **New private channel...** (Ctrl+N) and
+  **Join channel...** (Ctrl+Shift+A).
+- **Public channels** (Alt+B): **New public channel...** (Ctrl+N), only
+  if you may create one; **Find public channels...** (Ctrl+F); and
+  **Join channel...** (Ctrl+Shift+A).
+- **Local channels** (Alt+L): **New local channel...** (Ctrl+N), only if
+  you may create one; **Find local channels...** (Ctrl+F); and **Join
+  channel...** (Ctrl+Shift+A).
+- **Requests** (Alt+R): **Answer...** and **Blocked people and
+  servers...** (Ctrl+B).
+- **Reports** (Alt+E): **Open reports...**.
 
 In **Requests**, Enter, a double-click or **Answer...** answers the
 selected row. A contact request can be accepted, declined or blocked. An
@@ -339,7 +369,7 @@ row's context menu. A right-click acts on the row that is selected, so
 select the row first. The menu has:
 
 - **Talk** (Ctrl+T)
-- **Write a message...** (Ctrl+M)
+- **Write a message** (Ctrl+M)
 - **Play missed voice messages** (Ctrl+P)
 - **Who can hear** (Ctrl+Shift+W)
 - **Mute notifications** or **Unmute notifications** (Ctrl+Shift+U)
@@ -485,8 +515,9 @@ answers. That is encrypted inside the reply, so the server cannot tell a
 reply from any other message.
 
 - To reply to a message, choose it and press Enter. For a voice message,
-  choose **Reply in text** in its context menu. The box names who you are
-  answering and quotes the start of their message.
+  choose **Reply in text** in its context menu. The focus goes to the
+  message field, which is named for who you are answering and quotes the
+  start of their message. Escape there makes it a message again.
 - A reply is read aloud and listed with a lead-in, as in `Sam in Testers,
   replying to Kim, "on my way": see you there`. The quote is at most the
   first 60 characters of the original.
@@ -498,9 +529,12 @@ reply from any other message.
 
 ### Messages and nudges
 
-- **Talk** > **Write a message...** (Ctrl+M), or the **Message...**
-  button, writes to the selected conversation. A message is one line of
-  up to 2,000 characters. **Emoji...** (Alt+E), beside **Send**, asks for
+- The message field under the history writes to the selected
+  conversation: type and press Enter, or **Send**. **Talk** > **Write a
+  message** (Ctrl+M) goes to it. A message is one line of up to 2,000
+  characters. While the field has the focus, a push-to-talk key that
+  types a character, such as the backtick, types it; hold it anywhere
+  else to talk. **Emoji...**, beside **Send**, asks for
   a word such as thumbs, heart or smile, lists the emoji whose names have
   it, each read with its name, and puts the one you choose at the cursor.
   Short codes also work, in messages and reactions from every Hermod app:
@@ -656,7 +690,7 @@ Every shortcut works from anywhere in the main window. **Help** >
   and stops when you go quiet, with no key. Off to start with. If you
   start talking with the push-to-talk key, voice activity does not stop
   you. See [voice activity](settings.md#voice-activity).
-- **Write a message...** (Ctrl+M).
+- **Write a message** (Ctrl+M): goes to the message field.
 - **Nudge** (Ctrl+G).
 - **Play missed voice messages** (Ctrl+P).
 - **Play again** (Ctrl+Shift+P): plays the last voice message played
@@ -695,11 +729,14 @@ Every shortcut works from anywhere in the main window. **Help** >
 
 ### Conversations
 
-- **New channel...** (Ctrl+N): opens **New channel**, one dialog with
-  these controls. Its rules are set, and then the invites sent, as soon
+- **New channel...** (Ctrl+Shift+N): opens **New channel**, one dialog
+  with these controls, from any section. A channel section's own **New
+  private channel...**, **New public channel...** or **New local
+  channel...** (Ctrl+N) opens the same dialog for that kind alone, titled
+  for it, with no choice of kind. Its rules are set, and then the invites sent, as soon
   as the channel is created. See also [creating a
   channel](channels-and-staff.md#creating-a-channel).
-  - **Kind of channel**, with three choices. **Private**: only people
+  - **Kind of channel**, with a choice for each kind you may create. **Private**: only people
     with an invite can join, and the server does not know its name.
     **Public**: anyone finds it by its name and joins, people on other
     servers too. **Local**: anyone on your server finds it by its name and
@@ -711,14 +748,14 @@ Every shortcut works from anywhere in the main window. **Help** >
     have created on this server and how many you can have, as in "Private
     channels: 2 of 25 used." Public and local channels are counted
     together. Where you cannot create a kind, its choice reads "Public
-    channels: you cannot create them on this server." The kind of the
-    section shown is selected first: **Public** from **Public channels**,
-    **Local** from **Local channels**, and **Private** from any other
-    section.
+    channels: you cannot create them on this server." Only the kinds
+    you may create are offered: **Private**, and **Public** and
+    **Local** if the server lets you. A local account is offered no
+    **Public**.
   - **Name**.
   - **A private channel takes people from**: **This server only** (to
-    start with) or **Other servers too**. It applies to an invite-only
-    channel only: see [channels on your server
+    start with) or **Other servers too**. It is there when a private
+    channel is offered, and applies to an invite-only channel only: see [channels on your server
     only](other-servers.md#channels-on-your-server-only).
   - **Talk time limit**: **The server's limit** (to start with), or 15
     seconds, 30 seconds, 1 minute, 2 minutes or 5 minutes.
@@ -728,7 +765,8 @@ Every shortcut works from anywhere in the main window. **Help** >
     of messages, a day of voice**, or **As long as the server allows**.
   - **Welcome message for people who join, if any**: empty to start with.
   - **Invite these contacts**: a check box for each contact, none checked
-    to start with. It is there only if you have contacts.
+    to start with. It is there only if you have contacts. Tabbing into it
+    lands on the first contact; Space checks it.
 
   Everything but the kind and the name can be changed later in
   **Channel** > **Channel settings...**.
@@ -786,7 +824,20 @@ Every shortcut works from anywhere in the main window. **Help** >
 - **Leave or remove...** (Ctrl+D): leaves the selected channel, or
   removes the selected contact, after asking. Leaving a channel tells its
   server that you are no longer a member, so your place is free for
-  someone else. Removing a contact closes your conversation with them for
+  someone else. What it asks depends on the channel:
+  - Others stay: "Leave General?", Yes or No. For an invite-only
+    channel it adds that rejoining needs a new invite.
+  - You are the last member of an invite-only channel: leaving deletes
+    it, as nobody is left to let anyone in. It asks "Leave and delete
+    Den?" first.
+  - You are an Owner and nobody else is in a public or local channel:
+    **Leave it**, which keeps it for others to find, or **Delete
+    channel**.
+  - You are its only Owner and others are in it: **Make someone else the
+    Owner, then leave**, then a list of who is in it, or **Delete
+    channel**. Leaving alone is not offered, so a channel never loses its
+    last Owner. You stay on its staff list until its new Owner takes you
+    off in **Channel settings...**, as nobody can sign themself off it. Removing a contact closes your conversation with them for
   both of you. Removing Echo takes it off every device until a contact
   named echo is added again.
 - **Verify contact...** (Ctrl+Shift+V): shows the safety words to compare

@@ -323,6 +323,22 @@ fn copy_on_click(app: &Shared, from: TextCtrl, copy: Button, what: &'static str)
     });
 }
 
+/// A check list takes the focus on its selected item, or its first if
+/// none is: on Windows one tabbed into with nothing selected has no
+/// item focused, and a screen reader says the list and no item.
+pub(crate) fn first_item_on_focus(list: &CheckListBox) {
+    let list = *list;
+    if list.get_count() > 0 {
+        list.set_selection(0, true);
+    }
+    list.on_set_focus(move |event| {
+        if list.get_selection().is_none() && list.get_count() > 0 {
+            list.set_selection(0, true);
+        }
+        event.skip(true);
+    });
+}
+
 pub(crate) fn finish(dialog: &Dialog, sizer: BoxSizer) {
     dialog.set_sizer_and_fit(sizer, true);
     dialog.centre();

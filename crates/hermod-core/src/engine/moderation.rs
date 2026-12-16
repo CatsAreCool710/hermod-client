@@ -285,7 +285,7 @@ const MAX_RULE_RETRIES: u32 = 3;
 /// built on rules another admin has already replaced.
 #[derive(Debug, Default)]
 pub(super) struct PendingRules {
-    changes: Vec<RuleChange>,
+    pub(super) changes: Vec<RuleChange>,
     /// The rules sent, and how many of `changes` they carry.
     sent: Option<(Vec<u8>, usize)>,
     /// The channel's rules the ones sent were made on, before this
@@ -791,7 +791,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// waiting changes made on top, unless some are on their way already.
     /// A change to who the admins are goes as the channel's next roster,
     /// with the rules signed again under it.
-    fn send_rules(&mut self, id: &str) -> Vec<Out> {
+    pub(super) fn send_rules(&mut self, id: &str) -> Vec<Out> {
         if !self.pending_rules.contains_key(id) {
             return Vec::new();
         }
@@ -895,6 +895,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.pending_rules.remove(id);
                 // A new channel's invitations wait for its rules.
                 out.extend(self.set_up_channel(id));
+                // A leave waiting for the staff to change goes now.
+                out.extend(self.leave_when_ruled(id));
             } else {
                 out.extend(self.send_rules(id));
             }
@@ -967,6 +969,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if nothing_left {
             self.pending_rules.remove(id);
+            self.leave_called_off(id);
             out.extend(self.try_move(id));
             return out;
         }
@@ -975,6 +978,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         if pending.retries > MAX_RULE_RETRIES {
             self.pending_rules.remove(id);
+            self.leave_called_off(id);
             if let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone())
             {
                 self.say(format!(

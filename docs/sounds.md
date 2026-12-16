@@ -1,7 +1,7 @@
 # Sounds and sound packs
 
 Hermod plays a short sound for each thing that happens: you can talk,
-someone starts talking, a message arrives, and so on. There are 24
+someone starts talking, a message arrives, and so on. There are 29
 sounds. The built-in ones come in several styles, and a sound pack can
 replace any of them with your own files. You can also turn each sound off,
 and set how loud they all play.
@@ -57,20 +57,25 @@ such as `granted.wav`.
 | 8 | You select another conversation to talk to | `channel_changed` | The conversation you talk to changes, as a radio's channel does. |
 | 9 | Someone starts talking | `incoming_start` | Someone starts talking in a conversation you hear. |
 | 10 | Someone stops talking | `incoming_end` | Their talking ends, after the last of their voice has played. |
-| 11 | Logged in | `connected` | You are logged in and connected. |
+| 11 | Logged in | `connected` | You are logged in and connected. After the connection was lost, The connection comes back plays instead. |
 | 12 | The connection is lost or the session ends | `connection_lost` | The connection drops, or the server ends the session. |
-| 13 | A contact comes online | `contact_online` | One or more contacts come online. Contacts already online when you log in are counted, with no sound. |
-| 14 | A contact goes offline | `contact_offline` | One or more contacts go offline. |
-| 15 | Someone invites you to a channel | `invitation` | An invite to a channel arrives. |
-| 16 | Someone asks to add you as a contact | `contact_request` | A contact request arrives. |
-| 17 | A contact's keys changed | `keys_changed` | A contact's encryption keys change. |
-| 18 | A text message arrives | `message` | Someone else's text message arrives. |
-| 19 | Someone answers one of your messages | `reply` | A reply to one of your messages arrives. It plays in place of A text message arrives. |
-| 20 | Someone reacts to one of your messages | `reaction` | Someone reacts to one of your messages. |
-| 21 | Your text message is sent | `message_sent` | You send a text message. |
-| 22 | Someone nudges you | `nudge` | Someone nudges you. |
-| 23 | Missed voice messages are waiting | `missed` | Voice messages you missed are waiting to be played. |
-| 24 | An announcement from the server's Admins | `announcement` | The server's Admins send an announcement. |
+| 13 | The connection comes back after it was lost | `reconnected` | The app logs in again by itself after the connection dropped. It plays in place of Logged in. |
+| 14 | You log out | `disconnected` | You log out, or the app logs out for you. |
+| 15 | A contact comes online | `contact_online` | One or more contacts come online. Contacts already online when you log in are counted, with no sound. |
+| 16 | A contact goes offline | `contact_offline` | One or more contacts go offline. |
+| 17 | Someone joins a channel you are in | `someone_joined` | Someone comes into a channel you are in, once for everyone who came at the same moment. |
+| 18 | Someone leaves a channel you are in, or is put out of it | `someone_left` | Someone leaves a channel you are in, is kicked, or loses the connection. |
+| 19 | Someone invites you to a channel | `invitation` | An invite to a channel arrives. |
+| 20 | Someone asks to join a channel you run | `join_request` | Someone asks to join an invite-only channel whose Admins or Owners you are among. |
+| 21 | Someone asks to add you as a contact | `contact_request` | A contact request arrives. |
+| 22 | A contact's keys changed | `keys_changed` | A contact's encryption keys change. |
+| 23 | A text message arrives | `message` | Someone else's text message arrives. |
+| 24 | Someone answers one of your messages | `reply` | A reply to one of your messages arrives. It plays in place of A text message arrives. |
+| 25 | Someone reacts to one of your messages | `reaction` | Someone reacts to one of your messages. |
+| 26 | Your text message is sent | `message_sent` | You send a text message. |
+| 27 | Someone nudges you | `nudge` | Someone nudges you. |
+| 28 | Missed voice messages are waiting | `missed` | Voice messages you missed are waiting to be played. |
+| 29 | An announcement from the server's Admins | `announcement` | The server's Admins send an announcement. |
 
 Some sounds stay quiet at times:
 
@@ -105,7 +110,7 @@ See [the Settings dialog](desktop-app.md#the-settings-dialog).
   plays its "You can talk" sound.
 - **Sound pack**: **Built-in sounds** (to start with), or a pack by its
   folder's name. Choosing one says what is in use, such as "Sounds:
-  Lighthouse, with 6 of its own out of 24; the rest are Dispatch radio."
+  Lighthouse, with 6 of its own out of 29; the rest are Dispatch radio."
   If any of the pack's files would not load, it adds "These would not
   load:" with each file and why.
 - **Sound volume (not voices)**: 0% to 100%, in steps of 10. **50% (the
@@ -180,7 +185,7 @@ Some of what the commands say:
 - A new pack: "Created the sound pack NAME in FOLDER, and it is in use.
   Replace its files with your own sounds."
 - Choosing a pack: as in the desktop app, such as "Sounds: Lighthouse,
-  with 6 of its own out of 24; the rest are Dispatch radio."
+  with 6 of its own out of 29; the rest are Dispatch radio."
 
 `hermod-cli sounds ...`, sent to a Hermod already running in the
 background, changes the sounds for every Hermod app on this computer

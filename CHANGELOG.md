@@ -151,6 +151,7 @@ Delete the history, the key store and the settings that a development build left
 - Sounds: built-in sound styles, Dispatch radio by default, sound packs, each sound changeable or turned off, and sounds for replies, reactions, contact requests and deafening. Every built-in sound, in every style, plays equally loud.
 - Desktop notifications, the notification area, emoji, and starting at login.
 - Every built-in sound, in every style, plays equally loud.
+- Sounds for someone joining or leaving a channel you are in, someone asking to join a channel you run, the connection coming back after it was lost, and logging out. Each has its own name in sound packs (`someone_joined`, `someone_left`, `join_request`, `reconnected`, `disconnected`) and its own switch in the sounds settings.
 
 ### Desktop app
 
@@ -159,10 +160,15 @@ Delete the history, the key store and the settings that a development build left
 - The **Requests** section answers contact requests and channel invites, and opens the requests to join a channel you help run. The **Reports** section lists the reports that wait for the server's staff.
 - The Status menu's keys are Ctrl+Shift+1, Ctrl+Shift+2, Ctrl+Shift+3 and Ctrl+Shift+4.
 - A list in the Admin, report and channel-report dialogs keeps the selection on the same row when the list changes while the dialog is open.
+- Each section has its own menu, after **Conversations**, with its own keys. Ctrl+N makes something new in the section shown: **Add contact...** on Contacts, and **New private channel...**, **New public channel...** or **New local channel...** on the channel sections. Ctrl+F finds public or local channels, and Ctrl+B on Requests lists who you blocked. **Conversations > New channel...**, for any kind, is Ctrl+Shift+N.
+- New public and local channels are offered only to those the server lets make them: the menu item, the button and Ctrl+N are not there for anyone else. **New private channel...** makes an invite-only channel with no choice of kind.
+- A message is written in a field under the history, as in other chat apps: Enter sends, and Ctrl+M goes to the field. A reply chosen in the history is written there too. The message field and the buttons that act on a conversation show only while one is selected.
+- A list of check boxes, such as **Invite these contacts**, lands on its first item when tabbed into, so a screen reader reads the item.
 
 ### Channel staff
 
 - Channel staff levels, Owner, Admin and Moderator, and the Channel menu for them: kick, ban, the channel's settings with its own talk time limit and its range of voice quality, invite-only or public, its staff, and **Delete channel** for its Owner.
+- Leaving a channel says what it means first. The last member of an invite-only channel deletes it by leaving, and its server deletes it too. An Owner who is the last in a public channel chooses to leave it or delete it. The only Owner of a channel others are in makes one of them its Owner and then leaves (**Make someone else the Owner, then leave**, or `channel hand-over NAME`), or deletes it: a channel is never left without an Owner among its members.
 - A channel's staff kick and ban only those below them. An Admin cannot kick or ban another Admin, and an Owner cannot kick or ban another Owner: "Kim is an Owner of General, like you. You can act only on those below you." The same holds for banning a whole server, or taking a server off a channel's list, when someone at your level is on it. The server refuses these too. An Owner who wants another Owner out first changes that person's level in the staff list.
 - A kick from an invite-only channel, with **Kick someone...**, ends the membership. The person who was kicked needs another invite link to come back, from anyone who may invite, and the invite links they made stop working. The app says "You were kicked from Den. It stays in your channels, closed, with its history. To come back, ask a member for a new invite link, and join with it." A kick names the account and reaches someone who is not connected. **Ban someone...** is what keeps someone out.
 - Kick and change key, for the Admins and Owners of an invite-only channel: **Kick and change key...** in the desktop app's channel settings, and `channel kick-and-change-key NAME` (or `channel kick-key NAME`) in the terminal client and the command-line program. It kicks someone and changes the channel's key at once, after asking. The key is encrypted for the members who are left, and the invite link the kicked person joined with belongs to the key before it, so the server that hosts the channel cannot let them back in. Use it when you do not trust that server. It is refused in a public channel and for someone on the channel's staff. Moderators keep the plain kick.

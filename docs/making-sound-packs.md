@@ -4,7 +4,7 @@ A sound pack replaces some or all of Hermod's sounds with your own. It
 is a folder of sound files, each named after the sound it replaces, such
 as `granted.wav` for "You can talk", with a small text file, `theme.txt`,
 that gives the pack's name and who made it. A sound the pack has no file
-for plays the built-in one, so a pack can change a few sounds or all 24.
+for plays the built-in one, so a pack can change a few sounds or all 29.
 
 One pack works in every Hermod app: the desktop app, the terminal
 clients and the Android app. [Sounds and sound packs](sounds.md) lists
@@ -99,9 +99,14 @@ The sound is its name in the apps' lists of sounds.
 | `incoming_end` | Someone stops talking |
 | `connected` | Logged in |
 | `connection_lost` | The connection is lost or the session ends |
+| `reconnected` | The connection comes back after it was lost |
+| `disconnected` | You log out |
 | `contact_online` | A contact comes online |
 | `contact_offline` | A contact goes offline |
+| `someone_joined` | Someone joins a channel you are in |
+| `someone_left` | Someone leaves a channel you are in, or is put out of it |
 | `invitation` | Someone invites you to a channel |
+| `join_request` | Someone asks to join a channel you run |
 | `contact_request` | Someone asks to add you as a contact |
 | `keys_changed` | Someone's keys changed |
 | `message` | A text message arrives |
@@ -204,7 +209,7 @@ the new zip.
 
 **Sound pack** lists every pack you have added, with **None**, where the
 built-in sounds play. Under the pack in use, Hermod says how many of the
-24 sounds it has, such as "Has 6 of 24 sounds; the rest are built-in."
+29 sounds it has, such as "Has 6 of 29 sounds; the rest are built-in."
 **Remove this sound pack**, under it, asks first, then deletes its sounds,
 including any you set with **Change**, and the built-in sounds play again.
 

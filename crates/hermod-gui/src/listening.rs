@@ -65,6 +65,7 @@ pub(crate) fn ask(
         list.append(shown);
         list.check(i as u32, now.scan.contains(name));
     }
+    crate::account::first_item_on_focus(&list);
     sizer.add(&list, 1, SizerFlag::Expand | SizerFlag::All, gap);
 
     let mut priorities = vec!["None".to_string()];

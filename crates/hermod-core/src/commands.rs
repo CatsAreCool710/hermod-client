@@ -158,6 +158,40 @@ pub fn channel_spoken(c: &ChannelInfo) -> String {
     }
 }
 
+/// What the terminals say when someone chooses to leave a channel
+/// ([`Event::Leaving`]), and the command a yes sends, if leaving is
+/// what is asked. The only Owner gets the commands that hand the
+/// channel over or delete it, and no yes.
+pub fn leaving(info: &crate::engine::LeaveInfo) -> (Vec<String>, Option<Command>) {
+    use crate::engine::LeaveKind;
+    let channel = &info.channel;
+    let leave = Command::Remove(Target::Channel(channel.clone()));
+    match info.kind {
+        LeaveKind::Leave | LeaveKind::LastPrivate => (vec![info.question.clone()], Some(leave)),
+        LeaveKind::LastOwner => (
+            vec![
+                info.question.clone(),
+                format!("To delete it, type channel delete {channel}. To leave it, type yes."),
+            ],
+            Some(leave),
+        ),
+        LeaveKind::HandOver => {
+            let names: Vec<&str> = info.members.iter().map(|m| m.name.as_str()).collect();
+            (
+                vec![
+                    info.question.clone(),
+                    format!(
+                        "To make someone the Owner and leave, type channel hand-over followed by their name and in {channel}. In it: {}.",
+                        names.join(", ")
+                    ),
+                    format!("To delete it, type channel delete {channel}."),
+                ],
+                None,
+            )
+        }
+    }
+}
+
 /// What the terminals say of an event whatever they show: the lines it
 /// reads as. Events that change what a terminal shows, or that it says
 /// in its own words, give none here. `attached`: the terminal works the
@@ -200,6 +234,7 @@ pub fn event_lines(event: &Event, attached: bool) -> Vec<String> {
         Event::PublicChannels { lines, .. } => lines.clone(),
         // Each program asks it its own way.
         Event::Confirm { question, .. } => vec![question.clone()],
+        Event::Leaving(info) => leaving(info).0,
         // Each new request is said as it comes: the list only when asked.
         Event::JoinRequests {
             lines, asked: true, ..
@@ -1766,7 +1801,7 @@ Everyday: list (or l) numbers the conversations; go NAME or go NUMBER selects on
 Listening: listen all hears every connected channel; listen one hears only the selected channel live, and keeps the voice of the others as missed voice messages; listen scan hears the channels of the scan list, one voice at a time. listen alone says how you listen. listen talkback on makes the push-to-talk key talk to the channel last heard for the hold time while you listen to all channels; listen talkback off stops that.
   scan add [CHANNEL] and scan remove [CHANNEL] change the scan list. scan priority CHANNEL names the channel whose voice cuts in; scan priority off names none. scan on is listen scan, and scan off is listen all. scan hold SECONDS sets the hold time, 0 to 30, 4 to start. scan announce speech, sound or off chooses how a change of channel is announced. channel connect all and channel disconnect all connect or disconnect every channel.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
-Channels: channel create NAME creates an invite-only channel: only those invited can join, and the server does not know its name. channel create public NAME creates a public one, which anyone on the server can find by its name and join. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create public open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK; a link is asked about first, with what the channel is and who made it. channel leave [CHANNEL]. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their Owners put there. channel ask NAME asks the Admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
+Channels: channel create NAME creates an invite-only channel: only those invited can join, and the server does not know its name. channel create public NAME creates a public one, which anyone on the server can find by its name and join. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create public open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK; a link is asked about first, with what the channel is and who made it. channel leave [CHANNEL] says what leaving means and asks first: the last member of an invite-only channel deletes it by leaving, and its only Owner first makes someone else Owner with channel hand-over NAME [in CHANNEL], which leaves it too, or deletes it with channel delete. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their Owners put there. channel ask NAME asks the Admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
   channel who, channel hear (who can hear, from the encryption, verified or not), channel words ADDRESS shows the safety words to compare with a member who is not a contact, channel verify ADDRESS or channel unverify ADDRESS marks them, channel accept ADDRESS accepts a verified member's new keys, channel info, channel servers (the servers it takes people from, with the staff and the rules), channel invite NAME. channel link (or share) makes a link to it; for an invite-only channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires and a time such as 45m, 1h, 7d or 2w, at most 366 days, or never; uses and a number from 1 to 100000, or unlimited; label NOTE, as in channel link create expires 1d uses 5 label Choir. guest 1h, 1d, 7d or any time up to 30d makes whoever joins with the link a guest for that long, and listen-only makes them a Listener, who hears and reads and cannot talk, write or react; both come before label. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
   channel nickname TEXT gives the selected channel a name of your own, said and shown before its real one, as in Friends (test, private, made by Kim); channel nickname off takes it away. Only your own devices know it, and go and the other commands take it too. The list says each channel's kind: public or private, who made a private one, and this server only or the server it is on.
   channel disconnect [CHANNEL] stops everything from a channel on all your devices while you stay a member: no voice, no messages and no notifications come from it, and you do not count among those who can hear. channel connect [CHANNEL] opens it again, and what was said meanwhile comes from its history.
@@ -2882,14 +2917,10 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
         "join" | "add" if !args.is_empty() => Input::Engine(Command::AddChannel(args.to_string())),
         "join" | "add" => need("the channel's name, or a link to it"),
         "invitations" | "invites" | "inv" => Input::Invitations(args.to_string()),
+        // The engine says what leaving means, and the terminal asks
+        // ([`leaving`]).
         "leave" => match channel(args, ctx) {
-            Ok(name) if is_private(&name, ctx) => Input::Confirm(
-                Command::Remove(Target::Channel(name.clone())),
-                format!(
-                    "Leave {name}? It is invite-only, so rejoining needs a new invite, and its history on this device is deleted."
-                ),
-            ),
-            Ok(name) => Input::Engine(Command::Remove(Target::Channel(name))),
+            Ok(name) => Input::Engine(Command::Leaving(name)),
             Err(e) => Input::Say(e),
         },
         "report" => report_channel(args, ctx),
@@ -2998,6 +3029,13 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
                 "reports" => channel_reports(channel, args),
                 "requests" => channel_requests(channel, args),
                 "listed" => channel_listed(channel, args),
+                "hand-over" | "handover" if args.is_empty() => {
+                    need("the name of someone in the channel, to make its Owner")
+                }
+                "hand-over" | "handover" => Input::Engine(Command::HandOver {
+                    channel,
+                    to: args.to_string(),
+                }),
                 "invite" if args.is_empty() => need("a contact's name"),
                 "invite" => Input::Engine(Command::InviteToChannel {
                     channel,
@@ -5792,14 +5830,14 @@ mod tests {
             run("contact remove", Some(&current)),
             Input::Confirm(Command::Remove(_), _)
         ));
+        // The engine says what leaving a channel means, to ask.
         assert!(matches!(
             run("channel leave lobby", None),
-            Input::Engine(Command::Remove(Target::Channel(n))) if n == "Lobby"
+            Input::Engine(Command::Leaving(n)) if n == "Lobby"
         ));
-        // An invite-only channel takes a new invitation to come back.
         assert!(matches!(
-            run("channel leave lab", None),
-            Input::Confirm(Command::Remove(Target::Channel(n)), _) if n == "Lab"
+            run("channel hand-over Sam in lab", None),
+            Input::Engine(Command::HandOver { channel, to }) if channel == "Lab" && to == "Sam"
         ));
         assert!(matches!(run("contact remove", None), Input::Say(_)));
     }

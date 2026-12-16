@@ -2181,6 +2181,26 @@ pub(crate) fn on_event(
                 say(format!("{question} Type yes to go ahead."));
             }
         }
+        // Leaving a channel: asked as above, or the only Owner told how
+        // to hand it over or delete it.
+        Event::Leaving(info) => {
+            let (lines, command) = commands::leaving(info);
+            let mut s = state.lock();
+            let one_shot = s.one_shot;
+            if let Some(command) = command {
+                s.confirm = Some((info.question.clone(), command));
+            }
+            let asks = s.confirm.is_some() && info.kind != hermod_core::engine::LeaveKind::HandOver;
+            drop(s);
+            if !one_shot || !asks {
+                for line in &lines {
+                    say(line.clone());
+                }
+                if asks && info.kind != hermod_core::engine::LeaveKind::LastOwner {
+                    say("Type yes to go ahead.".to_string());
+                }
+            }
+        }
         Event::SentReports { lines, .. } => {
             for line in commands::sent_report_lines(lines) {
                 say(line);

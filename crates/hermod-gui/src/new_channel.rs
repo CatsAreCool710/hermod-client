@@ -2,7 +2,6 @@
 //! starts.
 
 use hermod_core::engine::{Moderate, NewChannel};
-use hermod_core::sections::Section;
 use hermod_proto::{PRIVATE_CHANNEL_MEMBERS, PUBLIC_CHANNEL_MEMBERS};
 use wxdragon::prelude::*;
 
@@ -32,13 +31,34 @@ pub(crate) enum Kind {
 impl Kind {
     const ALL: [Kind; 3] = [Kind::Private, Kind::Public, Kind::Local];
 
-    /// The kind offered first: that of the section shown, or else
-    /// invite-only. A channel is public only when chosen.
-    pub(crate) fn first(section: Section) -> Kind {
-        match section {
-            Section::Public => Kind::Public,
-            Section::Local => Kind::Local,
-            _ => Kind::Private,
+    /// The kinds to offer: `only` that one, as from its own section, or
+    /// else every kind the account may make, invite-only first. Public
+    /// and local channels only when the server lets this account make
+    /// them (`limits`, none until it says), and public ones not for a
+    /// local account. Empty: nothing to offer.
+    pub(crate) fn offered(
+        only: Option<Kind>,
+        limits: Option<&crate::ChannelLimits>,
+        local_account: bool,
+    ) -> Vec<Kind> {
+        let public = limits.is_some_and(|l| l.public.allowed);
+        let may = |kind: Kind| match kind {
+            Kind::Private => true,
+            Kind::Public => public && !local_account,
+            Kind::Local => public,
+        };
+        Self::ALL
+            .into_iter()
+            .filter(|k| only.is_none_or(|o| o == *k) && may(*k))
+            .collect()
+    }
+
+    /// The dialog's title when it makes this kind alone.
+    fn title(self) -> &'static str {
+        match self {
+            Kind::Private => "New private channel",
+            Kind::Public => "New public channel",
+            Kind::Local => "New local channel",
         }
     }
 }
@@ -92,42 +112,65 @@ pub(crate) fn choice(dialog: &Dialog, sizer: &BoxSizer, label: &str, choices: &[
     control
 }
 
-/// Asks how the new channel is to be, its kind first, with `first`
-/// selected. `contacts` are those it can invite straight away, and
-/// `limits` what the server last said of the account's channels. `None`
-/// if cancelled.
+/// Asks how the new channel is to be. With more than one kind
+/// `offered`, its kind first, the first offered selected; with one, that
+/// kind, and no choice of it. `contacts` are those it can invite
+/// straight away, and `limits` what the server last said of the
+/// account's channels. `None` if cancelled.
 pub fn ask(
     parent: &Frame,
     contacts: &[String],
     limits: Option<&crate::ChannelLimits>,
-    first: Kind,
+    offered: &[Kind],
 ) -> Option<NewChannel> {
-    let dialog = Dialog::builder(parent, "New channel").build();
+    let first = *offered.first()?;
+    let title = match offered {
+        [only] => only.title(),
+        _ => "New channel",
+    };
+    let dialog = Dialog::builder(parent, title).build();
     let gap = dialog.from_dip_int(crate::GAP);
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
     let kinds = kinds(limits);
-    let who = choice(
-        &dialog,
-        &sizer,
-        "&Kind of channel",
-        &[kinds[0].as_str(), kinds[1].as_str(), kinds[2].as_str()],
-    );
-    let at = Kind::ALL.iter().position(|k| *k == first).unwrap_or(0);
-    who.set_selection(at as u32);
+    let said: Vec<&str> = offered
+        .iter()
+        .map(|k| kinds[Kind::ALL.iter().position(|a| a == k).unwrap_or(0)].as_str())
+        .collect();
+    let who = (offered.len() > 1).then(|| choice(&dialog, &sizer, "&Kind of channel", &said));
+    if offered == [first] {
+        // What the one kind is, read before the name.
+        let about = StaticText::builder(&dialog).with_label(said[0]).build();
+        sizer.add(&about, 0, SizerFlag::Expand | SizerFlag::All, gap);
+    }
     let name = field(&dialog, &sizer, "&Name", TextCtrlStyle::empty());
     // A private channel is on this server only unless this says
     // otherwise. A public one is open to other servers, and a local one
     // is not: the kind says so.
-    let reach = choice(
-        &dialog,
-        &sizer,
-        "A private channel takes &people from",
-        &["This server only", "Other servers too"],
-    );
-    reach.enable(first == Kind::Private);
-    who.on_selection_changed(move |_| {
-        reach.enable(who.get_selection() == Some(0));
+    let reach = offered.contains(&Kind::Private).then(|| {
+        choice(
+            &dialog,
+            &sizer,
+            "A private channel takes &people from",
+            &["This server only", "Other servers too"],
+        )
     });
+    let chosen_kind = {
+        let offered = offered.to_vec();
+        move |who: &Option<Choice>| match who {
+            Some(c) => c
+                .get_selection()
+                .and_then(|i| offered.get(i as usize).copied())
+                .unwrap_or(first),
+            None => first,
+        }
+    };
+    if let (Some(who), Some(reach)) = (who, reach) {
+        let chosen_kind = chosen_kind.clone();
+        reach.enable(first == Kind::Private);
+        who.on_selection_changed(move |_| {
+            reach.enable(chosen_kind(&Some(who)) == Kind::Private);
+        });
+    }
     let turns: Vec<&str> = TURNS.iter().map(|(l, _)| *l).collect();
     let turn = choice(&dialog, &sizer, "&Talk time limit", &turns);
     let presets = hermod_core::engine::KEEP_CHOICES;
@@ -159,6 +202,7 @@ pub fn ask(
         for c in contacts {
             list.append(c);
         }
+        crate::account::first_item_on_focus(&list);
         sizer.add(&list, 1, SizerFlag::Expand | SizerFlag::All, gap);
         list
     });
@@ -171,7 +215,10 @@ pub fn ask(
     create.set_default();
     cancel_button(&dialog, &row, "Cancel");
     finish(&dialog, sizer);
-    who.set_focus();
+    match who {
+        Some(who) => who.set_focus(),
+        None => name.set_focus(),
+    }
     let made = loop {
         if dialog.show_modal() != ID_OK {
             break None;
@@ -206,14 +253,14 @@ pub fn ask(
                     .collect()
             })
             .unwrap_or_default();
-        let kind = Kind::ALL.get(at(&who)).copied().unwrap_or(Kind::Private);
+        let kind = chosen_kind(&who);
         break Some(NewChannel {
             name: chosen,
             invite_only: kind == Kind::Private,
             rules,
             invite,
             open: match kind {
-                Kind::Private => at(&reach) == 1,
+                Kind::Private => reach.as_ref().is_some_and(|r| at(r) == 1),
                 Kind::Public => true,
                 Kind::Local => false,
             },
@@ -264,14 +311,38 @@ mod tests {
         ));
     }
 
-    /// The kind of the section shown comes first; from the other
-    /// sections, invite-only.
+    /// A channel section offers its own kind alone, and public and
+    /// local channels only to those the server lets make them; from
+    /// elsewhere, every kind the account may make.
     #[test]
-    fn the_section_shown_chooses_the_kind_offered_first() {
-        assert_eq!(Kind::first(Section::Private), Kind::Private);
-        assert_eq!(Kind::first(Section::Public), Kind::Public);
-        assert_eq!(Kind::first(Section::Local), Kind::Local);
-        assert_eq!(Kind::first(Section::Contacts), Kind::Private);
-        assert_eq!(Kind::first(Section::Requests), Kind::Private);
+    fn the_kinds_offered_are_those_the_account_may_make() {
+        let limits = |public| crate::ChannelLimits {
+            public: ChannelPool {
+                allowed: public,
+                used: 0,
+                most: 0,
+            },
+            private: ChannelPool {
+                allowed: true,
+                used: 0,
+                most: 25,
+            },
+        };
+        let (staff, member) = (limits(true), limits(false));
+        use Kind::*;
+        let offered =
+            |only, limits: Option<&crate::ChannelLimits>| Kind::offered(only, limits, false);
+        assert_eq!(offered(Some(Private), Some(&staff)), [Private]);
+        assert_eq!(offered(Some(Public), Some(&staff)), [Public]);
+        assert_eq!(offered(Some(Local), Some(&staff)), [Local]);
+        assert_eq!(offered(None, Some(&staff)), [Private, Public, Local]);
+        assert_eq!(offered(Some(Private), Some(&member)), [Private]);
+        assert!(offered(Some(Public), Some(&member)).is_empty());
+        assert!(offered(Some(Local), Some(&member)).is_empty());
+        assert_eq!(offered(None, Some(&member)), [Private]);
+        // Not known yet: invite-only only.
+        assert!(offered(Some(Public), None).is_empty());
+        // A local account makes no channel open to other servers.
+        assert_eq!(Kind::offered(None, Some(&staff), true), [Private, Local]);
     }
 }

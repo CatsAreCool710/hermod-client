@@ -160,6 +160,26 @@ To leave, choose **Leave channel...** (Ctrl+D) in the channel's context
 menu, **Leave channel** under a channel section's list, or
 **Conversations** > **Leave or remove...**.
 
+### Leaving a channel you made
+
+A channel is never left without an Owner among its members, and an
+invite-only channel never stays with nobody in it:
+
+- The last member of an invite-only channel deletes it by leaving, after
+  being asked: nobody would be left to let anyone in. Its server deletes
+  it too, whoever leaves last.
+- An Owner who is the last in a public or local channel chooses to leave
+  it for others to find, or to delete it.
+- The only Owner of a channel others are in either makes one of them its
+  Owner and then leaves, or deletes the channel for everyone. Leaving
+  alone is not offered. The one leaving stays on the channel's staff list
+  until an Owner takes them off: nobody signs themself off it, as the
+  rules that come with a staff list are signed by someone on it.
+- If a channel's last Owner goes anyway, as when their account is
+  closed, its Admins carry on running it, and the server's staff can
+  delete it. Nobody can make a new Owner: that takes an Owner's
+  signature.
+
 ## Channel staff
 
 A channel's staff have three levels: **Owner**, **Admin** and

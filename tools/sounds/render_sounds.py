@@ -53,9 +53,10 @@ TALKING = [
     "missed", "deafened", "undeafened", "channel_changed",
 ]
 SOCIAL = [
-    "connected", "connection_lost", "contact_online", "contact_offline", "keys_changed",
-    "message", "message_sent", "reply", "reaction", "nudge", "invitation", "contact_request",
-    "announcement",
+    "connected", "connection_lost", "reconnected", "disconnected", "contact_online",
+    "contact_offline", "someone_joined", "someone_left", "keys_changed", "message",
+    "message_sent", "reply", "reaction", "nudge", "invitation", "join_request",
+    "contact_request", "announcement",
 ]
 # Every sound is made this loud, or as loud as the quietest can be made without its peaks
 # going over PEAK_DB: all of them the same.
@@ -312,6 +313,12 @@ def soft():
     out["contact_offline"] = S("contact_offline").pluck(0, note("A5")).pluck(0.26, note("D5"))  # T _ F
     out["connected"] = S("connected").tone(0, note("C5"), 0.08).tone(0.08, note("G5"), 0.08).glide(0.16, note("G5"), note("C6"), 0.2)  # T R S
     out["connection_lost"] = S("connection_lost").tone(0, note("G4"), 0.08).tone(0.08, note("E4"), 0.08).tone(0.16, note("C4"), 0.08).glide(0.24, note("C4"), note("G3"), 0.2)  # T F F F
+    out["reconnected"] = S("reconnected").glide(0, note("G4"), note("C5"), 0.08).tone(0.12, note("E5"), 0.08).tone(0.22, note("G5"), 0.12)  # R R R
+    out["disconnected"] = S("disconnected").tone(0, note("C5"), 0.1).tone(0.25, note("G4"), 0.1).tone(0.5, note("C4"), 0.15)  # T _ F _ F
+    # Someone in a channel, as a contact's coming and going but slower: a pluck and a sweep.
+    out["someone_joined"] = S("someone_joined").pluck(0, note("G4")).glide(0.1, note("G4"), note("D5"), 0.18)  # T S
+    out["someone_left"] = S("someone_left").glide(0, note("D5"), note("G4"), 0.18).pluck(0.3, note("G4"), 0.3, 0.7)  # F _ T
+    out["join_request"] = S("join_request").pluck(0, note("A4")).pluck(0.12, note("A4")).glide(0.4, note("A4"), note("E5"), 0.1)  # T T _ R
     out["keys_changed"] = S("keys_changed").tone(0, note("E4"), 0.1).tone(0.12, note("E4"), 0.1).tone(0.4, note("C4"), 0.25)  # T T _ F
     out["nudge"] = S("nudge").tone(0, note("G4"), 0.07).tone(0.25, note("G4"), 0.07).tone(0.5, note("G4"), 0.07)  # T _ T _ T
     out["invitation"] = S("invitation").pluck(0, note("E5")).pluck(0.1, note("G5")).pluck(0.2, note("C6")).glide(0.3, note("C6"), note("G6"), 0.2)  # T R R S
@@ -413,6 +420,14 @@ CLASSIC = {
     # Two short notes apart, so they do not sound like someone talking.
     "contact_online": [(740.0, 40), (0, 30), (987.8, 60)],
     "contact_offline": [(987.8, 40), (0, 30), (740.0, 60)],
+    # The connected chord again, quicker, and the lost one ending higher.
+    "reconnected": [(659.3, 40), (784.0, 40), (1046.5, 90)],
+    "disconnected": [(784.0, 60), (0, 30), (523.3, 60), (0, 30), (392.0, 100)],
+    # Lower than a contact's, three notes, for someone in a channel.
+    "someone_joined": [(392.0, 40), (0, 30), (523.3, 40), (0, 30), (659.3, 60)],
+    "someone_left": [(659.3, 40), (0, 30), (523.3, 40), (0, 30), (392.0, 60)],
+    # A knock, then the invitation's rise.
+    "join_request": [(440.0, 50), (0, 50), (440.0, 50), (0, 50), (1318.5, 80)],
     "cut_off": [(784.0, 70), (0, 30), (523.3, 70), (0, 30), (392.0, 120)],
     "time_warning": [(1568.0, 40), (0, 50), (1568.0, 40), (0, 50), (1568.0, 40)],
     "invitation": [(1318.5, 60), (0, 30), (1568.0, 60), (0, 30), (2093.0, 90)],
