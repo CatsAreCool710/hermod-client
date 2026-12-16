@@ -482,7 +482,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .collect();
         let shown = super::channel_words(&channel);
         let mut out = Vec::new();
-        let mut new = false;
+        let mut said = Vec::new();
         for request in &waiting {
             let address = self.contact_address(&request.from);
             if !self
@@ -491,14 +491,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             {
                 continue;
             }
-            new = true;
             // Their keys are needed to answer, either way.
             out.extend(self.lookup(&address, false));
             let name = self.display(&address);
-            self.say(format!("{name} asks to join {shown}."));
+            said.push(format!("{name} asks to join {shown}."));
         }
-        if new {
+        // The tone first, then who asks: as the app shows a request, its
+        // sound has started.
+        if !said.is_empty() {
             self.speaker.tone(Tone::JoinRequest);
+        }
+        for line in said {
+            self.say(line);
         }
         let changed = self.join_requests.get(id).map(Vec::as_slice) != Some(waiting.as_slice());
         if waiting.is_empty() {
