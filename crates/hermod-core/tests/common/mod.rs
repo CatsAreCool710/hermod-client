@@ -373,6 +373,16 @@ async fn start_server_on(
 /// How long a test waits for a login.
 pub const LOGIN_WAIT: Duration = Duration::from_secs(30);
 
+/// How long [`Client::wait`] gives the event it waits for, from when the
+/// wait starts. Long, so a busy machine does not fail a step that is only
+/// slow; a step that never comes still fails. A test about how soon
+/// something happens says so with an assertion of its own.
+pub const WAIT: Duration = Duration::from_secs(20);
+
+/// A wait that took longer than this is written to the test's output,
+/// and does not fail: slow, not hung.
+const SLOW: Duration = Duration::from_secs(5);
+
 /// What each talk was started at: its quality and its packets' length.
 pub type Talks = Arc<
     Mutex<
@@ -777,39 +787,46 @@ impl Client {
         self.wait_up_to(LOGIN_WAIT, want).await
     }
 
-    /// Waits for an event matching `want`, returning it.
+    /// Waits for an event matching `want`, returning it: up to [`WAIT`]
+    /// from now, whatever else comes meanwhile.
     pub async fn wait(&mut self, want: impl Fn(&Event) -> bool) -> Event {
-        self.wait_up_to(Duration::from_secs(5), want).await
+        self.wait_up_to(WAIT, want).await
     }
 
-    /// As [`Client::wait`], allowing `each` between events: for waits
-    /// that span a reconnect, whose backoff with jitter can pass 5 seconds.
+    /// As [`Client::wait`], up to `within` from now: for waits that span
+    /// a reconnect, whose backoff with jitter grows.
     ///
     /// Until the app's first event, it waits at least as long as a
     /// login: an app says nothing until its login is through, and on a
     /// busy machine that takes longer than other steps
     /// ([`LOGIN_WAIT`]).
-    pub async fn wait_up_to(&mut self, each: Duration, want: impl Fn(&Event) -> bool) -> Event {
+    pub async fn wait_up_to(&mut self, within: Duration, want: impl Fn(&Event) -> bool) -> Event {
+        let start = tokio::time::Instant::now();
+        let within = if self.heard_from {
+            within
+        } else {
+            within.max(LOGIN_WAIT)
+        };
+        let deadline = start + within;
         let mut seen = Vec::new();
         loop {
-            let each = if self.heard_from {
-                each
-            } else {
-                each.max(LOGIN_WAIT)
-            };
-            let got = tokio::time::timeout(each, self.events.recv()).await;
+            let got = tokio::time::timeout_at(deadline, self.events.recv()).await;
             self.heard_from |= matches!(got, Ok(Some(_)));
             if let Ok(Some(e @ Event::Lists { .. })) = &got {
                 self.lists = Some(e.clone());
             }
             match got {
                 Ok(Some(e)) if want(&e) => {
+                    let took = start.elapsed();
+                    if took > SLOW {
+                        eprintln!("slow: waited {took:?} for {}", start_of(&e));
+                    }
                     self.earlier.extend(seen.iter().chain([&e]).map(start_of));
                     return e;
                 }
                 Ok(Some(e)) => seen.push(e),
                 other => panic!(
-                    "did not get the event; got {other:?} after {seen:?}; before that wait: {:?}",
+                    "did not get the event within {within:?}; got {other:?} after {seen:?}; before that wait: {:?}",
                     self.earlier
                 ),
             }
