@@ -150,6 +150,21 @@ pub(super) fn ago(at: i64) -> String {
     format!("{} ago", super::span_words(&span))
 }
 
+/// The most notes sent to one room that wait for the server's answer
+/// that a device remembers ([`SentNote`]).
+const MAX_SENT_NOTES: usize = 64;
+
+/// A note this device sealed and sent to a room, until the server
+/// answers it.
+#[derive(Debug, Clone)]
+pub(super) struct SentNote {
+    /// The epoch it was sealed in.
+    epoch: u64,
+    /// The hash of the sealed message, by which it comes back.
+    hash: Vec<u8>,
+    note: Note,
+}
+
 fn seconds(millis: u32) -> String {
     super::span_words(&jiff::Span::new().seconds(millis.div_ceil(1000)))
 }
@@ -188,6 +203,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             _ => uuid::Uuid::now_v7().to_string(),
         };
         let (epoch, sealed) = self.keys.seal_history_item(id, &item_id, &plain).ok()?;
+        self.note_sent(id, epoch, &data, note);
         Some((
             data,
             hermod_proto::HistoryItem {
@@ -195,6 +211,104 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 data: sealed,
             },
         ))
+    }
+
+    /// Remembers a note sealed to be sent to room `id`, until the server
+    /// answers it: with the message itself, numbered or not, or with a
+    /// refusal. It answers each in the order they came.
+    fn note_sent(&mut self, id: &str, epoch: u64, data: &[u8], note: &Note) {
+        use sha2::Digest;
+        let sent = self.sent_notes.entry(id.to_string()).or_default();
+        if sent.len() >= MAX_SENT_NOTES {
+            sent.pop_front();
+        }
+        sent.push_back(SentNote {
+            epoch,
+            hash: sha2::Sha256::digest(data).to_vec(),
+            note: note.clone(),
+        });
+    }
+
+    /// The server passed on a message of this device's: answered.
+    fn note_answered(&mut self, id: &str, data: &[u8]) {
+        use sha2::Digest;
+        let Some(sent) = self.sent_notes.get_mut(id) else {
+            return;
+        };
+        let hash = sha2::Sha256::digest(data);
+        if let Some(at) = sent.iter().position(|n| n.hash[..] == hash[..]) {
+            // Those before it went unanswered: no answer comes for them.
+            sent.drain(..=at);
+        }
+    }
+
+    /// The server turned away the oldest message this device sent to
+    /// room `id` that it had not answered. One sealed in an epoch the
+    /// group has left is sealed again in the group's new epoch, now if
+    /// this device is there already, or once it is ([`Session::reseal`]);
+    /// that is not said. Whether it was.
+    pub(super) fn message_refused(&mut self, id: &str, message: &str) -> bool {
+        let refused = self.sent_notes.get_mut(id).and_then(VecDeque::pop_front);
+        let Some(refused) = refused else {
+            return false;
+        };
+        if message != hermod_proto::MESSAGE_EPOCH_LEFT {
+            return false;
+        }
+        tracing::debug!("a message sealed in an epoch the group left: sealed again");
+        self.to_reseal
+            .entry(id.to_string())
+            .or_default()
+            .push(refused);
+        true
+    }
+
+    /// Seals again, in the epoch this device is in now, the messages the
+    /// server turned away for an epoch the group has left, and sends
+    /// them. Those sealed in this epoch still wait for a later one.
+    pub(super) fn reseal(&mut self, id: &str) -> Vec<Out> {
+        let Some(waiting) = self.to_reseal.remove(id) else {
+            return Vec::new();
+        };
+        let Some(now) = self.keys.epoch(id) else {
+            self.to_reseal.insert(id.to_string(), waiting);
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut later = Vec::new();
+        for sent in waiting {
+            if sent.epoch >= now {
+                later.push(sent);
+                continue;
+            }
+            let Some((data, item)) = self.seal_note(id, &sent.note) else {
+                later.push(sent);
+                continue;
+            };
+            let owner = match &sent.note {
+                Note::Text { id: uid, .. } => {
+                    use sha2::Digest;
+                    if let Err(e) = self
+                        .history
+                        .keep_sent(id, &sha2::Sha256::digest(&data), uid)
+                    {
+                        tracing::warn!("remembering a sent message: {e:#}");
+                    }
+                    Some(self.owner(id, uid))
+                }
+                _ => None,
+            };
+            out.push(room(RoomRequest::Message {
+                room: id.to_string(),
+                data,
+                item,
+                owner,
+            }));
+        }
+        if !later.is_empty() {
+            self.to_reseal.insert(id.to_string(), later);
+        }
+        out
     }
 
     /// Checks a note's signature against the member who sealed it. Unlike
@@ -779,6 +893,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 // One of this device's own, coming back with its number:
                 // found by the hash of its sealed bytes, as it cannot be
                 // opened here.
+                self.note_answered(&id, &data);
                 self.number_own(&id, seq, &data);
                 None
             }

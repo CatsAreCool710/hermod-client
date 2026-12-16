@@ -1185,6 +1185,11 @@ struct Rogue {
     /// The account whose answers about key logs it holds with them.
     holds_log_answers_to: Option<String>,
     held_lookups: Vec<tokio_tungstenite::tungstenite::Message>,
+    /// The account whose devices it tells of others' changes to groups
+    /// only later, in lower case, and the changes held
+    /// ([`RogueHub::holds_commits_to`]).
+    holds_commits_to: Option<String>,
+    held_commits: Vec<tokio_tungstenite::tungstenite::Message>,
     /// How many of those are answers about key logs.
     held_log_answers: usize,
     /// The newest version of each account's device list it passed on to
@@ -1485,6 +1490,36 @@ impl RogueHub {
         };
         let held = std::mem::take(&mut state.held_lookups);
         state.held_log_answers = 0;
+        for (name, device) in &state.devices {
+            if *name == account {
+                for message in &held {
+                    let _ = device.send(message.clone());
+                }
+            }
+        }
+    }
+
+    /// From here on the hub holds the changes to groups it passes
+    /// `account`'s devices ([`RoomEvent::Committed`], and the room's
+    /// state, [`RoomEvent::State`], which brings them too), until
+    /// [`RogueHub::lets_commits_go`]: as a link that is slow.
+    pub fn holds_commits_to(&self, account: &str) {
+        self.state.lock().unwrap().holds_commits_to = Some(account.to_lowercase());
+    }
+
+    /// How many changes to groups the hub holds.
+    pub fn commits_held(&self) -> usize {
+        self.state.lock().unwrap().held_commits.len()
+    }
+
+    /// Hands on the changes held, in the order they came, and holds no
+    /// more.
+    pub fn lets_commits_go(&self) {
+        let mut state = self.state.lock().unwrap();
+        let Some(account) = state.holds_commits_to.take() else {
+            return;
+        };
+        let held = std::mem::take(&mut state.held_commits);
         for (name, device) in &state.devices {
             if *name == account {
                 for message in &held {
@@ -2188,6 +2223,14 @@ async fn rogue_connection(
                     if holds.as_deref() == Some(account.as_str()) {
                         state.held_lookups.push(message);
                         state.held_log_answers += usize::from(log);
+                        continue;
+                    }
+                    // A device that learns of a change some other way
+                    // fetches the room's state, which would bring it too.
+                    if matches!(event, RoomEvent::Committed { .. } | RoomEvent::State { .. })
+                        && state.holds_commits_to.as_deref() == Some(account.as_str())
+                    {
+                        state.held_commits.push(message);
                         continue;
                     }
                 }

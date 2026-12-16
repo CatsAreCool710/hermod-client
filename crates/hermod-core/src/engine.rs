@@ -13,7 +13,7 @@
 //! (see `hermod-e2ee`), says it is here with sealed notes, and seals every
 //! audio frame, so the server passes on only what it cannot open.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -2150,6 +2150,10 @@ struct Incoming {
     /// Frames played and frames that would not open, for the log.
     frames: u32,
     failed: u32,
+    /// Frames sealed in the epoch after this device's, by a talker that
+    /// took in a change first, with when they came: opened once this
+    /// device takes it in, if it does within [`AHEAD_KEEP`].
+    ahead: Vec<(Instant, Vec<u8>)>,
 }
 
 /// One account's row of safety words ([`Event::SafetyWords`]).
@@ -2729,6 +2733,14 @@ fn renew_due(age: Duration, sent: u32, limit: u32, spread: Duration) -> bool {
 /// Turned-away changes to try again before giving up.
 const MAX_GROUP_FAILURES: u32 = 5;
 
+/// How long a change of this device's to a room's group waits for the
+/// server's answer, while nobody talks there, before it is given up on
+/// as turned away: [`Session::changes_due`].
+const CHANGE_ANSWER_WAIT: Duration = Duration::from_secs(60);
+
+/// How often rooms with a change waiting are looked at.
+const CHANGES_CHECK: Duration = Duration::from_secs(10);
+
 /// Times this device may be taken out of a group and join again in one
 /// session. A few are normal while others catch up with changed keys;
 /// many more means someone keeps taking us out, and joining again would
@@ -3157,6 +3169,23 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// When to say again which group this device sees, where a split
     /// was seen: see [`Session::split_due`].
     split_check: Option<tokio::time::Instant>,
+    /// Rooms where a change of this device's to the group waits for
+    /// the server's answer, since when (or since the last talk there),
+    /// and when to look at them next: see [`Session::changes_due`].
+    unanswered: HashMap<String, Instant>,
+    changes_check: Option<tokio::time::Instant>,
+    /// What this device sent to each room that the server has not
+    /// answered yet, oldest first, and what it turned away for an epoch
+    /// the group has left, to seal again once this device is past it:
+    /// see [`Session::message_refused`].
+    sent_notes: HashMap<String, VecDeque<messages::SentNote>>,
+    to_reseal: HashMap<String, Vec<messages::SentNote>>,
+    /// The rooms whose server was found with an older group than this
+    /// device had, said once each: see [`Session::group_went_back`].
+    groups_went_back: HashSet<String>,
+    /// The rooms where someone talks, by the turn's stream, and since
+    /// when: the hub holds a joiner's change while someone talks.
+    talks_in: HashMap<String, (u32, Instant)>,
     /// The voices playing from channels and the channel the push-to-talk
     /// key is held on, as the listening settings decide.
     scanner: listen::Scanner,
@@ -4060,6 +4089,10 @@ const SERVER_CLOSED: &str = "The server closed the connection.";
 const EARLY_KEEP: Duration = Duration::from_secs(1);
 /// At most a second of it, in the shortest packets.
 const MAX_EARLY: usize = 100;
+/// How long audio sealed in the epoch after this device's may wait for
+/// the change that brings it there: over federation the audio and the
+/// change come different ways ([`Incoming::ahead`]).
+const AHEAD_KEEP: Duration = Duration::from_secs(2);
 /// Most incoming turns followed at once; more are not heard.
 const MAX_INCOMING: usize = 16;
 
@@ -4527,6 +4560,12 @@ async fn session<M: Mic, S: Speaker>(
         outbox_at: None,
         settling: HashMap::new(),
         settle_at: None,
+        unanswered: HashMap::new(),
+        changes_check: None,
+        sent_notes: HashMap::new(),
+        to_reseal: HashMap::new(),
+        groups_went_back: HashSet::new(),
+        talks_in: HashMap::new(),
         wipe: false,
         motd_now: None,
         early: Vec::new(),
@@ -4671,6 +4710,8 @@ async fn session<M: Mic, S: Speaker>(
             }
 
             _ = sleep_until(s.settle_at) => s.settle_due(),
+
+            _ = sleep_until(s.changes_check) => s.changes_due(),
 
             _ = sleep_until(s.arrivals_due) => {
                 s.arrivals_counted();
@@ -5888,6 +5929,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         r.announced = false;
         let name = r.conversation.clone();
         let name = self.said_name(&name);
+        // A change of ours waits for an answer that came, if at all, on
+        // the way that just closed: it is given up on, as if turned
+        // away. Once the room opens again, its group is fetched afresh:
+        // with the change in, if the hub took it, or without.
+        self.keys.rejected(id);
+        self.unanswered.remove(id);
+        self.talks_in.remove(id);
         self.room_gone(id);
         if self.down_hubs.insert(hub.clone()) {
             let there = self
@@ -6065,6 +6113,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Asks the server where a room's group stands.
     fn fetch(&mut self, id: &str) -> Option<Out> {
+        if self.changes_check.is_none() {
+            self.changes_check = Some(tokio::time::Instant::now() + CHANGES_CHECK);
+        }
         if self.keys.is_waiting(id) {
             return None;
         }
@@ -6078,6 +6129,53 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             room: id.to_string(),
             from_epoch,
         }))
+    }
+
+    /// Gives up on a change of this device's to a room's group that has
+    /// had no answer for [`CHANGE_ANSWER_WAIT`] while nobody talked
+    /// there (the hub holds a joiner's change during a talk), as if it
+    /// had been turned away, and fetches the group again. Whatever kept
+    /// the answer (a hub that restarted, a link that closed, a refusal
+    /// that named no room), the device would otherwise wait on it until
+    /// it connects again, reading and sending nothing in the room.
+    fn changes_due(&mut self) -> Vec<Out> {
+        let now = Instant::now();
+        let longest = Duration::from_secs(hermod_proto::MOST_TALK_SECONDS + 10);
+        self.talks_in.retain(|_, (_, at)| at.elapsed() < longest);
+        let open: Vec<String> = self
+            .rooms
+            .iter()
+            .filter(|(_, r)| r.opened)
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.unanswered.retain(|id, _| open.contains(id));
+        let mut out = Vec::new();
+        for id in &open {
+            if !self.keys.is_waiting(id) {
+                self.unanswered.remove(id);
+                continue;
+            }
+            let talk = self.talks_in.contains_key(id);
+            let since = self.unanswered.entry(id.clone()).or_insert(now);
+            if talk {
+                *since = now;
+                continue;
+            }
+            if now.duration_since(*since) < CHANGE_ANSWER_WAIT {
+                continue;
+            }
+            self.unanswered.remove(id);
+            let _room = self.room_span(id).entered();
+            tracing::warn!("no answer to a change to the group: fetching it again");
+            self.keys.rejected(id);
+            if let Some(r) = self.rooms.get_mut(id) {
+                r.fetching = false;
+            }
+            out.extend(self.fetch(id));
+        }
+        self.changes_check =
+            (!open.is_empty()).then(|| tokio::time::Instant::now() + CHANGES_CHECK);
+        out
     }
 
     /// Tells the user once that a conversation's encryption is stuck.
@@ -6285,6 +6383,31 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// are here; then take out who does not belong, and look up whoever is
     /// new.
     fn in_sync(&mut self, id: &str) -> Vec<Out> {
+        self.audio_caught_up(id);
+        let resealed = self.reseal(id);
+        let mut out = self.in_sync_now(id);
+        out.extend(resealed);
+        out
+    }
+
+    /// Opens the audio of turns in room `id` that came sealed in the
+    /// epoch after this device's, now that it has taken in a change.
+    fn audio_caught_up(&mut self, id: &str) {
+        let room = Source::Room(id.to_string());
+        let waiting: Vec<Vec<u8>> = self
+            .streams
+            .values_mut()
+            .filter(|i| i.source == room)
+            .flat_map(|i| std::mem::take(&mut i.ahead))
+            .filter(|(at, _)| at.elapsed() < AHEAD_KEEP)
+            .map(|(_, bytes)| bytes)
+            .collect();
+        for bytes in waiting {
+            self.audio_in(&bytes);
+        }
+    }
+
+    fn in_sync_now(&mut self, id: &str) -> Vec<Out> {
         let ready = self.keys.is_ready(id);
         let Some(r) = self.rooms.get_mut(id) else {
             return Vec::new();
@@ -6380,6 +6503,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.keys.is_waiting(&id) {
             return Vec::new();
         }
+        if let Some(local) = self.keys.epoch(&id)
+            && epoch.is_none_or(|epoch| epoch < local)
+        {
+            self.group_went_back(&id, local, epoch);
+        }
         let Some(epoch) = epoch else {
             // Nobody has started this room's group yet.
             return match self.keys.create(&key) {
@@ -6436,6 +6564,25 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             });
         }
         Vec::new()
+    }
+
+    /// The server that hosts room `id` has an older group than this
+    /// device was in (epoch `local`), or none: as a server restored from
+    /// a backup does. With none, the device starts a new group. An older
+    /// one it does not join: the key store refuses an epoch older than
+    /// it has seen, or the server could take the group back to before
+    /// someone was taken out. Said once for the room, as for a key log
+    /// that went back, and instead of the failure to join.
+    fn group_went_back(&mut self, id: &str, local: u64, epoch: Option<u64>) {
+        tracing::warn!(local, ?epoch, "the server's group went back");
+        if !self.groups_went_back.insert(id.to_string()) {
+            return;
+        }
+        if let Some(r) = self.rooms.get_mut(id) {
+            r.warned = true;
+        }
+        let name = self.room_name(id);
+        self.say(group_went_back_text(&name, epoch.is_none()));
     }
 
     /// A part of the ratchet tree of the group room `id` is joining
@@ -8064,6 +8211,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     Err(hermod_e2ee::OpenError::Replayed | hermod_e2ee::OpenError::Own) => {
                         return;
                     }
+                    // Sealed in the epoch after this device's: kept until
+                    // it takes in the change.
+                    Err(hermod_e2ee::OpenError::Failed(_))
+                        if incoming.ahead.len() < MAX_EARLY
+                            && self.keys.audio_ahead(id, &frame.payload) =>
+                    {
+                        incoming.ahead.push((Instant::now(), bytes.to_vec()));
+                        return;
+                    }
                     Err(hermod_e2ee::OpenError::Failed(e)) => Err(e),
                 }
             }
@@ -8947,6 +9103,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 span,
                 frames: 0,
                 failed: 0,
+                ahead: Vec::new(),
             },
         );
         tracing::debug!(stream, held, "incoming voice");
@@ -9021,6 +9178,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 warned: false,
                 frames: 0,
                 failed: 0,
+                ahead: Vec::new(),
             },
         );
         self.early
@@ -11204,7 +11362,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             RoomEvent::GuestEnded { room: id } => self.guest_ended(&id),
             RoomEvent::ListenOnly { room: id } => self.listen_only(&id),
             RoomEvent::Kicked { room: id } => out.extend(self.kicked(&id)),
-            RoomEvent::Banned { room: id } => out.extend(self.banned(&id)),
+            RoomEvent::Banned { room: id, state } => out.extend(self.banned(&id, state)),
             RoomEvent::Restricted { room: id, server } => self.restricted(&id, &server),
             RoomEvent::ChannelSuspended { room: id, server } => {
                 self.channel_suspended(&id, &server);
@@ -11369,6 +11527,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 note,
                 ..
             } => {
+                // Heard even by a device not in the group yet, whose
+                // join the hub holds meanwhile.
+                self.talks_in.insert(id.clone(), (stream, Instant::now()));
                 // Only for a room this device has open, and only with a
                 // note that a member sealed and signed: otherwise it is
                 // nobody we can name, so not played.
@@ -11494,7 +11655,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     Target::Contact(_) => format!("{from} talking to you."),
                 });
             }
-            RoomEvent::TalkEnded { stream, reason, .. } => {
+            RoomEvent::TalkEnded {
+                room: id,
+                stream,
+                reason,
+            } => {
+                if self.talks_in.get(&id).is_some_and(|(s, _)| *s == stream) {
+                    self.talks_in.remove(&id);
+                }
                 if self.my_stream == Some(stream)
                     && matches!(self.talk_to, Some(Source::Room(_)))
                     && reason.is_some()
@@ -11518,6 +11686,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     (&id, request.as_deref())
                 {
                     self.listing_refused(id);
+                }
+                // A message turned away: sealed again if the group moved on
+                // under it, said otherwise.
+                if let (Some(id), Some("message")) = (&id, request.as_deref())
+                    && self.message_refused(id, &message)
+                {
+                    return out;
                 }
                 // A refusal of something this device did in the background,
                 // such as moving a channel or sealing its welcome message
@@ -11547,6 +11722,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         out
     }
+}
+
+/// Said once when the server that hosts a conversation has an older
+/// encrypted group for it than this device had: `restarts` when it has
+/// none, and this device starts a new one.
+pub fn group_went_back_text(name: &str, restarts: bool) -> String {
+    let then = if restarts {
+        "This device starts it again."
+    } else {
+        "This device does not go back to it, so you cannot hear or read it here."
+    };
+    format!(
+        "The server has an older state of {name}'s encryption than this device had: its owners may have restored a backup. {then}"
+    )
 }
 
 /// A channel's voice quality rule, as said: "any quality", "low quality

@@ -1025,17 +1025,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// The server says the channel's rules do not allow this account, and
     /// closed its room for us. If the admins' signed rules say so too, it
-    /// comes off our channels. On the server's word alone nothing goes:
-    /// the channel, its key and its history stay, and the room is left
-    /// closed for this session, until the account adds the channel again
-    /// ([`Engine::add_kept_channel`]).
-    pub(super) fn banned(&mut self, id: &str) -> Vec<Out> {
+    /// comes off our channels: the rules this device holds, or those the
+    /// server gave with its refusal (`state`), when they follow from the
+    /// staff this account trusts and are no older than it has seen. On
+    /// the server's word alone nothing goes: the channel, its key and its
+    /// history stay, and the room is left closed for this session, until
+    /// the account adds the channel again ([`Engine::add_kept_channel`]).
+    pub(super) fn banned(&mut self, id: &str, state: Option<ChannelState>) -> Vec<Out> {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return Vec::new();
         };
         let signed = self
             .channel_rules(id)
-            .is_some_and(|p| !p.allows(&self.address));
+            .is_some_and(|p| !p.allows(&self.address))
+            || state.is_some_and(|state| self.rules_ban_us(id, &name, &state));
         self.pending_rules.remove(id);
         self.room_gone(id);
         if !signed {
@@ -1056,6 +1059,36 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         ));
         let room = id.to_string();
         self.edit(move |v| super::channels::forget_channel(v, &name, &room))
+    }
+
+    /// Whether `state`, a channel's signed state that its server gave,
+    /// holds rules that keep this account out: rules signed under a staff
+    /// list that follows from the one this account trusts, for this room,
+    /// and no older than this account has seen. Nothing is kept of it.
+    fn rules_ban_us(&self, id: &str, name: &str, state: &ChannelState) -> bool {
+        let key = Self::channel_key(name);
+        let Some(trusted) = self.vault.channel_rosters.get(&key) else {
+            return false;
+        };
+        let Some(found) = state.admins(Some(&trusted.pin)) else {
+            return false;
+        };
+        if found.next().is_none() {
+            return false;
+        }
+        let Some(rules) = state
+            .policy
+            .as_ref()
+            .and_then(|p| p.open(&found.roster.admins, found.roster.index))
+            .filter(|p| p.room == id)
+        else {
+            return false;
+        };
+        let seen = self.vault.rules_versions.get(&key).copied();
+        if seen.is_some_and(|v| rules.version < v) {
+            return false;
+        }
+        !rules.allows(&self.address)
     }
 
     /// A server's staff keep this account out of public channels, and the
