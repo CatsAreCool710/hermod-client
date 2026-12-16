@@ -21,6 +21,15 @@
 //! The marks are copied into the history as they come: what they cover
 //! is read or heard here too. A room whose `generation` went up loses that for
 //! what they no longer cover.
+//!
+//! While another of the account's devices is connected, what this one
+//! reads or hears also goes to it in a read note, [`NOTE_GATHER`] after:
+//! the forward edits ([`Edit::Through`], [`Edit::One`]), sealed with the
+//! marks' key and passed on by the server, which keeps nothing. They are
+//! applied there at once, and not saved: this device saves them in its
+//! marks. Every other edit is a mark the person asked for, saved at once,
+//! so the others fetch it at once anyway. A device that was not
+//! connected learns all of it from the marks.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -42,6 +51,10 @@ const SUMMARY_WAIT: Duration = Duration::from_secs(2);
 /// Most items kept one by one above a room's position, of each kind:
 /// past it the lowest go, and show as unread or missed elsewhere.
 pub(super) const MOST_SINGLE: usize = 64;
+/// How long what was read or heard is gathered before a read note goes
+/// to the account's other devices: what is read in a run goes in one, and
+/// the server learns less of when.
+pub(super) const NOTE_GATHER: Duration = Duration::from_secs(2);
 
 /// Text or voice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +174,105 @@ pub(crate) enum Edit {
     Forget { room: String },
 }
 
+/// A forward edit as a read note carries it: whether it is
+/// [`Edit::Through`] (0) or [`Edit::One`] (1), the room, the kind's number,
+/// the item's number and the generation.
+type NoteEdit = (u8, String, u8, u64, u32);
+
+impl Edit {
+    fn to_note(&self) -> Option<NoteEdit> {
+        match self {
+            Edit::Through {
+                room,
+                kind,
+                seq,
+                generation,
+            } => Some((0, room.clone(), kind.number() as u8, *seq, *generation)),
+            Edit::One {
+                room,
+                kind,
+                seq,
+                generation,
+            } => Some((1, room.clone(), kind.number() as u8, *seq, *generation)),
+            _ => None,
+        }
+    }
+
+    fn from_note((what, room, kind, seq, generation): NoteEdit) -> Option<Edit> {
+        let kind = match kind {
+            0 => Kind::Text,
+            1 => Kind::Voice,
+            _ => return None,
+        };
+        match what {
+            0 => Some(Edit::Through {
+                room,
+                kind,
+                seq,
+                generation,
+            }),
+            1 => Some(Edit::One {
+                room,
+                kind,
+                seq,
+                generation,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// `edits`, the forward ones, as the plaintexts of as few read notes as
+/// they fit in, each at most `room` bytes. Of the positions in one room
+/// and kind only the highest goes.
+pub(crate) fn note_plaintexts(edits: &[Edit], room: usize) -> Vec<Vec<u8>> {
+    let mut wanted: Vec<NoteEdit> = Vec::new();
+    for note in edits.iter().filter_map(Edit::to_note) {
+        if note.0 == 0
+            && let Some(same) = wanted
+                .iter_mut()
+                .find(|w| w.0 == 0 && w.1 == note.1 && w.2 == note.2)
+        {
+            same.3 = same.3.max(note.3);
+            same.4 = same.4.max(note.4);
+            continue;
+        }
+        if !wanted.contains(&note) {
+            wanted.push(note);
+        }
+    }
+    let mut notes = Vec::new();
+    let mut current: Vec<NoteEdit> = Vec::new();
+    for note in wanted {
+        current.push(note);
+        let fits = serde_json::to_vec(&current).is_ok_and(|v| v.len() <= room);
+        if !fits {
+            let last = current.pop();
+            if !current.is_empty() {
+                notes.extend(serde_json::to_vec(&current).ok());
+            }
+            current = last.into_iter().collect();
+            if serde_json::to_vec(&current).is_ok_and(|v| v.len() > room) {
+                // A room named too long for a note: the marks bring it.
+                current.clear();
+            }
+        }
+    }
+    if !current.is_empty() {
+        notes.extend(serde_json::to_vec(&current).ok());
+    }
+    notes
+}
+
+/// The edits in a read note's plaintext.
+pub(crate) fn note_edits(plain: &[u8]) -> Vec<Edit> {
+    serde_json::from_slice::<Vec<NoteEdit>>(plain)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(Edit::from_note)
+        .collect()
+}
+
 impl ReadMarks {
     pub(crate) fn covers(&self, room: &str, kind: Kind, seq: u64) -> bool {
         self.rooms.get(room).is_some_and(|r| r.covers(kind, seq))
@@ -266,13 +378,77 @@ pub(crate) fn summary_words(voice: &[(String, u32)], text: &[(String, u32)]) -> 
 impl<M: super::Mic, S: super::Speaker> Session<'_, M, S> {
     // --- keeping and saving ------------------------------------------------
 
-    /// Changes the marks here and saves them in a while.
+    /// Changes the marks here and saves them in a while; what was read
+    /// or heard also goes to the account's other devices connected now.
     pub(super) fn mark(&mut self, edit: Edit) {
         self.read_marks.apply(&edit);
+        if self.others_connected && matches!(edit, Edit::Through { .. } | Edit::One { .. }) {
+            self.read_notes.push(edit.clone());
+            if self.read_notes_at.is_none() {
+                self.read_notes_at = Some(Instant::now() + NOTE_GATHER);
+            }
+        }
         self.read_marks_edits.push(edit);
         if self.read_marks_at.is_none() {
             self.read_marks_at = Some(Instant::now() + GATHER);
         }
+    }
+
+    /// Sends what was gathered for the account's other devices.
+    pub(super) fn send_read_notes(&mut self) -> Vec<Out> {
+        self.read_notes_at = None;
+        let edits = std::mem::take(&mut self.read_notes);
+        let Some(secret) = self.keys.secret() else {
+            return Vec::new();
+        };
+        if !self.others_connected {
+            return Vec::new();
+        }
+        note_plaintexts(&edits, hermod_e2ee::AccountSecret::MARKS_NOTE_ROOM)
+            .iter()
+            .filter_map(|plain| secret.seal_marks_note(plain))
+            .map(|data| account(ClientMessage::MarksNote { data }))
+            .collect()
+    }
+
+    /// Whether another of the account's devices is connected: read notes
+    /// go only while one is.
+    pub(super) fn set_others_connected(&mut self, others: bool) {
+        self.others_connected = others;
+        if !others {
+            self.read_notes.clear();
+            self.read_notes_at = None;
+        }
+    }
+
+    /// What another of the account's devices read or heard a moment ago:
+    /// followed here at once. Not saved: that device saves it.
+    pub(super) fn got_read_note(&mut self, data: &[u8]) {
+        let Some(secret) = self.keys.secret() else {
+            return;
+        };
+        let plain = match secret.open_marks_note(data) {
+            Ok(plain) => plain,
+            Err(e) => {
+                tracing::debug!("a read note that does not open: {e:#}");
+                return;
+            }
+        };
+        let edits = note_edits(&plain);
+        if edits.is_empty() || !self.read_marks_loaded {
+            return;
+        }
+        for edit in edits {
+            let (Edit::Through { room, .. } | Edit::One { room, .. }) = &edit else {
+                continue;
+            };
+            let room = room.clone();
+            let before = self.read_marks.rooms.get(&room).cloned();
+            self.read_marks.apply(&edit);
+            self.marks_to_history(&room, Some(&before.unwrap_or_default()));
+        }
+        self.missed_changed();
+        self.unread_changed();
     }
 
     /// Whether marks wait to be saved.
@@ -307,7 +483,7 @@ impl<M: super::Mic, S: super::Speaker> Session<'_, M, S> {
     /// When something of the read state is next due: a save, or the
     /// summary after catching up.
     pub(super) fn read_state_due(&self) -> Option<Instant> {
-        [self.read_marks_at, self.summary_at]
+        [self.read_marks_at, self.summary_at, self.read_notes_at]
             .into_iter()
             .flatten()
             .min()
@@ -319,11 +495,15 @@ impl<M: super::Mic, S: super::Speaker> Session<'_, M, S> {
             self.summary_at = None;
             self.say_summary();
         }
+        let mut out = Vec::new();
+        if self.read_notes_at.is_some_and(|at| at <= now) {
+            out.extend(self.send_read_notes());
+        }
         if self.read_marks_at.is_some_and(|at| at <= now) {
             self.read_marks_at = None;
-            return self.save_marks();
+            out.extend(self.save_marks());
         }
-        Vec::new()
+        out
     }
 
     /// The marks the server has, at login, after another device saved,
@@ -849,6 +1029,44 @@ mod tests {
         );
         marks.apply(&Edit::Forget { room: "r".into() });
         assert!(marks.rooms.is_empty());
+    }
+
+    #[test]
+    fn read_notes_carry_forward_edits_in_as_few_as_fit() {
+        let room = "r".repeat(40);
+        let edits = [
+            through(&room, Kind::Voice, 5, 0),
+            through(&room, Kind::Voice, 9, 1),
+            one(&room, Kind::Text, 12, 1),
+            one(&room, Kind::Text, 12, 1),
+            Edit::Unread {
+                room: room.clone(),
+                from: 3,
+            },
+        ];
+        let notes = note_plaintexts(&edits, 200);
+        assert_eq!(notes.len(), 1);
+        // Only the highest position, each single item once, and no
+        // unread: that is saved at once.
+        assert_eq!(
+            note_edits(&notes[0]),
+            [
+                through(&room, Kind::Voice, 9, 1),
+                one(&room, Kind::Text, 12, 1)
+            ]
+        );
+        // Too many for one note go in more, each within the room.
+        let many: Vec<Edit> = (0..12).map(|i| one(&room, Kind::Voice, i + 1, 0)).collect();
+        let notes = note_plaintexts(&many, 200);
+        assert!(notes.len() > 1);
+        assert!(notes.iter().all(|n| n.len() <= 200));
+        let back: Vec<Edit> = notes.iter().flat_map(|n| note_edits(n)).collect();
+        assert_eq!(back, many);
+        // One that cannot fit at all is left to the marks.
+        assert!(note_plaintexts(&[one(&"x".repeat(300), Kind::Text, 1, 0)], 200).is_empty());
+        // Nonsense opens as nothing.
+        assert!(note_edits(b"[[7,\"r\",0,1,0]]").is_empty());
+        assert!(note_edits(b"not json").is_empty());
     }
 
     #[test]

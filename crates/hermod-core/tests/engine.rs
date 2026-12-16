@@ -3478,6 +3478,56 @@ fn missed_is(e: &Event, of: &Target, n: u32) -> bool {
     }
 }
 
+/// What one device of the account reads, another connected follows at
+/// once, in a read note, long before the read marks are next saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_note_takes_what_one_device_read_to_the_other_at_once() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut laptop = Client::with_keys(&server, "Sam", &dir.path().join("laptop.db")).await;
+    befriend(&mut kim, &mut laptop).await;
+    let mut phone = link_new_device(
+        &server,
+        "Sam",
+        &mut laptop,
+        Some(&dir.path().join("phone.db")),
+    )
+    .await;
+    let to_kim = Target::Contact("Kim".into());
+    let to_sam = Target::Contact("Sam".into());
+    phone
+        .wait_up_to(LOGIN_WAIT, |e| *e == Event::Secured(to_kim.clone()))
+        .await;
+    kim.send(Command::SendMessage {
+        to: to_sam.clone(),
+        text: "read me once".into(),
+        reply_to: None,
+    });
+    for device in [&mut phone, &mut laptop] {
+        device
+            .wait_up_to(LOGIN_WAIT, |e| {
+                text_of(e).as_deref() == Some("read me once")
+            })
+            .await;
+        let of = to_kim.clone();
+        device.wait(move |e| unread_is(e, &of, 1)).await;
+    }
+    // Let the saves of what came settle, so only a note can be quick.
+    tokio::time::sleep(Duration::from_secs(11)).await;
+
+    let read_at = std::time::Instant::now();
+    laptop.send(Command::Viewing(Some(to_kim.clone())));
+    let of = to_kim.clone();
+    phone.wait(move |e| unread_is(e, &of, 0)).await;
+    // The marks are saved 10 seconds after reading; the note goes after 2.
+    assert!(
+        read_at.elapsed() < Duration::from_secs(8),
+        "followed only after {:?}",
+        read_at.elapsed()
+    );
+}
+
 /// What one device of the account hears, reads or marks, the other
 /// follows while connected: missed and unread counts go on both. Mark
 /// all can be undone, and a conversation marked unread is unread on both.

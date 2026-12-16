@@ -3085,6 +3085,13 @@ struct Session<'a, M: Mic, S: Speaker> {
     read_marks_at: Option<tokio::time::Instant>,
     /// What the last mark asked for undoes to, while it may.
     read_marks_undo: Option<read_marks::Undo>,
+    /// Whether another of the account's devices is connected now, as the
+    /// server says: read notes go only while one is.
+    others_connected: bool,
+    /// What was read or heard, for the next read note.
+    read_notes: Vec<read_marks::Edit>,
+    /// When the next read note goes.
+    read_notes_at: Option<tokio::time::Instant>,
     /// The conversation in front of the person ([`Command::Viewing`]).
     viewed: Option<Target>,
     /// What conversations caught up with, missed voice and new messages,
@@ -4629,6 +4636,9 @@ async fn session<M: Mic, S: Speaker>(
         read_marks_saving: None,
         read_marks_at: None,
         read_marks_undo: None,
+        others_connected: false,
+        read_notes: Vec::new(),
+        read_notes_at: None,
         viewed: None,
         waiting_summary: Vec::new(),
         summary_at: None,
@@ -10791,6 +10801,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ..
             } => {
                 self.server_keys = server_keys;
+                // The server says so after this if another device is here.
+                self.set_others_connected(false);
                 // Leaves signed just before the app last stopped.
                 out.extend(self.send_unsent_leaves());
                 let server_name = server_name.map(|n| one_line(&n, MAX_SERVER_TEXT));
@@ -10964,6 +10976,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             ServerMessage::MarksSaved { version } => out.extend(self.marks_saved(version)),
             ServerMessage::MarksChanged { version } => out.extend(self.marks_changed(version)),
+            ServerMessage::MarksNote { data } => self.got_read_note(&data),
+            ServerMessage::AccountConnections { others } => self.set_others_connected(others),
             ServerMessage::VaultChanged { version } => {
                 if version > self.vault_version
                     && self.saving.is_none()
