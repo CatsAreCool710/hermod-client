@@ -95,6 +95,70 @@ pub struct QuicDoc {
     pub cert_sha256: Option<String>,
 }
 
+/// QUIC links lost (not closed by the server) this many times within
+/// [`QUIC_LOSS_WINDOW`] mean QUIC does not hold on this network.
+const QUIC_LOSSES: usize = 2;
+const QUIC_LOSS_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// Then the WebSocket is used instead for this long.
+const WEBSOCKET_FOR: Duration = Duration::from_secs(30 * 60);
+
+/// Whether to try QUIC first, from how QUIC links ended lately.
+///
+/// Some networks drop the mapping of a quiet UDP flow sooner than the
+/// server's keep-alives come (carrier NATs, some after only seconds).
+/// With the phone asleep, QUIC then dies between keep-alives, every
+/// time, and trying QUIC again only loses it again. TCP mappings last
+/// minutes to hours, so there the WebSocket holds. A single loss, as
+/// when the phone changes networks, changes nothing.
+///
+/// Losses are counted by the monotonic clock, which stops while a phone
+/// sleeps, so losses on waking count close together; the time on the
+/// WebSocket by the wall clock, so QUIC is tried again after half an
+/// hour however long the phone slept.
+#[derive(Debug, Default)]
+pub(crate) struct QuicTrust {
+    losses: Vec<Instant>,
+    websocket_until: Option<std::time::SystemTime>,
+}
+
+impl QuicTrust {
+    /// Whether the next connection may try QUIC.
+    pub(crate) fn allowed(&mut self) -> bool {
+        self.allowed_at(std::time::SystemTime::now())
+    }
+
+    fn allowed_at(&mut self, now: std::time::SystemTime) -> bool {
+        match self.websocket_until {
+            Some(until) if now < until => false,
+            Some(_) => {
+                self.websocket_until = None;
+                tracing::info!("trying QUIC again");
+                true
+            }
+            None => true,
+        }
+    }
+
+    /// A QUIC link was lost: it broke or went silent.
+    pub(crate) fn lost(&mut self) {
+        self.lost_at(Instant::now(), std::time::SystemTime::now());
+    }
+
+    fn lost_at(&mut self, now: Instant, wall: std::time::SystemTime) {
+        self.losses
+            .retain(|at| now.saturating_duration_since(*at) < QUIC_LOSS_WINDOW);
+        self.losses.push(now);
+        if self.losses.len() >= QUIC_LOSSES {
+            self.losses.clear();
+            self.websocket_until = Some(wall + WEBSOCKET_FOR);
+            tracing::info!(
+                minutes = WEBSOCKET_FOR.as_secs() / 60,
+                "QUIC keeps dropping on this network: using the WebSocket"
+            );
+        }
+    }
+}
+
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 // One per connection, so the QUIC variant's size does not matter.
@@ -581,6 +645,47 @@ impl ServerCertVerifier for Pin {
         self.provider
             .signature_verification_algorithms
             .supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod quic_trust_tests {
+    use super::*;
+    use std::time::SystemTime;
+
+    const MIN: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn one_loss_keeps_quic() {
+        let (t, w) = (Instant::now(), SystemTime::now());
+        let mut trust = QuicTrust::default();
+        assert!(trust.allowed_at(w));
+        trust.lost_at(t, w);
+        assert!(trust.allowed_at(w + MIN));
+    }
+
+    #[test]
+    fn losses_far_apart_keep_quic() {
+        let (t, w) = (Instant::now(), SystemTime::now());
+        let mut trust = QuicTrust::default();
+        trust.lost_at(t, w);
+        trust.lost_at(t + QUIC_LOSS_WINDOW + MIN, w + QUIC_LOSS_WINDOW + MIN);
+        assert!(trust.allowed_at(w + QUIC_LOSS_WINDOW + MIN));
+    }
+
+    #[test]
+    fn losses_close_together_use_the_websocket_for_a_while() {
+        let (t, w) = (Instant::now(), SystemTime::now());
+        let mut trust = QuicTrust::default();
+        trust.lost_at(t, w);
+        trust.lost_at(t + 3 * MIN, w + 3 * MIN);
+        assert!(!trust.allowed_at(w + 3 * MIN));
+        assert!(!trust.allowed_at(w + 3 * MIN + WEBSOCKET_FOR - MIN));
+        // Then QUIC again, with the count started over: one more loss
+        // is not enough to leave it.
+        assert!(trust.allowed_at(w + 3 * MIN + WEBSOCKET_FOR));
+        trust.lost_at(t + 40 * MIN, w + 40 * MIN);
+        assert!(trust.allowed_at(w + 40 * MIN));
     }
 }
 

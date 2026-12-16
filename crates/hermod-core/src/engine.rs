@@ -3504,6 +3504,10 @@ struct Kept {
     /// Asked to log out for good while not connected: this device's keys
     /// and history are deleted when the engine stops.
     wipe: bool,
+    /// How QUIC links ended lately: whether to try it first.
+    quic: transport::QuicTrust,
+    /// The connection that just ended went over QUIC.
+    on_quic: bool,
     /// As server staff: the ids of the reports seen while the app runs.
     /// A report's number is its place here, so it stays the same when
     /// others are resolved, and when the connection is lost and made
@@ -3563,6 +3567,8 @@ impl Kept {
             settings: Vec::new(),
             told: None,
             wipe: false,
+            quic: transport::QuicTrust::default(),
+            on_quic: false,
             report_numbers: Vec::new(),
             auto_play_owed: false,
             joins: HashMap::new(),
@@ -3891,13 +3897,15 @@ async fn run_kept<M: Mic, S: Speaker>(
         };
         let resumed = kept.got_in;
         kept.in_now = false;
+        kept.on_quic = false;
+        let try_quic = kept.quic.allowed();
         let span = tracing::info_span!("conn", id = %crate::logs::span_id());
         let ended = async {
             // Finding and reaching the server can take a while when the
             // network is down: while coming back, commands are answered
             // meanwhile, so a press of the talk key is refused at once.
             let route = if resumed {
-                let connecting = connect(&attempt);
+                let connecting = connect(&attempt, try_quic);
                 tokio::pin!(connecting);
                 loop {
                     tokio::select! {
@@ -3912,9 +3920,10 @@ async fn run_kept<M: Mic, S: Speaker>(
                     }
                 }
             } else {
-                connect(&attempt).await
+                connect(&attempt, try_quic).await
             };
             let (route, found) = route?;
+            kept.on_quic = route.link.is_quic();
             if let Some(found) = found.filter(|_| !resumed) {
                 events(Event::Say(found));
             }
@@ -3926,6 +3935,9 @@ async fn run_kept<M: Mic, S: Speaker>(
         .instrument(span)
         .await;
 
+        if kept.on_quic && quic_lost(&ended) {
+            kept.quic.lost();
+        }
         // Whether to try again, and after how long at least.
         let (why, wait_first) = match ended {
             Ok(End::Final(reason)) => break reason,
@@ -3990,11 +4002,23 @@ struct Route {
     link: transport::Link,
 }
 
-/// Finds the server for `login` and connects to it. Also what to say of
-/// finding it, if anything.
-async fn connect(login: &Login) -> anyhow::Result<(Route, Option<String>)> {
+/// Whether a connection ended because its link broke or went silent,
+/// not because the server closed it or a login was refused.
+fn quic_lost(ended: &anyhow::Result<End>) -> bool {
+    match ended {
+        Ok(End::Lost(reason)) => reason != SERVER_CLOSED,
+        Ok(_) => false,
+        Err(e) => e.downcast_ref::<LinkLost>().is_some(),
+    }
+}
+
+/// Finds the server for `login` and connects to it, over QUIC first if
+/// `try_quic` and the server takes it. Also what to say of finding it,
+/// if anything.
+async fn connect(login: &Login, try_quic: bool) -> anyhow::Result<(Route, Option<String>)> {
     let (url, quic, web, found) = connect_route(login).await?;
     tracing::info!("connecting to {url}");
+    let quic = quic.filter(|_| try_quic);
     let link = transport::connect(&url, quic.as_ref()).await?;
     Ok((Route { url, web, link }, found))
 }
@@ -11870,6 +11894,20 @@ impl Speaker for Option<crate::audio::Speakers> {
 #[cfg(test)]
 mod tests {
     use super::{gap_words, server_url};
+
+    #[test]
+    fn only_a_broken_or_silent_link_counts_against_quic() {
+        use super::{End, LinkLost, SERVER_CLOSED, quic_lost};
+        let lost = |e: anyhow::Result<End>| quic_lost(&e);
+        assert!(lost(Ok(End::Lost(
+            "Connection lost: the server stopped answering".into()
+        ))));
+        assert!(lost(Err(anyhow::Error::new(LinkLost("reset".into())))));
+        assert!(!lost(Ok(End::Lost(SERVER_CLOSED.into()))));
+        assert!(!lost(Ok(End::Restarting(10))));
+        assert!(!lost(Ok(End::Final("Logged out.".into()))));
+        assert!(!lost(Err(anyhow::anyhow!("a login fault"))));
+    }
 
     /// A contact is found by any spelling of their name that the server
     /// takes as theirs, with capitals beyond ASCII too, as the server
