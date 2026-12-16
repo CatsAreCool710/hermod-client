@@ -4405,6 +4405,11 @@ async fn session<M: Mic, S: Speaker>(
         }
         None => None,
     };
+    let echo = LocalKey::new()?;
+    // From here on, every way out of the session closes the key store
+    // and the history, so that they are let go of before the app hears
+    // that the session closed: an app that logs in again at once finds
+    // them free.
     let mut keys = match Device::open_with_key(key_store.as_deref(), store_key.as_deref()).await {
         Ok(keys) => keys,
         Err(e) if e.downcast_ref::<hermod_e2ee::KeyStoreInUse>().is_some() => {
@@ -4420,13 +4425,19 @@ async fn session<M: Mic, S: Speaker>(
         has_secret = keys.secret().is_some(),
         "keys opened"
     );
-    let echo = LocalKey::new()?;
-    let (history, removal_key) = open_history(
+    let opened = open_history(
         &mut keys,
         key_store.as_ref().map(|k| crate::history::path_for(k)),
         store_key.as_deref(),
     )
-    .await?;
+    .await;
+    let (history, removal_key) = match opened {
+        Ok(opened) => opened,
+        Err(e) => {
+            close_stores(keys, None).await;
+            return Err(e);
+        }
+    };
     // Room requests made before the challenge came.
     let mut room_queue: Vec<Frame> = Vec::new();
     // How our turn is going out, to lower its quality when the
@@ -4450,9 +4461,16 @@ async fn session<M: Mic, S: Speaker>(
         key_device,
     };
     // The server's answer after the login's own steps, handled first.
-    let mut pending = match login_steps(&mut link, hello, login.secret, commands, events).await? {
-        Ok(answer) => answer,
-        Err(end) => return Ok(end),
+    let mut pending = match login_steps(&mut link, hello, login.secret, commands, events).await {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(end)) => {
+            close_stores(keys, Some(history)).await;
+            return Ok(end);
+        }
+        Err(e) => {
+            close_stores(keys, Some(history)).await;
+            return Err(e);
+        }
     };
 
     let mut s = Session {
@@ -4679,14 +4697,6 @@ async fn session<M: Mic, S: Speaker>(
         say_servers: false,
         said_from: HashSet::new(),
     };
-    s.load_people().await?;
-    // What an earlier session left waiting to be sent.
-    s.arm_outbox();
-    // This device's settings, as the app gave them to an earlier
-    // connection's session.
-    for setting in s.kept.settings.clone() {
-        s.command(setting).await?;
-    }
 
     // However the session ends (the server closing it after a log out, a
     // broken connection, an error), a log out still deletes the keys.
@@ -4695,6 +4705,14 @@ async fn session<M: Mic, S: Speaker>(
     // quitting is not lost.
     let mut quit_by: Option<tokio::time::Instant> = None;
     let ended: anyhow::Result<End> = async {
+    s.load_people().await?;
+    // What an earlier session left waiting to be sent.
+    s.arm_outbox();
+    // This device's settings, as the app gave them to an earlier
+    // connection's session.
+    for setting in s.kept.settings.clone() {
+        s.command(setting).await?;
+    }
     loop {
         let floor_deadline = s.floor_deadline();
         let slow_floor_at = s.slow_floor_at();
@@ -4946,8 +4964,24 @@ async fn session<M: Mic, S: Speaker>(
             crate::history::destroy(key_store).context("Deleting this device's history")?;
             crate::links::forget_store_key(key_store);
         }
+    } else if let Err(e) = s.keys.close().await {
+        tracing::warn!("closing the key store: {e:#}");
     }
     ended
+}
+
+/// Closes this device's key store and history on a way out of a session
+/// that did not get to run. Closed, not dropped: a dropped store is
+/// closed later, on a thread of sqlx's own, and holds its lock till then.
+async fn close_stores(keys: Device, history: Option<History>) {
+    if let Some(history) = history
+        && let Err(e) = history.close().await
+    {
+        tracing::warn!("closing the history: {e:#}");
+    }
+    if let Err(e) = keys.close().await {
+        tracing::warn!("closing the key store: {e:#}");
+    }
 }
 
 /// Opens this device's history, next to its keys, sealed with a key of

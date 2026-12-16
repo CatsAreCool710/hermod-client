@@ -4994,6 +4994,33 @@ fn files_like(dir: &std::path::Path, name: &str) -> Vec<(std::path::PathBuf, Vec
         .collect()
 }
 
+/// When the app hears that a session closed, its key store and history
+/// are closed: nothing is left beside them that only an open database
+/// keeps, and they open again at once. Logging out and straight back in
+/// finds them free.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_session_has_let_go_of_its_key_store() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    for _ in 0..3 {
+        // Logging in writes to both.
+        let kim = Client::with_keys(&server, "Kim", &store).await;
+        quit(kim).await;
+        let files: Vec<String> = files_like(dir.path(), "kim.db")
+            .into_iter()
+            .map(|(path, _)| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert!(files.contains(&"kim.db".to_string()), "{files:?}");
+        assert!(
+            !files
+                .iter()
+                .any(|f| f.ends_with("-wal") || f.ends_with("-shm") || f.ends_with("-journal")),
+            "still open: {files:?}"
+        );
+    }
+}
+
 /// A server that is faulty or hostile gives some members of a channel
 /// one change to its group and the others another: here, one put back to
 /// an older database, which forgets what it gave the first ones.
@@ -5042,19 +5069,10 @@ async fn members_given_different_changes_are_warned_and_send_nothing() {
     // that had seen the first change would refuse the older group.
     server.kill();
     server.restore_database(&before);
-    // The app lets go of its key store a moment after it says it
-    // closed. Until then the file cannot be deleted on Windows, and
-    // closing takes away what the database kept beside it.
+    // The app has let go of its key store and history by the time it
+    // says it closed, so their files can go at once, Windows too.
     for (path, _) in files_like(dir.path(), "bo.db") {
-        let mut tries = 0;
-        while let Err(e) = std::fs::remove_file(&path) {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                break;
-            }
-            tries += 1;
-            assert!(tries < 100, "{}: {e}", path.display());
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        std::fs::remove_file(&path).unwrap();
     }
     for (path, bytes) in &bo_before {
         std::fs::write(path, bytes).unwrap();
