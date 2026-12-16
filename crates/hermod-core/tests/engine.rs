@@ -3580,6 +3580,17 @@ async fn read_and_heard_follow_from_one_device_to_the_other() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     laptop.send(Command::MarkRead(None));
     laptop.wait_say("Nothing to mark.").await;
+
+    // Marked unread on the phone: unread on the laptop again.
+    phone.send(Command::MarkUnread {
+        conversation: to_kim.clone(),
+        id: None,
+    });
+    phone.wait_say("Kim marked as unread: 1 message.").await;
+    let of = to_kim.clone();
+    laptop
+        .wait_up_to(LOGIN_WAIT, move |e| unread_is(e, &of, 1))
+        .await;
 }
 
 /// Two devices marking different conversations at the same moment: both

@@ -820,6 +820,12 @@ pub enum Command {
     /// of the account. It can be undone for 10 seconds
     /// ([`Command::UndoMark`]).
     MarkRead(Option<Target>),
+    /// Mark a conversation unread from item `id`, or from its newest
+    /// item from someone else, on every device of the account.
+    MarkUnread {
+        conversation: Target,
+        id: Option<i64>,
+    },
     /// Undo the last [`Command::MarkRead`], within 10 seconds of it.
     UndoMark,
     /// The conversation the person has in front of them, and the app in
@@ -3813,6 +3819,7 @@ fn offline_command<S: Speaker>(
         | Command::History(_)
         | Command::MarkHeard { .. }
         | Command::MarkRead(_)
+        | Command::MarkUnread { .. }
         | Command::UndoMark
         | Command::Viewing(_)
         | Command::ReadItem { .. }
@@ -10274,12 +10281,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::MarkHeard {
                 conversation,
                 id,
-                heard,
+                heard: true,
             } => {
-                self.mark_heard(conversation, id, heard);
+                self.mark_heard(conversation, id, true);
                 Vec::new()
             }
+            Command::MarkHeard {
+                conversation,
+                id,
+                heard: false,
+            } => self.mark_unread(conversation, Some(id)),
             Command::MarkRead(of) => self.mark_read(of),
+            Command::MarkUnread { conversation, id } => self.mark_unread(conversation, id),
             Command::UndoMark => self.undo_mark(),
             Command::Viewing(conversation) => self.viewing(conversation),
             Command::ReadItem { conversation, id } => {

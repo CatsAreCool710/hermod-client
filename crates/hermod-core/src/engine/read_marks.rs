@@ -151,6 +151,8 @@ pub(crate) enum Edit {
         seq: u64,
         generation: u32,
     },
+    /// The room is unread again from item `from`, text and voice.
+    Unread { room: String, from: u64 },
     /// The room's marks go back to `to`, as an undo does.
     Restore { room: String, to: RoomMarks },
     /// The room's numbers started over: so do its marks.
@@ -196,6 +198,17 @@ impl ReadMarks {
                 }
                 let (_, also) = marks.parts(*kind);
                 also.insert(*seq);
+                marks.tidy();
+            }
+            Edit::Unread { room, from } => {
+                let marks = self.rooms.entry(room.clone()).or_default();
+                marks.generation += 1;
+                let below = from.saturating_sub(1);
+                for kind in [Kind::Text, Kind::Voice] {
+                    let (position, also) = marks.parts(kind);
+                    *position = (*position).min(below);
+                    also.retain(|seq| seq < from);
+                }
                 marks.tidy();
             }
             Edit::Restore { room, to } => {
@@ -610,6 +623,47 @@ impl<M: super::Mic, S: super::Speaker> Session<'_, M, S> {
         self.save_marks()
     }
 
+    /// Marks a conversation unread from item `id`, or from its newest
+    /// item from someone else.
+    pub(super) fn mark_unread(&mut self, of: Target, id: Option<i64>) -> Vec<Out> {
+        let name = super::target_name(&of).to_string();
+        let Some(room) = self.room_of(&of) else {
+            self.say(format!("No conversation named {name}."));
+            return Vec::new();
+        };
+        let from = match id {
+            Some(id) => self
+                .history
+                .item(id)
+                .ok()
+                .flatten()
+                .filter(|i| i.room == room)
+                .map(|i| i.seq),
+            None => self.history.newest_from_others(&room).unwrap_or(None),
+        }
+        .filter(|seq| *seq > 0);
+        let Some(from) = from else {
+            self.say(format!("Nothing in {name} to mark as unread."));
+            return Vec::new();
+        };
+        let before = self.read_marks.rooms.get(&room).cloned();
+        self.mark(Edit::Unread {
+            room: room.clone(),
+            from,
+        });
+        self.marks_to_history(&room, before.as_ref().or(Some(&RoomMarks::default())));
+        let n = self.history.unread_in(&room).unwrap_or(0);
+        self.missed_changed();
+        self.unread_changed();
+        self.say(match n {
+            0 => format!("{name} marked as unread."),
+            1 => format!("{name} marked as unread: 1 message."),
+            n => format!("{name} marked as unread: {n} messages."),
+        });
+        self.read_marks_undo = None;
+        self.save_marks()
+    }
+
     /// Undoes the last mark, within [`UNDO_FOR`].
     pub(super) fn undo_mark(&mut self) -> Vec<Out> {
         let Some(undo) = self
@@ -736,6 +790,29 @@ mod tests {
         assert!(!forward.covers("r", Kind::Voice, 0));
         assert!(forward.covers("s", Kind::Text, 2));
         assert!(!forward.covers("s", Kind::Voice, 2));
+    }
+
+    #[test]
+    fn unread_wins_over_a_forward_edit_made_before_it() {
+        let mut marks = after(&[
+            through("r", Kind::Text, 10, 0),
+            one("r", Kind::Voice, 12, 0),
+        ]);
+        marks.apply(&Edit::Unread {
+            room: "r".into(),
+            from: 6,
+        });
+        let r = &marks.rooms["r"];
+        assert_eq!((r.generation, r.read, r.heard), (1, 5, 0));
+        assert!(r.heard_also.is_empty());
+        // Made by a device that had not seen it: dropped.
+        marks.apply(&through("r", Kind::Text, 10, 0));
+        marks.apply(&one("r", Kind::Text, 8, 0));
+        assert_eq!(marks.rooms["r"].read, 5);
+        assert!(!marks.covers("r", Kind::Text, 8));
+        // Made after it: taken.
+        marks.apply(&through("r", Kind::Text, 7, 1));
+        assert_eq!(marks.rooms["r"].read, 7);
     }
 
     #[test]

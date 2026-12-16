@@ -140,6 +140,7 @@ pub fn allowed(command: &Command) -> bool {
             | Command::StopPlaying
             | Command::MarkHeard { .. }
             | Command::MarkRead(_)
+            | Command::MarkUnread { .. }
             | Command::UndoMark
             | Command::ReadItem { .. }
             | Command::DeleteItem { .. }

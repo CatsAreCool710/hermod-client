@@ -200,7 +200,9 @@ const ID_SEND_MESSAGE: i32 = 1155;
 const ID_MESSAGE_EMOJI: i32 = 1156;
 const ID_MARK_ALL: i32 = 1157;
 const ID_MARK_READ: i32 = 1158;
+const ID_MARK_UNREAD: i32 = 1159;
 const ID_UNDO_MARK: i32 = 1160;
+const ID_H_UNREAD: i32 = 1161;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -3600,7 +3602,7 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
         }
         ID_MARK_ALL => app.borrow().send(Command::MarkRead(None)),
         ID_UNDO_MARK => app.borrow().send(Command::UndoMark),
-        ID_NUDGE | ID_PLAY_MISSED | ID_KEEP | ID_CLEAR_HISTORY | ID_MARK_READ => {
+        ID_NUDGE | ID_PLAY_MISSED | ID_KEEP | ID_CLEAR_HISTORY | ID_MARK_READ | ID_MARK_UNREAD => {
             let selected = app.borrow().selected().map(Item::target);
             let Some(target) = selected else {
                 app.borrow_mut().say("Select a conversation first.");
@@ -3610,6 +3612,10 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
                 ID_NUDGE => app.borrow().send(Command::Nudge(target)),
                 ID_PLAY_MISSED => app.borrow().send(Command::PlayMissed(target)),
                 ID_MARK_READ => app.borrow().send(Command::MarkRead(Some(target))),
+                ID_MARK_UNREAD => app.borrow().send(Command::MarkUnread {
+                    conversation: target,
+                    id: None,
+                }),
                 ID_KEEP => {
                     if let Target::Channel(_) = target {
                         app.borrow_mut().say(
@@ -3648,8 +3654,8 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
                 app.borrow().send(Command::ClearHistory(None));
             }
         }
-        ID_H_PLAY | ID_H_COPY | ID_H_HEARD | ID_H_REACT | ID_H_DELETE | ID_H_DELETE_ALL
-        | ID_H_REPORT => history_command(app, &frame, id),
+        ID_H_PLAY | ID_H_COPY | ID_H_HEARD | ID_H_UNREAD | ID_H_REACT | ID_H_DELETE
+        | ID_H_DELETE_ALL | ID_H_REPORT => history_command(app, &frame, id),
         ID_TALK_KEY => choose_talk_key(app),
         ID_ABOUT => {
             MessageDialog::builder(&frame, &about_text(), "About Hermod")
@@ -4138,6 +4144,10 @@ fn history_command(app: &Shared, frame: &Frame, id: i32) {
                 });
             }
         }
+        ID_H_UNREAD => app.borrow().send(Command::MarkUnread {
+            conversation,
+            id: Some(item.id),
+        }),
         ID_H_REPORT => staff::report_item(app, &item, conversation),
         ID_H_DELETE => app.borrow().send(Command::DeleteItem {
             conversation,
@@ -4190,6 +4200,11 @@ fn conversation_menu(app: &Shared) {
             ID_MARK_READ,
             "Mark as rea&d and heard",
             "Everything waiting here is read and heard, on all your devices",
+        )
+        .append_item(
+            ID_MARK_UNREAD,
+            "Mark as u&nread",
+            "The newest message here waits to be read again, on all your devices",
         )
         .append_separator()
         .append_item(
@@ -4344,6 +4359,13 @@ fn history_menu(app: &Shared) {
                 )
                 .append_item(ID_H_COPY, "&Copy text", "Copy the message");
         }
+    }
+    if !item.own && item.seq > 0 {
+        menu = menu.append_item(
+            ID_H_UNREAD,
+            "Mark as u&nread from here",
+            "This and what came after it wait again, on all your devices",
+        );
     }
     if item.reply.is_some() {
         menu = menu.append_item(
@@ -5480,6 +5502,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             ID_MARK_READ,
             "Mark a&s read and heard",
             "Everything waiting in the selected conversation is read and heard, on all your devices",
+        )
+        .append_item(
+            ID_MARK_UNREAD,
+            "Mark as unrea&d",
+            "The newest message of the selected conversation waits to be read again, on all your devices",
         )
         .append_item(
             ID_UNDO_MARK,

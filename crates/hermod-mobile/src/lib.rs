@@ -1393,6 +1393,15 @@ mod tests {
             read(&format!(r#"{{"MarkRead":{lobby_json}}}"#)),
             Command::MarkRead(Some(lobby.clone()))
         );
+        assert_eq!(
+            read(&format!(
+                r#"{{"MarkUnread":{{"conversation":{lobby_json},"id":null}}}}"#
+            )),
+            Command::MarkUnread {
+                conversation: lobby.clone(),
+                id: None
+            }
+        );
         assert_eq!(read(r#""UndoMark""#), Command::UndoMark);
         assert_eq!(read(r#"{"Viewing":null}"#), Command::Viewing(None));
         assert_eq!(read(r#"{"Background":true}"#), Command::Background(true));

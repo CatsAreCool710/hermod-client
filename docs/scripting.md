@@ -126,8 +126,9 @@ ends, even when it is interrupted.
 | `{"History":TARGET}` | Asks for a conversation's history on this computer, which comes as a `History` event. |
 | `{"React":{"conversation":TARGET,"id":ID,"emoji":"👍","on":true}}` | Reacts to item ID with an emoji or a short word, or with `"on":false` takes the reaction back. |
 | `{"DeleteItem":{"conversation":TARGET,"id":ID,"everywhere":false}}` | Deletes item ID from this computer; with `"everywhere":true`, for everyone (your own, or anyone's for a channel's staff). |
-| `{"MarkHeard":{"conversation":TARGET,"id":ID,"heard":true}}` | Marks a voice message heard on all your devices, or with `"heard":false`, not heard on this one. |
+| `{"MarkHeard":{"conversation":TARGET,"id":ID,"heard":true}}` | Marks a voice message heard on all your devices; with `"heard":false`, marks the conversation unread from it. |
 | `{"MarkRead":TARGET}` | Marks what waits in a conversation as read and heard on all your devices. `{"MarkRead":null}` marks every conversation. |
+| `{"MarkUnread":{"conversation":TARGET,"id":ID}}` | Makes item ID, and what came after it, wait again on all your devices. With `"id":null`, from the newest message someone else sent. |
 | `"UndoMark"` | Within 10 seconds of a `MarkRead`, puts back what waited. |
 | `{"ReadItem":{"conversation":TARGET,"id":ID}}` | Item ID was read: shown or read aloud by your script. It is read on all your devices. |
 | `{"PlayMissed":TARGET}` | Plays a conversation's missed voice messages, one after another. |

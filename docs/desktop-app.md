@@ -461,7 +461,8 @@ key, Shift+F10 or a right-click opens the selected item's context menu.
 The context menu of an item has:
 
 - for a voice message: **Play**, **Stop playing**, **Reply in text**, and
-  **Mark heard** or **Mark unheard**;
+  **Mark heard** or **Mark unheard**, on all your devices;
+- for someone else's item: **Mark as unread from here**;
 - for a message: **Reply** and **Copy text**;
 - for a reply: **Go to the original** (Ctrl+O);
 - **React...**;
@@ -567,9 +568,12 @@ said.
   what it marked: "Marked as read and heard: 7 voice messages and 12
   messages in 5 conversations. You can undo this for 10 seconds."
 - **Conversations** > **Mark as read and heard** does it for the
-  selected conversation.
+  selected conversation, and **Mark as unread** makes its newest message
+  wait again.
 - **Conversations** > **Undo marking** (Ctrl+Shift+Z), within 10 seconds,
   puts back what waited before.
+- In the history, **Mark as unread from here** makes the selected item,
+  and what came after it, wait again.
 
 The server keeps what you read and heard encrypted, so it cannot read it.
 It sees when your devices save it, and how large it is.
@@ -879,7 +883,7 @@ Every shortcut works from anywhere in the main window. **Help** >
   this computer, after asking. What the server still keeps can be fetched
   again.
 - **Mark all as read and heard** (Ctrl+Shift+E), **Mark as read and
-  heard** and **Undo marking** (Ctrl+Shift+Z): see
+  heard**, **Mark as unread** and **Undo marking** (Ctrl+Shift+Z): see
   [read and heard on all your devices](#read-and-heard-on-all-your-devices).
 - **Who is online** (Ctrl+W): says who is in the selected channel now.
 - **Who can hear** (Ctrl+Shift+W): lists everyone who can hear the
