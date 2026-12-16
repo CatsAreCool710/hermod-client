@@ -1273,8 +1273,10 @@ struct Rogue {
     /// reaches nobody on the way; in lower case.
     loses_marks_of: Option<String>,
     /// The accounts it passed a part of a history bundle to, in lower
-    /// case, once for each part.
-    bundles_to: Vec<String>,
+    /// case, once for each part, with the number of the connection.
+    bundles_to: Vec<(String, usize)>,
+    /// How many connections it took.
+    connections: usize,
     /// The first directory entry with a device list it passed on for
     /// each account, by its name in lower case, as sent.
     first_entries: std::collections::HashMap<String, String>,
@@ -1511,7 +1513,29 @@ impl RogueHub {
     pub fn bundles_to(&self, account: &str) -> usize {
         let account = account.to_lowercase();
         let state = self.state.lock().unwrap();
-        state.bundles_to.iter().filter(|a| **a == account).count()
+        state
+            .bundles_to
+            .iter()
+            .filter(|(a, _)| *a == account)
+            .count()
+    }
+
+    /// How many connections the hub took so far.
+    pub fn connections(&self) -> usize {
+        self.state.lock().unwrap().connections
+    }
+
+    /// How many parts of history bundles it passed to `account` on the
+    /// connections it took after the first `after`: to devices that came
+    /// since, and to none of those before.
+    pub fn bundles_to_connections_after(&self, account: &str, after: usize) -> usize {
+        let account = account.to_lowercase();
+        let state = self.state.lock().unwrap();
+        state
+            .bundles_to
+            .iter()
+            .filter(|(a, number)| *a == account && *number > after)
+            .count()
     }
 
     pub fn hides_joins_from(&self, account: &str) {
@@ -1823,6 +1847,11 @@ async fn rogue_connection(
     // is, gets no answer: the device then uses the WebSocket alone.
     let Ok(device) = tokio_tungstenite::accept_async(stream).await else {
         return;
+    };
+    let number = {
+        let mut state = state.lock().unwrap();
+        state.connections += 1;
+        state.connections
     };
     let Ok((server, _)) = tokio_tungstenite::connect_async(&upstream).await else {
         return;
@@ -2270,7 +2299,7 @@ async fn rogue_connection(
                         event: RoomEvent::HistoryBundle { .. },
                     }) = ServerMessage::from_json(text.as_str())
                 {
-                    state.lock().unwrap().bundles_to.push(account.clone());
+                    state.lock().unwrap().bundles_to.push((account.clone(), number));
                 }
                 if let Message::Text(text) = &message
                     && state.lock().unwrap().widens_history

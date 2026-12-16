@@ -10528,7 +10528,9 @@ async fn a_joiner_off_its_accounts_device_list_is_handed_no_history() {
     hub.hands_old_entry_of("Sam");
     hub.drops_changes_of(Some("Kim"));
     hub.keeps_history_dues_from("Sam");
-    let handed = hub.bundles_to("Sam");
+    // Kim's device may still hand Sam's first device what it is owed
+    // from joining Den: only what reaches the phone counts.
+    let before_phone = hub.connections();
 
     let mut phone = Client::start(&hub.addr, "Sam", PASSWORD);
     let Event::NeedsLink { code } = phone
@@ -10545,7 +10547,7 @@ async fn a_joiner_off_its_accounts_device_list_is_handed_no_history() {
         turned_down_history(&hub, "Kim")
     })
     .await;
-    assert_eq!(hub.bundles_to("Sam"), handed);
+    assert_eq!(hub.bundles_to_connections_after("Sam", before_phone), 0);
 }
 
 /// A verified member whose keys changed is handed no history until the
