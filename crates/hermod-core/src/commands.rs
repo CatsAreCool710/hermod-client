@@ -175,6 +175,14 @@ pub fn leaving(info: &crate::engine::LeaveInfo) -> (Vec<String>, Option<Command>
             ],
             Some(leave),
         ),
+        // Nobody this device can see to hand it to: deleting is all.
+        LeaveKind::HandOver if info.members.is_empty() => (
+            vec![
+                info.question.clone(),
+                format!("To delete it, type channel delete {channel}."),
+            ],
+            None,
+        ),
         LeaveKind::HandOver => {
             let names: Vec<&str> = info.members.iter().map(|m| m.name.as_str()).collect();
             (

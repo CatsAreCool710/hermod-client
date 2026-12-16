@@ -2728,6 +2728,14 @@ fn leave_dialog(app: &Shared, info: LeaveInfo) {
                 None => None,
             }
         }
+        // Nobody this device can see to hand it to: deleting is all.
+        LeaveKind::HandOver if info.members.is_empty() => {
+            if confirm(&frame, &info.question, "Delete channel") {
+                delete(&frame)
+            } else {
+                None
+            }
+        }
         LeaveKind::HandOver => {
             let choices = [
                 "Make someone else the Owner, then leave".to_string(),

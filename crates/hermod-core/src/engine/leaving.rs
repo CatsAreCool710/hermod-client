@@ -58,7 +58,9 @@ pub enum LeaveKind {
     LastOwner,
     /// This account is the only Owner among the members, and others are
     /// in it: make one of them its Owner and leave, delete the channel,
-    /// or neither. Leaving alone is not offered.
+    /// or neither. Leaving alone is not offered. Also for an Owner whose
+    /// device is not in the channel's encrypted group, and so cannot tell
+    /// who else is in it: with no members, so only deleting is offered.
     HandOver,
 }
 
@@ -67,14 +69,23 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     pub(super) fn leave_info(&mut self, channel: &str) -> LeaveInfo {
         let id = self.channel_id(channel);
         let private = self.is_private(channel);
-        let mut members: Vec<LeaveMember> =
+        // Who else is in it comes from this device's view of the group,
+        // which is empty, or behind, while the device is not in it (a
+        // group too large to join, a join turned down or still on its
+        // way): such a device does not count them, nor take itself for
+        // the last.
+        let counted = self.keys.is_ready(&id);
+        let mut members: Vec<LeaveMember> = if counted {
             hermod_e2ee::audience::accounts(&self.keys.members(&id), &self.address)
                 .into_iter()
                 .map(|address| LeaveMember {
                     name: self.display(&address),
                     address,
                 })
-                .collect();
+                .collect()
+        } else {
+            Vec::new()
+        };
         members.sort_by_key(|m| m.name.to_lowercase());
         let owner = self.my_level(channel) == Some(Level::Owner);
         let other_owner_in = self.channel_admins(channel).iter().any(|a| {
@@ -84,13 +95,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .any(|m| hermod_proto::same_address(&m.address, &a.address))
         });
         let kind = match (members.is_empty(), private, owner) {
+            _ if !counted && owner => LeaveKind::HandOver,
+            _ if !counted => LeaveKind::Leave,
             (true, true, _) => LeaveKind::LastPrivate,
             (true, false, true) => LeaveKind::LastOwner,
             (true, false, false) => LeaveKind::Leave,
             (false, _, true) if !other_owner_in => LeaveKind::HandOver,
             (false, _, _) => LeaveKind::Leave,
         };
-        let question = leave_question(channel, kind, private);
+        let question = if counted || !owner {
+            leave_question(channel, kind, private)
+        } else {
+            format!(
+                "This device is not in {channel}'s encryption now, so it cannot tell who else is in it. To leave, make someone in it the Owner from a device that is, or delete {channel} for everyone."
+            )
+        };
         LeaveInfo {
             channel: channel.to_string(),
             kind,
