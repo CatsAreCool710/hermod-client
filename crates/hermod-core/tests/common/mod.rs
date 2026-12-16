@@ -538,6 +538,19 @@ impl Drop for PortClaim {
     }
 }
 
+/// What an engine for `login` drops when it finishes, and what the
+/// client keeps to wait for that once dropped.
+#[allow(clippy::type_complexity)]
+fn finished_with(
+    login: &Login,
+) -> (
+    tokio::sync::oneshot::Sender<()>,
+    Option<(PathBuf, tokio::sync::oneshot::Receiver<()>)>,
+) {
+    let (finished, done) = tokio::sync::oneshot::channel();
+    (finished, login.key_store.clone().map(|store| (store, done)))
+}
+
 /// The first part of an event, as text.
 impl Client {
     /// The start of every event the waits so far took.
@@ -548,6 +561,30 @@ impl Client {
 
 fn start_of(event: &Event) -> String {
     format!("{event:?}").chars().take(120).collect()
+}
+
+/// The engines of clients dropped while they had a key store open,
+/// by store, each until it has finished. Dropping a client closes its
+/// app, as quitting does, but its engine lets the store go a moment
+/// later, on its own task: an app opened on the same store at once
+/// would be told the keys are open in another app.
+static CLOSING: Mutex<Vec<(PathBuf, tokio::sync::oneshot::Receiver<()>)>> = Mutex::new(Vec::new());
+
+/// Waits until every dropped client's engine on `store` has finished.
+async fn store_let_go(store: Option<&Path>) {
+    let Some(store) = store else { return };
+    let closing: Vec<_> = {
+        let mut closing = CLOSING.lock().unwrap();
+        let (these, others) = std::mem::take(&mut *closing)
+            .into_iter()
+            .partition(|(path, _)| path == store);
+        *closing = others;
+        these
+    };
+    for (_, finished) in closing {
+        // The sender is dropped, never used, when the engine finishes.
+        let _ = finished.await;
+    }
 }
 
 pub struct Client {
@@ -563,6 +600,17 @@ pub struct Client {
     mic: UnboundedSender<Vec<u8>>,
     /// What the engine started each talk of ours at.
     talks: Talks,
+    /// The key store the engine has open, with what says its engine has
+    /// finished: see [`CLOSING`].
+    store: Option<(PathBuf, tokio::sync::oneshot::Receiver<()>)>,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        if let Some(store) = self.store.take() {
+            CLOSING.lock().unwrap().push(store);
+        }
+    }
 }
 
 impl Client {
@@ -592,7 +640,10 @@ impl Client {
         let (commands, commands_rx) = unbounded_channel();
         let (events_tx, events) = unbounded_channel();
         let (packets_tx, packets_rx) = packets;
+        let (finished, store) = finished_with(&login);
         tokio::spawn(async move {
+            let _finished = finished;
+            store_let_go(login.key_store.as_deref()).await;
             let mut notify = move |e: Event| {
                 let _ = events_tx.send(e);
             };
@@ -614,6 +665,7 @@ impl Client {
             earlier: Vec::new(),
             mic: packets_tx,
             talks: Talks::default(),
+            store,
         }
     }
 
@@ -628,7 +680,10 @@ impl Client {
         let mic = packets_tx.clone();
         let talks = Talks::default();
         let started = talks.clone();
+        let (finished, store) = finished_with(&login);
         tokio::spawn(async move {
+            let _finished = finished;
+            store_let_go(login.key_store.as_deref()).await;
             let mic = FaultyMic {
                 mic: FakeMic(packets_tx, started),
                 faulted: std::sync::atomic::AtomicBool::new(!faulty),
@@ -654,6 +709,7 @@ impl Client {
             earlier: Vec::new(),
             mic,
             talks,
+            store,
         }
     }
 
