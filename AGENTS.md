@@ -34,8 +34,8 @@ its own keys. Log in as `NAME@hermod.test` against the test server from
 hermod-server's `scripts/dev.sh`.
 
 Windows builds need Strawberry Perl and NASM for SQLCipher's OpenSSL (see
-the README), or a prebuilt OpenSSL; `docs/install.md`, "Faster rebuilds
-on Windows", says how to make rebuilds faster. Agents build and test; do not start the desktop app unless the
+the README), or a prebuilt OpenSSL; `docs/install.md`, "Faster rebuilds",
+says how to make rebuilds faster on any system. Agents build and test; do not start the desktop app unless the
 maintainer asks.
 
 Terminal commands go in subject groups (`channel`, `contact`, `history`,

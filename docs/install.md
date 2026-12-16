@@ -302,29 +302,39 @@ To run `cargo` yourself, set up a PowerShell session the same way first:
 
 The terminal clients run on Linux only.
 
-### Faster rebuilds on Windows
+### Faster rebuilds
 
-Every new build folder (a worktree, a fresh clone) compiles OpenSSL and
-wxWidgets again. These save most of that, all set once in Cargo's own
-config, `%USERPROFILE%\.cargo\config.toml`:
+Every new build folder (a worktree, a fresh clone) compiles everything
+again, including OpenSSL and wxWidgets where they are built from source.
+These save most of that on any system. They go in Cargo's own config,
+`~/.cargo/config.toml` (`%USERPROFILE%\.cargo\config.toml` on Windows),
+not in this repository:
 
 - **A compiler cache.** Install sccache (`cargo install sccache`) and set
-  `rustc-wrapper = "sccache"` under `[build]`. If you also build in WSL,
-  give WSL's sccache another port with `SCCACHE_SERVER_PORT`: WSL
-  forwards Windows' `localhost`, so the two would meet on the default
-  port 4226.
-- **One OpenSSL.** Build once, copy
-  `target\debug\build\openssl-sys\<hash>\out\openssl-build\install` to a
-  folder of its own, and point every later build at it under `[env]`:
+  `rustc-wrapper = "sccache"` under `[build]`. Two systems that share
+  `localhost`, such as Windows and WSL, each need their own port: set
+  `SCCACHE_SERVER_PORT` in one of them, or they meet on the default port
+  4226 and refuse each other.
+- **A faster linker:** mold on Linux (`linker = "clang"` with
+  `rustflags = ["-C", "link-arg=-fuse-ld=mold"]` under
+  `[target.x86_64-unknown-linux-gnu]`), and `linker = "rust-lld.exe"`
+  under `[target.x86_64-pc-windows-msvc]` on Windows.
+- **One OpenSSL.** On Linux, SQLCipher uses the system's OpenSSL already.
+  Windows and Android builds compile their own: build once, copy
+  `target/<profile>/build/openssl-sys/<hash>/out/openssl-build/install` to
+  a folder of its own, and point later builds for that target at it under
+  `[env]`, with the target's name in capitals and underscores, for example
   `X86_64_PC_WINDOWS_MSVC_OPENSSL_NO_VENDOR = "1"`,
-  `X86_64_PC_WINDOWS_MSVC_OPENSSL_STATIC = "1"`, and
-  `X86_64_PC_WINDOWS_MSVC_OPENSSL_DIR` set to that folder. The Android
-  targets work the same way, with their own prefixes. Perl and NASM are
-  then needed only for that first build.
-- **A faster linker:** `linker = "rust-lld.exe"` under
-  `[target.x86_64-pc-windows-msvc]`.
+  `X86_64_PC_WINDOWS_MSVC_OPENSSL_STATIC = "1"` and
+  `X86_64_PC_WINDOWS_MSVC_OPENSSL_DIR` set to that folder
+  (`AARCH64_LINUX_ANDROID_...` for Android). Perl and NASM are then needed
+  only for that first build. Build it again when the `openssl-src` version
+  in `Cargo.lock` changes.
 - **One copy of wxWidgets' source:** `WXWIDGETS_DIR` under `[env]`,
   instead of a download in each build folder.
+- **A disk that is quick for many small files.** Keep the repositories and
+  the caches on a disk that antivirus software does not scan on every
+  write, such as a Windows Dev Drive.
 
 ### Making the Windows downloads
 
