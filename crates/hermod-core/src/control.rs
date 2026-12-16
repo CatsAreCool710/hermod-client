@@ -707,6 +707,7 @@ fn start(
                         own,
                     };
                     clients.spawn(async move {
+                        let stream = Closing(stream);
                         if let Err(e) = client(stream, catch_up, events, mine, commands).await {
                             tracing::debug!("control client: {e}");
                         }
@@ -733,6 +734,25 @@ fn start(
         stop: Some(stop_tx),
         thread: Some(thread),
     })
+}
+
+/// A client's stream, which closes when dropped though the client has
+/// not read all it was sent, as a task stopped midway drops it too.
+struct Closing(Stream);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        // On Windows the client can still read what was written after this
+        // end is closed. Unflushed, the stream would instead be kept open
+        // on a thread of its own until the client had read it all, and
+        // with it the pipe: a client that reads nothing would keep the
+        // socket from being served again.
+        #[cfg(windows)]
+        {
+            let Stream::NamedPipe(stream) = &self.0;
+            stream.inner().assume_flushed();
+        }
+    }
 }
 
 /// Whether the other end runs as this user. Fails closed: a peer that
@@ -775,14 +795,14 @@ impl Drop for Mine {
 }
 
 async fn client(
-    stream: Stream,
+    stream: Closing,
     catch_up: Vec<Event>,
     mut events: broadcast::Receiver<Event>,
     mut mine: Mine,
     commands: Arc<impl Fn(Command) + Send + Sync + 'static>,
 ) -> io::Result<()> {
     // `&Stream` reads and writes both.
-    let (read, mut write) = (&stream, &stream);
+    let (read, mut write) = (&stream.0, &stream.0);
     for event in catch_up {
         write_event(&mut write, &event).await?;
     }
@@ -1509,6 +1529,9 @@ mod tests {
         until(&|| clients(&hub) == 0);
         hub.stop();
         assert!(!running());
+        // Nor does that client keep the socket from being served again.
+        hub.serve(|_| {}).unwrap();
+        hub.stop();
         drop(client);
     }
 
