@@ -235,7 +235,10 @@ async fn staying_logged_in_uses_a_device_token() {
         unreachable!()
     };
     c.wait(|e| matches!(e, Event::Connected { .. })).await;
+    // Closed before the next starts: while both are open, both could set
+    // the account's keys up, and the one that did last shuts the other out.
     c.send(Command::Quit);
+    c.wait(|e| matches!(e, Event::Closed(_))).await;
 
     // Next start: no password, just the saved token.
     let token_login = |token: &Hidden| Login {
