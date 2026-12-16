@@ -205,6 +205,14 @@ Section "${APP} (required)" SecMain
     CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 SW_SHOWNORMAL "" "Push-to-talk"
   ${EndIf}
 
+  ; hermod:// links (logins, invites, channels, contacts) open this
+  ; copy, from the moment it is installed. The app writes the same on
+  ; each start, and the uninstaller takes it away again.
+  WriteRegStr HKCU "Software\Classes\hermod" "" "URL:Hermod link"
+  WriteRegStr HKCU "Software\Classes\hermod" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\hermod\DefaultIcon" "" '"$INSTDIR\${EXE}",0'
+  WriteRegStr HKCU "Software\Classes\hermod\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
+
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
@@ -283,8 +291,8 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
 
-  ; The app made hermod:// links open it: undo that, if it is
-  ; still this copy that they open.
+  ; hermod:// links open this copy: undo that, if it is still this
+  ; copy that they open.
   ReadRegStr $0 HKCU "Software\Classes\hermod\shell\open\command" ""
   ${If} $0 == '"$INSTDIR\${EXE}" "%1"'
     DeleteRegKey HKCU "Software\Classes\hermod"

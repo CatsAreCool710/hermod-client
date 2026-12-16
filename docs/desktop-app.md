@@ -106,6 +106,10 @@ app.
 Pasting a link into the app with **File > Paste a link** never puts it
 on a command line.
 
+The Windows installer registers the app for `hermod://` links, so a
+link opens Hermod even before you first start it. Uninstalling takes
+that away again.
+
 A portable copy of the app does not register itself for `hermod://`
 links. When you follow a link in a browser or another program, nothing
 starts the portable copy, and a portable copy that is running does not
