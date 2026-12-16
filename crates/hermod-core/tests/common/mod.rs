@@ -600,6 +600,8 @@ pub struct Client {
     mic: UnboundedSender<Vec<u8>>,
     /// What the engine started each talk of ours at.
     talks: Talks,
+    /// Whether the app has said anything yet.
+    heard_from: bool,
     /// The key store the engine has open, with what says its engine has
     /// finished: see [`CLOSING`].
     store: Option<(PathBuf, tokio::sync::oneshot::Receiver<()>)>,
@@ -665,6 +667,7 @@ impl Client {
             earlier: Vec::new(),
             mic: packets_tx,
             talks: Talks::default(),
+            heard_from: false,
             store,
         }
     }
@@ -709,6 +712,7 @@ impl Client {
             earlier: Vec::new(),
             mic,
             talks,
+            heard_from: false,
             store,
         }
     }
@@ -772,10 +776,21 @@ impl Client {
 
     /// As [`Client::wait`], allowing `each` between events: for waits
     /// that span a reconnect, whose backoff with jitter can pass 5 seconds.
+    ///
+    /// Until the app's first event, it waits at least as long as a
+    /// login: an app says nothing until its login is through, and on a
+    /// busy machine that takes longer than other steps
+    /// ([`LOGIN_WAIT`]).
     pub async fn wait_up_to(&mut self, each: Duration, want: impl Fn(&Event) -> bool) -> Event {
         let mut seen = Vec::new();
         loop {
+            let each = if self.heard_from {
+                each
+            } else {
+                each.max(LOGIN_WAIT)
+            };
             let got = tokio::time::timeout(each, self.events.recv()).await;
+            self.heard_from |= matches!(got, Ok(Some(_)));
             if let Ok(Some(e @ Event::Lists { .. })) = &got {
                 self.lists = Some(e.clone());
             }
