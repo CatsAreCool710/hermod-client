@@ -13,7 +13,7 @@ Delete the history, the key store and the settings that a development build left
 ### The apps
 
 - The desktop app, built with native controls so screen readers work with it, speaking announcements through them; hermod-cli, a terminal client made for console screen readers, with plain lines, F1 to talk and F10 to quit; and hermod-tui, a terminal app with heading and status bars.
-- A Windows installer, for the current user with no administrator rights, that updates an installed Hermod in place; a portable zip that keeps all its data in its own folder; a Linux download for x86_64 and 64-bit ARM (aarch64, such as a Raspberry Pi); and Arch packages, from source or from the downloads, in the hermod-pkgbuilds repository. Each download has a GitHub build attestation.
+- A Windows installer, for the current user with no administrator rights, that updates an installed Hermod in place and registers it for `hermod://` links; a portable zip that keeps all its data in its own folder; a Linux download for x86_64 and 64-bit ARM (aarch64, such as a Raspberry Pi); and Arch packages, from source or from the downloads, in the hermod-pkgbuilds repository. Each download has a GitHub build attestation.
 - A control socket that scripts and other programs use to work a running Hermod.
 - Each build's version, commit and protocol, in `hermod --version` and **Help > About Hermod**.
 - A user guide, in docs/, with a guide to making sound packs.
@@ -153,7 +153,7 @@ Delete the history, the key store and the settings that a development build left
 ### Desktop app
 
 - A sidebar of sections: **Contacts**, **Private channels**, **Public channels**, **Local channels**, **Requests** and **Reports**. Each row reads the section's name and what waits there, as in "Private channels, 3 unread" and "Requests, 2". The window opens on Contacts, the first section.
-- Ctrl+1 to Ctrl+6 go to a section, Ctrl+Tab and Ctrl+Shift+Tab to the next and the previous one, Alt+I goes to the sections, and F6 and Shift+F6 move between the sidebar, the list and the history. Local channels is left out while the server lists none and you are in none, and Reports is for the server's staff. **Conversations > Sections** lists the keys.
+- Ctrl+1 to Ctrl+6 go to a section, Ctrl+Tab and Ctrl+Shift+Tab to the next and the previous one, Alt+I goes to the sections, and F6 and Shift+F6 move between the sidebar, the list and the history. In the sidebar the arrow keys choose a section while the focus stays there, and Enter or Tab goes into its list. Local channels is left out while the server lists none and you are in none, and Reports is for the server's staff. **Conversations > Sections** lists the keys.
 - The **Requests** section answers contact requests and channel invites, and opens the requests to join a channel you help run. The **Reports** section lists the reports that wait for the server's staff.
 - The Status menu's keys are Ctrl+Shift+1, Ctrl+Shift+2, Ctrl+Shift+3 and Ctrl+Shift+4.
 - A list in the Admin, report and channel-report dialogs keeps the selection on the same row when the list changes while the dialog is open.

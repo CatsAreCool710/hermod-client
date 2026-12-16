@@ -106,6 +106,10 @@ app.
 Pasting a link into the app with **File > Paste a link** never puts it
 on a command line.
 
+The Windows installer registers the app for `hermod://` links, so a
+link opens Hermod even before you first start it. Uninstalling takes
+that away again.
+
 A portable copy of the app does not register itself for `hermod://`
 links. When you follow a link in a browser or another program, nothing
 starts the portable copy, and a portable copy that is running does not
@@ -233,7 +237,8 @@ Keys:
 - F6 and Shift+F6 move between **Sections**, the list of the section
   shown and the history.
 - In **Sections**, the arrow keys move between the sections, and the
-  section's page follows.
+  section's page follows while the focus stays in **Sections**. Enter
+  goes into the section's list, and Tab goes on to it as well.
 
 Each section remembers its own selected row. The selected conversation,
 the one you talk and write to, is the selected row of the conversation
