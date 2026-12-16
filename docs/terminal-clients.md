@@ -386,8 +386,8 @@ these commands.
 | `account keep` | Says your account's **Keep on the server for**: how long your server keeps your messages and voice messages, for your devices to catch up. `history mine` does the same. |
 | `account keep all`, `month`, `week`, `day` or `none` | Changes it, on every device of your account. `all`, as long as the server allows, is the default. Only the choices within what your server keeps are taken. `history mine` and `settings set keep-on-server` do the same. See [Keep on the server for](settings.md#keep-on-the-server-for). |
 
-Every place N goes, `last` may go instead: the newest message from
-someone else in the history shown.
+Every place N goes but `history play`, `last` may go instead: the newest
+message from someone else in the history shown.
 
 The server keeps text and voice messages for members who were offline, as
 long as its own limits, the conversation's setting and your own allow. For
@@ -1010,7 +1010,7 @@ in words is printed, but does not change the exit status.
 These are never taken as one-shot commands:
 
 - `talk` alone, `quit`, and `history reply`, `original`, `react`,
-  `report` and `delete`, which count in a history shown before;
+  `report`, `delete` and `play`, which count in a history shown before;
 - recovery key words, login links, invite links, contact links and links
   to invite-only channels, because the shell's history and other programs
   would see them. For a contact link or a link to an invite-only channel,
@@ -1142,7 +1142,8 @@ is done the same way, with `account logout`.
 The same holds whenever a terminal program controls a Hermod running
 elsewhere, the desktop app included. These are refused, with a message
 that they are done in the program running Hermod: two-step
-verification, `contact verify`, `contact unverify`, `contact accept`,
-`channel verify`, `channel unverify` and `channel accept`.
+verification (`account code` included), `contact verify`, `contact
+unverify`, `contact accept`, `channel verify`, `channel unverify` and
+`channel accept`.
 `server invite create` shows the new invite's link and code only in the
 terminal program that asked for it.

@@ -298,6 +298,13 @@ pub enum Change {
     /// This computer's setting, kept with the terminal clients' state; for
     /// some, the engine is told too.
     Local(Option<Command>),
+/// The sounds command's own words, which `settings set sounds` does not
+/// take as a pack's name.
+const SOUNDS_WORDS: &[&str] = &[
+    "list", "style", "styles", "new", "play", "test", "show", "each", "on", "off", "set", "change",
+    "reset", "volume",
+];
+
     /// Choose a sound pack (`sounds NAME`).
     Sounds(String),
     /// Set the diagnostic log's level.
@@ -706,7 +713,10 @@ impl Values {
             }
             "sounds" => {
                 let pack = value.trim();
-                if pack.is_empty() {
+                // A pack's name, not one of the sounds command's own
+                // words: settings set sounds off is not sounds off.
+                let word = pack.split_whitespace().next().unwrap_or("");
+                if pack.is_empty() || SOUNDS_WORDS.contains(&word.to_lowercase().as_str()) {
                     return Err(bad());
                 }
                 Change::Sounds(pack.to_string())
@@ -727,6 +737,17 @@ impl Values {
                     "normal" => Level::Normal,
                     "detailed" => Level::Detailed,
                     "everything" | "trace" => Level::Everything,
+    #[test]
+    fn sounds_takes_a_pack_not_the_sounds_commands_words() {
+        let mut v = Values::default();
+        assert!(v.set("sounds", "off").is_err());
+        assert!(v.set("sounds", "style quiet").is_err());
+        assert_eq!(
+            v.set("sounds", "Chimes").unwrap(),
+            Change::Sounds("Chimes".into())
+        );
+    }
+
                     _ => return Err(bad()),
                 };
                 self.log = level;

@@ -262,5 +262,8 @@ Delete the history, the key store and the settings that a development build left
 - `sounds off` with nothing after it turns every sound off, as the help says, instead of going back to the built-in sounds; `sounds on` turns every sound on again. The help lists `sounds style`, and says all that `settings report` saves.
 - In Settings, Sounds, Enter on the list of sounds plays the selected one, as the page says, instead of closing Settings. The list says "(built in)" and Use built-in says "built in again.", as the terminal clients do.
 - In the desktop app, members and Moderators can invite someone to the server from **File > Invite someone to this server...**, when the server lets members invite; it was only in the Admin menu for Admins.
+- `channel leave` and `channel hand-over` work from a terminal program controlling another Hermod, from a script and as one-shot commands, instead of being refused.
+- `settings set sounds` takes a sound pack's name, or built-in, and no longer runs the sounds command's own words: `settings set sounds off` is refused instead of turning every sound off.
+- In the desktop app, F1 lists Ctrl+R, Ctrl+I and Ctrl+Shift+O too.
 - In the desktop app, Start over with new keys... is offered only on a device that is not linked yet, the only time it works, and Add a passkey in the browser only when the server has web pages, as Open my account page is.
 - A program connecting to the control socket is told the contact requests waiting, whether you are deafened, whether voice activity is on, the lists' order and the server's name.
