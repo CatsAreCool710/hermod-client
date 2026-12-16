@@ -1857,6 +1857,10 @@ pub trait Mic {
     /// next packet. A microphone that cannot change its packets keeps
     /// them.
     fn packet_length(&self, _length: crate::audio::PacketLength) {}
+    /// Opus prepares for `percent` loss, in this turn from its next
+    /// packet and in the turns after. A microphone without Opus's copy
+    /// of the packet before does nothing.
+    fn expected_loss(&self, _percent: u8) {}
     /// Stop; the packet channel then gets one empty packet once the last
     /// frame is out.
     fn end_turn(&self);
@@ -3362,6 +3366,11 @@ struct Session<'a, M: Mic, S: Speaker> {
     adapt: crate::adapt::Adapt,
     /// The automatic quality last said, or the one it starts at.
     quality_said: crate::audio::Quality,
+    /// The share of our voice's packets lost over QUIC, smoothed over
+    /// the seconds measured, and the loss Opus was last told to prepare
+    /// for from it ([`Session::follow_loss`]).
+    lost_share: Option<f64>,
+    loss_told: u8,
     adapt_for: (
         crate::audio_settings::QualityChoice,
         crate::audio_settings::PacketsChoice,
@@ -4670,6 +4679,8 @@ async fn session<M: Mic, S: Speaker>(
         own_packet_ms: hermod_proto::FRAME_MS,
         adapt: crate::adapt::Adapt::default(),
         quality_said: crate::audio_settings::QualityChoice::AUTO_START,
+        lost_share: None,
+        loss_told: crate::audio::START_LOSS_PERCENT,
         adapt_for: Default::default(),
         quality_told: None,
         packets_told: None,
@@ -8784,6 +8795,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// ([`Session::say_auto_quality`]). Changed packets count at once,
     /// from the next packet of a turn that is on.
     fn connection_measured(&mut self, window: &crate::adapt::Window) {
+        self.follow_loss(window);
         let settings = crate::audio_settings::get();
         let choice = (settings.quality, settings.packet_ms);
         if self.adapt_for != choice {
@@ -8813,6 +8825,31 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.own_packet_ms = ms;
                 self.mic.packet_length(length);
             }
+        }
+    }
+
+    /// Opus's copy of the packet before follows the loss measured, as
+    /// WebRTC's does: on a clean connection less of the bitrate goes to
+    /// the copy and more to the voice, and on a poor one the copy grows.
+    /// Whatever the quality setting, fixed or automatic. Only QUIC's
+    /// counts tell loss; over the WebSocket nothing changes.
+    fn follow_loss(&mut self, window: &crate::adapt::Window) {
+        if window.sent == 0 {
+            return;
+        }
+        let share = (window.lost as f64 / window.sent as f64).min(1.0);
+        // Rises at once, falls over several seconds: a burst of loss is
+        // likely to come again soon.
+        let smoothed = match self.lost_share {
+            Some(was) if share < was => was + (share - was) / 4.0,
+            _ => share,
+        };
+        self.lost_share = Some(smoothed);
+        let percent = crate::audio::loss_to_prepare_for(smoothed);
+        if percent != self.loss_told {
+            tracing::debug!(percent, "voice prepares for this much loss");
+            self.loss_told = percent;
+            self.mic.expected_loss(percent);
         }
     }
 
@@ -12057,6 +12094,7 @@ pub fn start(login: Login, mut notify: impl FnMut(Event) + Send + 'static) -> Ha
                 mic: std::cell::RefCell::new(mic),
                 packets: packets_tx,
                 voice: voice_tx,
+                loss: std::cell::Cell::new(crate::audio::START_LOSS_PERCENT),
             };
             if let Some(m) = &*mic.mic.borrow() {
                 mic.hear(m);
@@ -12082,6 +12120,9 @@ struct OptionalMic {
     packets: UnboundedSender<Vec<u8>>,
     /// Where VOX tells the engine you started or stopped speaking.
     voice: UnboundedSender<Command>,
+    /// The loss Opus was last told to prepare for, for a microphone
+    /// opened again.
+    loss: std::cell::Cell<u8>,
 }
 
 impl OptionalMic {
@@ -12108,6 +12149,12 @@ impl Mic for OptionalMic {
             m.packet_length(length);
         }
     }
+    fn expected_loss(&self, percent: u8) {
+        self.loss.set(percent);
+        if let Some(m) = &*self.mic.borrow() {
+            m.expected_loss(percent);
+        }
+    }
     fn reopen(&self) -> Result<String, String> {
         // The old one lets go of its device first.
         *self.mic.borrow_mut() = None;
@@ -12115,6 +12162,7 @@ impl Mic for OptionalMic {
             .map_err(|e| sentence(&format!("{e:#}")).to_string())?;
         let name = mic.device_name.clone();
         self.hear(&mic);
+        mic.expected_loss(self.loss.get());
         *self.mic.borrow_mut() = Some(mic);
         Ok(name)
     }

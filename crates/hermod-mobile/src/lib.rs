@@ -791,6 +791,11 @@ impl Mic for PhoneMic {
             m.packet_length(length);
         }
     }
+    fn expected_loss(&self, percent: u8) {
+        if let Some(m) = &self.mic {
+            m.expected_loss(percent);
+        }
+    }
     fn end_turn(&self) {
         match &self.mic {
             Some(m) => m.end_turn(),

@@ -157,9 +157,30 @@ pub(crate) const I16_SCALE: f32 = 32_767.0;
 /// counts: RNNoise's and OpenAL's capture.
 pub(crate) const PCM_SCALE: f32 = 32_768.0;
 
-/// The loss Opus prepares for: each packet carries a rough copy of the
-/// one before (in-band FEC), so one lost is rebuilt from the next.
-const EXPECTED_LOSS_PERCENT: u8 = 10;
+/// The loss Opus prepares for before any has been measured: each packet
+/// carries a rough copy of the one before (in-band FEC), so one lost is
+/// rebuilt from the next. The more loss it prepares for, the more of the
+/// bitrate goes to the copy and the less to the voice.
+pub(crate) const START_LOSS_PERCENT: u8 = 10;
+/// The least loss Opus prepares for, whatever was measured. What is
+/// measured is the talker's own link to its server; each listener's link
+/// from theirs goes unmeasured, and a phone on Wi-Fi or mobile data loses
+/// a few in a hundred.
+pub(crate) const LEAST_LOSS_PERCENT: u8 = 5;
+/// The most: beyond this the copy takes so much that the voice suffers,
+/// and Automatic has moved to longer packets or a lower quality anyway.
+pub(crate) const MOST_LOSS_PERCENT: u8 = 25;
+
+/// The loss for Opus to prepare for, from the share of packets lost
+/// (smoothed, 0 to 1): a little more than that, within
+/// [`LEAST_LOSS_PERCENT`] and [`MOST_LOSS_PERCENT`].
+pub(crate) fn loss_to_prepare_for(lost_share: f64) -> u8 {
+    let percent = (lost_share * 150.0).ceil();
+    if percent.is_nan() {
+        return START_LOSS_PERCENT;
+    }
+    (percent as u64).clamp(LEAST_LOSS_PERCENT.into(), MOST_LOSS_PERCENT.into()) as u8
+}
 
 /// Longest Opus packet, 120 ms: no believable packet decodes to more.
 const MAX_PACKET_SAMPLES: usize = (SAMPLE_RATE / 1000 * 120) as usize;
@@ -330,6 +351,9 @@ enum Chunk {
     /// Talk turn n goes on in packets this long, from its next packet.
     /// Ignored when another turn has begun since.
     Length(u64, PacketLength),
+    /// The loss Opus prepares for, in percent: from the next packet of
+    /// the turn that is on, and for the turns after.
+    Loss(u8),
     /// Talk turn n ended: encode what is left, then send the end marker.
     /// Ignored when another turn has begun since.
     Flush(u64),
@@ -663,6 +687,12 @@ impl Capture {
         }
     }
 
+    /// Opus prepares for `percent` loss, from the next packet on: the
+    /// share of the bitrate its copy of the packet before takes.
+    pub fn expected_loss(&self, percent: u8) {
+        let _ = self.chunks.send(Chunk::Loss(percent));
+    }
+
     /// Ends the turn after a short hang time; the end marker follows the
     /// last frame.
     pub fn end_turn(&self) {
@@ -716,7 +746,7 @@ where
     Ok(stream)
 }
 
-fn new_opus_encoder(quality: Quality) -> Encoder {
+fn new_opus_encoder(quality: Quality, loss: u8) -> Encoder {
     let mut enc =
         Encoder::new(Channels::Mono, SampleRate::Hz48000, Application::Voip).expect("opus encoder");
     // Very low keeps to the telephone's band, to 4 kHz, so its few bits
@@ -735,8 +765,7 @@ fn new_opus_encoder(quality: Quality) -> Encoder {
     enc.set_vbr(false).expect("set cbr");
     enc.set_signal(Signal::Voice).expect("set signal");
     enc.set_inband_fec(InbandFec::Mode1).expect("set fec");
-    enc.set_packet_loss(EXPECTED_LOSS_PERCENT)
-        .expect("set expected loss");
+    enc.set_packet_loss(loss).expect("set expected loss");
     enc
 }
 
@@ -766,11 +795,11 @@ struct Codec2Encoder {
 }
 
 impl VoiceEncoder {
-    fn new(quality: Quality) -> Self {
+    fn new(quality: Quality, loss: u8) -> Self {
         let codec = codec_of(quality);
         match codec.codec2() {
             None => VoiceEncoder::Opus {
-                encoder: new_opus_encoder(quality),
+                encoder: new_opus_encoder(quality, loss),
                 twice: codec == Codec::OpusTwice,
                 last: Vec::new(),
             },
@@ -861,6 +890,9 @@ pub struct MicEncoder {
     frame: usize,
     quality: Quality,
     input_rate: u32,
+    /// The loss Opus prepares for, in percent ([`START_LOSS_PERCENT`]
+    /// until the connection is measured).
+    loss: u8,
     /// What the microphone's sound goes through before it is encoded.
     chain: MicChain,
     pending: Vec<f32>,
@@ -892,9 +924,10 @@ impl MicEncoder {
             quality
         };
         MicEncoder {
-            encoder: VoiceEncoder::new(quality),
+            encoder: VoiceEncoder::new(quality, START_LOSS_PERCENT),
             frame: packet_samples(quality, length),
             quality,
+            loss: START_LOSS_PERCENT,
             input_rate,
             chain: MicChain::new(input_rate, ChainConfig::now(false)),
             pending: Vec::with_capacity(MAX_PACKET_SAMPLES),
@@ -912,6 +945,26 @@ impl MicEncoder {
     /// packet, so a listener needs no word of it.
     pub fn set_length(&mut self, length: PacketLength) {
         self.frame = packet_samples(self.quality, length);
+    }
+
+    /// Opus prepares for `percent` loss from the next packet, and in
+    /// the turns after. Below standard quality, where each packet
+    /// carries the whole one before, and with Codec2, nothing changes.
+    pub fn set_expected_loss(&mut self, percent: u8) {
+        self.loss = percent;
+        if let VoiceEncoder::Opus {
+            encoder,
+            twice: false,
+            ..
+        } = &mut self.encoder
+        {
+            encoder.set_packet_loss(percent).expect("set expected loss");
+        }
+    }
+
+    /// The loss Opus prepares for, in percent.
+    pub fn expected_loss(&self) -> u8 {
+        self.loss
     }
 
     /// Takes samples; returns the packets now complete, in order.
@@ -960,7 +1013,7 @@ impl MicEncoder {
         } else {
             quality
         };
-        self.encoder = VoiceEncoder::new(quality);
+        self.encoder = VoiceEncoder::new(quality, self.loss);
         self.frame = packet_samples(quality, length);
         self.quality = quality;
         self.pending.clear();
@@ -1605,6 +1658,7 @@ fn encoder_thread(
                     encoder.set_length(length);
                 }
             }
+            Chunk::Loss(percent) => encoder.set_expected_loss(percent),
             Chunk::Flush(ended) if ended != turn => {}
             Chunk::Flush(_) => {
                 sending = false;
@@ -2974,9 +3028,51 @@ mod tests {
         }
     }
 
+    /// The copy of the packet before is sized from the loss measured,
+    /// a little above it, never below what listeners' own links may
+    /// lose nor so high that the voice suffers.
+    #[test]
+    fn the_copy_is_sized_from_the_loss_measured() {
+        assert_eq!(loss_to_prepare_for(0.0), LEAST_LOSS_PERCENT);
+        assert_eq!(loss_to_prepare_for(0.02), LEAST_LOSS_PERCENT);
+        assert_eq!(loss_to_prepare_for(0.06), 9);
+        assert_eq!(loss_to_prepare_for(0.10), 15);
+        assert_eq!(loss_to_prepare_for(0.5), MOST_LOSS_PERCENT);
+        assert_eq!(loss_to_prepare_for(1.0), MOST_LOSS_PERCENT);
+        assert_eq!(loss_to_prepare_for(f64::NAN), START_LOSS_PERCENT);
+    }
+
+    fn opus_loss(enc: &mut MicEncoder) -> Option<u8> {
+        match &mut enc.encoder {
+            VoiceEncoder::Opus { encoder, .. } => Some(encoder.get_packet_loss().unwrap()),
+            VoiceEncoder::Codec2(_) => None,
+        }
+    }
+
+    /// A turn that is on takes the new loss from its next packet, and
+    /// the turns after start with it, at another quality too.
+    #[test]
+    fn the_loss_told_holds_in_this_turn_and_the_next() {
+        let mut enc = MicEncoder::with_quality(SAMPLE_RATE, Quality::High, PacketLength::Ms10);
+        assert_eq!(opus_loss(&mut enc), Some(START_LOSS_PERCENT));
+        enc.set_expected_loss(6);
+        assert_eq!(opus_loss(&mut enc), Some(6));
+        assert_eq!(enc.expected_loss(), 6);
+        enc.reset(Quality::Standard, PacketLength::Ms20);
+        assert_eq!(opus_loss(&mut enc), Some(6));
+        // Below standard each packet carries the whole one before, and
+        // Codec2 has no copy: the loss is kept for a later turn.
+        enc.reset(Quality::Medium, PacketLength::Ms10);
+        enc.set_expected_loss(20);
+        enc.reset(Quality::Minimal, PacketLength::Ms10);
+        assert_eq!(opus_loss(&mut enc), None);
+        enc.reset(Quality::High, PacketLength::Ms10);
+        assert_eq!(opus_loss(&mut enc), Some(20));
+    }
+
     #[test]
     fn opus_roundtrip_keeps_a_tone() {
-        let mut enc = new_opus_encoder(Quality::Standard);
+        let mut enc = new_opus_encoder(Quality::Standard, START_LOSS_PERCENT);
         let mut dec = StreamDecoder::new(48_000, Codec::Opus);
         let tone: Vec<f32> = (0..FRAME_SAMPLES * 10)
             .map(|i| (i as f32 / 48_000.0 * 440.0 * std::f32::consts::TAU).sin() * 0.5)
@@ -2999,7 +3095,7 @@ mod tests {
 
     #[test]
     fn lost_frames_are_concealed() {
-        let mut enc = new_opus_encoder(Quality::Standard);
+        let mut enc = new_opus_encoder(Quality::Standard, START_LOSS_PERCENT);
         let mut dec = StreamDecoder::new(48_000, Codec::Opus);
         let silence = vec![0.0f32; FRAME_SAMPLES];
         let mut packet = Vec::with_capacity(1275);
@@ -3018,7 +3114,7 @@ mod tests {
         for length in PacketLength::ALL {
             let samples = SAMPLE_RATE as usize / 1000 * length.ms() as usize;
             let hold = StreamDecoder::REORDER_HOLD_MS / length.ms() as usize;
-            let mut enc = new_opus_encoder(Quality::Standard);
+            let mut enc = new_opus_encoder(Quality::Standard, START_LOSS_PERCENT);
             let tone: Vec<f32> = (0..samples * 14)
                 .map(|i| (i as f32 / 48_000.0 * 440.0 * std::f32::consts::TAU).sin() * 0.5)
                 .collect();
@@ -3063,7 +3159,7 @@ mod tests {
 
     #[test]
     fn a_turn_carries_on_after_a_long_gap() {
-        let mut enc = new_opus_encoder(Quality::Standard);
+        let mut enc = new_opus_encoder(Quality::Standard, START_LOSS_PERCENT);
         let mut dec = StreamDecoder::new(48_000, Codec::Opus);
         let mut packet = Vec::with_capacity(1275);
         enc.encode_float_to_vec(&vec![0.0f32; FRAME_SAMPLES], &mut packet)

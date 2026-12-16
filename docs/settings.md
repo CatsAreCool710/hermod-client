@@ -374,7 +374,12 @@ suggest.
 
 A listener who loses a packet still hears it. At standard and high
 quality, each packet carries a smaller copy of the packet before it,
-which Opus makes. Below standard, Opus leaves that copy out, so each
+which Opus makes. The copy follows the loss the app measures on your
+connection while you talk: on a clean one it is small, so more of the
+bitrate goes to your voice, and it grows as packets are lost, from
+enough for 5 lost in a hundred up to 25. Your listeners' own
+connections are not measured, so it never goes below 5. Over the
+WebSocket, which loses nothing, it stays as it was. Below standard, Opus leaves that copy out, so each
 packet carries the whole packet before it, and one lost packet is heard
 exactly as it was sent. That doubles the voice in each packet. It is
 why medium takes more data than standard does in 40 ms packets.
