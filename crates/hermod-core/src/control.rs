@@ -714,6 +714,14 @@ fn start(
                 }
                 // No new clients; those connected get what is left.
                 drop(listener);
+                // On Windows the pipe the listener kept for the next client
+                // closes only once this runtime's IO has seen its wait
+                // cancelled. Clients that ended before the stop leave no
+                // work that would turn it, and their streams, waiting for
+                // what they wrote to be read, can keep this runtime's IO
+                // after the thread ends: the pipe would answer as if
+                // another Hermod served it. Yielding turns it now.
+                tokio::task::yield_now().await;
                 let _ = tokio::time::timeout(STOP_WAIT, clients.join_all()).await;
             });
         })?;
@@ -1467,6 +1475,41 @@ mod tests {
         hub.stop();
         drop(remote);
         assert!(!running());
+    }
+
+    /// A hub stopped after it gave up on a client lets go of the socket,
+    /// though that client is still connected and reads nothing of what it
+    /// was sent: nothing answers on the socket any more.
+    #[test]
+    fn a_stopped_hub_lets_go_of_the_socket_whatever_its_clients_do() {
+        use std::io::Write;
+        let (_guard, _dir) = use_test_socket();
+        let hub = Hub::new();
+        hub.publish(&Event::Motd(Some("hello".into())));
+        let clients = |hub: &Hub| hub.0.state.lock().clients.len();
+        let until = |done: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !done() {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        hub.serve(|_| {}).unwrap();
+        #[cfg(windows)]
+        let mut client = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(format!(r"\\.\pipe\{}", pipe_name().unwrap()))
+            .unwrap();
+        #[cfg(unix)]
+        let mut client = std::os::unix::net::UnixStream::connect(socket_path()).unwrap();
+        until(&|| clients(&hub) == 1);
+        // A line too long: the hub gives up on the client, which stays.
+        client.write_all(&vec![b'x'; MAX_LINE + 1]).unwrap();
+        until(&|| clients(&hub) == 0);
+        hub.stop();
+        assert!(!running());
+        drop(client);
     }
 
     /// A command a one-shot program sends just before it ends still goes
