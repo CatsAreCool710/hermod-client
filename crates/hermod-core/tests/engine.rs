@@ -4844,6 +4844,28 @@ async fn a_login_kept_for_the_session_only_ends_with_it() {
     panic!("the session's login was still listed after it closed");
 }
 
+/// Quitting while the server has stopped answering, with a change to the
+/// lists it never saved, takes as long as the change is waited for, not
+/// that and every other goodbye to the server after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_when_the_server_stopped_answering_is_not_slower_still() {
+    let mut server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut kim = Client::with_keys(&server, "Kim", &dir.path().join("kim.db")).await;
+    // Gone without a word: the app cannot tell yet.
+    server.kill();
+    kim.send(Command::SetInvitesFrom(engine::InvitesFrom::Contacts));
+    kim.wait_say(engine::InvitesFrom::Contacts.said()).await;
+    let start = std::time::Instant::now();
+    kim.send(Command::Quit);
+    kim.wait_up_to(Duration::from_secs(20), |e| matches!(e, Event::Closed(_)))
+        .await;
+    let took = start.elapsed();
+    // The three seconds the change is given, and not the two the server
+    // is given to forget the login and the one it is given to close.
+    assert!(took < Duration::from_millis(4500), "quitting took {took:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fault_in_the_engine_is_said_and_the_session_carries_on() {
     let server = start_server().await;

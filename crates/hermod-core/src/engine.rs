@@ -4724,6 +4724,9 @@ async fn session<M: Mic, S: Speaker>(
     // are given until then to be saved, so a setting changed just before
     // quitting is not lost.
     let mut quit_by: Option<tokio::time::Instant> = None;
+    // Whether the server left them unsaved till then: it has stopped
+    // answering, and is not waited for again on the way out.
+    let mut unanswered = false;
     let ended: anyhow::Result<End> = async {
     s.load_people().await?;
     // What an earlier session left waiting to be sent.
@@ -4806,7 +4809,10 @@ async fn session<M: Mic, S: Speaker>(
                 Vec::new()
             }
 
-            _ = sleep_until(quit_by) => return Ok(End::Final(LOGGED_OUT.into())),
+            _ = sleep_until(quit_by) => {
+                unanswered = true;
+                return Ok(End::Final(LOGGED_OUT.into()));
+            }
 
             msg = next_frame(&mut pending, &mut link) => {
                 let msg = match msg {
@@ -4957,22 +4963,34 @@ async fn session<M: Mic, S: Speaker>(
     {
         s.kept.told = None;
     }
-    if matches!(&ended, Ok(End::Final(_))) && s.kept.session_only && !s.me.is_empty() && !s.wipe {
+    if matches!(&ended, Ok(End::Final(_)))
+        && s.kept.session_only
+        && !s.me.is_empty()
+        && !s.wipe
+        && !unanswered
+    {
         // The session ends for good, and its login was only for coming
         // back with: the server is told to forget it.
         // The server answers by closing the connection, which is waited
         // for: closing it from here could overtake the message.
         let end = Frame::Text(ClientMessage::EndLogin.to_json());
-        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        unanswered = tokio::time::timeout(Duration::from_secs(2), async {
             if link.send(end).await.is_ok() {
                 while let Some(Ok(_)) = link.recv().await {}
             }
         })
-        .await;
+        .await
+        .is_err();
         s.kept.token = None;
     }
-    // Not waiting long on a server that has stopped answering.
-    let _ = tokio::time::timeout(Duration::from_secs(3), link.close()).await;
+    // Not waiting long on a server that has stopped answering, and not
+    // at all on one that already left a wait unanswered: the waits on
+    // the way out would add up past what quitting may take.
+    if unanswered {
+        link.abort();
+    } else {
+        let _ = tokio::time::timeout(Duration::from_secs(3), link.close()).await;
+    }
     // The history file is closed before it may be deleted.
     if let Err(e) = s.history.close().await {
         tracing::warn!("closing the history: {e:#}");
