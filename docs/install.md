@@ -302,6 +302,30 @@ To run `cargo` yourself, set up a PowerShell session the same way first:
 
 The terminal clients run on Linux only.
 
+### Faster rebuilds on Windows
+
+Every new build folder (a worktree, a fresh clone) compiles OpenSSL and
+wxWidgets again. These save most of that, all set once in Cargo's own
+config, `%USERPROFILE%\.cargo\config.toml`:
+
+- **A compiler cache.** Install sccache (`cargo install sccache`) and set
+  `rustc-wrapper = "sccache"` under `[build]`. If you also build in WSL,
+  give WSL's sccache another port with `SCCACHE_SERVER_PORT`: WSL
+  forwards Windows' `localhost`, so the two would meet on the default
+  port 4226.
+- **One OpenSSL.** Build once, copy
+  `target\debug\build\openssl-sys\<hash>\out\openssl-build\install` to a
+  folder of its own, and point every later build at it under `[env]`:
+  `X86_64_PC_WINDOWS_MSVC_OPENSSL_NO_VENDOR = "1"`,
+  `X86_64_PC_WINDOWS_MSVC_OPENSSL_STATIC = "1"`, and
+  `X86_64_PC_WINDOWS_MSVC_OPENSSL_DIR` set to that folder. The Android
+  targets work the same way, with their own prefixes. Perl and NASM are
+  then needed only for that first build.
+- **A faster linker:** `linker = "rust-lld.exe"` under
+  `[target.x86_64-pc-windows-msvc]`.
+- **One copy of wxWidgets' source:** `WXWIDGETS_DIR` under `[env]`,
+  instead of a download in each build folder.
+
 ### Making the Windows downloads
 
 With NSIS 3 installed (`winget install NSIS.NSIS`):
