@@ -250,6 +250,7 @@ pub fn event_lines(event: &Event, attached: bool) -> Vec<String> {
         Event::Retention {
             conversation,
             retention,
+            changed: true,
         } => vec![format!(
             "The server now keeps {} of {}.",
             crate::engine::describe_retention(retention),
@@ -1817,9 +1818,9 @@ Channels: channel create NAME creates an invite-only channel: only those invited
   channel disconnect [CHANNEL] stops everything from a channel on all your devices while you stay a member: no voice, no messages and no notifications come from it, and you do not count among those who can hear. channel connect [CHANNEL] opens it again, and what was said meanwhile comes from its history.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
-Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. contact link makes a link that lets 1 person send you a contact request for 7 days, whatever requests you take otherwise; contact link create takes expires, uses and label as channel link create does; contact link list lists your open contact links; contact link revoke N or contact link revoke all ends them. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server, and what they say or write in any channel is not played, shown or kept; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report [NAME] reports someone, by name or address, to your server's Admins; channel report [in CHANNEL] reports a channel. history report shows them what was said. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. settings set sort added, name, online or recent orders the lists on every device; settings set sort-here does it on this device only, or account to follow the account's.
-History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history play N plays voice message N of the history last shown, downloading it first if it is not on this device. history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N reports whoever sent item N to your server's Admins, with that item and up to 4 earlier ones of theirs; history report N N N sends exactly those items. Words go as plain text and voice messages as plain recordings, never as signed messages. After any report command, add as and what happened (spam, harassment, hate, sexual, impersonation, illegal or other), then note and your own words. A report stays on your server. For someone, or a conversation, on another server, pass-on lets your server's Admins pass it on to that server's Admins, named lets your name be passed on with it, and with-note your note; no-recordings leaves recordings out. In a channel, admins also sends the words to the channel's Admins without your name, and admins-named with it. block also blocks the person when the report is sent. The report is shown first: yes sends it. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. history keep [NAME] DAYS HOURS sets how long the server keeps a conversation's messages and voice; history keep [NAME] off keeps none. history mine says Keep my history for, how long your server keeps your history in every conversation; history mine all, month, week, day or none changes it, within what your server keeps.
-Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Hermod link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover restores keys on an unlinked device with your recovery key's twelve words: hermod-cli asks for them without showing them, and hermod-tui takes them after the command. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the Admins have not resolved it. account reports drafts lists the reports that were not sent, which this device keeps; account reports draft N reads one again and sends it, and account reports draft delete N deletes it.
+Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. contact link makes a link that lets 1 person send you a contact request for 7 days, whatever requests you take otherwise; contact link create takes expires, uses and label as channel link create does; contact link list lists your open contact links; contact link revoke N or contact link revoke all ends them. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server, and what they say or write in any channel is not played, shown or kept; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report [NAME] reports someone, by name or address, to your server's Admins; channel report [in CHANNEL] reports a channel. history report shows them what was said. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. sort added, name, online or recent orders the lists on every device, as settings set sort does; sort here NAME does it on this device only, and sort here account follows the account's again. sort alone, or sort here, says which order is in force.
+History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history play N plays voice message N of the history last shown, downloading it first if it is not on this device. history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N reports whoever sent item N to your server's Admins, with that item and up to 4 earlier ones of theirs; history report N N N sends exactly those items. Words go as plain text and voice messages as plain recordings, never as signed messages. After any report command, add as and what happened (spam, harassment, hate, sexual, impersonation, illegal or other), then note and your own words. A report stays on your server. For someone, or a conversation, on another server, pass-on lets your server's Admins pass it on to that server's Admins, named lets your name be passed on with it, and with-note your note; no-recordings leaves recordings out. In a channel, admins also sends the words to the channel's Admins without your name, and admins-named with it. block also blocks the person when the report is sent. The report is shown first: yes sends it. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. History on this device has no time limit: settings set history-messages, history-voice-messages and history-megabytes set how much it keeps. contact keep [NAME] none, day, week, month or all sets how long the server keeps a contact conversation's messages and voice (channel keep for a channel's Admins); days of messages and hours of voice also work, as in contact keep Sam 7 24. history keep does the same for either. account keep says Keep on the server for, how long your server keeps your history in every conversation, for your devices to catch up and for a new device to take on; account keep none, day, week, month or all changes it, within what your server keeps. history mine is the same.
+Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Hermod link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover restores keys on an unlinked device with your recovery key's twelve words: hermod-cli asks for them without showing them, and hermod-tui takes them after the command. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account keep says or sets Keep on the server for (see History). account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the Admins have not resolved it. account reports drafts lists the reports that were not sent, which this device keeps; account reports draft N reads one again and sends it, and account reports draft delete N deletes it.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys shows the same, passkeys included; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
 Channel staff: channel info lists the staff (Owners, Admins and Moderators) and the rules. Moderators: channel kick NAME removes someone. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link. channel reports lists the reports members sent to the channel's Admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
 Channel Admins: channel limit SECONDS sets the talk time limit; channel kick-and-change-key NAME (or kick-key NAME), in an invite-only channel, removes someone and changes the channel's key at once, after asking, so that the server that hosts the channel cannot let them back in: use it when you do not trust that server. channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, and channel any-server deletes the list. channel mod NAME makes someone a Moderator, channel unstaff NAME removes their role; channel staff NAME moderator or none does the same. channel listener NAME makes someone a Listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's Admins, and channel reports on allows it again. channel set history-for-newcomers followed by none, hour, day, week or all says how far back people who join can read and hear, and channel set guest-history on gives guests the same; off, guests get nothing from before they joined. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
@@ -1892,8 +1893,8 @@ fn split_word(line: &str) -> (String, &str) {
     }
 }
 
-/// The setting `history mine` reads and sets: Keep my history for.
-const KEEP_SETTING: &str = "keep-history";
+/// The setting `history mine` reads and sets: Keep on the server for.
+const KEEP_SETTING: &str = "keep-on-server";
 
 /// Reads one line: an everyday command, or a group and its subcommand.
 pub fn parse(line: &str, ctx: &Context) -> Input {
@@ -1914,7 +1915,7 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
                 "report" => return history_report(args),
                 "emoji" => return Input::Say(emoji_lines(args)),
                 "clear" | "keep" | "show" => ("history", sub, args),
-                // Keep my history for, the account's setting.
+                // Keep on the server for, the account's setting.
                 "mine" if args.is_empty() => {
                     return Input::Settings(crate::settings::Ask::Get(KEEP_SETTING.into()));
                 }
@@ -1941,6 +1942,19 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
         "block" | "unblock" | "blocked" => return blocking(&word, rest),
         "listen" | "listening" => return listening(rest),
         "scan" => return scanning(rest, ctx),
+        // Sort and show's order: sort NAME for the account, sort here
+        // NAME for this device only, sort here account to follow the
+        // account again.
+        "sort" => {
+            use crate::settings::Ask;
+            let (sub, more) = split_word(rest);
+            return Input::Settings(match (sub.as_str(), more.trim()) {
+                ("", _) => Ask::Get("sort".into()),
+                ("here", "") => Ask::Get("sort-here".into()),
+                ("here", value) => Ask::Set("sort-here".into(), value.to_string()),
+                _ => Ask::Set("sort".into(), rest.trim().to_string()),
+            });
+        }
         "settings" | "setting" | "set" => {
             return match crate::settings::parse(rest) {
                 Ok(ask) => Input::Settings(ask),
@@ -1971,6 +1985,17 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
         }
         ("contact", "block" | "unblock" | "blocked") => return blocking(&sub, args),
         ("contact", "link" | "links") => return contact_link(args),
+        // Keep on the server for: the account's, or one contact's.
+        ("account", "keep") if args.is_empty() => {
+            return Input::Settings(crate::settings::Ask::Get(KEEP_SETTING.into()));
+        }
+        ("account", "keep") => {
+            return Input::Settings(crate::settings::Ask::Set(
+                KEEP_SETTING.into(),
+                args.to_string(),
+            ));
+        }
+        ("contact", "keep") => return keep(args, ctx),
         ("history", "show") => "history",
         ("history", "clear" | "keep") => sub.as_str(),
         (
@@ -2827,6 +2852,9 @@ fn message(rest: &str, ctx: &Context) -> Input {
 fn retention(args: &[&str]) -> Result<Retention, String> {
     match args {
         [off] if off.eq_ignore_ascii_case("off") => Ok(Retention::NONE),
+        [word] if keep_word(word).is_some() => {
+            Ok(keep_word(word).map(|c| c.keep).unwrap_or_default())
+        }
         [days, hours] => match (days.parse::<u32>(), hours.parse::<u32>()) {
             (Ok(text_days), Ok(voice_hours)) => Ok(Retention {
                 text_days,
@@ -2835,16 +2863,27 @@ fn retention(args: &[&str]) -> Result<Retention, String> {
             }),
             _ => Err("Give whole numbers: days of messages, then hours of voice.".into()),
         },
-        _ => Err("Give days of messages and hours of voice, or off.".into()),
+        _ => Err(
+            "Give none, day, week, month or all, or days of messages and hours of voice.".into(),
+        ),
     }
 }
 
-/// `keep [NAME] DAYS HOURS` or `keep [NAME] off`.
+/// A choice of [`crate::engine::KEEP_CHOICES`] by its word, as in `week`.
+fn keep_word(word: &str) -> Option<crate::engine::KeepChoice> {
+    crate::engine::KEEP_CHOICES
+        .into_iter()
+        .find(|c| c.word.eq_ignore_ascii_case(word))
+}
+
+/// `keep [NAME] WORD`, `keep [NAME] DAYS HOURS` or `keep [NAME] off`: a
+/// conversation's Keep on the server for.
 fn keep(rest: &str, ctx: &Context) -> Input {
     let words: Vec<&str> = rest.split_whitespace().collect();
-    let named = !words.is_empty()
+    let named = words.len() > 1
         && words[0].parse::<u32>().is_err()
-        && !words[0].eq_ignore_ascii_case("off");
+        && !words[0].eq_ignore_ascii_case("off")
+        && keep_word(words[0]).is_none();
     let (target, args) = if named {
         (chosen(words[0], ctx), &words[1..])
     } else {
@@ -4223,6 +4262,31 @@ pub fn contact_requests(arg: &str, waiting: &[ContactRequestInfo]) -> Result<Com
 mod tests {
     use super::*;
     use hermod_proto::Availability;
+
+    #[test]
+    fn sort_sets_the_account_order_or_this_devices() {
+        use crate::settings::Ask;
+        let items: Vec<Item> = Vec::new();
+        let ctx = Context {
+            items: &items,
+            current: None,
+        };
+        let ask = |line: &str| match parse(line, &ctx) {
+            Input::Settings(ask) => ask,
+            _ => panic!("{line}"),
+        };
+        assert_eq!(ask("sort"), Ask::Get("sort".into()));
+        assert_eq!(ask("sort name"), Ask::Set("sort".into(), "name".into()));
+        assert_eq!(ask("sort here"), Ask::Get("sort-here".into()));
+        assert_eq!(
+            ask("sort here recent"),
+            Ask::Set("sort-here".into(), "recent".into())
+        );
+        assert_eq!(
+            ask("sort here account"),
+            Ask::Set("sort-here".into(), "account".into())
+        );
+    }
 
     #[test]
     fn voices_are_muted_and_audio_is_chosen() {
@@ -5751,6 +5815,25 @@ mod tests {
             run("history keep lobby off", Some(&current)),
             Input::Engine(Command::SetRetention(Target::Channel(_), Retention::NONE))
         ));
+        // The choices' words, as in every app's Keep on the server for.
+        let week = crate::engine::KEEP_CHOICES[2].keep;
+        assert!(matches!(
+            run("contact keep week", Some(&current)),
+            Input::Engine(Command::SetRetention(to, r)) if to == current && r == week
+        ));
+        assert!(matches!(
+            run("contact keep Sam@example.org none", None),
+            Input::Engine(Command::SetRetention(Target::Contact(_), Retention::NONE))
+        ));
+        assert!(matches!(
+            run("account keep", None),
+            Input::Settings(crate::settings::Ask::Get(name)) if name == "keep-on-server"
+        ));
+        assert!(matches!(
+            run("account keep month", None),
+            Input::Settings(crate::settings::Ask::Set(name, value))
+                if name == "keep-on-server" && value == "month"
+        ));
         assert!(matches!(
             run("channel keep 1 2 in lobby", None),
             Input::Engine(Command::Moderate {
@@ -6395,12 +6478,12 @@ mod tests {
         assert!(matches!(parse("account password"), Input::ChangePassword));
         assert!(matches!(
             parse("history mine"),
-            Input::Settings(crate::settings::Ask::Get(name)) if name == "keep-history"
+            Input::Settings(crate::settings::Ask::Get(name)) if name == "keep-on-server"
         ));
         assert!(matches!(
             parse("hist mine week"),
             Input::Settings(crate::settings::Ask::Set(name, value))
-                if name == "keep-history" && value == "week"
+                if name == "keep-on-server" && value == "week"
         ));
         assert!(matches!(parse("account paste"), Input::PasteLink));
         assert!(matches!(
@@ -6701,7 +6784,7 @@ mod tests {
         assert!(event_lines(&keep(false), false).is_empty());
         assert_eq!(
             event_lines(&keep(true), false),
-            ["Keep my history for is now: A week of messages, a day of voice."]
+            ["Keep on the server for is now: A week of messages, a day of voice."]
         );
     }
 

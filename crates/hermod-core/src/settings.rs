@@ -92,8 +92,8 @@ pub const SETTINGS: &[Setting] = &[
         account: true,
     },
     Setting {
-        name: "keep-history",
-        about: "Keep my history for: how long your server keeps your messages and voice messages in every conversation, for when you are away. A conversation's own setting may keep less. All keeps them as long as the server allows, the default.",
+        name: "keep-on-server",
+        about: "Keep on the server for: how long your server keeps your messages and voice messages, so that your devices can catch up on what came while they were away, and a new device of yours can take on history. Your devices keep their own history up to their history limits, whatever this is set to. A conversation's own setting may keep less. All keeps them as long as the server allows, the default.",
         values: "all, month, week, day or none, within what your server keeps",
         account: true,
     },
@@ -206,6 +206,12 @@ pub const SETTINGS: &[Setting] = &[
         account: false,
     },
     Setting {
+        name: "away-when-idle",
+        about: "Show as away after nobody has used this computer for this many minutes, while your status is available. The desktop app watches for it; every Hermod app on this computer shares it.",
+        values: "never, 5, 10 (to start with), 15, 30 or 60",
+        account: false,
+    },
+    Setting {
         name: "while-talking",
         about: "What other conversations' voices do while you talk.",
         values: "play, quieter or silent",
@@ -214,12 +220,6 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         name: "hear-yourself",
         about: "Play your own voice here when you talk from another device of your account.",
-        values: "on or off",
-        account: false,
-    },
-    Setting {
-        name: "sync-volumes",
-        about: "Conversations' volumes follow your account on every device, unless this device has its own. When off, volumes set here stay here, and the account's do not count here.",
         values: "on or off",
         account: false,
     },
@@ -279,7 +279,7 @@ pub struct Values {
     /// Whether the account is local to its server, as the server last
     /// said: asking to change it does not change this.
     pub local_account: bool,
-    /// Keep my history for, as the server last said ([`Event::Keep`]).
+    /// Keep on the server for, as the server last said ([`Event::Keep`]).
     ///
     /// [`Event::Keep`]: crate::engine::Event::Keep
     pub keep: Retention,
@@ -333,8 +333,23 @@ pub enum Change {
     Log(Level),
 }
 
+/// The sounds command's own words, which `settings set sounds` does not
+/// take as a pack's name.
+const SOUNDS_WORDS: &[&str] = &[
+    "list", "style", "styles", "new", "play", "test", "show", "each", "on", "off", "set", "change",
+    "reset", "volume",
+];
+
+/// Names a setting had before, still taken: scripts may use them.
+const OLD_NAMES: &[(&str, &str)] = &[("keep-history", "keep-on-server")];
+
 fn find(name: &str) -> Result<&'static Setting, String> {
     let name = name.trim().to_lowercase().replace('_', "-");
+    let name = OLD_NAMES
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map_or(name.as_str(), |(_, new)| new)
+        .to_string();
     SETTINGS
         .iter()
         .find(|s| s.name == name)
@@ -434,7 +449,7 @@ impl Values {
             "read-receipts" => shown(self.read_receipts).into(),
             "invites-from" => self.invites_from.name().into(),
             "local-account" => shown(self.local_account).into(),
-            "keep-history" => crate::engine::KEEP_CHOICES
+            "keep-on-server" => crate::engine::KEEP_CHOICES
                 .iter()
                 .find(|c| c.keep == self.keep)
                 .map_or_else(
@@ -449,11 +464,14 @@ impl Values {
             "hear-yourself" => shown(crate::audio_settings::get().hear_yourself).into(),
             "noise-suppression" => crate::audio_settings::get().noise_suppression.name().into(),
             "while-talking" => crate::audio_settings::get().while_talking.name().into(),
-            "sync-volumes" => shown(crate::audio_settings::get().sync_volumes).into(),
             "quality" => crate::audio_settings::get().quality.name().into(),
             "voice-packets" => crate::audio_settings::get().packet_ms.name(),
             "duplex" => crate::audio_settings::get().duplex.name().into(),
             "replay-speed" => crate::audio_settings::get().replay_speed.to_string(),
+            "away-when-idle" => match crate::audio_settings::get().away_minutes {
+                0 => "never".into(),
+                n => n.to_string(),
+            },
             "mic-volume" => crate::audio_settings::get().mic_volume.to_string(),
             "sound-style" => crate::sound_styles::current().name().into(),
             "sounds-volume" => crate::audio_settings::get().sounds_volume.to_string(),
@@ -527,7 +545,7 @@ impl Values {
                 self.display_name = name.clone();
                 Change::Engine(Command::SetDisplayName(name))
             }
-            "keep-history" => {
+            "keep-on-server" => {
                 let word = value.trim().to_lowercase();
                 let Some(choice) = crate::engine::KEEP_CHOICES.iter().find(|c| c.word == word)
                 else {
@@ -607,12 +625,6 @@ impl Values {
             "hear-yourself" => {
                 let on = on_off(value).ok_or_else(bad)?;
                 crate::audio_settings::update(|s| s.hear_yourself = on)
-                    .map_err(|e| e.to_string())?;
-                Change::Local(None)
-            }
-            "sync-volumes" => {
-                let on = on_off(value).ok_or_else(bad)?;
-                crate::audio_settings::update(|s| s.sync_volumes = on)
                     .map_err(|e| e.to_string())?;
                 Change::Local(None)
             }
@@ -706,6 +718,20 @@ impl Values {
                 .map_err(|e| e.to_string())?;
                 Change::Local(None)
             }
+            "away-when-idle" => {
+                let word = value.trim().to_lowercase();
+                let minutes = match word.trim_end_matches("minutes").trim() {
+                    "never" | "off" | "0" => Some(0),
+                    n => n
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|m| crate::audio_settings::AWAY_MINUTES.contains(m)),
+                }
+                .ok_or_else(bad)?;
+                crate::audio_settings::update(|s| s.away_minutes = minutes)
+                    .map_err(|e| e.to_string())?;
+                Change::Local(None)
+            }
             "replay-speed" => {
                 let speed = value
                     .trim()
@@ -737,7 +763,10 @@ impl Values {
             }
             "sounds" => {
                 let pack = value.trim();
-                if pack.is_empty() {
+                // A pack's name, not one of the sounds command's own
+                // words: settings set sounds off is not sounds off.
+                let word = pack.split_whitespace().next().unwrap_or("");
+                if pack.is_empty() || SOUNDS_WORDS.contains(&word.to_lowercase().as_str()) {
                     return Err(bad());
                 }
                 Change::Sounds(pack.to_string())
@@ -770,6 +799,17 @@ impl Values {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sounds_takes_a_pack_not_the_sounds_commands_words() {
+        let mut v = Values::default();
+        assert!(v.set("sounds", "off").is_err());
+        assert!(v.set("sounds", "style quiet").is_err());
+        assert_eq!(
+            v.set("sounds", "Chimes").unwrap(),
+            Change::Sounds("Chimes".into())
+        );
+    }
 
     #[test]
     fn keep_my_history_for_stays_within_what_the_server_keeps() {

@@ -79,7 +79,7 @@ async fn this_computer_s_own_volume_counts_over_the_account_s() {
     sam.send(Command::SetVolume(kim_here.clone(), 150));
     sam.wait_say("volume 150%").await;
     sam.send(Command::SetLocalVolume(kim_here.clone(), Some(50)));
-    sam.wait_say("Kim: volume 50% on this computer, whatever your account says (150%).")
+    sam.wait_say("Kim: volume 50% on this device, whatever your account says (150%).")
         .await;
     sam.wait_lists(kim_local_is(Some(50))).await;
     let turn = |kim: &mut Client| {

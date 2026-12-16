@@ -1562,156 +1562,235 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         return;
     };
     let channel = c.name.clone();
-    let dialog = Dialog::builder(&frame, &format!("Channel settings: {channel}")).build();
+    // Resizable, a tab for each subject: For you, then what the staff
+    // may do, each only as far as this level allows.
+    let dialog = Dialog::builder(&frame, &format!("Channel settings: {channel}"))
+        .with_style(DialogStyle::DefaultDialogStyle | DialogStyle::ResizeBorder)
+        .build();
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
     let border = dialog.from_dip_int(crate::GAP);
     text(&dialog, &sizer, &level_words(&channel, mine));
-    let label = StaticText::builder(&dialog).with_label("&Summary").build();
-    sizer.add(
-        &label,
-        0,
-        SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
-        border,
+    let tabs = Notebook::builder(&dialog).build();
+    sizer.add(&tabs, 1, SizerFlag::Expand | SizerFlag::All, border);
+    let mut pages: Vec<(Panel, BoxSizer)> = Vec::new();
+    let mut page = |name: &str| -> usize {
+        let panel = Panel::builder(&tabs).build();
+        let sizer = BoxSizer::builder(Orientation::Vertical).build();
+        tabs.add_page(&panel, name, pages.is_empty(), None);
+        pages.push((panel, sizer));
+        pages.len() - 1
+    };
+    let for_you = page("For you");
+    let members = page("Members and staff");
+    let (rules, joining) = if mine >= Level::Admin {
+        (Some(page("Rules")), Some(page("Joining and servers")))
+    } else {
+        (None, None)
+    };
+    let owner = (mine == Level::Owner).then(|| page("Owner"));
+    let gap = border;
+    let row_on = |i: usize| -> BoxSizer {
+        let (_, sizer) = &pages[i];
+        let row = BoxSizer::builder(Orientation::Horizontal).build();
+        sizer.add_sizer(&row, 0, SizerFlag::All, gap / 2);
+        row
+    };
+    let button_on = |i: usize, row: &BoxSizer, label: &str| -> Button {
+        let b = Button::builder(&pages[i].0).with_label(label).build();
+        row.add(&b, 0, SizerFlag::All, gap / 2);
+        b
+    };
+    let text_on = |i: usize, label: &str| {
+        let (panel, sizer) = &pages[i];
+        let t = StaticText::builder(panel).with_label(label).build();
+        t.wrap(panel.from_dip_int(LIST_WIDTH));
+        sizer.add(&t, 0, SizerFlag::Expand | SizerFlag::All, gap);
+    };
+
+    // For you: your own settings for the channel, kept with them.
+    text_on(
+        for_you,
+        "Your own settings for this channel, its pin, notifications, voice, volume and nickname, are where you keep them for every conversation:",
     );
-    let summary = TextCtrl::builder(&dialog)
-        .with_style(TextCtrlStyle::MultiLine | TextCtrlStyle::ReadOnly)
-        .with_size(dialog.from_dip(Size::new(LIST_WIDTH, 90)))
-        .build();
-    sizer.add(&summary, 0, SizerFlag::Expand | SizerFlag::All, border);
-    let list = labelled_list(&dialog, &sizer, "S&taff", 110);
+    let mut doors: Vec<(Button, i32)> = Vec::new();
+    let row = row_on(for_you);
+    doors.push((
+        button_on(for_you, &row, "Conversation &settings..."),
+        crate::ID_CONVERSATION_SWITCHES,
+    ));
+    doors.push((
+        button_on(for_you, &row, "Nic&kname..."),
+        crate::ID_CH_NICKNAME,
+    ));
+
+    // Members and staff.
+    let (summary, list) = {
+        let (panel, psizer) = &pages[members];
+        let label = StaticText::builder(panel).with_label("&Summary").build();
+        psizer.add(
+            &label,
+            0,
+            SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+            gap,
+        );
+        let summary = TextCtrl::builder(panel)
+            .with_style(TextCtrlStyle::MultiLine | TextCtrlStyle::ReadOnly)
+            .with_size(panel.from_dip(Size::new(LIST_WIDTH, 90)))
+            .build();
+        psizer.add(&summary, 0, SizerFlag::Expand | SizerFlag::All, gap);
+        let label = StaticText::builder(panel).with_label("S&taff").build();
+        psizer.add(
+            &label,
+            0,
+            SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+            gap,
+        );
+        let list = ListBox::builder(panel)
+            .with_size(panel.from_dip(Size::new(LIST_WIDTH, 110)))
+            .build();
+        psizer.add(&list, 1, SizerFlag::Expand | SizerFlag::All, gap);
+        (summary, list)
+    };
     let mut change = None;
     let mut add = None;
     if mine >= Level::Admin {
-        let row = button_row(&dialog, &sizer);
-        add = Some(button(&dialog, &row, "&Add to staff..."));
+        let row = row_on(members);
+        add = Some(button_on(members, &row, "&Add to staff..."));
         change = Some((
-            button(&dialog, &row, "Change le&vel..."),
-            button(&dialog, &row, "&Remove from staff..."),
+            button_on(members, &row, "Change le&vel..."),
+            button_on(members, &row, "&Remove from staff..."),
         ));
     }
     // Each action, as the Channel menu's commands had them.
     let mut actions: Vec<(Button, i32)> = Vec::new();
-    let row = button_row(&dialog, &sizer);
-    actions.push((button(&dialog, &row, "&Kick someone..."), crate::ID_CH_KICK));
+    let row = row_on(members);
+    actions.push((
+        button_on(members, &row, "&Kick someone..."),
+        crate::ID_CH_KICK,
+    ));
     if mine >= Level::Admin {
         // Only an invite-only channel has a key to change.
         if c.private {
             actions.push((
-                button(&dialog, &row, "Kick and change ke&y..."),
+                button_on(members, &row, "Kick and change ke&y..."),
                 crate::ID_CH_KICK_KEY,
             ));
         }
-        actions.push((button(&dialog, &row, "&Ban someone..."), crate::ID_CH_BAN));
         actions.push((
-            button(&dialog, &row, "&Unban someone..."),
+            button_on(members, &row, "&Ban someone..."),
+            crate::ID_CH_BAN,
+        ));
+        actions.push((
+            button_on(members, &row, "&Unban someone..."),
             crate::ID_CH_UNBAN,
         ));
         // Who only listens, and who stays past a guest pass.
-        let row = button_row(&dialog, &sizer);
+        let row = row_on(members);
         actions.push((
-            button(&dialog, &row, "Make s&omeone a Listener..."),
+            button_on(members, &row, "Make s&omeone a Listener..."),
             crate::ID_CH_LISTENER,
         ));
         actions.push((
-            button(&dialog, &row, "Make a Listener a full member..."),
+            button_on(members, &row, "Make a &Listener a full member..."),
             crate::ID_CH_UNLISTENER,
         ));
         if c.private {
             actions.push((
-                button(&dialog, &row, "Make a &guest a member..."),
+                button_on(members, &row, "Make a &guest a member..."),
                 crate::ID_CH_KEEP_GUEST,
             ));
         }
-        let row = button_row(&dialog, &sizer);
-        actions.push((
-            button(&dialog, &row, "Talk time li&mit..."),
-            crate::ID_CH_LIMIT,
-        ));
-        actions.push((
-            button(&dialog, &row, "Server &history..."),
-            crate::ID_CH_KEEP,
-        ));
-        actions.push((
-            button(&dialog, &row, "History for new&comers..."),
-            crate::ID_CH_NEWCOMERS,
-        ));
-        actions.push((
-            button(&dialog, &row, "Voice &quality..."),
-            crate::ID_CH_QUALITY,
-        ));
-        actions.push((
-            button(&dialog, &row, "&Welcome message..."),
-            crate::ID_CH_WELCOME,
-        ));
-        actions.push((
-            button(&dialog, &row, "R&eports to the Admins..."),
-            crate::ID_CH_TAKE_REPORTS,
-        ));
+    }
+    if let Some(rules) = rules {
+        let row = row_on(rules);
+        for (label, id) in [
+            ("Talk time li&mit...", crate::ID_CH_LIMIT),
+            ("Keep on t&he server for...", crate::ID_CH_KEEP),
+            ("History for new&comers...", crate::ID_CH_NEWCOMERS),
+        ] {
+            actions.push((button_on(rules, &row, label), id));
+        }
+        let row = row_on(rules);
+        for (label, id) in [
+            ("Voice &quality...", crate::ID_CH_QUALITY),
+            ("&Welcome message...", crate::ID_CH_WELCOME),
+            ("R&eports to the Admins...", crate::ID_CH_TAKE_REPORTS),
+        ] {
+            actions.push((button_on(rules, &row, label), id));
+        }
+    }
+    if let Some(joining) = joining {
         if c.private {
+            let row = row_on(joining);
             actions.push((
-                button(&dialog, &row, "Who &can invite..."),
+                button_on(joining, &row, "Who &can invite..."),
                 crate::ID_CH_MEMBER_INVITES,
             ));
             actions.push((
-                button(&dialog, &row, "Requests to &join..."),
+                button_on(joining, &row, "Requests to &join..."),
                 crate::ID_CH_ASK_TO_JOIN,
             ));
         }
         // Which servers the channel takes people from.
-        let row = button_row(&dialog, &sizer);
+        let row = row_on(joining);
         actions.push((
-            button(&dialog, &row, "A&llow a server..."),
+            button_on(joining, &row, "A&llow a server..."),
             crate::ID_CH_ALLOW_SERVER,
         ));
         actions.push((
-            button(&dialog, &row, "Take a server o&ff the list..."),
+            button_on(joining, &row, "Take a server o&ff the list..."),
             crate::ID_CH_REMOVE_SERVER,
         ));
         actions.push((
-            button(&dialog, &row, "Allow a&ny server..."),
+            button_on(joining, &row, "Allow a&ny server..."),
             crate::ID_CH_ANY_SERVER,
         ));
     }
-    if mine == Level::Owner {
-        let row = button_row(&dialog, &sizer);
+    if let Some(owner) = owner {
+        let row = row_on(owner);
         actions.push(if c.private {
             (
-                button(&dialog, &row, "Make &public..."),
+                button_on(owner, &row, "Make &public..."),
                 crate::ID_CH_PUBLIC,
             )
         } else {
             (
-                button(&dialog, &row, "Make &invite-only..."),
+                button_on(owner, &row, "Make &invite-only..."),
                 crate::ID_CH_PRIVATE,
             )
         });
         // One on this server only can be opened to other servers.
         if c.local {
             actions.push((
-                button(&dialog, &row, "Open to other ser&vers..."),
+                button_on(owner, &row, "Open to other ser&vers..."),
                 crate::ID_CH_OPEN_SERVERS,
             ));
         }
         // An invite-only channel can be on the server's public list.
+        let row = row_on(owner);
         if c.private && c.listed.is_some() {
             actions.push((
-                button(&dialog, &row, "Public list descriptio&n..."),
+                button_on(owner, &row, "Public list descriptio&n..."),
                 crate::ID_CH_LIST,
             ));
             actions.push((
-                button(&dialog, &row, "Take &off the public list..."),
+                button_on(owner, &row, "Take &off the public list..."),
                 crate::ID_CH_UNLIST,
             ));
         } else if c.private {
             actions.push((
-                button(&dialog, &row, "Put &on the public list..."),
+                button_on(owner, &row, "Put &on the public list..."),
                 crate::ID_CH_LIST,
             ));
         }
+        let row = row_on(owner);
         actions.push((
-            button(&dialog, &row, "&Delete channel..."),
+            button_on(owner, &row, "&Delete channel..."),
             crate::ID_CH_CLOSE,
         ));
+    }
+    for (panel, psizer) in pages {
+        panel.set_sizer_and_fit(psizer, true);
     }
     let row = button_row(&dialog, &sizer);
     cancel_button(&dialog, &row, "Done");
@@ -1741,6 +1820,10 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         let app = app.clone();
         let channel = channel.clone();
         b.on_click(move |_| crate::moderate_command(&app, &dialog, &channel, id));
+    }
+    for (b, id) in doors {
+        let app = app.clone();
+        b.on_click(move |_| crate::action(&app, id));
     }
     if let Some(add) = add {
         let app = app.clone();
@@ -1839,7 +1922,9 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         });
     }
     app.borrow().send(Command::ChannelStaff(channel));
-    summary.set_focus();
+    // The tabs first, so the dialog reads its subjects before anything
+    // on them.
+    tabs.set_focus();
     dialog.show_modal();
     app.borrow_mut().channel_view = None;
     dialog.destroy();

@@ -82,11 +82,6 @@ fn is_u32<const N: u32>(v: &u32) -> bool {
     *v == N
 }
 
-/// For serde: a setting that is on by default is kept only when off.
-fn is_yes(v: &bool) -> bool {
-    *v
-}
-
 /// How much background noise is taken out of your microphone before your
 /// voice is sent: with RNNoise, a neural network made for speech.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -607,11 +602,6 @@ pub struct AudioSettings {
     /// your status is available; 0 for never.
     #[serde(skip_serializing_if = "is_u32::<DEFAULT_AWAY_MINUTES>")]
     pub away_minutes: u32,
-    /// Conversations' volumes follow the account, on every device of it,
-    /// unless this computer has its own; off, only this computer's count
-    /// here, and a volume set here stays here.
-    #[serde(skip_serializing_if = "is_yes")]
-    pub sync_volumes: bool,
     /// How clearly your voice is sent: automatic, or one quality.
     #[serde(skip_serializing_if = "is_default")]
     pub quality: QualityChoice,
@@ -654,7 +644,6 @@ impl Default for AudioSettings {
             output_volume: 100,
             volumes: BTreeMap::new(),
             away_minutes: DEFAULT_AWAY_MINUTES,
-            sync_volumes: true,
             quality: QualityChoice::default(),
             packet_ms: PacketsChoice::default(),
             sound_style: String::new(),

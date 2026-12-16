@@ -385,13 +385,14 @@ these commands.
 | `history emoji WORDS` | Lists the emoji whose names have the words, such as `history emoji thumbs up`, each with its short codes. A short code such as `:thumbsup:` becomes its emoji in messages and reactions; emoji typed or pasted in work as they are. |
 | `history clear [NAME]` | Deletes a conversation's history from this computer, after asking. |
 | `history clear all` | Deletes every conversation's history from this computer, after asking. |
-| `history keep [NAME] DAYS HOURS` | Sets how long the server keeps a conversation's messages (days) and voice messages (hours). |
+| `history keep [NAME] none`, `day`, `week`, `month` or `all` | Sets a conversation's **Keep on the server for**: how long the server keeps its messages and voice messages. `contact keep` and `channel keep` do the same. |
+| `history keep [NAME] DAYS HOURS` | The same in days of messages and hours of voice messages. |
 | `history keep [NAME] off` | Has the server keep none of it. |
-| `history mine` | Says **Keep my history for**: how long your server keeps your messages and voice messages in every conversation. |
-| `history mine all`, `month`, `week`, `day` or `none` | Changes **Keep my history for**, on every device of your account. `all`, as long as the server allows, is the default. Only the choices within what your server keeps are taken. `settings set keep-history` does the same. See [how long your server keeps your history](settings.md#how-long-your-server-keeps-your-history). |
+| `account keep` | Says your account's **Keep on the server for**: how long your server keeps your messages and voice messages, for your devices to catch up. `history mine` does the same. |
+| `account keep all`, `month`, `week`, `day` or `none` | Changes it, on every device of your account. `all`, as long as the server allows, is the default. Only the choices within what your server keeps are taken. `history mine` and `settings set keep-on-server` do the same. See [Keep on the server for](settings.md#keep-on-the-server-for). |
 
-Every place N goes, `last` may go instead: the newest message from
-someone else in the history shown.
+Every place N goes but `history play`, `last` may go instead: the newest
+message from someone else in the history shown.
 
 The server keeps text and voice messages for members who were offline, as
 long as its own limits, the conversation's setting and your own allow. For
@@ -713,6 +714,7 @@ full](desktop-app.md#the-public-list-and-asking-to-join).
 | `contact pin [NAME]`, `contact unpin [NAME]` | Keeps them at the top of the lists, or not, on every device of your account. |
 | `contact pin here [NAME]`, `contact unpin here [NAME]` | The same on this computer only. |
 | `contact pin here account [NAME]` | Follows the account's pin again. `same` works in place of `account`. |
+| `contact keep [NAME] none`, `day`, `week`, `month` or `all` | Sets how long the server keeps your conversation's messages and voice messages for whichever of you is away; the shorter of your two choices counts. Days of messages and hours of voice, as in `contact keep Sam 7 24`, also work. |
 
 Requests and blocking have commands of their own, without `contact` in
 front:
@@ -730,9 +732,11 @@ front:
 Those you block or decline are not told.
 
 Removing Echo asks "Remove echo, the test contact? Adding a contact named
-echo brings it back." The lists' order is set with `settings set sort`
-(`added`, `name`, `online` or `recent`) on every device, or
-`settings set sort-here` on this computer only. See [verifying
+echo brings it back." The lists' order is set with `sort` (`added`,
+`name`, `online` or `recent`) on every device, as `settings set sort`
+does, or `sort here NAME` on this computer only; `sort here account`
+follows the account's order again. `sort` alone, or `sort here`, says
+which is in force. See [verifying
 contacts](keys-and-devices.md#verifying-contacts).
 
 ### history
@@ -1013,7 +1017,7 @@ in words is printed, but does not change the exit status.
 These are never taken as one-shot commands:
 
 - `talk` alone, `quit`, and `history reply`, `original`, `react`,
-  `report` and `delete`, which count in a history shown before;
+  `report`, `delete` and `play`, which count in a history shown before;
 - recovery key words, login links, invite links, contact links and links
   to invite-only channels, because the shell's history and other programs
   would see them. For a contact link or a link to an invite-only channel,
@@ -1145,7 +1149,8 @@ is done the same way, with `account logout`.
 The same holds whenever a terminal program controls a Hermod running
 elsewhere, the desktop app included. These are refused, with a message
 that they are done in the program running Hermod: two-step
-verification, `contact verify`, `contact unverify`, `contact accept`,
-`channel verify`, `channel unverify` and `channel accept`.
+verification (`account code` included), `contact verify`, `contact
+unverify`, `contact accept`, `channel verify`, `channel unverify` and
+`channel accept`.
 `server invite create` shows the new invite's link and code only in the
 terminal program that asked for it.

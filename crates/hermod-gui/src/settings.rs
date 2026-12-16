@@ -17,10 +17,10 @@ use hermod_core::history::Limits;
 use hermod_core::logs;
 use hermod_core::sound_styles::{self, SoundStyle};
 use hermod_core::sounds;
-use hermod_proto::{Availability, MAX_DISPLAY_NAME, MAX_STATUS_MESSAGE, SortOrder, Status, Target};
+use hermod_proto::{Availability, MAX_DISPLAY_NAME, MAX_STATUS_MESSAGE, Retention, Status, Target};
 use wxdragon::prelude::*;
 
-use crate::{App, GAP, Item, Shared, action};
+use crate::{App, GAP, Item, Shared, action, with_app};
 
 /// The width of a page, in device-independent pixels.
 const PAGE_WIDTH: i32 = 420;
@@ -165,7 +165,8 @@ impl Paged {
     /// Lays it out with OK, Cancel and Apply, runs it, and calls `apply`
     /// on OK and on Apply; OK closes it only if `apply` says all was
     /// taken. The tabs start with the focus.
-    fn run(self, apply: impl Fn() -> bool + 'static) {
+    /// It starts on page `start`.
+    fn run_at(self, start: usize, apply: impl Fn() -> bool + 'static) {
         let gap = self.dialog.from_dip_int(GAP);
         for (panel, sizer) in self.pages {
             panel.set_sizer_and_fit(sizer, true);
@@ -206,15 +207,57 @@ impl Paged {
                 apply();
             });
         }
+        if start > 0 {
+            self.tabs.set_selection(start);
+        }
         self.tabs.set_focus();
         self.dialog.show_modal();
         self.dialog.destroy();
     }
 }
 
+/// The Account dialog's pages, in order.
+pub(crate) mod account_page {
+    pub(crate) const PROFILE: usize = 0;
+    pub(crate) const LISTENING: usize = 1;
+    pub(crate) const INVITES: usize = 2;
+    pub(crate) const HISTORY: usize = 3;
+    pub(crate) const PRIVACY: usize = 4;
+    pub(crate) const SECURITY: usize = 5;
+    pub(crate) const DEVICES: usize = 6;
+}
+
+/// A **Keep on the server for** choice's labels and what each sets: the
+/// choices within `most`, what the server keeps at most, and the setting
+/// as it is now if it is none of them (`None`: left as it is); and which
+/// is `now`.
+pub(crate) fn keep_offer(
+    now: Retention,
+    most: Retention,
+) -> (Vec<String>, Vec<Option<Retention>>, usize) {
+    let choices = engine::keep_choices(most);
+    let mut labels: Vec<String> = choices.iter().map(|c| c.label.to_string()).collect();
+    let mut values: Vec<Option<Retention>> = choices.iter().map(|c| Some(c.keep)).collect();
+    let at = match choices.iter().position(|c| c.keep == now) {
+        Some(i) => i,
+        None => {
+            // Set otherwise, such as by an older choice: shown as it is.
+            labels.push(engine::keep_label(&now));
+            values.push(None);
+            labels.len() - 1
+        }
+    };
+    (labels, values, at)
+}
+
 /// File, Account: what the account shows of you and what it does on every
 /// device, and its security.
 pub(crate) fn account_dialog(app: &Shared) {
+    account_dialog_at(app, account_page::PROFILE);
+}
+
+/// File, Account, opened on page `start` of [`account_page`].
+pub(crate) fn account_dialog_at(app: &Shared, start: usize) {
     let (frame, logged_in, name, status, auto_join, invites_from, web, unlinked) = {
         let a = app.borrow();
         (
@@ -241,18 +284,18 @@ pub(crate) fn account_dialog(app: &Shared) {
         "Account",
         &[
             "Profile",
-            "Invites",
-            "Security",
-            "Keys and devices",
-            "Lists",
+            "Listening",
+            "Contacts and invites",
+            "History on the server",
             "Privacy",
+            "Security",
+            "Devices and keys",
         ],
     );
-    paged.text(
-        0,
+    paged.text(account_page::PROFILE,
         "Your display name and status message are encrypted with your profile key, which only your contacts and the members of your conversations have: the server sees only your address.",
     );
-    let display = paged.field(0, "&Display name", &name);
+    let display = paged.field(account_page::PROFILE, "&Display name", &name);
     let status_names: Vec<&str> = AVAILABILITIES
         .iter()
         .map(|a| availability_name(*a))
@@ -261,59 +304,121 @@ pub(crate) fn account_dialog(app: &Shared) {
         .iter()
         .position(|a| *a == status.availability)
         .unwrap_or(0);
-    let availability = paged.choice(0, "&Status", &status_names, at);
-    paged.text(0, INVISIBLE_HIDES);
-    let message = paged.field(0, "Status &message", &status.message);
+    let availability = paged.choice(account_page::PROFILE, "&Status", &status_names, at);
+    paged.text(account_page::PROFILE, INVISIBLE_HIDES);
+    let message = paged.field(account_page::PROFILE, "Status &message", &status.message);
+
+    // Listening: how voice messages reach you, on every device. The
+    // read-state work puts Download voice messages here, with its
+    // On this device pair.
+    let play_missed_now = app.borrow().play_missed;
+    let play_missed = paged.check(
+        account_page::LISTENING,
+        "Play &missed voice messages from contacts when you come back",
+        play_missed_now,
+    );
+    paged.text(
+        account_page::LISTENING,
+        "When Hermod connects, the voice messages from contacts that you missed play one after another, oldest first. Talking or Stop playing ends that, and the rest stay missed. Voice messages in channels never play by themselves.",
+    );
+    // This computer's own, kept in Settings, Output: a door to it.
+    let ahead_now = app.borrow().voice_ahead;
+    paged.command(
+        account_page::LISTENING,
+        &format!(
+            "Download missed voice messages &ahead, on this computer: {}. Change...",
+            if ahead_now { "on" } else { "off" }
+        ),
+        app,
+        crate::ID_SETTINGS_OUTPUT,
+    );
 
     let auto = paged.check(
-        1,
+        account_page::INVITES,
         "&Auto-join channels when a verified contact invites you",
         auto_join,
     );
-    paged.text(
-        1,
+    paged.text(account_page::INVITES,
         "Otherwise each invite waits in Conversations, Invites and requests, for you to join or decline it.",
     );
-    paged.command(1, "Invites &waiting...", app, crate::ID_INVITATIONS);
+    paged.command(
+        account_page::INVITES,
+        "Invites &waiting...",
+        app,
+        crate::ID_INVITATIONS,
+    );
     let from_labels: Vec<&str> = InvitesFrom::ALL.iter().map(|from| from.label()).collect();
     let from_at = InvitesFrom::ALL
         .iter()
         .position(|from| *from == invites_from)
         .unwrap_or(0);
     let from = paged.choice(
-        1,
+        account_page::INVITES,
         "&Take contact requests and channel invites from",
         &from_labels,
         from_at,
     );
-    paged.text(
-        1,
+    paged.text(account_page::INVITES,
         "Requests and invites from anyone else are dropped, and their senders are not told. With My contacts, no contact request reaches you.",
     );
-    paged.text(
-        1,
+    paged.text(account_page::INVITES,
         "A contact link lets whoever holds it send you a contact request, whatever you take requests from.",
     );
-    paged.command(1, "S&hare a contact link...", app, crate::ID_CONTACT_LINK);
-    paged.command(1, "Contact lin&ks...", app, crate::ID_CONTACT_LINKS);
-    paged.command(1, "&Blocked people and servers...", app, crate::ID_BLOCKED);
-
-    paged.command(2, "Change pass&word...", app, crate::ID_CHANGE_PASSWORD);
     paged.command(
-        2,
+        account_page::INVITES,
+        "S&hare a contact link...",
+        app,
+        crate::ID_CONTACT_LINK,
+    );
+    paged.command(
+        account_page::INVITES,
+        "Contact lin&ks...",
+        app,
+        crate::ID_CONTACT_LINKS,
+    );
+    paged.command(
+        account_page::INVITES,
+        "&Blocked people and servers...",
+        app,
+        crate::ID_BLOCKED,
+    );
+
+    paged.command(
+        account_page::SECURITY,
+        "Change pass&word...",
+        app,
+        crate::ID_CHANGE_PASSWORD,
+    );
+    paged.command(
+        account_page::SECURITY,
         "Authenticator app, backup codes and pass&keys...",
         app,
         crate::ID_SECURITY,
     );
     if web {
-        paged.command(2, "Open my account &page", app, crate::ID_ACCOUNT_PAGE);
+        paged.command(
+            account_page::SECURITY,
+            "Open my account &page",
+            app,
+            crate::ID_ACCOUNT_PAGE,
+        );
     }
 
-    paged.command(3, "De&vices...", app, crate::ID_DEVICES);
-    paged.command(3, "&Link a device...", app, crate::ID_LINK_DEVICE);
-    paged.command(3, "Create a new &recovery key...", app, crate::ID_RECOVERY);
+    paged.command(account_page::DEVICES, "De&vices...", app, crate::ID_DEVICES);
     paged.command(
-        3,
+        account_page::DEVICES,
+        "&Link a device...",
+        app,
+        crate::ID_LINK_DEVICE,
+    );
+    paged.command(
+        account_page::DEVICES,
+        "Create a new &recovery key...",
+        app,
+        crate::ID_RECOVERY,
+    );
+    paged.command(
+        account_page::DEVICES,
         "C&hange keys and unlink other devices...",
         app,
         crate::ID_CHANGE_KEYS,
@@ -321,61 +426,71 @@ pub(crate) fn account_dialog(app: &Shared) {
     // Only for a device not linked yet: a linked one changes its keys
     // above instead, keeping the lists.
     if unlinked {
-        paged.command(3, "&Start over with new keys...", app, crate::ID_START_OVER);
+        paged.command(
+            account_page::DEVICES,
+            "&Start over with new keys...",
+            app,
+            crate::ID_START_OVER,
+        );
     }
 
-    let sort_now = app.borrow().sort;
-    let sort_names: Vec<String> = SortOrder::ALL.iter().map(|o| sort_name(*o)).collect();
-    let sort_names: Vec<&str> = sort_names.iter().map(String::as_str).collect();
-    let sort = paged.choice(
-        4,
-        "&Sort conversations",
-        &sort_names,
-        SortOrder::ALL
-            .iter()
-            .position(|o| *o == sort_now)
-            .unwrap_or(0),
+    // The account's, on every device: it offers no more than the
+    // server keeps.
+    let (keep_now, keep_most) = app.borrow().keep;
+    let (keep_labels, keep_values, keep_at) = keep_offer(keep_now, keep_most);
+    let keep_label_refs: Vec<&str> = keep_labels.iter().map(String::as_str).collect();
+    let keep = paged.choice(
+        account_page::HISTORY,
+        "&Keep on the server for",
+        &keep_label_refs,
+        keep_at,
     );
+    paged.text(account_page::HISTORY, engine::KEEP_HELP);
     paged.text(
-        4,
-        "Pinned conversations come first, then the rest in this order, on every device of your account. A computer can have its own order, in File, Settings, Lists. Pin a conversation with Ctrl+Shift+T.",
+        account_page::HISTORY,
+        &format!(
+            "The most your server keeps: {}.",
+            engine::describe_retention(&keep_most)
+        ),
     );
 
+    // The account's, on every device.
+    let receipts = paged.check(
+        account_page::PRIVACY,
+        "Read &receipts",
+        app.borrow().read_receipts,
+    );
     paged.text(
-        5,
+        account_page::PRIVACY,
+        "With contacts only, on every device you use. When on, your contacts see when you read their messages or hear their voice messages, and you see theirs: your messages end with read, or heard. Both of you must turn it on. Your server sees when you read, in which conversation.",
+    );
+    paged.text(
+        account_page::PRIVACY,
         "A local account is known to your server only. Other servers are told nothing about it, not even that it exists. It cannot add contacts on other servers or be in a channel that other servers can reach. Your contacts on other servers stay in your list and cannot be reached.",
     );
-    let local_check = paged.check(5, "&Local to this server", local);
+    let local_check = paged.check(account_page::PRIVACY, "&Local to this server", local);
     if local_locked {
         // Only the server's admins change it back.
         local_check.enable(false);
     }
-    paged.text(5, &local_words(&local_domain, local, local_locked));
-    // The account's, on every device.
-    let receipts = paged.check(5, "Read &receipts", app.borrow().read_receipts);
     paged.text(
-        5,
-        "With contacts only, on every device you use. When on, your contacts see when you read their messages or hear their voice messages, and you see theirs: your messages end with read, or heard. Both of you must turn it on. Your server sees when you read, in which conversation.",
-    );
-    // This computer's, not the account's.
-    let ahead = paged.check(
-        5,
-        "Download missed voice messages &ahead, as Hermod catches up",
-        app.borrow().voice_ahead,
-    );
-    paged.text(
-        5,
-        "On this computer. Missed voice messages play at once, and your server does not learn which ones you play. Off: each is downloaded when you play it.",
+        account_page::PRIVACY,
+        &local_words(&local_domain, local, local_locked),
     );
 
     let app = app.clone();
-    paged.run(move || {
-        if let Some(order) = sort
+    paged.run_at(start, move || {
+        if play_missed.get_value() != app.borrow().play_missed {
+            app.borrow()
+                .send(Command::SetPlayMissed(play_missed.get_value()));
+        }
+        // The server answers on every device, and this app says it then.
+        if let Some(wanted) = keep
             .get_selection()
-            .and_then(|n| SortOrder::ALL.get(n as usize).copied())
-            && order != app.borrow().sort
+            .and_then(|i| keep_values.get(i as usize).copied().flatten())
+            .filter(|k| *k != app.borrow().keep.0)
         {
-            app.borrow().send(Command::SetSort(order));
+            app.borrow().send(Command::SetKeep(wanted));
         }
         let mut a = app.borrow_mut();
         let name = display.get_value().trim().to_string();
@@ -437,9 +552,6 @@ pub(crate) fn account_dialog(app: &Shared) {
         if receipts.get_value() != a.read_receipts {
             a.send(Command::SetReceipts(receipts.get_value()));
         }
-        if ahead.get_value() != a.voice_ahead {
-            a.set_voice_ahead(ahead.get_value());
-        }
         true
     });
 }
@@ -466,6 +578,11 @@ pub(crate) fn availability_name(a: Availability) -> &'static str {
 
 /// File, Settings: what this computer does.
 pub(crate) fn settings_dialog(app: &Shared) {
+    settings_dialog_at(app, 0);
+}
+
+/// File, Settings, opened on page `start`: 0 is Talking.
+pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
     let say_servers = app.borrow().say_servers;
     let (frame, speak, read, say_listeners, control_socket, limits, talk_mode, tray, global) = {
         let a = app.borrow();
@@ -491,10 +608,9 @@ pub(crate) fn settings_dialog(app: &Shared) {
             "Sounds",
             "Speech",
             "Notifications",
-            "History",
+            "History on this device",
             "Scripting",
             "Diagnostics",
-            "Lists",
             #[cfg(any(windows, target_os = "linux"))]
             "Window",
         ],
@@ -528,6 +644,31 @@ pub(crate) fn settings_dialog(app: &Shared) {
         "Always say which &server someone on another server is on, as in Kim from example.net",
         say_servers,
     );
+    let reply_mode = paged.check(
+        0,
+        "Reply m&ode: the push-to-talk key talks to whoever talked last",
+        app.borrow().reply_mode,
+    );
+    // Away when idle: this computer's, in audio.json.
+    let away_now = hermod_core::audio_settings::get().away_minutes;
+    let away_rows: Vec<String> = hermod_core::audio_settings::AWAY_MINUTES
+        .iter()
+        .map(|m| hermod_core::audio_settings::away_words(*m))
+        .collect();
+    let away_refs: Vec<&str> = away_rows.iter().map(String::as_str).collect();
+    let away = paged.choice(
+        0,
+        "Away when &idle: show as away after not using this computer for",
+        &away_refs,
+        hermod_core::audio_settings::AWAY_MINUTES
+            .iter()
+            .position(|m| *m == away_now)
+            .unwrap_or(2),
+    );
+    paged.text(
+        0,
+        "Only while your status is Available; your other devices in use still show you as Available.",
+    );
 
     let speak = paged.check(
         4,
@@ -551,28 +692,28 @@ pub(crate) fn settings_dialog(app: &Shared) {
     );
 
     let audio = audio_page(&paged, 1, 2);
-    // The account's, on every device: it changes only while logged in.
-    let (logged_in, play_missed_now) = {
-        let a = app.borrow();
-        (a.logged_in(), a.play_missed)
-    };
-    let play_missed = paged.check(
+    // A door to the account's own, on every device.
+    paged.command(
         2,
-        "Play &missed voice messages from contacts when you come back",
-        play_missed_now,
+        "Play &missed voice messages, for your account...",
+        app,
+        crate::ID_ACCOUNT_LISTENING,
     );
-    if !logged_in {
-        play_missed.enable(false);
-    }
+    // This computer's, not the account's.
+    let ahead = paged.check(
+        2,
+        "Download missed voice messages ahead, as Hermod &catches up",
+        app.borrow().voice_ahead,
+    );
     paged.text(
         2,
-        "Playing missed voice messages from contacts is kept with your account, for every device you use. When Hermod connects, the voice messages from contacts that you missed play one after another, oldest first. Talking or Stop playing ends that, and the rest stay missed. Voice messages in channels never play by themselves.",
+        "On this computer. Missed voice messages play at once, and your server does not learn which ones you play. Off: each is downloaded when you play it.",
     );
     sounds_page(&paged, 3, app);
 
     paged.text(
         6,
-        "How much this computer saves of your conversations. Older items go first when a limit is reached.",
+        "On this device only: how much it saves of your conversations. Older items go first when a limit is reached. There is no time limit: what the server keeps does not change what this device keeps.",
     );
     let texts = paged.number(
         6,
@@ -593,29 +734,17 @@ pub(crate) fn settings_dialog(app: &Shared) {
         100_000,
     );
     paged.command(6, "C&lear all history...", app, crate::ID_CLEAR_ALL_HISTORY);
-    // The account's, on every device: it changes only while logged in,
-    // and offers no more than the server keeps.
-    let (keep_now, keep_most) = app.borrow().keep;
-    let keep_choices = engine::keep_choices(keep_most);
-    let mut keep_labels: Vec<String> = keep_choices.iter().map(|c| c.label.to_string()).collect();
-    let keep_at = keep_choices.iter().position(|c| c.keep == keep_now);
-    if keep_at.is_none() {
-        // Set otherwise, such as by an older choice: shown as it is.
-        keep_labels.push(engine::keep_label(&keep_now));
-    }
-    let keep_label_refs: Vec<&str> = keep_labels.iter().map(String::as_str).collect();
-    let keep = paged.choice(
+    // The account's: kept in Account, History on the server, and only
+    // opened from here.
+    let keep_now = app.borrow().keep.0;
+    paged.command(
         6,
-        "&Keep my history for",
-        &keep_label_refs,
-        keep_at.unwrap_or(keep_labels.len() - 1),
-    );
-    if !logged_in {
-        keep.enable(false);
-    }
-    paged.text(
-        6,
-        "Keep my history for is kept with your account, for every device you use. It is how long your server keeps your messages and voice messages in every conversation, for when you are away. A conversation's own setting may keep less. The default is As long as the server allows.",
+        &format!(
+            "&Keep on the server for, for your account: {}. Change...",
+            engine::keep_label(&keep_now)
+        ),
+        app,
+        crate::ID_ACCOUNT_KEEP,
     );
 
     let scripting = paged.check(
@@ -650,27 +779,27 @@ pub(crate) fn settings_dialog(app: &Shared) {
     #[cfg(any(windows, target_os = "linux"))]
     let tray_checks = {
         paged.text(
-            10,
+            9,
             "Hermod can keep running in the notification area, beside the clock, with its window hidden. Starting Hermod again, or choosing its icon there, brings the window back; File, Quit closes it.",
         );
         (
             paged.check(
-                10,
+                9,
                 "&Closing the window (Alt+F4) puts Hermod in the notification area",
                 tray.close,
             ),
             paged.check(
-                10,
+                9,
                 "&Minimizing puts Hermod in the notification area",
                 tray.minimize,
             ),
             paged.check(
-                10,
+                9,
                 "&Start in the notification area when the login is saved",
                 tray.start,
             ),
             paged.check(
-                10,
+                9,
                 if cfg!(windows) {
                     "Start Hermod when I &log in to Windows"
                 } else {
@@ -680,25 +809,32 @@ pub(crate) fn settings_dialog(app: &Shared) {
             ),
         )
     };
-    let sort_here = sort_page(&paged, 9, app);
     #[cfg(not(any(windows, target_os = "linux")))]
     let _ = tray;
     let app = app.clone();
-    paged.run(move || {
+    paged.run_at(start, move || {
         apply_audio(&app, &audio);
-        sort_here.apply(&app);
-        let mut a = app.borrow_mut();
-        if a.logged_in() && play_missed.get_value() != a.play_missed {
-            a.send(Command::SetPlayMissed(play_missed.get_value()));
-        }
-        // The server answers on every device, and this app says it then.
-        if let Some(wanted) = keep
+        if let Some(minutes) = away
             .get_selection()
-            .and_then(|i| keep_choices.get(i as usize))
-            .filter(|c| a.logged_in() && c.keep != a.keep.0)
+            .and_then(|i| {
+                hermod_core::audio_settings::AWAY_MINUTES
+                    .get(i as usize)
+                    .copied()
+            })
+            .filter(|m| *m != hermod_core::audio_settings::get().away_minutes)
         {
-            a.send(Command::SetKeep(wanted.keep));
+            if let Err(e) = hermod_core::audio_settings::update(|s| s.away_minutes = minutes) {
+                app.borrow_mut().say(&format!("Could not save that: {e:#}"));
+            }
+            with_app(&app, App::check_idle);
         }
+        if reply_mode.get_value() != app.borrow().reply_mode {
+            app.borrow_mut().set_reply_mode(reply_mode.get_value());
+        }
+        if ahead.get_value() != app.borrow().voice_ahead {
+            app.borrow_mut().set_voice_ahead(ahead.get_value());
+        }
+        let mut a = app.borrow_mut();
         #[cfg(any(windows, target_os = "linux"))]
         {
             let wanted = crate::TraySettings {
@@ -946,11 +1082,6 @@ fn audio_page(paged: &Paged, input: usize, output: usize) -> AudioChoices {
         "&Hear yourself when you talk from another device of your account",
         now.hear_yourself,
     );
-    let sync_volumes = paged.check(
-        output,
-        "S&ync conversation volumes across your devices",
-        now.sync_volumes,
-    );
     let speeds: Vec<String> = hermod_core::audio_settings::REPLAY_SPEEDS
         .iter()
         .map(|s| hermod_core::audio_settings::replay_speed_words(*s))
@@ -1005,7 +1136,6 @@ fn audio_page(paged: &Paged, input: usize, output: usize) -> AudioChoices {
         duplex,
         while_talking,
         hear_yourself,
-        sync_volumes,
         replay_speed,
         quality,
         packets,
@@ -1031,60 +1161,9 @@ struct AudioChoices {
     duplex: Choice,
     while_talking: Choice,
     hear_yourself: CheckBox,
-    sync_volumes: CheckBox,
     replay_speed: Choice,
     quality: Choice,
     packets: Choice,
-}
-
-/// A sort order as the choices list it.
-fn sort_name(order: SortOrder) -> String {
-    let words = order.describe();
-    let mut chars = words.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
-}
-
-/// What the Lists page of Settings shows, to apply.
-struct SortPage {
-    choice: Choice,
-    now: Option<SortOrder>,
-}
-
-impl SortPage {
-    fn apply(&self, app: &Shared) {
-        let wanted = self
-            .choice
-            .get_selection()
-            .and_then(|n| (n as usize).checked_sub(1))
-            .and_then(|n| SortOrder::ALL.get(n).copied());
-        let a = app.borrow();
-        if wanted != self.now && a.logged_in() {
-            a.send(Command::SetLocalSort(wanted));
-        }
-    }
-}
-
-/// Settings, Lists: this computer's own order for the lists.
-fn sort_page(paged: &Paged, i: usize, app: &Shared) -> SortPage {
-    let (account, here) = {
-        let a = app.borrow();
-        (a.sort, a.sort_here)
-    };
-    let mut names = vec![format!("Same as your account ({})", account.describe())];
-    names.extend(SortOrder::ALL.iter().map(|o| sort_name(*o)));
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let at = here
-        .and_then(|h| SortOrder::ALL.iter().position(|o| *o == h))
-        .map_or(0, |n| n + 1);
-    let choice = paged.choice(i, "&Sort conversations on this computer", &names, at);
-    paged.text(
-        i,
-        "Pinned conversations come first, then the rest in this order. A conversation can be pinned on this computer only in Conversations, Conversation settings.",
-    );
-    SortPage { choice, now: here }
 }
 
 /// Takes what the Audio page says: through the engine when logged in, so
@@ -1124,7 +1203,6 @@ fn apply_audio(app: &Shared, audio: &AudioChoices) {
         .and_then(|n| Duplex::ALL.get(n as usize).copied())
         .unwrap_or(now.duplex);
     next.hear_yourself = audio.hear_yourself.get_value();
-    next.sync_volumes = audio.sync_volumes.get_value();
     next.quality = quality;
     next.packet_ms = audio
         .packets
@@ -1178,7 +1256,6 @@ fn apply_audio(app: &Shared, audio: &AudioChoices) {
             s.while_talking = next.while_talking;
             s.duplex = next.duplex;
             s.hear_yourself = next.hear_yourself;
-            s.sync_volumes = next.sync_volumes;
             s.quality = next.quality;
             s.packet_ms = next.packet_ms;
             s.replay_speed = next.replay_speed;
@@ -1551,8 +1628,65 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
     });
 }
 
-/// Conversations, Conversation settings: the selected conversation's own
-/// switches.
+/// A group of controls with a name, which screen readers say on
+/// entering it: a box on `parent`, its controls made on the box.
+fn group(parent: &Dialog, sizer: &BoxSizer, label: &str) -> (StaticBox, StaticBoxSizer) {
+    let gap = parent.from_dip_int(GAP);
+    let boxed = StaticBoxSizerBuilder::new_with_label(Orientation::Vertical, parent, label).build();
+    sizer.add_sizer(&boxed, 0, SizerFlag::Expand | SizerFlag::All, gap / 2);
+    let parent_box = boxed
+        .get_static_box()
+        .expect("a static box sizer made with a label has its box");
+    (parent_box, boxed)
+}
+
+/// A label and a choice in a group, the label first for screen readers.
+fn grouped_choice(
+    parent: &StaticBox,
+    sizer: &StaticBoxSizer,
+    label: &str,
+    choices: Vec<String>,
+    at: usize,
+) -> Choice {
+    let gap = parent.from_dip_int(GAP);
+    let text = StaticText::builder(parent).with_label(label).build();
+    sizer.add(
+        &text,
+        0,
+        SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+        gap,
+    );
+    let choice = Choice::builder(parent)
+        .with_choices(choices)
+        .with_selection(Some(at as u32))
+        .build();
+    sizer.add(&choice, 0, SizerFlag::Expand | SizerFlag::All, gap);
+    choice
+}
+
+/// A check box in a group.
+fn grouped_check(parent: &StaticBox, sizer: &StaticBoxSizer, label: &str, on: bool) -> CheckBox {
+    let check = CheckBox::builder(parent).with_label(label).build();
+    check.set_value(on);
+    sizer.add(&check, 0, SizerFlag::All, parent.from_dip_int(GAP));
+    check
+}
+
+/// A line of text in a group.
+fn grouped_text(parent: &StaticBox, sizer: &StaticBoxSizer, label: &str) {
+    let text = StaticText::builder(parent).with_label(label).build();
+    text.wrap(parent.from_dip_int(PAGE_WIDTH));
+    sizer.add(
+        &text,
+        0,
+        SizerFlag::Expand | SizerFlag::All,
+        parent.from_dip_int(GAP),
+    );
+}
+
+/// Conversations, Conversation settings: everything of the selected
+/// conversation's own, in groups. Where this device can have its own,
+/// it is under the account's: Your account, then On this device.
 pub(crate) fn conversation_dialog(app: &Shared) {
     let (frame, item, global) = {
         let a = app.borrow();
@@ -1586,129 +1720,184 @@ pub(crate) fn conversation_dialog(app: &Shared) {
     let (its, voices) = match &item {
         Item::Channel(_) => (
             "its",
-            "everyone in it, as well as each contact's own volume",
+            "Everyone in it, as well as each contact's own volume",
         ),
-        Item::Contact(_) => ("their", "their voice, here and in channels"),
+        Item::Contact(_) => ("their", "Their voice, here and in channels"),
     };
     let target = item.target();
     let name = engine::target_name(&target).to_string();
-    let dialog = Dialog::builder(&frame, &format!("{name}: conversation settings")).build();
+    let dialog = Dialog::builder(&frame, &format!("{name}: conversation settings"))
+        .with_style(DialogStyle::DefaultDialogStyle | DialogStyle::ResizeBorder)
+        .build();
     let gap = dialog.from_dip_int(GAP);
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
-    let pin = CheckBox::builder(&dialog)
-        .with_label("&Pinned to the top of the list, on every device of your account")
-        .build();
-    pin.set_value(pinned);
-    sizer.add(&pin, 0, SizerFlag::All, gap);
-    let pin_here_label = StaticText::builder(&dialog)
-        .with_label("Pi&nned on this computer")
-        .build();
-    sizer.add(
-        &pin_here_label,
-        0,
-        SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
-        gap,
-    );
-    let pin_here = Choice::builder(&dialog)
-        .with_choices(vec![
-            "Same as your account".into(),
-            "Pinned here".into(),
-            "Not pinned here".into(),
-        ])
-        .with_selection(Some(match local_pinned {
+
+    // On the list: the account's pin, and this device's.
+    let (list_box, list) = group(&dialog, &sizer, "On the list");
+    let pin = grouped_check(&list_box, &list, "&Pinned to the top, your account", pinned);
+    let pin_here = grouped_choice(
+        &list_box,
+        &list,
+        "Pi&nned to the top, on this device",
+        vec![
+            format!(
+                "Same as your account ({})",
+                if pinned { "pinned" } else { "not pinned" }
+            ),
+            "Pinned on this device".into(),
+            "Not pinned on this device".into(),
+        ],
+        match local_pinned {
             None => 0,
             Some(true) => 1,
             Some(false) => 2,
-        }))
-        .build();
-    sizer.add(&pin_here, 0, SizerFlag::Expand | SizerFlag::All, gap);
-    let mute = CheckBox::builder(&dialog)
-        .with_label(&format!(
-            "&Mute notifications: {its} messages and nudges make no sound and are not spoken"
-        ))
-        .build();
-    mute.set_value(muted);
-    sizer.add(&mute, 0, SizerFlag::All, gap);
-    let voice = CheckBox::builder(&dialog)
-        .with_label(match &item {
+        },
+    );
+
+    // Notifications.
+    let (notify_box, notify) = group(&dialog, &sizer, "Notifications");
+    let mute = grouped_check(
+        &notify_box,
+        &notify,
+        &format!("&Mute notifications: {its} messages and nudges make no sound and are not spoken"),
+        muted,
+    );
+    let read = grouped_choice(
+        &notify_box,
+        &notify,
+        &format!("&Read {its} messages aloud"),
+        vec![
+            format!(
+                "Use the default (now {})",
+                if global {
+                    "read aloud"
+                } else {
+                    "not read aloud"
+                }
+            ),
+            "Always read aloud".into(),
+            "Never read aloud".into(),
+        ],
+        match read_aloud {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        },
+    );
+
+    // Voice: mute, and the volume of the account and of this device.
+    let (voice_box, voice_group) = group(&dialog, &sizer, "Voice");
+    let voice = grouped_check(
+        &voice_box,
+        &voice_group,
+        match &item {
             Item::Contact(_) => "Mute v&oice: heard nowhere, channels included",
             Item::Channel(_) => "Mute v&oice: nobody in it is heard",
-        })
+        },
+        voice_muted,
+    );
+    grouped_text(
+        &voice_box,
+        &voice_group,
+        &format!("Volume: {voices}, in percent; 100 is unchanged."),
+    );
+    let volume_label = StaticText::builder(&voice_box)
+        .with_label("&Volume, your account")
         .build();
-    voice.set_value(voice_muted);
-    sizer.add(&voice, 0, SizerFlag::All, gap);
-    // One volume. While volumes are synced, it is the account's, on
-    // every device, or this device's own; otherwise this device's.
-    let synced = hermod_core::audio_settings::get().sync_volumes;
-    let here = local_volume.is_some() || !synced;
-    let shown_volume = local_volume.unwrap_or(if synced { volume } else { 100 });
-    let volume_label = StaticText::builder(&dialog)
-        .with_label(&format!(
-            "&Volume of {voices}, in percent (100 is unchanged)"
-        ))
-        .build();
-    sizer.add(
+    voice_group.add(
         &volume_label,
         0,
         SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
         gap,
     );
-    let volume_slider = Slider::builder(&dialog)
+    let volume_slider = Slider::builder(&voice_box)
         .with_min_value(0)
         .with_max_value(i32::from(hermod_proto::MAX_VOLUME))
-        .with_value(i32::from(shown_volume))
+        .with_value(i32::from(volume))
         .build();
-    sizer.add(&volume_slider, 0, SizerFlag::Expand | SizerFlag::All, gap);
-    let applies = synced.then(|| {
-        let label = StaticText::builder(&dialog)
-            .with_label("Volume &applies to")
+    voice_group.add(&volume_slider, 0, SizerFlag::Expand | SizerFlag::All, gap);
+    let own_volume = grouped_choice(
+        &voice_box,
+        &voice_group,
+        "Volume on this &device",
+        vec![
+            "Same as your account".into(),
+            "Its own volume on this device".into(),
+        ],
+        usize::from(local_volume.is_some()),
+    );
+    let here_label = StaticText::builder(&voice_box)
+        .with_label("Volume on this device, in perc&ent")
+        .build();
+    voice_group.add(
+        &here_label,
+        0,
+        SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+        gap,
+    );
+    let here_slider = Slider::builder(&voice_box)
+        .with_min_value(0)
+        .with_max_value(i32::from(hermod_proto::MAX_VOLUME))
+        .with_value(i32::from(local_volume.unwrap_or(volume)))
+        .build();
+    voice_group.add(&here_slider, 0, SizerFlag::Expand | SizerFlag::All, gap);
+    here_slider.enable(local_volume.is_some());
+    {
+        own_volume.on_selection_changed(move |_| {
+            here_slider.enable(own_volume.get_selection() == Some(1));
+        });
+    }
+
+    // History: Keep on the server for, a contact's own, or a channel's,
+    // which its Admins set and everyone sees.
+    let (history_box, history) = group(&dialog, &sizer, "History");
+    let (keep_now, keep_most) = {
+        let a = app.borrow();
+        let now = a.retention.get(&target).copied().unwrap_or(Retention::ANY);
+        (now, a.keep.1)
+    };
+    let may_keep = match &item {
+        Item::Contact(_) => true,
+        Item::Channel(c) => c.level >= Some(hermod_proto::moderation::Level::Admin),
+    };
+    let keep = if may_keep {
+        let (labels, values, at) = keep_offer(keep_now, keep_most);
+        let choice = grouped_choice(
+            &history_box,
+            &history,
+            "&Keep on the server for",
+            labels,
+            at,
+        );
+        Some((choice, values))
+    } else {
+        // Read only: a read-only box, which the tab order reaches.
+        let label = StaticText::builder(&history_box)
+            .with_label("&Keep on the server for, set by the channel's Admins")
             .build();
-        sizer.add(
+        history.add(
             &label,
             0,
             SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
             gap,
         );
-        let choice = Choice::builder(&dialog)
-            .with_choices(vec![
-                "All your devices".to_string(),
-                "This device only".to_string(),
-            ])
-            .with_selection(Some(u32::from(here)))
+        let shown = TextCtrl::builder(&history_box)
+            .with_style(TextCtrlStyle::ReadOnly)
             .build();
-        sizer.add(&choice, 0, SizerFlag::Expand | SizerFlag::All, gap);
-        choice
-    });
-    let label = StaticText::builder(&dialog)
-        .with_label(&format!("&Read {its} messages aloud"))
+        shown.set_value(&engine::keep_label(&keep_now));
+        history.add(&shown, 0, SizerFlag::Expand | SizerFlag::All, gap);
+        None
+    };
+    grouped_text(&history_box, &history, engine::CONVERSATION_KEEP_HELP);
+    let clear = Button::builder(&history_box)
+        .with_label("C&lear this conversation's history on this device...")
         .build();
-    sizer.add(
-        &label,
-        0,
-        SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
-        gap,
-    );
-    let follow = format!(
-        "Use app setting (now {})",
-        if global {
-            "read aloud"
-        } else {
-            "not read aloud"
-        }
-    );
-    let read = Choice::builder(&dialog)
-        .with_choices(vec![
-            follow,
-            "Always read aloud".into(),
-            "Never read aloud".into(),
-        ])
-        .with_selection(Some(match read_aloud {
-            None => 0,
-            Some(true) => 1,
-            Some(false) => 2,
-        }))
-        .build();
-    sizer.add(&read, 0, SizerFlag::Expand | SizerFlag::All, gap);
+    history.add(&clear, 0, SizerFlag::All, gap);
+    {
+        let app = app.clone();
+        clear.on_click(move |_| action(&app, crate::ID_CLEAR_HISTORY));
+    }
+
     let row = BoxSizer::builder(Orientation::Horizontal).build();
     let ok = Button::builder(&dialog)
         .with_id(ID_OK)
@@ -1752,17 +1941,23 @@ pub(crate) fn conversation_dialog(app: &Shared) {
         if wanted != read_aloud {
             a.send(Command::SetReadAloud(target.clone(), wanted));
         }
-        let chosen = u16::try_from(volume_slider.value().max(0)).unwrap_or(100);
-        let everywhere = applies.is_some_and(|c| c.get_selection() == Some(0));
-        if everywhere {
-            if chosen != volume {
-                a.send(Command::SetVolume(target.clone(), chosen));
-            }
-            if local_volume.is_some() {
-                a.send(Command::SetLocalVolume(target, None));
-            }
-        } else if local_volume != Some(chosen) && (synced || chosen != shown_volume) {
-            a.send(Command::SetLocalVolume(target, Some(chosen)));
+        if let Some(wanted) = keep
+            .as_ref()
+            .and_then(|(c, values)| c.get_selection().and_then(|i| values.get(i as usize)))
+            .copied()
+            .flatten()
+            .filter(|k| *k != keep_now)
+        {
+            a.send(Command::SetRetention(target.clone(), wanted));
+        }
+        let percent = |s: &Slider| u16::try_from(s.value().max(0)).unwrap_or(100);
+        let account = percent(&volume_slider);
+        if account != volume {
+            a.send(Command::SetVolume(target.clone(), account));
+        }
+        let here = (own_volume.get_selection() == Some(1)).then(|| percent(&here_slider));
+        if here != local_volume {
+            a.send(Command::SetLocalVolume(target, here));
         }
     }
     dialog.destroy();

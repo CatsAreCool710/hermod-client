@@ -122,6 +122,7 @@ pub fn ask(
     contacts: &[String],
     limits: Option<&crate::ChannelLimits>,
     offered: &[Kind],
+    most: hermod_proto::Retention,
 ) -> Option<NewChannel> {
     let first = *offered.first()?;
     let title = match offered {
@@ -173,15 +174,11 @@ pub fn ask(
     }
     let turns: Vec<&str> = TURNS.iter().map(|(l, _)| *l).collect();
     let turn = choice(&dialog, &sizer, "&Talk time limit", &turns);
-    let presets = hermod_core::engine::KEEP_CHOICES;
+    // Only what the server keeps at most is offered.
+    let presets = hermod_core::engine::keep_choices(most);
     let mut kept: Vec<&str> = vec!["The server's default"];
     kept.extend(presets.iter().map(|c| c.label));
-    let history = choice(
-        &dialog,
-        &sizer,
-        "&History kept on the server for offline members",
-        &kept,
-    );
+    let history = choice(&dialog, &sizer, "Keep on t&he server for", &kept);
     let welcome = field(
         &dialog,
         &sizer,

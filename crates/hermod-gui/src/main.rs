@@ -97,7 +97,19 @@ const ID_PLAY_MISSED: i32 = 1044;
 const ID_PLAY_AGAIN: i32 = 1045;
 const ID_STOP_PLAYING: i32 = 1046;
 const ID_READ_UNREAD: i32 = 1047;
-const ID_KEEP: i32 = 1048;
+/// Opens Account, History on the server: Keep on the server for.
+const ID_ACCOUNT_KEEP: i32 = 1048;
+/// Opens Account at Listening: Play missed voice messages lives there.
+const ID_ACCOUNT_LISTENING: i32 = 1157;
+/// Sort and show: the menu of how the lists are sorted and what they show.
+const ID_SORT_SHOW: i32 = 1158;
+/// Sort and show's orders, one for each of [`hermod_proto::SortOrder::ALL`].
+const ID_SORT_ORDER: i32 = 1160;
+const ID_SHOW_ALL: i32 = 1165;
+const ID_SHOW_ONLINE: i32 = 1166;
+const ID_SORT_HERE_ONLY: i32 = 1167;
+/// Opens Settings at Output, where this computer's voice downloads are.
+const ID_SETTINGS_OUTPUT: i32 = 1168;
 const ID_CLEAR_HISTORY: i32 = 1049;
 const ID_CLEAR_ALL_HISTORY: i32 = 1050;
 const ID_CH_KEEP: i32 = 1052;
@@ -239,10 +251,10 @@ const IPC_QUIT: &str = "quit";
 const QUIT_ARGUMENT: &str = "--quit";
 
 /// The keys help, after the line about the push-to-talk key.
-const KEYS_HELP: &str = "Ctrl+T starts talking, and Ctrl+T again stops, from anywhere in the window.\n\
+const KEYS_HELP: &str = "Ctrl+T starts talking, and Ctrl+T again stops, from anywhere in the window. Ctrl+R talks to whoever talked last. Ctrl+Shift+O hears only the selected contact (solo), and again hears everyone.\n\
 Ctrl+E selects Echo, the test contact that plays back what you say.\n\
 Each section has its own menu, after Conversations, with its own keys. Ctrl+N makes something new in the section shown: on Contacts it adds a contact, and on Private channels it creates a private channel; on Public channels and Local channels it creates one of those, if the server lets you. Ctrl+F on Public channels and Local channels finds channels to join, and Ctrl+B on Requests lists the people and servers you blocked. Ctrl+Shift+N creates a channel of any kind you may, from anywhere. Ctrl+Shift+A joins an existing channel. Ctrl+K adds a contact. Ctrl+Shift+I invites a contact to the selected channel. Ctrl+Shift+J shows contact requests and invites waiting.\n\
-Ctrl+D leaves the selected channel or removes the selected contact. Ctrl+W announces who is online in the selected channel. Ctrl+Shift+W lists who can hear the selected conversation, from its encryption, and whether each is verified. Ctrl+Shift+U mutes or unmutes its notifications (messages and nudges); Ctrl+Shift+E marks everything waiting, in every conversation, as read and heard on all your devices, and Ctrl+Shift+Z undoes that within 10 seconds; Conversations, Mute voice mutes its voice. Ctrl+Shift+T pins it to the top of the list. Conversations, Conversation settings also sets how loud it plays, whether its messages are read aloud, and its pin and volume on this computer only. Ctrl+Shift+D deafens you: you hear no one until you press it again. Ctrl+Shift+H turns voice activity on or off: talking starts when you speak and stops when you go quiet. The Applications key or Shift+F10 on the conversation list opens its menu. Your conversations are in the sections of the sidebar: Contacts, Private channels, Public channels and Local channels. Requests holds what waits for your answer, and Reports is for the server's staff. Ctrl+1 to Ctrl+6 go to a section. Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous section. F6 and Shift+F6 move between the sections, the list of the section shown and the history. In the sections, the arrow keys choose a section and the focus stays there; Enter or Tab goes into its list. Each section keeps its own selected row, and the selected row of the conversation section shown last is the one you talk to.\n\
+Ctrl+D leaves the selected channel or removes the selected contact. Ctrl+I gives the selected channel's information. Ctrl+W announces who is online in the selected channel. Ctrl+Shift+W lists who can hear the selected conversation, from its encryption, and whether each is verified. Ctrl+Shift+U mutes or unmutes its notifications (messages and nudges); Ctrl+Shift+E marks everything waiting, in every conversation, as read and heard on all your devices, and Ctrl+Shift+Z undoes that within 10 seconds; Conversations, Mute voice mutes its voice. Ctrl+Shift+T pins it to the top of the list. Ctrl+Shift+G opens its Conversation settings: its pin, notifications, voice, volume and history, for your account and on this computer. Ctrl+J opens Sort and show: how the lists are sorted, on every device or this one, and whether the section shown shows only who is online. Ctrl+Shift+D deafens you: you hear no one until you press it again. Ctrl+Shift+H turns voice activity on or off: talking starts when you speak and stops when you go quiet. The Applications key or Shift+F10 on the conversation list opens its menu. Your conversations are in the sections of the sidebar: Contacts, Private channels, Public channels and Local channels. Requests holds what waits for your answer, and Reports is for the server's staff. Ctrl+1 to Ctrl+6 go to a section. Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous section. F6 and Shift+F6 move between the sections, the list of the section shown and the history. In the sections, the arrow keys choose a section and the focus stays there; Enter or Tab goes into its list. Each section keeps its own selected row, and the selected row of the conversation section shown last is the one you talk to.\n\
 Ctrl+Shift+V shows the safety words to compare with the selected contact, to verify them.\n\
 The message field is under the history, while a conversation is selected: type and press Enter to send. Ctrl+M goes to it. Replying to a message in the history puts its reply in the field; Escape there makes it a message again. Ctrl+G nudges the selected contact, or the selected channel for its staff.\n\
 Ctrl+P plays the missed voice messages of the selected conversation; Ctrl+Shift+P plays the last one again; Ctrl+Shift+X stops playing. Ctrl+Shift+R reads the newest unread message.\n\
@@ -456,6 +468,9 @@ struct Widgets {
     /// The New channel buttons of the Public and Local sections, shown
     /// only to those the server lets make such channels.
     new_buttons: Vec<(Section, Button)>,
+    /// Each conversation section's Sort and show button, named with its
+    /// state.
+    sort_buttons: Vec<(Section, Button)>,
 }
 
 /// How many channels of each kind the account created on its server
@@ -480,6 +495,11 @@ struct App {
     /// The rows of each conversation section, by [`Section::index`].
     /// Requests and Reports have none here.
     items: [Vec<Item>; 6],
+    /// Each section's conversations before Sort and show's filter.
+    all_items: [Vec<Item>; 6],
+    /// Each section's Show online only, on this computer until Hermod
+    /// starts again: a view, not a setting.
+    online_only: [bool; 6],
     /// The rows of the Requests section.
     requests: Vec<Request>,
     /// The sections in the sidebar, in order.
@@ -500,9 +520,12 @@ struct App {
     play_missed: bool,
     /// Read receipts in contact conversations, as the engine last said.
     read_receipts: bool,
-    /// Keep my history for, and the most the server keeps, as the server
+    /// Keep on the server for, and the most the server keeps, as the server
     /// last said.
     keep: (Retention, Retention),
+    /// Each conversation's Keep on the server for, as the engine last
+    /// said, for its settings to show.
+    retention: std::collections::HashMap<Target, Retention>,
     /// In a talk turn, as far as the UI knows: set at once on a press,
     /// before the engine answers.
     talking: bool,
@@ -1170,7 +1193,7 @@ impl App {
         }
     }
 
-    fn set_reply_mode(&mut self, on: bool) {
+    pub(crate) fn set_reply_mode(&mut self, on: bool) {
         if self.reply_mode != on {
             self.reply_mode = on;
             self.keep_bool("reply_mode", on);
@@ -1450,7 +1473,7 @@ impl App {
     /// Tells the engine when this computer has been idle long enough to
     /// show as away, and when it is in use again. A computer that cannot
     /// say counts as in use.
-    fn check_idle(&mut self) {
+    pub(crate) fn check_idle(&mut self) {
         let minutes = hermod_core::audio_settings::get().away_minutes;
         let idle = minutes > 0
             && system_idle_time::get_idle_time()
@@ -1998,6 +2021,7 @@ impl App {
             Event::Sort { account, here } => {
                 self.sort = account;
                 self.sort_here = here;
+                self.show_sort_state();
             }
             Event::ServerLists { local } => {
                 self.server_local = local;
@@ -2006,7 +2030,7 @@ impl App {
             // Shown in File, Settings, Output; the engine says a change.
             Event::PlayMissed(on) => self.play_missed = on,
             Event::Receipts(on) => self.read_receipts = on,
-            // Shown in File, Settings, History.
+            // Shown in File, Account, History on the server.
             Event::Keep {
                 keep,
                 most,
@@ -2161,13 +2185,17 @@ impl App {
             Event::Retention {
                 conversation,
                 retention,
+                changed,
             } => {
-                let text = format!(
-                    "The server now keeps {} of {}.",
-                    engine::describe_retention(&retention),
-                    engine::target_name(&conversation)
-                );
-                self.say(&text);
+                if changed {
+                    let text = format!(
+                        "The server now keeps {} of {}.",
+                        engine::describe_retention(&retention),
+                        engine::target_name(&conversation)
+                    );
+                    self.say(&text);
+                }
+                self.retention.insert(conversation, retention);
             }
             Event::Motd(_) => {}
             Event::SignupPending { address } => {
@@ -2416,9 +2444,27 @@ impl App {
             .get_selection()
             .and_then(|i| self.items[tab].get(i as usize))
             .map(Item::target);
+        self.all_items[tab] = items.clone();
+        // Show online only keeps the selected conversation, so the row
+        // you are on never goes from under you.
+        let items: Vec<Item> = if self.online_only[tab] {
+            items
+                .into_iter()
+                .filter(|i| item_online(i) || Some(i.target()) == keep)
+                .collect()
+        } else {
+            items
+        };
         let mut labels: Vec<String> = items.iter().map(|i| self.row_label(i)).collect();
         if let Some(section) = Section::at(tab).filter(|_| labels.is_empty()) {
-            labels.push(section.empty_words().to_string());
+            labels.push(if self.online_only[tab] {
+                format!(
+                    "Nobody is online in {}. Sort and show, Ctrl+J, shows everyone.",
+                    section.title()
+                )
+            } else {
+                section.empty_words().to_string()
+            });
         }
         self.items[tab] = items;
         set_rows(&list, &labels);
@@ -2436,6 +2482,49 @@ impl App {
                 list.set_selection(0, true);
             }
             None => {}
+        }
+    }
+
+    /// Show online only, or everyone, in the section shown.
+    fn set_online_only(&mut self, on: bool) {
+        let tab = self.conversations.index();
+        self.online_only[tab] = on;
+        let items = self.all_items[tab].clone();
+        self.fill(tab, items);
+        self.show_sort_state();
+        let title = self.conversations.title();
+        let count = self.items[tab].len();
+        self.say(&if on {
+            format!(
+                "Showing online only in {title}. {count} {}.",
+                if count == 1 {
+                    "conversation"
+                } else {
+                    "conversations"
+                }
+            )
+        } else {
+            format!("Showing all conversations in {title}.")
+        });
+    }
+
+    /// Sort and show's state in `section`, for its button.
+    fn sort_show_words(&self, section: Section) -> String {
+        let order = self.sort_here.unwrap_or(self.sort).describe();
+        let mut words = format!("Sort and show: {order}");
+        if self.sort_here.is_some() {
+            words.push_str(", on this device only");
+        }
+        if self.online_only[section.index()] {
+            words.push_str(", online only");
+        }
+        words
+    }
+
+    /// Names each Sort and show button with what is in force.
+    fn show_sort_state(&self) {
+        for (section, b) in &self.w.sort_buttons {
+            b.set_label(&self.sort_show_words(*section));
         }
     }
 
@@ -2564,7 +2653,7 @@ impl App {
         }
     }
 
-    fn set_voice_ahead(&mut self, on: bool) {
+    pub(crate) fn set_voice_ahead(&mut self, on: bool) {
         self.voice_ahead = on;
         self.keep_bool("voice_ahead", on);
         self.send(self.voice_ahead_command());
@@ -3012,9 +3101,9 @@ fn action(app: &Shared, id: i32) {
                 ID_NEW_LOCAL => Some(Kind::Local),
                 _ => None,
             };
-            let (limits, local_account) = {
+            let (limits, local_account, most) = {
                 let a = app.borrow();
-                (a.channel_limits.clone(), a.local_account.0)
+                (a.channel_limits.clone(), a.local_account.0, a.keep.1)
             };
             let offered = Kind::offered(only, limits.as_ref(), local_account);
             if offered.is_empty() {
@@ -3029,7 +3118,8 @@ fn action(app: &Shared, id: i32) {
                     _ => None,
                 })
                 .collect();
-            if let Some(new) = new_channel::ask(&frame, &contacts, limits.as_ref(), &offered) {
+            if let Some(new) = new_channel::ask(&frame, &contacts, limits.as_ref(), &offered, most)
+            {
                 app.borrow().send(Command::NewChannel(new));
             }
         }
@@ -3403,25 +3493,8 @@ fn action(app: &Shared, id: i32) {
         ID_AVAILABLE => app.borrow().set_availability(Availability::Available),
         ID_AWAY => app.borrow().set_availability(Availability::Away),
         ID_BUSY => app.borrow().set_availability(Availability::Busy),
-        ID_AWAY_WHEN_IDLE => {
-            use hermod_core::audio_settings::{AWAY_MINUTES, away_words};
-            let now = hermod_core::audio_settings::get().away_minutes;
-            let rows: Vec<String> = AWAY_MINUTES.iter().map(|m| away_words(*m)).collect();
-            let at = AWAY_MINUTES.iter().position(|m| *m == now).unwrap_or(2);
-            if let Some(i) = choose(
-                &frame,
-                "Show as away after how many minutes of not using this computer? Only while your status is Available; your other devices in use still show you as Available.",
-                "Away when idle",
-                &rows,
-                at,
-            ) {
-                let minutes = AWAY_MINUTES[i];
-                if let Err(e) = hermod_core::audio_settings::update(|s| s.away_minutes = minutes) {
-                    app.borrow_mut().say(&format!("Could not save that: {e:#}"));
-                }
-                with_app(app, App::check_idle);
-            }
-        }
+        // Kept in Settings, Talking; the Status menu opens it there.
+        ID_AWAY_WHEN_IDLE => settings::settings_dialog_at(app, 0),
         ID_STATUS_MESSAGE => {
             let (current, logged_in) = {
                 let a = app.borrow();
@@ -3533,6 +3606,20 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
             a.set_speak(on);
         }
         ID_ACCOUNT => settings::account_dialog(app),
+        ID_ACCOUNT_KEEP => {
+            if app.borrow().logged_in() {
+                settings::account_dialog_at(app, settings::account_page::HISTORY);
+            } else {
+                app.borrow_mut().say("Log in first.");
+            }
+        }
+        ID_ACCOUNT_LISTENING => {
+            if app.borrow().logged_in() {
+                settings::account_dialog_at(app, settings::account_page::LISTENING);
+            } else {
+                app.borrow_mut().say("Log in first.");
+            }
+        }
         ID_SETTINGS => settings::settings_dialog(app),
         ID_CONVERSATION_SWITCHES => settings::conversation_dialog(app),
         ID_DEAFEN => {
@@ -3634,7 +3721,7 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
         }
         ID_MARK_ALL => app.borrow().send(Command::MarkRead(None)),
         ID_UNDO_MARK => app.borrow().send(Command::UndoMark),
-        ID_NUDGE | ID_PLAY_MISSED | ID_KEEP | ID_CLEAR_HISTORY | ID_MARK_READ | ID_MARK_UNREAD => {
+        ID_NUDGE | ID_PLAY_MISSED | ID_CLEAR_HISTORY | ID_MARK_READ | ID_MARK_UNREAD => {
             let selected = app.borrow().selected().map(Item::target);
             let Some(target) = selected else {
                 app.borrow_mut().say("Select a conversation first.");
@@ -3648,15 +3735,6 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
                     conversation: target,
                     id: None,
                 }),
-                ID_KEEP => {
-                    if let Target::Channel(_) = target {
-                        app.borrow_mut().say(
-                            "A channel's staff decide how long it is kept: see Channel, Channel settings.",
-                        );
-                    } else if let Some(r) = retention_dialog(&frame, engine::target_name(&target)) {
-                        app.borrow().send(Command::SetRetention(target, r));
-                    }
-                }
                 _ => {
                     let question = format!(
                         "Delete the history of {} from this computer? What the server still keeps can be fetched again.",
@@ -3783,8 +3861,115 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
                     .send_msg(ClientMessage::Admin(AdminRequest::SetMotd { motd }));
             }
         }
+        ID_SETTINGS_OUTPUT => settings::settings_dialog_at(app, 2),
+        ID_SORT_SHOW => sort_show_menu(app),
+        ID_SHOW_ALL => app.borrow_mut().set_online_only(false),
+        ID_SHOW_ONLINE => app.borrow_mut().set_online_only(true),
+        // The device's own order starts from the account's; off follows
+        // the account again. The engine says which.
+        ID_SORT_HERE_ONLY => {
+            let a = app.borrow();
+            if !a.logged_in() {
+                drop(a);
+                app.borrow_mut().say("Log in first.");
+                return;
+            }
+            a.send(Command::SetLocalSort(match a.sort_here {
+                Some(_) => None,
+                None => Some(a.sort),
+            }));
+        }
+        id if (ID_SORT_ORDER..ID_SORT_ORDER + hermod_proto::SortOrder::ALL.len() as i32)
+            .contains(&id) =>
+        {
+            let order = hermod_proto::SortOrder::ALL[(id - ID_SORT_ORDER) as usize];
+            let a = app.borrow();
+            if !a.logged_in() {
+                drop(a);
+                app.borrow_mut().say("Log in first.");
+                return;
+            }
+            // The order that counts here changes: this device's own, if
+            // it keeps one, or else the account's.
+            a.send(if a.sort_here.is_some() {
+                Command::SetLocalSort(Some(order))
+            } else {
+                Command::SetSort(order)
+            });
+        }
         _ => {}
     }
+}
+
+/// Whether a conversation counts as online for Show online only: a
+/// contact who is, or a channel with anyone else online in it.
+fn item_online(item: &Item) -> bool {
+    match item {
+        Item::Contact(c) => c.online,
+        Item::Channel(c) => c.online > 0,
+    }
+}
+
+/// Sort and show's items, with what is in force checked: the orders,
+/// then what the section shown shows, then whose order it is.
+fn sort_show_items(app: &App) -> Menu {
+    let order = app.sort_here.unwrap_or(app.sort);
+    let mut menu = Menu::builder();
+    let letters = [
+        "In the order &added",
+        "By &name",
+        "&Online first, then by name",
+        "Most &recent first",
+    ];
+    for (i, o) in hermod_proto::SortOrder::ALL.iter().enumerate() {
+        let label = match o {
+            hermod_proto::SortOrder::Added => letters[0],
+            hermod_proto::SortOrder::Name => letters[1],
+            hermod_proto::SortOrder::OnlineFirst => letters[2],
+            hermod_proto::SortOrder::Recent => letters[3],
+        };
+        menu = menu.append_radio_item(
+            ID_SORT_ORDER + i as i32,
+            label,
+            "Sort the lists this way; pinned ones stay first",
+        );
+    }
+    let menu = menu
+        .append_separator()
+        .append_radio_item(ID_SHOW_ALL, "Show &all", "Every conversation in this section")
+        .append_radio_item(
+            ID_SHOW_ONLINE,
+            "Show onl&ine only",
+            "Only the contacts online, and the channels with anyone online, in this section, until Hermod starts again",
+        )
+        .append_separator()
+        .append_check_item(
+            ID_SORT_HERE_ONLY,
+            "Use this order on this &device only",
+            "Off: the order goes to every device of your account",
+        )
+        .build();
+    for (i, o) in hermod_proto::SortOrder::ALL.iter().enumerate() {
+        menu.check_item(ID_SORT_ORDER + i as i32, *o == order);
+    }
+    let online = app.online_only[app.conversations.index()];
+    menu.check_item(ID_SHOW_ALL, !online);
+    menu.check_item(ID_SHOW_ONLINE, online);
+    menu.check_item(ID_SORT_HERE_ONLY, app.sort_here.is_some());
+    menu
+}
+
+/// Sort and show (Ctrl+J, its button, the list's menu): a menu at the
+/// list of the section shown.
+fn sort_show_menu(app: &Shared) {
+    let (frame, mut menu) = {
+        let a = app.borrow();
+        if !a.conversations.holds_conversations() {
+            return;
+        }
+        (a.w.frame, sort_show_items(&a))
+    };
+    frame.popup_menu(&mut menu, None);
 }
 
 /// A Channel menu command for the selected channel.
@@ -3928,7 +4113,17 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             "Allow any server",
         )
         .then_some(Moderate::AnyServer),
-        ID_CH_KEEP => retention_dialog(frame, &channel).map(Moderate::History),
+        ID_CH_KEEP => {
+            let (now, most) = {
+                let a = app.borrow();
+                let target = Target::Channel(channel.clone());
+                (
+                    a.retention.get(&target).copied().unwrap_or(Retention::ANY),
+                    a.keep.1,
+                )
+            };
+            retention_dialog(frame, &channel, now, most).map(Moderate::History)
+        }
         ID_CH_QUALITY => {
             // Only the qualities the channel's server allows are offered.
             let most = app
@@ -4100,13 +4295,20 @@ fn quality_dialog(
     }))
 }
 
-fn retention_dialog(frame: &dyn WxWidget, name: &str) -> Option<Retention> {
-    let presets = engine::KEEP_CHOICES;
-    let choices: Vec<String> = presets.iter().map(|c| c.label.to_string()).collect();
+/// Asks a channel's **Keep on the server for**, starting on what it is
+/// `now`, offering only what the server keeps at most.
+fn retention_dialog(
+    frame: &dyn WxWidget,
+    name: &str,
+    now: Retention,
+    most: Retention,
+) -> Option<Retention> {
+    let (labels, values, at) = settings::keep_offer(now, most);
     let question = format!(
-        "How long the server keeps {name}'s messages and voice for members who are offline. For a contact, the shorter of your two choices counts."
+        "How long the server keeps {name}'s messages and voice messages for members who are away. Each member's own Keep on the server for still applies."
     );
-    choose(frame, &question, "Server history", &choices, 2).map(|i| presets[i].keep)
+    let i = choose(frame, &question, "Keep on the server for", &labels, at)?;
+    values.get(i).copied().flatten()
 }
 
 /// A command from the history list's menu, for its selected item.
@@ -4280,8 +4482,13 @@ fn conversation_menu(app: &Shared) {
             "Keep it at the top of the list",
         )
         .append_item(
+            ID_SORT_SHOW,
+            "Sort and sho&w...\tCtrl+J",
+            "How the lists are sorted, and whether this section shows only who is online",
+        )
+        .append_item(
             ID_CONVERSATION_SWITCHES,
-            "Conversation settin&gs...",
+            "Conversation settin&gs...\tCtrl+Shift+G",
             "Pin, notifications, voice, volume and read aloud, on every device or only this one",
         );
     if let Item::Contact(c) = &item
@@ -4636,6 +4843,7 @@ fn buttons_of(section: Section) -> &'static [(&'static str, i32)] {
             ("Add contact...", ID_ADD_CONTACT),
             ("Share a contact link...", ID_CONTACT_LINK),
             ("Remove contact", ID_REMOVE),
+            ("Sort and show...", ID_SORT_SHOW),
         ],
         Section::Private => &[
             ("New private channel...", ID_NEW_PRIVATE),
@@ -4643,6 +4851,7 @@ fn buttons_of(section: Section) -> &'static [(&'static str, i32)] {
             ("Invite someone...", ID_CH_INVITE),
             ("Who is online", ID_WHO),
             ("Leave channel", ID_REMOVE),
+            ("Sort and show...", ID_SORT_SHOW),
         ],
         Section::Public => &[
             ("Find public channels...", ID_PUBLIC_CHANNELS),
@@ -4650,6 +4859,7 @@ fn buttons_of(section: Section) -> &'static [(&'static str, i32)] {
             ("New public channel...", ID_NEW_PUBLIC),
             ("Who is online", ID_WHO),
             ("Leave channel", ID_REMOVE),
+            ("Sort and show...", ID_SORT_SHOW),
         ],
         Section::Local => &[
             ("Find local channels...", ID_PUBLIC_CHANNELS),
@@ -4657,6 +4867,7 @@ fn buttons_of(section: Section) -> &'static [(&'static str, i32)] {
             ("New local channel...", ID_NEW_LOCAL),
             ("Who is online", ID_WHO),
             ("Leave channel", ID_REMOVE),
+            ("Sort and show...", ID_SORT_SHOW),
         ],
         Section::Requests => &[
             ("Answer...", ID_REQUEST_ANSWER),
@@ -5241,8 +5452,8 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_check_item(
             ID_SPEAK,
-            "Spea&k announcements\tCtrl+Shift+S",
-            "Speak events through the screen reader",
+            "Spea&k announcements through the screen reader\tCtrl+Shift+S",
+            "Also in Settings, Speech: speak events through the screen reader",
         )
         .append_separator()
         .append_item(
@@ -5486,7 +5697,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_item(
             ID_CONTACT_LINK,
-            "S&hare a contact link...",
+            "Sh&are a contact link...",
             "Make a link that lets its holder send you a contact request",
         )
         .append_item(
@@ -5513,11 +5724,6 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             ID_VERIFY,
             "&Verify contact...\tCtrl+Shift+V",
             "Compare safety words with the selected contact",
-        )
-        .append_item(
-            ID_KEEP,
-            "Server his&tory...",
-            "How long the server keeps the selected contact's messages and voice",
         )
         .append_item(
             ID_CLEAR_HISTORY,
@@ -5566,14 +5772,19 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "Mute v&oice",
             "Nobody in the selected conversation is heard: a contact anywhere, a channel's members in that channel",
         )
+        .append_item(
+            ID_SORT_SHOW,
+            "&Sort and show...\tCtrl+J",
+            "How the lists are sorted, on every device or this one, and whether the section shown shows only who is online",
+        )
         .append_check_item(
             ID_PIN,
-            "&Pin to the top\tCtrl+Shift+T",
+            "Pin to the &top\tCtrl+Shift+T",
             "Keep the selected conversation at the top of the list",
         )
         .append_item(
             ID_CONVERSATION_SWITCHES,
-            "Conversation settin&gs...",
+            "Conversation settin&gs...\tCtrl+Shift+G",
             "The selected conversation's pin, notifications, voice, volume and read aloud, on every device or only this one",
         )
         .append_item(ID_CLEAR, "C&lear activity log", "Empty the activity log")
@@ -5642,8 +5853,8 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_separator()
         .append_item(
             ID_AWAY_WHEN_IDLE,
-            "Away when &idle...",
-            "Show as away when nobody has used this computer for a while",
+            "Away when i&dle...",
+            "Settings, Talking: show as away when nobody has used this computer for a while",
         )
         .append_item(
             ID_STATUS_MESSAGE,
@@ -6364,6 +6575,12 @@ fn main() {
             .filter(|(_, _, id)| matches!(*id, ID_NEW_PUBLIC | ID_NEW_LOCAL))
             .map(|(section, b, _)| (section, b))
             .collect();
+        let sort_buttons: Vec<(Section, Button)> = built
+            .iter()
+            .flat_map(|page| page.3.iter().map(move |(b, id)| (page.4, *b, *id)))
+            .filter(|(_, _, id)| *id == ID_SORT_SHOW)
+            .map(|(section, b, _)| (section, b))
+            .collect();
         let section_buttons: Vec<(Button, i32)> =
             built.into_iter().flat_map(|page| page.3).collect();
         left.add(&pages, 3, SizerFlag::Expand | SizerFlag::All, gap);
@@ -6496,6 +6713,7 @@ fn main() {
             conversation_buttons,
             main_page,
             new_buttons,
+            sort_buttons,
         };
         let app: Shared = Rc::new(RefCell::new(App {
             w,
@@ -6506,6 +6724,8 @@ fn main() {
             session: 0,
             events_tx,
             items: Default::default(),
+            all_items: Default::default(),
+            online_only: [false; 6],
             requests: Vec::new(),
             sections: Vec::new(),
             section: Section::Contacts,
@@ -6516,6 +6736,7 @@ fn main() {
             play_missed: false,
             read_receipts: false,
             keep: (Retention::ANY, Retention::ANY),
+            retention: std::collections::HashMap::new(),
             talking: false,
             engine_talking: false,
             talk_scripted: false,

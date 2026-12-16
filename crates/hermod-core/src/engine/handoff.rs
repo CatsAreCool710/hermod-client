@@ -7,7 +7,7 @@
 //! the joiner may have from the rules it holds, never from the server's
 //! word, and seals the keys it holds of that history to the joiner's key
 //! (`history_bundle`). The joiner keeps only what its own rules and
-//! **Keep my history for** allow, and says what it can read and hear.
+//! **Keep on the server for** allow, and says what it can read and hear.
 //!
 //! A member's device hands nothing to a joiner that has not passed every
 //! check it runs on a join: a ticket that checks out, the device on its

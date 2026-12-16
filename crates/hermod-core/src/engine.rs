@@ -884,7 +884,7 @@ pub enum Command {
     /// both sides (the lower setting wins), a channel's for its admins.
     SetRetention(Target, Retention),
     /// How long the server keeps this account's history, in every
-    /// conversation: **Keep my history for**, one of [`KEEP_CHOICES`]
+    /// conversation: **Keep on the server for**, one of [`KEEP_CHOICES`]
     /// within what the server keeps at most. [`Event::Keep`] answers, on
     /// every device of the account.
     SetKeep(Retention),
@@ -1689,7 +1689,7 @@ pub enum Event {
     /// The server's message of the day, if any.
     Motd(Option<String>),
     /// How long the server keeps this account's history, as it asked
-    /// (**Keep my history for**), and the most the server keeps (`most`),
+    /// (**Keep on the server for**), and the most the server keeps (`most`),
     /// which the choices stay within ([`keep_choices`]). At login, and
     /// with `changed` when this or another device of the account changed
     /// it: the apps say so then ([`keep_changed`]).
@@ -1698,10 +1698,13 @@ pub enum Event {
         most: Retention,
         changed: bool,
     },
-    /// How long the server keeps a conversation's history.
+    /// How long the server keeps a conversation's history: when its
+    /// room opens, and with `changed` when its setting changed, which
+    /// the apps say then.
     Retention {
         conversation: Target,
         retention: Retention,
+        changed: bool,
     },
     /// The account a sign-up made waits for an admin to approve it; the
     /// session ends (`Closed` follows).
@@ -1987,8 +1990,6 @@ pub fn online_count_text(online: usize) -> String {
 /// computer's own, ", volume 80% here"; nothing as
 /// it comes.
 pub fn volume_words(volume: Option<u16>, local: Option<u16>) -> String {
-    // Not synced: the account's does not count here.
-    let volume = volume.filter(|_| crate::audio_settings::get().sync_volumes);
     match (local, volume) {
         (Some(v), None) if v != 100 => format!(", volume {v}%"),
         (Some(_), None) => String::new(),
@@ -3403,7 +3404,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     history_shown: u32,
     /// How long the server keeps history at most.
     server_retention: Retention,
-    /// How long this account keeps its history (**Keep my history
+    /// How long this account keeps its history (**Keep on the server
     /// for**), as the server said at login.
     keep: Retention,
     /// Rooms whose group this device is joining: once the server takes
@@ -10604,7 +10605,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 self.set_prefs(to, move |p| p.voice_muted = muted)
             }
-            Command::SetPinned(to, pinned) => self.set_prefs(to, move |p| p.pinned = pinned),
+            Command::SetPinned(to, pinned) => self.set_pin(to, pinned),
             Command::SetLocalPinned(to, pinned) => {
                 self.set_local_pin(to, pinned);
                 Vec::new()
@@ -10668,13 +10669,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Command::SetVolume(to, percent) => {
                 let percent = percent.min(hermod_proto::MAX_VOLUME);
-                if crate::audio_settings::get().sync_volumes {
-                    self.set_prefs(to, move |p| p.volume = (percent != 100).then_some(percent))
-                } else {
-                    // Not synced: it stays on this computer.
-                    self.set_local_volume(to, (percent != 100).then_some(percent));
-                    Vec::new()
-                }
+                self.set_prefs(to, move |p| p.volume = (percent != 100).then_some(percent))
             }
             Command::SafetyWords(name) => {
                 let Some(c) = self.contact(&name).cloned() else {
@@ -11654,7 +11649,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         v.join_tickets.remove(&room);
                     }));
                 }
+                let mut kept = None;
                 if let Some(r) = self.rooms.get_mut(&id) {
+                    kept = Some((r.conversation.clone(), retention));
                     r.opened = true;
                     r.subs = others.into_iter().map(|s| (s, None)).collect();
                     r.avail.clear();
@@ -11670,6 +11667,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 if let Some(hub) = back {
                     self.hub_back(&id, &hub);
                     self.lists_changed();
+                }
+                // For the conversation's settings to show; not said.
+                if let Some((conversation, retention)) = kept {
+                    self.emit(Event::Retention {
+                        conversation,
+                        retention,
+                        changed: false,
+                    });
                 }
                 out.extend(self.channel_state(&id, channel, talk_limit));
                 out.extend(self.fetch(&id));
@@ -12148,7 +12153,17 @@ pub fn describe_quality_range(range: Option<hermod_proto::moderation::QualityRan
 /// this device ([`Event::PasswordChanged`]).
 pub const PASSWORD_CHANGED: &str = "Password changed. Your other devices are logged out.";
 
-/// One choice of how long history is kept: for **Keep my history for**
+/// What **Keep on the server for** is, as every app explains it: how
+/// long the server keeps the account's history, and that devices keep
+/// their own up to their limits whatever it says, except what a new
+/// device takes on.
+pub const KEEP_HELP: &str = "For your account, on every device. How long your server keeps your messages and voice messages, so that your devices can catch up on what came while they were away, and a new device of yours can take on history. Your devices keep their own history up to their History on this device limits, whatever this is set to. A conversation's own setting may keep less.";
+
+/// What a conversation's **Keep on the server for** is, as every app
+/// explains it.
+pub const CONVERSATION_KEEP_HELP: &str = "How long the server keeps this conversation's messages and voice messages for members who are away. For a contact, the shorter of your two choices counts; your account's Keep on the server for still applies, and your devices keep their own history whatever this says.";
+
+/// One choice of how long history is kept: for **Keep on the server for**
 /// ([`Command::SetKeep`]) and a conversation's history setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeepChoice {
@@ -12160,11 +12175,11 @@ pub struct KeepChoice {
 }
 
 /// The choices of how long history is kept, shortest first. The last,
-/// as long as the server allows, is **Keep my history for**'s default.
+/// as long as the server allows, is **Keep on the server for**'s default.
 pub const KEEP_CHOICES: [KeepChoice; 5] = [
     KeepChoice {
         word: "none",
-        label: "Keep no history",
+        label: "Nothing",
         keep: Retention::NONE,
     },
     KeepChoice {
@@ -12218,7 +12233,7 @@ pub fn keeps_within(keep: &Retention, most: &Retention) -> bool {
         || (keep.text_days <= most.text_days && keep.voice_hours <= most.voice_hours)
 }
 
-/// What **Keep my history for** is set to, for the user: its choice's
+/// What **Keep on the server for** is set to, for the user: its choice's
 /// label, or how long, for a setting made otherwise.
 pub fn keep_label(keep: &Retention) -> String {
     KEEP_CHOICES
@@ -12227,10 +12242,10 @@ pub fn keep_label(keep: &Retention) -> String {
         .map_or_else(|| describe_retention(keep), |c| c.label.to_string())
 }
 
-/// What the apps say when **Keep my history for** changed, here or on
+/// What the apps say when **Keep on the server for** changed, here or on
 /// another device of the account.
 pub fn keep_changed(keep: &Retention) -> String {
-    format!("Keep my history for is now: {}.", keep_label(keep))
+    format!("Keep on the server for is now: {}.", keep_label(keep))
 }
 
 /// How long history is kept, for the user.

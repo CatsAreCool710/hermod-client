@@ -889,24 +889,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let name = target_name(&target).to_string();
         let account_volume = self.prefs(&target).volume.unwrap_or(100);
-        let synced = crate::audio_settings::get().sync_volumes;
         self.say(match percent {
-            Some(p) if synced => format!(
-                "{name}: volume {p}% on this computer, whatever your account says ({account_volume}%)."
+            Some(p) => format!(
+                "{name}: volume {p}% on this device, whatever your account says ({account_volume}%)."
             ),
-            Some(p) => format!("{name}: volume {p}% on this computer."),
-            None if synced => format!("{name}: volume as your account says, {account_volume}%."),
-            None => format!("{name}: volume 100% on this computer."),
+            None => format!("{name}: volume as your account says, {account_volume}%."),
         });
         self.lists_changed();
     }
 
-    /// How loud a conversation plays here, in percent: this computer's
-    /// own volume, or else the account's, while volumes are synced.
+    /// How loud a conversation plays here, in percent: this device's own
+    /// volume, or else the account's.
     fn volume_here(&self, target: &Target) -> u16 {
-        let synced = crate::audio_settings::get().sync_volumes;
         self.local_volume(target)
-            .or(self.prefs(target).volume.filter(|_| synced))
+            .or(self.prefs(target).volume)
             .unwrap_or(100)
     }
 
@@ -951,10 +947,38 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// Changes a conversation's switches.
+    /// Pins a conversation on every device of the account, or not, and
+    /// says which pin changed: this device's own counts instead, if it
+    /// has one.
+    pub(super) fn set_pin(&mut self, target: Target, pinned: bool) -> Vec<Out> {
+        let name = target_name(&target).to_string();
+        let here = match self.local_pin(&target) {
+            Some(true) => " This device has its own pin, and keeps it pinned.",
+            Some(false) => " This device has its own pin, and keeps it unpinned.",
+            None => "",
+        };
+        let said = if pinned {
+            format!("{name}: pinned on all your devices.{here}")
+        } else {
+            format!("{name}: not pinned on your devices.{here}")
+        };
+        self.set_prefs_saying(target, move |p| p.pinned = pinned, Some(said))
+    }
+
     pub(super) fn set_prefs(
         &mut self,
         target: Target,
         change: impl Fn(&mut ConversationPrefs) + Send + 'static,
+    ) -> Vec<Out> {
+        self.set_prefs_saying(target, change, None)
+    }
+
+    /// As [`Session::set_prefs`], saying `said` instead of every setting.
+    fn set_prefs_saying(
+        &mut self,
+        target: Target,
+        change: impl Fn(&mut ConversationPrefs) + Send + 'static,
+        said: Option<String>,
     ) -> Vec<Out> {
         if !self.in_lists(&target) {
             self.say(format!("{} is not in your lists.", target_name(&target)));
@@ -964,26 +988,30 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let mut now = self.prefs(&target);
         change(&mut now);
         let name = target_name(&target).to_string();
-        self.say(format!(
-            "{name}: {}{}; {}; messages {}; volume {}%.",
-            if now.pinned { "pinned; " } else { "" },
-            if now.muted {
-                "notifications muted"
-            } else {
-                "notifications on"
-            },
-            if now.voice_muted {
-                "voice muted"
-            } else {
-                "voice on"
-            },
-            match now.read_aloud {
-                Some(true) => "read aloud",
-                Some(false) => "not read aloud",
-                None => "read aloud as the app setting says",
-            },
-            now.volume.unwrap_or(100)
-        ));
+        if let Some(said) = said {
+            self.say(said);
+        } else {
+            self.say(format!(
+                "{name}: {}{}; {}; messages {}; volume {}%.",
+                if now.pinned { "pinned; " } else { "" },
+                if now.muted {
+                    "notifications muted"
+                } else {
+                    "notifications on"
+                },
+                if now.voice_muted {
+                    "voice muted"
+                } else {
+                    "voice on"
+                },
+                match now.read_aloud {
+                    Some(true) => "read aloud",
+                    Some(false) => "not read aloud",
+                    None => "read aloud as the app setting says",
+                },
+                now.volume.unwrap_or(100)
+            ));
+        }
         self.edit(move |v| {
             let prefs = v.conversations.entry(key.clone()).or_default();
             change(prefs);

@@ -59,10 +59,12 @@ under the list of a channel section, opens **New channel**:
   a public channel is open to other servers, and a local one is not.
 - **Talk time limit**: **The server's limit** (to start with), or 15
   seconds, 30 seconds, 1 minute, 2 minutes or 5 minutes.
-- **History kept on the server for offline members**: **The server's
-  default** (to start with), **Keep no history**, **A day of messages, an
-  hour of voice**, **A week of messages, a day of voice**, **A month of
-  messages, a day of voice**, or **As long as the server allows**.
+- **Keep on the server for**: how long the server keeps the channel's
+  messages and voice messages for members who are away. **The server's
+  default** (to start with), **Nothing**, **A day of messages, an hour of voice**, **A week of
+  messages, a day of voice**, **A month of messages, a day of voice**, or
+  **As long as the server allows**, only those within what your server
+  keeps.
 - **Welcome message for people who join, if any**: empty to start with.
 - **Invite these contacts**: your contacts, to check the ones to invite.
   None is checked to start with. It is there only if you have contacts.
@@ -215,14 +217,34 @@ to join...** lists them, with **Let in** and **Decline**.
 
 **Channel** > **Channel settings...** is there only for the channel's
 staff. It opens **Channel settings:** and the channel's name, with a line
-saying what your level lets you do, then:
+saying what your level lets you do. It has a tab for each subject, which Ctrl+Tab and Ctrl+Shift+Tab move
+between, and the tabs have the focus when it opens:
+
+- **For you**: your own settings for the channel, kept where they are
+  for every conversation: **Conversation settings...** (Ctrl+Shift+G
+  from the list) and **Nickname...**.
+- **Members and staff**: the summary, the staff list, **Add to
+  staff...**, **Change level...**, **Remove from staff...**, and the
+  kicks, bans, Listeners and guests.
+- **Rules** (Admins): **Talk time limit...**, **Keep on the server
+  for...**, **History for newcomers...**, **Voice quality...**,
+  **Welcome message...** and **Reports to the Admins...**.
+- **Joining and servers** (Admins): **Who can invite...** and
+  **Requests to join...** for an invite-only channel, and the servers
+  it takes people from.
+- **Owner** (Owners): making it public or invite-only, opening it to
+  other servers, the public list, and **Delete channel...**.
+
+The dialog can be made larger.
+
+**Members and staff** has:
 
 - **Summary**: the channel's staff, rules, bans, welcome message, how
   long its history is kept, and the most the server allows.
 - **Staff**: each person on the staff with their level. It follows
   changes as they come.
 
-Then these buttons, each only for the levels shown, and **Done**:
+Then these buttons, on the tabs above, each only for the levels shown, and **Done**:
 
 - **Add to staff...** (Admins): asks who, then what they can do:
   **Owner: everything, including deleting the channel**, **Admin: bans,
@@ -249,10 +271,12 @@ Then these buttons, each only for the levels shown, and **Done**:
   guest pass no longer ends.
 - **Talk time limit...** (Admins): how long one person can talk at a
   time, in seconds; 0 uses the server's limit. It is 0 to start with.
-- **Server history...** (Admins): how long the server keeps the channel's
-  messages and voice for members who are offline, with the same choices
-  as for a contact. A channel follows the server's default to start
-  with.
+- **Keep on the server for...** (Admins): how long the server keeps the
+  channel's messages and voice messages for members who are away, with
+  the same choices as for a contact, only those within what your server
+  keeps. It opens on the channel's setting now. A channel follows the
+  server's default to start with. Every member sees it in **Conversation
+  settings**.
 - **History for newcomers...** (Admins): how far back people who join
   can read and hear: **Nothing from before they join**, **The last
   hour**, **The last day**, **The last week**, or **All the history the

@@ -2821,7 +2821,7 @@ async fn pins_and_the_sort_order_put_the_lists_in_order() {
 
     // Pinned first, on the account.
     kim.send(Command::SetPinned(Target::Channel("Gamma".into()), true));
-    kim.wait_say("Gamma: pinned;").await;
+    kim.wait_say("Gamma: pinned on all your devices.").await;
     let (channels, _) = kim.wait_lists(order(&["Gamma", "Alpha", "Beta"])).await;
     assert!(channels[0].pinned && channels[0].is_pinned());
 
@@ -4211,7 +4211,7 @@ async fn keep_my_history_for_changes_on_every_device_within_the_servers_most() {
     }
     assert_eq!(
         hermod_core::engine::keep_changed(&week),
-        "Keep my history for is now: A week of messages, a day of voice."
+        "Keep on the server for is now: A week of messages, a day of voice."
     );
 
     // A day past the server's most is not sent.
