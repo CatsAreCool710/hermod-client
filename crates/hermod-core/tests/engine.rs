@@ -4941,8 +4941,11 @@ async fn a_phone_asks_for_pushes_and_watches_its_rooms_without_a_word() {
     kim.wait(|e| matches!(e, Event::Notify { body, .. } if body == "one"))
         .await;
 
-    // And no more.
+    // And no more. The server says so once it has dropped the push
+    // target, which can take longer than another message takes to come.
     kim.send(Command::PushUnsubscribe);
+    kim.wait_say("Push notifications are off on this device.")
+        .await;
     sam.send(Command::SendMessage {
         to: Target::Contact("Kim".into()),
         text: "two".into(),
