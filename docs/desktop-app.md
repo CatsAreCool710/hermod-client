@@ -759,10 +759,11 @@ Every shortcut works from anywhere in the main window. **Help** >
     only](other-servers.md#channels-on-your-server-only).
   - **Talk time limit**: **The server's limit** (to start with), or 15
     seconds, 30 seconds, 1 minute, 2 minutes or 5 minutes.
-  - **History kept on the server for offline members**: **The server's
-    default** (to start with), **Keep no history**, **A day of messages,
-    an hour of voice**, **A week of messages, a day of voice**, **A month
-    of messages, a day of voice**, or **As long as the server allows**.
+  - **Keep on the server for**: **The server's default** (to start
+    with), **Nothing**, **A day of messages, an hour of voice**, **A week
+    of messages, a day of voice**, **A month of messages, a day of
+    voice**, or **As long as the server allows**, only those within what
+    your server keeps.
   - **Welcome message for people who join, if any**: empty to start with.
   - **Invite these contacts**: a check box for each contact, none checked
     to start with. It is there only if you have contacts. Tabbing into it
@@ -843,13 +844,6 @@ Every shortcut works from anywhere in the main window. **Help** >
 - **Verify contact...** (Ctrl+Shift+V): shows the safety words to compare
   with the selected contact. See [verifying a
   contact](#verifying-a-contact).
-- **Server history...**: for the selected contact, how long the server
-  keeps your messages and voice for whichever of you is offline: **Keep no
-  history**, **A day of messages, an hour of voice**, **A week of
-  messages, a day of voice**, **A month of messages, a day of voice**, or
-  **As long as the server allows**. The dialog opens with **A week of
-  messages, a day of voice** selected. The shorter of your two choices
-  counts. A channel's is set by its staff.
 - **Clear history...**: deletes the selected conversation's history from
   this computer, after asking. What the server still keeps can be fetched
   again.
@@ -912,6 +906,17 @@ gives each label in full.
   start with.
 - **Read its messages aloud**: **Use app setting** (to start with),
   **Always read aloud** or **Never read aloud**.
+- **Keep on the server for**: how long the server keeps the
+  conversation's messages and voice messages for whichever of you is
+  away: **Nothing**, **A day of messages, an hour of voice**, **A week of
+  messages, a day of voice**, **A month of messages, a day of voice**, or
+  **As long as the server allows** (to start with), only those within
+  what your server keeps. It shows the conversation's setting now. For a
+  contact, the shorter of your two choices counts. A channel's is set by
+  its Admins, in **Channel settings...**; for everyone else it is a
+  read-only box, **Keep on the server for, set by the channel's
+  Admins**. Your account's **Keep on the server for** still applies,
+  and your devices keep their own history whatever this says.
 
 ### Channel
 
@@ -1014,11 +1019,13 @@ level, and these buttons, each for the level named and those above it:
   servers, after asking. People on any server can then join.
 - **Talk time limit...** (Admins): how long one person may talk at a
   time, in seconds; 0 uses the server's limit. 0 to start with.
-- **Server history...** (Admins): how long the server keeps the channel's
-  messages and voice: **Keep no history**, **A day of messages, an hour
-  of voice**, **A week of messages, a day of voice**, **A month of
-  messages, a day of voice**, or **As long as the server allows**. A
-  channel follows the server's limits to start with.
+- **Keep on the server for...** (Admins): how long the server keeps the
+  channel's messages and voice messages: **Nothing**, **A day of
+  messages, an hour of voice**, **A week of messages, a day of voice**,
+  **A month of messages, a day of voice**, or **As long as the server
+  allows**, only those within what your server keeps. It opens on the
+  channel's setting now. A channel follows the server's limits to start
+  with.
 - **History for newcomers...** (Admins): how far back people who join
   the channel can read and hear, from a list: **Nothing from before they
   join**, **The last hour**, **The last day**, **The last week**, or
@@ -1869,6 +1876,20 @@ See [login security](keys-and-devices.md#login-security).
   the rest in this order. See [pinning and
   sorting](settings.md#pinning-and-sorting).
 
+### History on the server
+
+- **Keep on the server for**: how long your server keeps your messages
+  and voice messages, so that your devices can catch up on what came
+  while they were away, and a new device of yours can take on history.
+  **Nothing**, **A day of messages, an hour of voice**, **A week of
+  messages, a day of voice**, **A month of messages, a day of voice**, or
+  **As long as the server allows** (to start with). It offers only the
+  choices within what your server keeps, which the tab says, as in "The most
+  your server keeps: messages for 30 days, and voice messages for 24
+  hours." Your devices keep their own history up to their [History on
+  this device](#history-on-this-device) limits, whatever this is set to.
+  See [Keep on the server for](settings.md#keep-on-the-server-for).
+
 ### Privacy
 
 - **Local to this server**: off to start with. Under it is how the
@@ -1997,25 +2018,20 @@ page](sounds.md#the-sounds-page-in-the-desktop-app).
   muted, or while your status is Busy. See [messages and
   nudges](#messages-and-nudges).
 
-### History
+### History on this device
 
-How much this computer saves of your conversations. Older items go first
-when a limit is reached.
+How much this computer saves of your conversations, on this device only.
+Older items go first when a limit is reached. There is no time limit:
+what the server keeps does not change what this device keeps.
 
 - **Most messages per conversation**: 10,000 to start with.
 - **Most voice messages per conversation**: 1,000 to start with.
 - **Most space in all, in megabytes**: 200 to start with.
 - **Clear all history...**: deletes the history of every conversation
   from this computer, after asking.
-- **Keep my history for**: how long your server keeps your messages and
-  voice messages in every conversation, for when you are away. **Keep no
-  history**, **A day of messages, an hour of voice**, **A week of
-  messages, a day of voice**, **A month of messages, a day of voice**, or
-  **As long as the server allows** (to start with). It offers only the
-  choices within what your server keeps. It belongs to your account and
-  holds on every device, and you can change it only while logged in. See
-  [how long your server keeps your
-  history](settings.md#how-long-your-server-keeps-your-history).
+- **Keep on the server for, for your account: ... Change...**: names your
+  account's [Keep on the server for](#history-on-the-server) and opens
+  **Account** at **History on the server** to change it.
 
 ### Scripting
 

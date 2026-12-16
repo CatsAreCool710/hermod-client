@@ -277,7 +277,7 @@ if you leave `minutes` out. It comes back as a `PairTicket` event.
 | `{"Listen":{"announce":"sound"}}` | How a change of channel for the push-to-talk key is announced: `speech`, `sound` or `off`. `speech` to start with. |
 | `{"Listen":"show"}` | Says how your account listens. Every `Listen` request is answered with a `Listening` event. |
 | `{"SetPlayMissed":true}` | Plays missed voice messages from contacts by themselves when the app connects again, or with `false` has them wait. Off to start with. |
-| `{"SetKeep":{"text_days":7,"text_count":4294967295,"voice_hours":24,"voice_count":4294967295}}` | **Keep my history for**: how long your server keeps your history in every conversation, on every device of your account. Use one of the app's choices within what your server keeps; 4294967295 in all four fields is as long as the server allows, the default. A `Keep` event answers. |
+| `{"SetKeep":{"text_days":7,"text_count":4294967295,"voice_hours":24,"voice_count":4294967295}}` | **Keep on the server for**: how long your server keeps your history in every conversation, on every device of your account. Use one of the app's choices within what your server keeps; 4294967295 in all four fields is as long as the server allows, the default. A `Keep` event answers. |
 | `{"SetInvitesFrom":"server"}` | Whose contact requests and channel invites reach you: `anyone`, `server` or `contacts`. `anyone` to start with. |
 | `{"Block":{"person":"sam@example.net"}}`, `{"Block":{"domain":"example.net"}}` | Takes no more contact requests or channel invites from a person, or from everyone on another server. They are not told. `Unblock` takes the same and lets them through again. |
 | `"ListBlocked"` | Says whom you block. |
@@ -364,8 +364,8 @@ as `{"Say":"..."}`.
 | `AdminWarning` | A warning from the server's admins, to you alone: `text` and `at`. |
 | `Motd` | The server's message of the day, or `null`. |
 | `ServerName` | The server's name, as its owners set it, or `null`. |
-| `Keep` | **Keep my history for**: `keep`, how long the server keeps your history; `most`, the most it keeps, which the choices stay within; and `changed`, when this or another device of your account just changed it. |
-| `Retention` | How long the server keeps a conversation's history: `conversation` and `retention`. |
+| `Keep` | **Keep on the server for**: `keep`, how long the server keeps your history; `most`, the most it keeps, which the choices stay within; and `changed`, when this or another device of your account just changed it. |
+| `Retention` | A conversation's **Keep on the server for**: `conversation`, `retention`, and `changed`, false when its room opens and true when the setting changed. |
 | `Audience` | Who can hear a conversation: `conversation`, `hearers` (each with `address`, `display_name`, `devices`, `bot`, `verified` and `online`), `online`, `strangers`, `disconnected` (members who disconnected the channel) and `elsewhere` (members who play another channel now). |
 | `ChannelLink` | A channel's link: `channel`, `link`, `private` and `about`. |
 | `ChannelLinks` | A channel's open invite links: `channel`, `links` and `lines` to say or show. |

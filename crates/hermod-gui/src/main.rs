@@ -97,7 +97,8 @@ const ID_PLAY_MISSED: i32 = 1044;
 const ID_PLAY_AGAIN: i32 = 1045;
 const ID_STOP_PLAYING: i32 = 1046;
 const ID_READ_UNREAD: i32 = 1047;
-const ID_KEEP: i32 = 1048;
+/// Opens Account, History on the server: Keep on the server for.
+const ID_ACCOUNT_KEEP: i32 = 1048;
 const ID_CLEAR_HISTORY: i32 = 1049;
 const ID_CLEAR_ALL_HISTORY: i32 = 1050;
 const ID_CH_KEEP: i32 = 1052;
@@ -493,9 +494,12 @@ struct App {
     /// Missed voice messages from contacts play by themselves when the
     /// app connects again, as the engine last said.
     play_missed: bool,
-    /// Keep my history for, and the most the server keeps, as the server
+    /// Keep on the server for, and the most the server keeps, as the server
     /// last said.
     keep: (Retention, Retention),
+    /// Each conversation's Keep on the server for, as the engine last
+    /// said, for its settings to show.
+    retention: std::collections::HashMap<Target, Retention>,
     /// In a talk turn, as far as the UI knows: set at once on a press,
     /// before the engine answers.
     talking: bool,
@@ -1993,7 +1997,7 @@ impl App {
             }
             // Shown in File, Settings, Output; the engine says a change.
             Event::PlayMissed(on) => self.play_missed = on,
-            // Shown in File, Settings, History.
+            // Shown in File, Account, History on the server.
             Event::Keep {
                 keep,
                 most,
@@ -2144,13 +2148,17 @@ impl App {
             Event::Retention {
                 conversation,
                 retention,
+                changed,
             } => {
-                let text = format!(
-                    "The server now keeps {} of {}.",
-                    engine::describe_retention(&retention),
-                    engine::target_name(&conversation)
-                );
-                self.say(&text);
+                if changed {
+                    let text = format!(
+                        "The server now keeps {} of {}.",
+                        engine::describe_retention(&retention),
+                        engine::target_name(&conversation)
+                    );
+                    self.say(&text);
+                }
+                self.retention.insert(conversation, retention);
             }
             Event::Motd(_) => {}
             Event::SignupPending { address } => {
@@ -2966,9 +2974,9 @@ fn action(app: &Shared, id: i32) {
                 ID_NEW_LOCAL => Some(Kind::Local),
                 _ => None,
             };
-            let (limits, local_account) = {
+            let (limits, local_account, most) = {
                 let a = app.borrow();
-                (a.channel_limits.clone(), a.local_account.0)
+                (a.channel_limits.clone(), a.local_account.0, a.keep.1)
             };
             let offered = Kind::offered(only, limits.as_ref(), local_account);
             if offered.is_empty() {
@@ -2983,7 +2991,8 @@ fn action(app: &Shared, id: i32) {
                     _ => None,
                 })
                 .collect();
-            if let Some(new) = new_channel::ask(&frame, &contacts, limits.as_ref(), &offered) {
+            if let Some(new) = new_channel::ask(&frame, &contacts, limits.as_ref(), &offered, most)
+            {
                 app.borrow().send(Command::NewChannel(new));
             }
         }
@@ -3487,6 +3496,13 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
             a.set_speak(on);
         }
         ID_ACCOUNT => settings::account_dialog(app),
+        ID_ACCOUNT_KEEP => {
+            if app.borrow().logged_in() {
+                settings::account_dialog_at(app, settings::account_page::HISTORY);
+            } else {
+                app.borrow_mut().say("Log in first.");
+            }
+        }
         ID_SETTINGS => settings::settings_dialog(app),
         ID_CONVERSATION_SWITCHES => settings::conversation_dialog(app),
         ID_DEAFEN => {
@@ -3586,7 +3602,7 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
                 a.say("Log in first.");
             }
         }
-        ID_NUDGE | ID_PLAY_MISSED | ID_KEEP | ID_CLEAR_HISTORY => {
+        ID_NUDGE | ID_PLAY_MISSED | ID_CLEAR_HISTORY => {
             let selected = app.borrow().selected().map(Item::target);
             let Some(target) = selected else {
                 app.borrow_mut().say("Select a conversation first.");
@@ -3595,15 +3611,6 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
             match id {
                 ID_NUDGE => app.borrow().send(Command::Nudge(target)),
                 ID_PLAY_MISSED => app.borrow().send(Command::PlayMissed(target)),
-                ID_KEEP => {
-                    if let Target::Channel(_) = target {
-                        app.borrow_mut().say(
-                            "A channel's staff decide how long it is kept: see Channel, Channel settings.",
-                        );
-                    } else if let Some(r) = retention_dialog(&frame, engine::target_name(&target)) {
-                        app.borrow().send(Command::SetRetention(target, r));
-                    }
-                }
                 _ => {
                     let question = format!(
                         "Delete the history of {} from this computer? What the server still keeps can be fetched again.",
@@ -3875,7 +3882,17 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             "Allow any server",
         )
         .then_some(Moderate::AnyServer),
-        ID_CH_KEEP => retention_dialog(frame, &channel).map(Moderate::History),
+        ID_CH_KEEP => {
+            let (now, most) = {
+                let a = app.borrow();
+                let target = Target::Channel(channel.clone());
+                (
+                    a.retention.get(&target).copied().unwrap_or(Retention::ANY),
+                    a.keep.1,
+                )
+            };
+            retention_dialog(frame, &channel, now, most).map(Moderate::History)
+        }
         ID_CH_QUALITY => {
             // Only the qualities the channel's server allows are offered.
             let most = app
@@ -4047,13 +4064,20 @@ fn quality_dialog(
     }))
 }
 
-fn retention_dialog(frame: &dyn WxWidget, name: &str) -> Option<Retention> {
-    let presets = engine::KEEP_CHOICES;
-    let choices: Vec<String> = presets.iter().map(|c| c.label.to_string()).collect();
+/// Asks a channel's **Keep on the server for**, starting on what it is
+/// `now`, offering only what the server keeps at most.
+fn retention_dialog(
+    frame: &dyn WxWidget,
+    name: &str,
+    now: Retention,
+    most: Retention,
+) -> Option<Retention> {
+    let (labels, values, at) = settings::keep_offer(now, most);
     let question = format!(
-        "How long the server keeps {name}'s messages and voice for members who are offline. For a contact, the shorter of your two choices counts."
+        "How long the server keeps {name}'s messages and voice messages for members who are away. Each member's own Keep on the server for still applies."
     );
-    choose(frame, &question, "Server history", &choices, 2).map(|i| presets[i].keep)
+    let i = choose(frame, &question, "Keep on the server for", &labels, at)?;
+    values.get(i).copied().flatten()
 }
 
 /// A command from the history list's menu, for its selected item.
@@ -5441,11 +5465,6 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "Compare safety words with the selected contact",
         )
         .append_item(
-            ID_KEEP,
-            "Server his&tory...",
-            "How long the server keeps the selected contact's messages and voice",
-        )
-        .append_item(
             ID_CLEAR_HISTORY,
             "Clear &history...",
             "Delete the selected conversation's history from this computer",
@@ -6419,6 +6438,7 @@ fn main() {
             local_domain: String::new(),
             play_missed: false,
             keep: (Retention::ANY, Retention::ANY),
+            retention: std::collections::HashMap::new(),
             talking: false,
             engine_talking: false,
             talk_scripted: false,

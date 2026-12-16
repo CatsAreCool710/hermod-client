@@ -17,7 +17,9 @@ use hermod_core::history::Limits;
 use hermod_core::logs;
 use hermod_core::sound_styles::{self, SoundStyle};
 use hermod_core::sounds;
-use hermod_proto::{Availability, MAX_DISPLAY_NAME, MAX_STATUS_MESSAGE, SortOrder, Status, Target};
+use hermod_proto::{
+    Availability, MAX_DISPLAY_NAME, MAX_STATUS_MESSAGE, Retention, SortOrder, Status, Target,
+};
 use wxdragon::prelude::*;
 
 use crate::{App, GAP, Item, Shared, action};
@@ -166,6 +168,11 @@ impl Paged {
     /// on OK and on Apply; OK closes it only if `apply` says all was
     /// taken. The tabs start with the focus.
     fn run(self, apply: impl Fn() -> bool + 'static) {
+        self.run_at(0, apply);
+    }
+
+    /// As [`Paged::run`], starting on page `start`.
+    fn run_at(self, start: usize, apply: impl Fn() -> bool + 'static) {
         let gap = self.dialog.from_dip_int(GAP);
         for (panel, sizer) in self.pages {
             panel.set_sizer_and_fit(sizer, true);
@@ -206,15 +213,57 @@ impl Paged {
                 apply();
             });
         }
+        if start > 0 {
+            self.tabs.set_selection(start);
+        }
         self.tabs.set_focus();
         self.dialog.show_modal();
         self.dialog.destroy();
     }
 }
 
+/// The Account dialog's pages, in order.
+pub(crate) mod account_page {
+    pub(crate) const PROFILE: usize = 0;
+    pub(crate) const INVITES: usize = 1;
+    pub(crate) const SECURITY: usize = 2;
+    pub(crate) const DEVICES: usize = 3;
+    pub(crate) const LISTS: usize = 4;
+    pub(crate) const HISTORY: usize = 5;
+    pub(crate) const PRIVACY: usize = 6;
+}
+
+/// A **Keep on the server for** choice's labels and what each sets: the
+/// choices within `most`, what the server keeps at most, and the setting
+/// as it is now if it is none of them (`None`: left as it is); and which
+/// is `now`.
+pub(crate) fn keep_offer(
+    now: Retention,
+    most: Retention,
+) -> (Vec<String>, Vec<Option<Retention>>, usize) {
+    let choices = engine::keep_choices(most);
+    let mut labels: Vec<String> = choices.iter().map(|c| c.label.to_string()).collect();
+    let mut values: Vec<Option<Retention>> = choices.iter().map(|c| Some(c.keep)).collect();
+    let at = match choices.iter().position(|c| c.keep == now) {
+        Some(i) => i,
+        None => {
+            // Set otherwise, such as by an older choice: shown as it is.
+            labels.push(engine::keep_label(&now));
+            values.push(None);
+            labels.len() - 1
+        }
+    };
+    (labels, values, at)
+}
+
 /// File, Account: what the account shows of you and what it does on every
 /// device, and its security.
 pub(crate) fn account_dialog(app: &Shared) {
+    account_dialog_at(app, account_page::PROFILE);
+}
+
+/// File, Account, opened on page `start` of [`account_page`].
+pub(crate) fn account_dialog_at(app: &Shared, start: usize) {
     let (frame, logged_in, name, status, auto_join, invites_from, web, unlinked) = {
         let a = app.borrow();
         (
@@ -245,14 +294,14 @@ pub(crate) fn account_dialog(app: &Shared) {
             "Security",
             "Keys and devices",
             "Lists",
+            "History on the server",
             "Privacy",
         ],
     );
-    paged.text(
-        0,
+    paged.text(account_page::PROFILE,
         "Your display name and status message are encrypted with your profile key, which only your contacts and the members of your conversations have: the server sees only your address.",
     );
-    let display = paged.field(0, "&Display name", &name);
+    let display = paged.field(account_page::PROFILE, "&Display name", &name);
     let status_names: Vec<&str> = AVAILABILITIES
         .iter()
         .map(|a| availability_name(*a))
@@ -261,59 +310,96 @@ pub(crate) fn account_dialog(app: &Shared) {
         .iter()
         .position(|a| *a == status.availability)
         .unwrap_or(0);
-    let availability = paged.choice(0, "&Status", &status_names, at);
-    paged.text(0, INVISIBLE_HIDES);
-    let message = paged.field(0, "Status &message", &status.message);
+    let availability = paged.choice(account_page::PROFILE, "&Status", &status_names, at);
+    paged.text(account_page::PROFILE, INVISIBLE_HIDES);
+    let message = paged.field(account_page::PROFILE, "Status &message", &status.message);
 
     let auto = paged.check(
-        1,
+        account_page::INVITES,
         "&Auto-join channels when a verified contact invites you",
         auto_join,
     );
-    paged.text(
-        1,
+    paged.text(account_page::INVITES,
         "Otherwise each invite waits in Conversations, Invites and requests, for you to join or decline it.",
     );
-    paged.command(1, "Invites &waiting...", app, crate::ID_INVITATIONS);
+    paged.command(
+        account_page::INVITES,
+        "Invites &waiting...",
+        app,
+        crate::ID_INVITATIONS,
+    );
     let from_labels: Vec<&str> = InvitesFrom::ALL.iter().map(|from| from.label()).collect();
     let from_at = InvitesFrom::ALL
         .iter()
         .position(|from| *from == invites_from)
         .unwrap_or(0);
     let from = paged.choice(
-        1,
+        account_page::INVITES,
         "&Take contact requests and channel invites from",
         &from_labels,
         from_at,
     );
-    paged.text(
-        1,
+    paged.text(account_page::INVITES,
         "Requests and invites from anyone else are dropped, and their senders are not told. With My contacts, no contact request reaches you.",
     );
-    paged.text(
-        1,
+    paged.text(account_page::INVITES,
         "A contact link lets whoever holds it send you a contact request, whatever you take requests from.",
     );
-    paged.command(1, "S&hare a contact link...", app, crate::ID_CONTACT_LINK);
-    paged.command(1, "Contact lin&ks...", app, crate::ID_CONTACT_LINKS);
-    paged.command(1, "&Blocked people and servers...", app, crate::ID_BLOCKED);
-
-    paged.command(2, "Change pass&word...", app, crate::ID_CHANGE_PASSWORD);
     paged.command(
-        2,
+        account_page::INVITES,
+        "S&hare a contact link...",
+        app,
+        crate::ID_CONTACT_LINK,
+    );
+    paged.command(
+        account_page::INVITES,
+        "Contact lin&ks...",
+        app,
+        crate::ID_CONTACT_LINKS,
+    );
+    paged.command(
+        account_page::INVITES,
+        "&Blocked people and servers...",
+        app,
+        crate::ID_BLOCKED,
+    );
+
+    paged.command(
+        account_page::SECURITY,
+        "Change pass&word...",
+        app,
+        crate::ID_CHANGE_PASSWORD,
+    );
+    paged.command(
+        account_page::SECURITY,
         "Authenticator app, backup codes and pass&keys...",
         app,
         crate::ID_SECURITY,
     );
     if web {
-        paged.command(2, "Open my account &page", app, crate::ID_ACCOUNT_PAGE);
+        paged.command(
+            account_page::SECURITY,
+            "Open my account &page",
+            app,
+            crate::ID_ACCOUNT_PAGE,
+        );
     }
 
-    paged.command(3, "De&vices...", app, crate::ID_DEVICES);
-    paged.command(3, "&Link a device...", app, crate::ID_LINK_DEVICE);
-    paged.command(3, "Create a new &recovery key...", app, crate::ID_RECOVERY);
+    paged.command(account_page::DEVICES, "De&vices...", app, crate::ID_DEVICES);
     paged.command(
-        3,
+        account_page::DEVICES,
+        "&Link a device...",
+        app,
+        crate::ID_LINK_DEVICE,
+    );
+    paged.command(
+        account_page::DEVICES,
+        "Create a new &recovery key...",
+        app,
+        crate::ID_RECOVERY,
+    );
+    paged.command(
+        account_page::DEVICES,
         "C&hange keys and unlink other devices...",
         app,
         crate::ID_CHANGE_KEYS,
@@ -321,14 +407,19 @@ pub(crate) fn account_dialog(app: &Shared) {
     // Only for a device not linked yet: a linked one changes its keys
     // above instead, keeping the lists.
     if unlinked {
-        paged.command(3, "&Start over with new keys...", app, crate::ID_START_OVER);
+        paged.command(
+            account_page::DEVICES,
+            "&Start over with new keys...",
+            app,
+            crate::ID_START_OVER,
+        );
     }
 
     let sort_now = app.borrow().sort;
     let sort_names: Vec<String> = SortOrder::ALL.iter().map(|o| sort_name(*o)).collect();
     let sort_names: Vec<&str> = sort_names.iter().map(String::as_str).collect();
     let sort = paged.choice(
-        4,
+        account_page::LISTS,
         "&Sort conversations",
         &sort_names,
         SortOrder::ALL
@@ -336,30 +427,60 @@ pub(crate) fn account_dialog(app: &Shared) {
             .position(|o| *o == sort_now)
             .unwrap_or(0),
     );
-    paged.text(
-        4,
+    paged.text(account_page::LISTS,
         "Pinned conversations come first, then the rest in this order, on every device of your account. A computer can have its own order, in File, Settings, Lists. Pin a conversation with Ctrl+Shift+T.",
     );
 
+    // The account's, on every device: it offers no more than the
+    // server keeps.
+    let (keep_now, keep_most) = app.borrow().keep;
+    let (keep_labels, keep_values, keep_at) = keep_offer(keep_now, keep_most);
+    let keep_label_refs: Vec<&str> = keep_labels.iter().map(String::as_str).collect();
+    let keep = paged.choice(
+        account_page::HISTORY,
+        "&Keep on the server for",
+        &keep_label_refs,
+        keep_at,
+    );
+    paged.text(account_page::HISTORY, engine::KEEP_HELP);
     paged.text(
-        5,
+        account_page::HISTORY,
+        &format!(
+            "The most your server keeps: {}.",
+            engine::describe_retention(&keep_most)
+        ),
+    );
+
+    paged.text(
+        account_page::PRIVACY,
         "A local account is known to your server only. Other servers are told nothing about it, not even that it exists. It cannot add contacts on other servers or be in a channel that other servers can reach. Your contacts on other servers stay in your list and cannot be reached.",
     );
-    let local_check = paged.check(5, "&Local to this server", local);
+    let local_check = paged.check(account_page::PRIVACY, "&Local to this server", local);
     if local_locked {
         // Only the server's admins change it back.
         local_check.enable(false);
     }
-    paged.text(5, &local_words(&local_domain, local, local_locked));
+    paged.text(
+        account_page::PRIVACY,
+        &local_words(&local_domain, local, local_locked),
+    );
 
     let app = app.clone();
-    paged.run(move || {
+    paged.run_at(start, move || {
         if let Some(order) = sort
             .get_selection()
             .and_then(|n| SortOrder::ALL.get(n as usize).copied())
             && order != app.borrow().sort
         {
             app.borrow().send(Command::SetSort(order));
+        }
+        // The server answers on every device, and this app says it then.
+        if let Some(wanted) = keep
+            .get_selection()
+            .and_then(|i| keep_values.get(i as usize).copied().flatten())
+            .filter(|k| *k != app.borrow().keep.0)
+        {
+            app.borrow().send(Command::SetKeep(wanted));
         }
         let mut a = app.borrow_mut();
         let name = display.get_value().trim().to_string();
@@ -469,7 +590,7 @@ pub(crate) fn settings_dialog(app: &Shared) {
             "Sounds",
             "Speech",
             "Notifications",
-            "History",
+            "History on this device",
             "Scripting",
             "Diagnostics",
             "Lists",
@@ -550,7 +671,7 @@ pub(crate) fn settings_dialog(app: &Shared) {
 
     paged.text(
         6,
-        "How much this computer saves of your conversations. Older items go first when a limit is reached.",
+        "On this device only: how much it saves of your conversations. Older items go first when a limit is reached. There is no time limit: what the server keeps does not change what this device keeps.",
     );
     let texts = paged.number(
         6,
@@ -571,29 +692,17 @@ pub(crate) fn settings_dialog(app: &Shared) {
         100_000,
     );
     paged.command(6, "C&lear all history...", app, crate::ID_CLEAR_ALL_HISTORY);
-    // The account's, on every device: it changes only while logged in,
-    // and offers no more than the server keeps.
-    let (keep_now, keep_most) = app.borrow().keep;
-    let keep_choices = engine::keep_choices(keep_most);
-    let mut keep_labels: Vec<String> = keep_choices.iter().map(|c| c.label.to_string()).collect();
-    let keep_at = keep_choices.iter().position(|c| c.keep == keep_now);
-    if keep_at.is_none() {
-        // Set otherwise, such as by an older choice: shown as it is.
-        keep_labels.push(engine::keep_label(&keep_now));
-    }
-    let keep_label_refs: Vec<&str> = keep_labels.iter().map(String::as_str).collect();
-    let keep = paged.choice(
+    // The account's: kept in Account, History on the server, and only
+    // opened from here.
+    let keep_now = app.borrow().keep.0;
+    paged.command(
         6,
-        "&Keep my history for",
-        &keep_label_refs,
-        keep_at.unwrap_or(keep_labels.len() - 1),
-    );
-    if !logged_in {
-        keep.enable(false);
-    }
-    paged.text(
-        6,
-        "Keep my history for is kept with your account, for every device you use. It is how long your server keeps your messages and voice messages in every conversation, for when you are away. A conversation's own setting may keep less. The default is As long as the server allows.",
+        &format!(
+            "&Keep on the server for, for your account: {}. Change...",
+            engine::keep_label(&keep_now)
+        ),
+        app,
+        crate::ID_ACCOUNT_KEEP,
     );
 
     let scripting = paged.check(
@@ -668,14 +777,6 @@ pub(crate) fn settings_dialog(app: &Shared) {
         let mut a = app.borrow_mut();
         if a.logged_in() && play_missed.get_value() != a.play_missed {
             a.send(Command::SetPlayMissed(play_missed.get_value()));
-        }
-        // The server answers on every device, and this app says it then.
-        if let Some(wanted) = keep
-            .get_selection()
-            .and_then(|i| keep_choices.get(i as usize))
-            .filter(|c| a.logged_in() && c.keep != a.keep.0)
-        {
-            a.send(Command::SetKeep(wanted.keep));
         }
         #[cfg(any(windows, target_os = "linux"))]
         {
@@ -1687,6 +1788,57 @@ pub(crate) fn conversation_dialog(app: &Shared) {
         }))
         .build();
     sizer.add(&read, 0, SizerFlag::Expand | SizerFlag::All, gap);
+    // Keep on the server for: a contact's own, or a channel's, which its
+    // Admins set and everyone sees.
+    let (keep_now, keep_most) = {
+        let a = app.borrow();
+        let now = a.retention.get(&target).copied().unwrap_or(Retention::ANY);
+        (now, a.keep.1)
+    };
+    let may_keep = match &item {
+        Item::Contact(_) => true,
+        Item::Channel(c) => c.level >= Some(hermod_proto::moderation::Level::Admin),
+    };
+    let keep = if may_keep {
+        let (labels, values, at) = keep_offer(keep_now, keep_most);
+        let label = StaticText::builder(&dialog)
+            .with_label("&Keep on the server for")
+            .build();
+        sizer.add(
+            &label,
+            0,
+            SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+            gap,
+        );
+        let choice = Choice::builder(&dialog)
+            .with_choices(labels)
+            .with_selection(Some(at as u32))
+            .build();
+        sizer.add(&choice, 0, SizerFlag::Expand | SizerFlag::All, gap);
+        Some((choice, values))
+    } else {
+        // Read only, as a line in the tab order's way: a read-only box.
+        let label = StaticText::builder(&dialog)
+            .with_label("&Keep on the server for, set by the channel's Admins")
+            .build();
+        sizer.add(
+            &label,
+            0,
+            SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
+            gap,
+        );
+        let shown = TextCtrl::builder(&dialog)
+            .with_style(TextCtrlStyle::ReadOnly)
+            .build();
+        shown.set_value(&engine::keep_label(&keep_now));
+        sizer.add(&shown, 0, SizerFlag::Expand | SizerFlag::All, gap);
+        None
+    };
+    let help = StaticText::builder(&dialog)
+        .with_label(engine::CONVERSATION_KEEP_HELP)
+        .build();
+    help.wrap(dialog.from_dip_int(PAGE_WIDTH));
+    sizer.add(&help, 0, SizerFlag::Expand | SizerFlag::All, gap);
     let row = BoxSizer::builder(Orientation::Horizontal).build();
     let ok = Button::builder(&dialog)
         .with_id(ID_OK)
@@ -1729,6 +1881,15 @@ pub(crate) fn conversation_dialog(app: &Shared) {
         };
         if wanted != read_aloud {
             a.send(Command::SetReadAloud(target.clone(), wanted));
+        }
+        if let Some(wanted) = keep
+            .as_ref()
+            .and_then(|(c, values)| c.get_selection().and_then(|i| values.get(i as usize)))
+            .copied()
+            .flatten()
+            .filter(|k| *k != keep_now)
+        {
+            a.send(Command::SetRetention(target.clone(), wanted));
         }
         let chosen = u16::try_from(volume_slider.value().max(0)).unwrap_or(100);
         let everywhere = applies.is_some_and(|c| c.get_selection() == Some(0));

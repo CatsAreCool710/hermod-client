@@ -12,7 +12,7 @@ Hermod keeps two kinds of settings:
   encrypted account storage: your display name, status and status
   message, **Auto-join channels when a verified contact invites you**,
   whose contact requests and channel invites reach you, whether the
-  account is local to your server, **Keep my history for**, **Play missed
+  account is local to your server, **Keep on the server for**, **Play missed
   voice messages from contacts when you come back**, how the lists are
   sorted, how you listen to your channels, which channels are
   disconnected, channel nicknames, and each conversation's pin, **Mute
@@ -54,7 +54,7 @@ clients](terminal-clients.md#settings).
 | `auto-join` | account | `on` or `off`: join channels by yourself when a verified contact invites you. `off` to start with |
 | `play-missed` | account | `on` or `off`: play the voice messages from contacts that you missed when the app connects again. `off` to start with. See [playing what you missed when you come back](#playing-what-you-missed-when-you-come-back) |
 | `invites-from` | account | `anyone` (to start with), `server` or `contacts`: whose contact requests and channel invites reach you. See [people on other servers](other-servers.md#whose-requests-and-invites-reach-you) |
-| `keep-history` | account | `all` (to start with, as long as the server allows), `month`, `week`, `day` or `none`: **Keep my history for**, how long your server keeps your messages and voice messages in every conversation. Only the choices within what your server keeps are taken. `history mine` reads and sets it too. See [how long your server keeps your history](#how-long-your-server-keeps-your-history) |
+| `keep-on-server` | account | `all` (to start with, as long as the server allows), `month`, `week`, `day` or `none`: **Keep on the server for**, how long your server keeps your messages and voice messages for your devices to catch up. Only the choices within what your server keeps are taken. `account keep` reads and sets it too. Its old name, `keep-history`, still works. See [Keep on the server for](#keep-on-the-server-for) |
 | `local-account` | account | `on` or `off`: make the account local to your server. `off` to start with, unless the server starts new accounts as local. The app asks before it leaves channels. If the server's Admins set it, only they can change it. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server) |
 | `sort` | account | `added` (to start with), `name`, `online` or `recent` |
 | `sort-here` | this computer | `added`, `name`, `online` or `recent`, or `account` (to start with) |
@@ -108,28 +108,50 @@ off in Lobby`; `channel mute` and `channel unmute` also take the name
 straight after. For another contact, put the name last, as in `contact
 voice off Kim`.
 
-## How long your server keeps your history
+## Keep on the server for
 
-Your server keeps messages and voice messages for when you are away. How
-long is the shortest of three: what the server keeps at most, the
-conversation's own setting, and your own, **Keep my history for**.
+Your server keeps messages and voice messages so that your devices can
+catch up on what came while they were away. How long is the shortest of
+three: what the server keeps at most, the conversation's own **Keep on
+the server for**, and your account's, **Keep on the server for**.
 
-**Keep my history for** belongs to your account, so it holds on every
-device. It is **As long as the server allows** to start with. The other
-choices are **A month of messages, a day of voice**, **A week of
-messages, a day of voice**, **A day of messages, an hour of voice** and
-**Keep no history**. An app offers only the choices within what your
-server keeps. When you change it, every device of your account says so,
-as in "Keep my history for is now: A week of messages, a day of voice."
+Your devices keep their own history up to their **History on this
+device** limits, whatever the server keeps: 10,000 messages and 1,000
+voice messages per conversation, and 200 MB in all, to start with, with
+no time limit.
+
+Your account's **Keep on the server for** holds on every device. It is
+**As long as the server allows** to start with. The other choices are
+**A month of messages, a day of voice**, **A week of messages, a day of
+voice**, **A day of messages, an hour of voice** and **Nothing**. An app
+offers only the choices within what your server keeps. When you change
+it, every device of your account says so, as in "Keep on the server for
+is now: A week of messages, a day of voice."
 
 It also caps what you are handed when you join a channel, or a new
 device of yours joins a conversation: a member's device hands you the
 history the channel gives newcomers, and your device keeps no more of
-it than **Keep my history for** allows.
+it than **Keep on the server for** allows.
 
-- In the desktop app, it is in **Settings** > **History**.
-- In the terminal clients, `history mine` says it, and `history mine
-  week` changes it. `settings set keep-history week` does the same.
+- In the desktop app, it is in **Account** > **History on the server**.
+  **Settings** > **History on this device** names it, with a button that
+  opens it.
+- In the terminal clients, `account keep` says it, and `account keep
+  week` changes it. `history mine` and `settings set keep-on-server week`
+  do the same.
+
+A conversation has its own **Keep on the server for**, with the same
+choices, only those within what your server keeps. For a contact, the
+shorter of your two choices counts. A channel's is set by its Admins.
+
+- In the desktop app: the conversation's **Conversation settings...**,
+  which shows it read only for a channel unless you are one of its
+  Admins; **Channel settings...** > **Keep on the server for...**; and
+  **New channel...**.
+- In the terminal clients: `contact keep [NAME] week` (or `none`, `day`,
+  `month`, `all`, or days of messages and hours of voice, as in `contact
+  keep Sam 7 24`), and `channel keep` for a channel's Admins.
+  `history keep` does the same for either.
 
 ## Your profile
 

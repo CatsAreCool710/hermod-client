@@ -73,8 +73,8 @@ pub const SETTINGS: &[Setting] = &[
         account: true,
     },
     Setting {
-        name: "keep-history",
-        about: "Keep my history for: how long your server keeps your messages and voice messages in every conversation, for when you are away. A conversation's own setting may keep less. All keeps them as long as the server allows, the default.",
+        name: "keep-on-server",
+        about: "Keep on the server for: how long your server keeps your messages and voice messages, so that your devices can catch up on what came while they were away, and a new device of yours can take on history. Your devices keep their own history up to their history limits, whatever this is set to. A conversation's own setting may keep less. All keeps them as long as the server allows, the default.",
         values: "all, month, week, day or none, within what your server keeps",
         account: true,
     },
@@ -253,7 +253,7 @@ pub struct Values {
     /// Whether the account is local to its server, as the server last
     /// said: asking to change it does not change this.
     pub local_account: bool,
-    /// Keep my history for, as the server last said ([`Event::Keep`]).
+    /// Keep on the server for, as the server last said ([`Event::Keep`]).
     ///
     /// [`Event::Keep`]: crate::engine::Event::Keep
     pub keep: Retention,
@@ -304,8 +304,16 @@ pub enum Change {
     Log(Level),
 }
 
+/// Names a setting had before, still taken: scripts may use them.
+const OLD_NAMES: &[(&str, &str)] = &[("keep-history", "keep-on-server")];
+
 fn find(name: &str) -> Result<&'static Setting, String> {
     let name = name.trim().to_lowercase().replace('_', "-");
+    let name = OLD_NAMES
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map_or(name.as_str(), |(_, new)| new)
+        .to_string();
     SETTINGS
         .iter()
         .find(|s| s.name == name)
@@ -404,7 +412,7 @@ impl Values {
             "play-missed" => shown(self.play_missed).into(),
             "invites-from" => self.invites_from.name().into(),
             "local-account" => shown(self.local_account).into(),
-            "keep-history" => crate::engine::KEEP_CHOICES
+            "keep-on-server" => crate::engine::KEEP_CHOICES
                 .iter()
                 .find(|c| c.keep == self.keep)
                 .map_or_else(
@@ -496,7 +504,7 @@ impl Values {
                 self.display_name = name.clone();
                 Change::Engine(Command::SetDisplayName(name))
             }
-            "keep-history" => {
+            "keep-on-server" => {
                 let word = value.trim().to_lowercase();
                 let Some(choice) = crate::engine::KEEP_CHOICES.iter().find(|c| c.word == word)
                 else {

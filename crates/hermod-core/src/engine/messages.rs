@@ -1297,6 +1297,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.emit(Event::Retention {
             conversation,
             retention,
+            changed: true,
         });
     }
 
@@ -1560,7 +1561,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
-    /// **Keep my history for**: how long the server keeps this account's
+    /// **Keep on the server for**: how long the server keeps this account's
     /// history. A choice past what the server keeps at most is not sent.
     pub(super) fn set_keep(&mut self, keep: Retention) -> Vec<Out> {
         let most = self.server_retention;

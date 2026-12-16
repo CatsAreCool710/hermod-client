@@ -1066,7 +1066,7 @@ pub fn password_changed_words() -> String {
     engine::PASSWORD_CHANGED.into()
 }
 
-/// One choice of **Keep my history for**.
+/// One choice of **Keep on the server for**.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct KeepChoiceInfo {
     /// What it is, for the user.
@@ -1075,7 +1075,7 @@ pub struct KeepChoiceInfo {
     pub keep: String,
 }
 
-/// The choices of **Keep my history for**, shortest first, within
+/// The choices of **Keep on the server for**, shortest first, within
 /// `most_json`, the `most` of a `Keep` event: the most the server keeps.
 /// The last, as long as the server allows, is the default. None for JSON
 /// that is not a retention.
@@ -1093,7 +1093,7 @@ pub fn keep_choices(most_json: String) -> Vec<KeepChoiceInfo> {
         .collect()
 }
 
-/// What **Keep my history for** is set to, for the user, from the `keep`
+/// What **Keep on the server for** is set to, for the user, from the `keep`
 /// of a `Keep` event; with `changed`, the sentence to say. Empty for JSON
 /// that is not a retention.
 #[uniffi::export]
@@ -1264,7 +1264,7 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Keep no history",
+                "Nothing",
                 "A day of messages, an hour of voice",
                 "A week of messages, a day of voice",
                 "As long as the server allows"
@@ -1274,7 +1274,7 @@ mod tests {
         let none = &keep_choices(week.into())[0];
         assert_eq!(
             keep_words(none.keep.clone(), true),
-            "Keep my history for is now: Keep no history."
+            "Keep on the server for is now: Nothing."
         );
         assert_eq!(
             password_changed_words(),

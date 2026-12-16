@@ -380,10 +380,11 @@ these commands.
 | `history emoji WORDS` | Lists the emoji whose names have the words, such as `history emoji thumbs up`, each with its short codes. A short code such as `:thumbsup:` becomes its emoji in messages and reactions; emoji typed or pasted in work as they are. |
 | `history clear [NAME]` | Deletes a conversation's history from this computer, after asking. |
 | `history clear all` | Deletes every conversation's history from this computer, after asking. |
-| `history keep [NAME] DAYS HOURS` | Sets how long the server keeps a conversation's messages (days) and voice messages (hours). |
+| `history keep [NAME] none`, `day`, `week`, `month` or `all` | Sets a conversation's **Keep on the server for**: how long the server keeps its messages and voice messages. `contact keep` and `channel keep` do the same. |
+| `history keep [NAME] DAYS HOURS` | The same in days of messages and hours of voice messages. |
 | `history keep [NAME] off` | Has the server keep none of it. |
-| `history mine` | Says **Keep my history for**: how long your server keeps your messages and voice messages in every conversation. |
-| `history mine all`, `month`, `week`, `day` or `none` | Changes **Keep my history for**, on every device of your account. `all`, as long as the server allows, is the default. Only the choices within what your server keeps are taken. `settings set keep-history` does the same. See [how long your server keeps your history](settings.md#how-long-your-server-keeps-your-history). |
+| `account keep` | Says your account's **Keep on the server for**: how long your server keeps your messages and voice messages, for your devices to catch up. `history mine` does the same. |
+| `account keep all`, `month`, `week`, `day` or `none` | Changes it, on every device of your account. `all`, as long as the server allows, is the default. Only the choices within what your server keeps are taken. `history mine` and `settings set keep-on-server` do the same. See [Keep on the server for](settings.md#keep-on-the-server-for). |
 
 Every place N goes, `last` may go instead: the newest message from
 someone else in the history shown.
@@ -708,6 +709,7 @@ full](desktop-app.md#the-public-list-and-asking-to-join).
 | `contact pin [NAME]`, `contact unpin [NAME]` | Keeps them at the top of the lists, or not, on every device of your account. |
 | `contact pin here [NAME]`, `contact unpin here [NAME]` | The same on this computer only. |
 | `contact pin here account [NAME]` | Follows the account's pin again. `same` works in place of `account`. |
+| `contact keep [NAME] none`, `day`, `week`, `month` or `all` | Sets how long the server keeps your conversation's messages and voice messages for whichever of you is away; the shorter of your two choices counts. Days of messages and hours of voice, as in `contact keep Sam 7 24`, also work. |
 
 Requests and blocking have commands of their own, without `contact` in
 front:

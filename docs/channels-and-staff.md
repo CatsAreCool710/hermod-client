@@ -59,10 +59,12 @@ under the list of a channel section, opens **New channel**:
   a public channel is open to other servers, and a local one is not.
 - **Talk time limit**: **The server's limit** (to start with), or 15
   seconds, 30 seconds, 1 minute, 2 minutes or 5 minutes.
-- **History kept on the server for offline members**: **The server's
-  default** (to start with), **Keep no history**, **A day of messages, an
-  hour of voice**, **A week of messages, a day of voice**, **A month of
-  messages, a day of voice**, or **As long as the server allows**.
+- **Keep on the server for**: how long the server keeps the channel's
+  messages and voice messages for members who are away. **The server's
+  default** (to start with), **Nothing**, **A day of messages, an hour of voice**, **A week of
+  messages, a day of voice**, **A month of messages, a day of voice**, or
+  **As long as the server allows**, only those within what your server
+  keeps.
 - **Welcome message for people who join, if any**: empty to start with.
 - **Invite these contacts**: your contacts, to check the ones to invite.
   None is checked to start with. It is there only if you have contacts.
@@ -249,10 +251,12 @@ Then these buttons, each only for the levels shown, and **Done**:
   guest pass no longer ends.
 - **Talk time limit...** (Admins): how long one person can talk at a
   time, in seconds; 0 uses the server's limit. It is 0 to start with.
-- **Server history...** (Admins): how long the server keeps the channel's
-  messages and voice for members who are offline, with the same choices
-  as for a contact. A channel follows the server's default to start
-  with.
+- **Keep on the server for...** (Admins): how long the server keeps the
+  channel's messages and voice messages for members who are away, with
+  the same choices as for a contact, only those within what your server
+  keeps. It opens on the channel's setting now. A channel follows the
+  server's default to start with. Every member sees it in **Conversation
+  settings**.
 - **History for newcomers...** (Admins): how far back people who join
   can read and hear: **Nothing from before they join**, **The last
   hour**, **The last day**, **The last week**, or **All the history the

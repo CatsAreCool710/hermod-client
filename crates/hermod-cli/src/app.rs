@@ -228,7 +228,7 @@ pub(crate) struct State {
     pub(crate) auto_join: bool,
     /// The account is local to its server, as the server last said.
     pub(crate) local_account: bool,
-    /// Keep my history for, and the most the server keeps, as the server
+    /// Keep on the server for, and the most the server keeps, as the server
     /// last said.
     pub(crate) keep: hermod_proto::Retention,
     pub(crate) keep_most: hermod_proto::Retention,

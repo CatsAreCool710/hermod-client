@@ -1628,7 +1628,7 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
             crate::ID_CH_LIMIT,
         ));
         actions.push((
-            button(&dialog, &row, "Server &history..."),
+            button(&dialog, &row, "Keep on t&he server for..."),
             crate::ID_CH_KEEP,
         ));
         actions.push((
