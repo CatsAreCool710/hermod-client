@@ -139,6 +139,9 @@ pub fn allowed(command: &Command) -> bool {
             | Command::Motd
             | Command::StopPlaying
             | Command::MarkHeard { .. }
+            | Command::MarkRead(_)
+            | Command::UndoMark
+            | Command::ReadItem { .. }
             | Command::DeleteItem { .. }
             | Command::React { .. }
             | Command::SetIdle(_)
@@ -441,6 +444,7 @@ impl State {
             Event::LocalAccount { .. } => "4 local account",
             Event::PlayMissed(_) => "4 play missed",
             Event::Missed(_) => "5 missed",
+            Event::Unread(_) => "5 unread",
             Event::Talking { .. } => "6 talking",
             Event::TalkTargets { .. } => "6 targets",
             Event::Listening { .. } => "6 listening",

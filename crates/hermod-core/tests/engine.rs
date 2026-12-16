@@ -3398,15 +3398,9 @@ async fn caught_up(
 }
 
 /// A voice message heard live on one of the account's devices is not
-/// missed: the phone, connecting later, must not call it missed. It does:
-/// whether a turn was heard is this device's own (`heard` in its
-/// history), and a stored turn this device has no copy of is kept as
-/// missed (`stored_turn` in engine/messages.rs), whoever heard it where.
-/// So every conversation talked in while the phone was away says it has
-/// missed voice messages when the phone connects, on Android as on the
-/// desktop, whichever device was the one away.
+/// missed: the phone, connecting later, does not call it missed. The
+/// laptop's read marks say it was heard.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "bug: heard is kept per device, so a turn heard on the laptop is missed on the phone"]
 async fn a_turn_heard_on_another_device_is_not_missed_on_this_one() {
     let server = start_server().await;
     let dir = tempfile::tempdir().unwrap();
@@ -3425,6 +3419,10 @@ async fn a_turn_heard_on_another_device_is_not_missed_on_this_one() {
         })
         .await;
     assert!(laptop.played().iter().any(|p| p == "frame 1"));
+    // The laptop goes to the background: what it heard is saved at once,
+    // not after the 10 seconds it otherwise gathers changes for.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    laptop.send(Command::Background(true));
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     // The phone connects: Kim's turn comes from the server's store.
@@ -3464,6 +3462,172 @@ async fn a_turn_heard_on_another_device_is_not_missed_on_this_one() {
     );
     assert!(said.is_empty(), "{said:?}");
     assert!(counted.is_empty(), "{counted:?}");
+}
+
+fn unread_is(e: &Event, of: &Target, n: u32) -> bool {
+    match e {
+        Event::Unread(counts) => counts.iter().find(|(t, _)| t == of).map_or(0, |(_, c)| *c) == n,
+        _ => false,
+    }
+}
+
+fn missed_is(e: &Event, of: &Target, n: u32) -> bool {
+    match e {
+        Event::Missed(counts) => counts.iter().find(|(t, _)| t == of).map_or(0, |(_, c)| *c) == n,
+        _ => false,
+    }
+}
+
+/// What one device of the account hears, reads or marks, the other
+/// follows while connected: missed and unread counts go on both. Mark
+/// all can be undone, and a conversation marked unread is unread on both.
+#[tokio::test(flavor = "multi_thread")]
+async fn read_and_heard_follow_from_one_device_to_the_other() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut laptop = Client::with_keys(&server, "Sam", &dir.path().join("laptop.db")).await;
+    befriend(&mut kim, &mut laptop).await;
+    let mut phone = link_new_device(
+        &server,
+        "Sam",
+        &mut laptop,
+        Some(&dir.path().join("phone.db")),
+    )
+    .await;
+    let to_kim = Target::Contact("Kim".into());
+    let to_sam = Target::Contact("Sam".into());
+    phone
+        .wait_up_to(LOGIN_WAIT, |e| *e == Event::Secured(to_kim.clone()))
+        .await;
+    kim.send(Command::SendMessage {
+        to: to_sam.clone(),
+        text: "hello both".into(),
+        reply_to: None,
+    });
+    for device in [&mut phone, &mut laptop] {
+        device
+            .wait_up_to(LOGIN_WAIT, |e| text_of(e).as_deref() == Some("hello both"))
+            .await;
+        let of = to_kim.clone();
+        device.wait(move |e| unread_is(e, &of, 1)).await;
+    }
+
+    // Read on the phone, it is read on the laptop.
+    phone.send(Command::Viewing(Some(to_kim.clone())));
+    let of = to_kim.clone();
+    phone.wait(move |e| unread_is(e, &of, 0)).await;
+    phone.send(Command::Viewing(None));
+    phone.send(Command::Background(true));
+    let of = to_kim.clone();
+    laptop
+        .wait_up_to(LOGIN_WAIT, move |e| unread_is(e, &of, 0))
+        .await;
+
+    // Heard live on the laptop, missed on the phone, which listens only
+    // to Echo: the laptop says so, and the phone's count goes.
+    phone.send(Command::Solo(Some(echo())));
+    phone.wait_say("Solo: only Echo is heard").await;
+    leave_voice(&mut kim, &to_sam).await;
+    let of = to_kim.clone();
+    phone.wait(move |e| missed_is(e, &of, 1)).await;
+    laptop.send(Command::Background(true));
+    let of = to_kim.clone();
+    phone
+        .wait_up_to(LOGIN_WAIT, move |e| missed_is(e, &of, 0))
+        .await;
+
+    // Mark all on the laptop: unread nowhere, and undone, unread again.
+    kim.send(Command::SendMessage {
+        to: to_sam.clone(),
+        text: "are you there".into(),
+        reply_to: None,
+    });
+    let of = to_kim.clone();
+    phone
+        .wait_up_to(LOGIN_WAIT, move |e| unread_is(e, &of, 1))
+        .await;
+    let of = to_kim.clone();
+    laptop
+        .wait_up_to(LOGIN_WAIT, move |e| unread_is(e, &of, 1))
+        .await;
+    laptop.send(Command::MarkRead(None));
+    laptop
+        .wait_say("Marked as read and heard: 1 message in 1 conversation. You can undo this for 10 seconds.")
+        .await;
+    let of = to_kim.clone();
+    phone
+        .wait_up_to(LOGIN_WAIT, move |e| unread_is(e, &of, 0))
+        .await;
+    laptop.send(Command::UndoMark);
+    laptop
+        .wait_say("Undone: what was unread and missed is again.")
+        .await;
+    let of = to_kim.clone();
+    phone
+        .wait_up_to(LOGIN_WAIT, move |e| unread_is(e, &of, 1))
+        .await;
+    laptop.send(Command::MarkRead(Some(to_kim.clone())));
+    let of = to_kim.clone();
+    phone
+        .wait_up_to(LOGIN_WAIT, move |e| unread_is(e, &of, 0))
+        .await;
+    laptop.send(Command::UndoMark);
+    laptop.wait_say("Undone").await;
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    laptop.send(Command::MarkRead(None));
+    laptop.wait_say("Marked as read and heard").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    laptop.send(Command::MarkRead(None));
+    laptop.wait_say("Nothing to mark.").await;
+}
+
+/// Two devices marking different conversations at the same moment: both
+/// marks stay, on both devices, whichever save the server took first.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_devices_marking_at_once_keep_both_marks() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut laptop = Client::with_keys(&server, "Sam", &dir.path().join("laptop.db")).await;
+    befriend(&mut kim, &mut laptop).await;
+    let den = share_channel(&mut kim, &mut laptop, "Den").await;
+    let mut phone = link_new_device(
+        &server,
+        "Sam",
+        &mut laptop,
+        Some(&dir.path().join("phone.db")),
+    )
+    .await;
+    let to_kim = Target::Contact("Kim".into());
+    let (secured_kim, secured_den) = (to_kim.clone(), den.clone());
+    phone
+        .wait_all(&[
+            &move |e| *e == Event::Secured(secured_kim.clone()),
+            &move |e| *e == Event::Secured(secured_den.clone()),
+        ])
+        .await;
+    for to in [Target::Contact("Sam".into()), den.clone()] {
+        kim.send(Command::SendMessage {
+            to,
+            text: "news".into(),
+            reply_to: None,
+        });
+    }
+    let both = |e: &Event| matches!(e, Event::Unread(counts) if counts.len() == 2 && counts.iter().all(|(_, n)| *n == 1));
+    phone.wait_up_to(LOGIN_WAIT, both).await;
+    laptop.wait_up_to(LOGIN_WAIT, both).await;
+
+    laptop.send(Command::MarkRead(Some(to_kim.clone())));
+    phone.send(Command::MarkRead(Some(den.clone())));
+    for device in [&mut laptop, &mut phone] {
+        device
+            .wait_up_to(
+                LOGIN_WAIT,
+                |e| matches!(e, Event::Unread(counts) if counts.is_empty()),
+            )
+            .await;
+    }
 }
 
 /// A message this account wrote on another device is not news: the
@@ -6886,8 +7050,10 @@ async fn a_disconnected_channel_brings_nothing_until_it_is_connected_again() {
     sam.wait_say("Connected Den.").await;
     let missed = den.clone();
     sam.wait_all(&[
-        &|e| matches!(e, Event::Say(t) if t == "1 new message in Den."),
-        &|e| matches!(e, Event::Say(t) if t == "1 missed voice message in Den."),
+        &|e| {
+            matches!(e, Event::Say(t)
+                if t == "Caught up: 1 missed voice message in Den. 1 new message in Den.")
+        },
         &move |e| {
             matches!(e, Event::Missed(counts) if counts.iter().any(|(t, n)| *t == missed && *n == 1))
         },
@@ -8770,10 +8936,12 @@ async fn missed_voice_messages_from_contacts_play_when_you_come_back() {
     leave_voice(&mut kim, &to_sam).await;
     leave_voice(&mut kim, &den).await;
     let mut sam = Client::with_keys(&server, "Sam", &store).await;
-    sam.wait_all(&[
-        &|e| matches!(e, Event::Say(t) if t == "1 missed voice message in Kim."),
-        &|e| matches!(e, Event::Say(t) if t == "1 missed voice message in Den."),
-    ])
+    // One summary for both, in the order they caught up.
+    sam.wait_up_to(LOGIN_WAIT, |e| {
+        matches!(e, Event::Say(t)
+            if t == "Caught up: 1 missed voice message in Kim, 1 in Den."
+                || t == "Caught up: 1 missed voice message in Den, 1 in Kim.")
+    })
     .await;
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(frames_played(&sam), 0, "{:?}", sam.played());

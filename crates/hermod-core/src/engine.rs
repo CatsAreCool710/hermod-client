@@ -64,6 +64,7 @@ mod pairing;
 mod passes;
 mod people;
 mod pins;
+pub(crate) mod read_marks;
 mod reporting;
 mod split;
 pub use handoff::{history_handed_words, newcomer_words};
@@ -808,12 +809,32 @@ pub enum Command {
     /// Say the server's message of the day again.
     Motd,
     StopPlaying,
-    /// Mark a voice item heard, or not.
+    /// Mark a voice item heard, or not: not heard marks its
+    /// conversation unread from it, on every device of the account.
     MarkHeard {
         conversation: Target,
         id: i64,
         heard: bool,
     },
+    /// Mark every conversation read and heard, or one, on every device
+    /// of the account. It can be undone for 10 seconds
+    /// ([`Command::UndoMark`]).
+    MarkRead(Option<Target>),
+    /// Undo the last [`Command::MarkRead`], within 10 seconds of it.
+    UndoMark,
+    /// The conversation the person has in front of them, and the app in
+    /// the foreground; `None` when none is. What is in it is read, and
+    /// what comes to it while it is.
+    Viewing(Option<Target>),
+    /// The app showed or read aloud in full the text item `id`: it is
+    /// read.
+    ReadItem {
+        conversation: Target,
+        id: i64,
+    },
+    /// The app went to the background (`true`) or came back: what was
+    /// read and heard is saved for the account's other devices at once.
+    Background(bool),
     /// Delete an item from this device; with `everywhere`, from the server
     /// too (one's own, or anyone's for a channel's admins).
     DeleteItem {
@@ -1626,6 +1647,9 @@ pub enum Event {
     ItemRemoved { conversation: Target, id: i64 },
     /// Turns waiting to be played, per conversation.
     Missed(Vec<(Target, u32)>),
+    /// Text messages not read yet, per conversation: not read on any of
+    /// the account's devices.
+    Unread(Vec<(Target, u32)>),
     /// From the server's admins, to everyone.
     Announcement { text: String, at: i64 },
     /// A warning from the server's admins, to this account alone. It
@@ -3041,6 +3065,26 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Changes not yet saved, applied again on top of what another device
     /// saved meanwhile.
     edits: Vec<Edit>,
+    /// The account's read marks, with this device's changes
+    /// ([`read_marks`]).
+    read_marks: read_marks::ReadMarks,
+    read_marks_version: u64,
+    /// Rooms catch up only once the marks are here.
+    read_marks_loaded: bool,
+    /// Changes to the marks not yet saved.
+    read_marks_edits: Vec<read_marks::Edit>,
+    /// How many of `read_marks_edits` the save on its way holds.
+    read_marks_saving: Option<usize>,
+    /// When the changes gathered are saved.
+    read_marks_at: Option<tokio::time::Instant>,
+    /// What the last mark asked for undoes to, while it may.
+    read_marks_undo: Option<read_marks::Undo>,
+    /// The conversation in front of the person ([`Command::Viewing`]).
+    viewed: Option<Target>,
+    /// What conversations caught up with, missed voice and new messages,
+    /// said together at `summary_at`.
+    waiting_summary: Vec<(Target, (u32, u32))>,
+    summary_at: Option<tokio::time::Instant>,
     /// How many of `edits` the save on its way holds.
     saving: Option<usize>,
     rooms: HashMap<String, Room>,
@@ -3585,6 +3629,9 @@ struct Kept {
     /// server never took, such as dropping an invite link it refused, is
     /// lost, and the old copy comes back.
     edits: Vec<Edit>,
+    /// The same for the read marks: what was read here reaches the
+    /// account's other devices with the next connection.
+    read_marks_edits: Vec<read_marks::Edit>,
     /// What accounts signed to join a channel with a ticket, by room, as
     /// the channel's server handed it on, checked or not: the newest
     /// that checks out says whether its account joined to listen only
@@ -3639,6 +3686,7 @@ impl Kept {
             report_numbers: Vec::new(),
             auto_play_owed: false,
             edits: Vec::new(),
+            read_marks_edits: Vec::new(),
             joins: HashMap::new(),
             moved_from: HashMap::new(),
             rejoined: HashMap::new(),
@@ -3764,6 +3812,11 @@ fn offline_command<S: Speaker>(
         | Command::StopPlaying
         | Command::History(_)
         | Command::MarkHeard { .. }
+        | Command::MarkRead(_)
+        | Command::UndoMark
+        | Command::Viewing(_)
+        | Command::ReadItem { .. }
+        | Command::Background(_)
         | Command::GiveBackLogin => {}
         Command::Send(ClientMessage::ForgetDevice { device: None }) => {
             // Logging out for good: the keys here go when the engine
@@ -4491,6 +4544,7 @@ async fn session<M: Mic, S: Speaker>(
 
     // What the last connection had not saved yet.
     let edits = std::mem::take(&mut kept.edits);
+    let read_marks_edits = std::mem::take(&mut kept.read_marks_edits);
     let mut s = Session {
         kept,
         resumed,
@@ -4561,6 +4615,16 @@ async fn session<M: Mic, S: Speaker>(
         vault_loaded: false,
         vault_unread: false,
         edits,
+        read_marks: read_marks::ReadMarks::default(),
+        read_marks_version: 0,
+        read_marks_loaded: false,
+        read_marks_edits,
+        read_marks_saving: None,
+        read_marks_at: None,
+        read_marks_undo: None,
+        viewed: None,
+        waiting_summary: Vec::new(),
+        summary_at: None,
         saving: None,
         rooms: HashMap::new(),
         idle: false,
@@ -4738,6 +4802,7 @@ async fn session<M: Mic, S: Speaker>(
         let slow_floor_at = s.slow_floor_at();
         let warn_at = s.warn_at;
         let replay_at = s.replay_due();
+        let read_state_at = s.read_state_due();
         let renew_at = s.renew_at;
         let recheck_at = s.recheck.values().min().copied();
         let marks_at = s.marks_due.values().min().copied();
@@ -4759,6 +4824,8 @@ async fn session<M: Mic, S: Speaker>(
             }
 
             _ = sleep_until(replay_at) => s.replay_tick(),
+
+            _ = sleep_until(read_state_at) => s.read_state_tick(),
 
             _ = sleep_until(floor_deadline) => {
                 s.floor_timeout()
@@ -4873,13 +4940,15 @@ async fn session<M: Mic, S: Speaker>(
             command = commands.recv(), if quit_by.is_none() => {
                 match command {
                     None | Some(Command::Quit)
-                        if s.edits.is_empty() || !s.vault_loaded || s.vault_unread =>
+                        if (s.edits.is_empty() || !s.vault_loaded || s.vault_unread)
+                            && !s.marks_pending() =>
                     {
                         return Ok(End::Final(LOGGED_OUT.into()));
                     }
                     None | Some(Command::Quit) => {
                         quit_by = Some(tokio::time::Instant::now() + QUIT_SAVING);
-                        Vec::new()
+                        // What was read and heard goes now, not in a while.
+                        s.save_marks()
                     }
                     // Coming back, and not logged in again yet: answered
                     // as while the connection was down.
@@ -4939,7 +5008,10 @@ async fn session<M: Mic, S: Speaker>(
         if let Some(reason) = s.end.take() {
             return Ok(End::Final(reason));
         }
-        if quit_by.is_some() && s.edits.is_empty() {
+        if quit_by.is_some()
+            && (s.edits.is_empty() || !s.vault_loaded || s.vault_unread)
+            && !s.marks_pending()
+        {
             return Ok(End::Final(LOGGED_OUT.into()));
         }
     }
@@ -4949,9 +5021,10 @@ async fn session<M: Mic, S: Speaker>(
     // Whatever was on stops with the connection: our turn, and the turns
     // being heard.
     s.connection_gone();
-    // However it ended, the changes to the lists it had not saved go to
-    // the next connection's.
+    // However it ended, the changes to the lists and the read marks it
+    // had not saved go to the next connection's.
     s.kept.edits = std::mem::take(&mut s.edits);
+    s.kept.read_marks_edits = std::mem::take(&mut s.read_marks_edits);
     if let Some((_, at)) = &s.kept.told
         && at.elapsed() > TOLD_BEFORE_CLOSING
     {
@@ -9458,6 +9531,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             out.push(account(ClientMessage::SetDevice { cert }));
         }
         out.push(account(ClientMessage::VaultGet));
+        out.push(account(ClientMessage::MarksGet));
         out
     }
 
@@ -10205,6 +10279,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.mark_heard(conversation, id, heard);
                 Vec::new()
             }
+            Command::MarkRead(of) => self.mark_read(of),
+            Command::UndoMark => self.undo_mark(),
+            Command::Viewing(conversation) => self.viewing(conversation),
+            Command::ReadItem { conversation, id } => {
+                if let Some(room) = self.room_of(&conversation) {
+                    let ours = self
+                        .history
+                        .item(id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|i| i.room == room);
+                    if ours {
+                        self.read_here(&room, &[id]);
+                    }
+                }
+                Vec::new()
+            }
+            Command::Background(_) => self.save_marks(),
             Command::DeleteItem {
                 conversation,
                 id,
@@ -10853,6 +10945,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 out.extend(self.save_vault());
             }
+            ServerMessage::Marks { version, data }
+            | ServerMessage::MarksConflict { version, data } => {
+                out.extend(self.got_marks(version, data));
+            }
+            ServerMessage::MarksSaved { version } => out.extend(self.marks_saved(version)),
+            ServerMessage::MarksChanged { version } => out.extend(self.marks_changed(version)),
             ServerMessage::VaultChanged { version } => {
                 if version > self.vault_version
                     && self.saving.is_none()

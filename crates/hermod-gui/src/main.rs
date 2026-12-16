@@ -198,6 +198,9 @@ const ID_NEW_PUBLIC: i32 = 1153;
 const ID_NEW_LOCAL: i32 = 1154;
 const ID_SEND_MESSAGE: i32 = 1155;
 const ID_MESSAGE_EMOJI: i32 = 1156;
+const ID_MARK_ALL: i32 = 1157;
+const ID_MARK_READ: i32 = 1158;
+const ID_UNDO_MARK: i32 = 1160;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -237,7 +240,7 @@ const QUIT_ARGUMENT: &str = "--quit";
 const KEYS_HELP: &str = "Ctrl+T starts talking, and Ctrl+T again stops, from anywhere in the window.\n\
 Ctrl+E selects Echo, the test contact that plays back what you say.\n\
 Each section has its own menu, after Conversations, with its own keys. Ctrl+N makes something new in the section shown: on Contacts it adds a contact, and on Private channels it creates a private channel; on Public channels and Local channels it creates one of those, if the server lets you. Ctrl+F on Public channels and Local channels finds channels to join, and Ctrl+B on Requests lists the people and servers you blocked. Ctrl+Shift+N creates a channel of any kind you may, from anywhere. Ctrl+Shift+A joins an existing channel. Ctrl+K adds a contact. Ctrl+Shift+I invites a contact to the selected channel. Ctrl+Shift+J shows contact requests and invites waiting.\n\
-Ctrl+D leaves the selected channel or removes the selected contact. Ctrl+W announces who is online in the selected channel. Ctrl+Shift+W lists who can hear the selected conversation, from its encryption, and whether each is verified. Ctrl+Shift+U mutes or unmutes its notifications (messages and nudges); Conversations, Mute voice mutes its voice. Ctrl+Shift+T pins it to the top of the list. Conversations, Conversation settings also sets how loud it plays, whether its messages are read aloud, and its pin and volume on this computer only. Ctrl+Shift+D deafens you: you hear no one until you press it again. Ctrl+Shift+H turns voice activity on or off: talking starts when you speak and stops when you go quiet. The Applications key or Shift+F10 on the conversation list opens its menu. Your conversations are in the sections of the sidebar: Contacts, Private channels, Public channels and Local channels. Requests holds what waits for your answer, and Reports is for the server's staff. Ctrl+1 to Ctrl+6 go to a section. Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous section. F6 and Shift+F6 move between the sections, the list of the section shown and the history. In the sections, the arrow keys choose a section and the focus stays there; Enter or Tab goes into its list. Each section keeps its own selected row, and the selected row of the conversation section shown last is the one you talk to.\n\
+Ctrl+D leaves the selected channel or removes the selected contact. Ctrl+W announces who is online in the selected channel. Ctrl+Shift+W lists who can hear the selected conversation, from its encryption, and whether each is verified. Ctrl+Shift+U mutes or unmutes its notifications (messages and nudges); Ctrl+Shift+E marks everything waiting, in every conversation, as read and heard on all your devices, and Ctrl+Shift+Z undoes that within 10 seconds; Conversations, Mute voice mutes its voice. Ctrl+Shift+T pins it to the top of the list. Conversations, Conversation settings also sets how loud it plays, whether its messages are read aloud, and its pin and volume on this computer only. Ctrl+Shift+D deafens you: you hear no one until you press it again. Ctrl+Shift+H turns voice activity on or off: talking starts when you speak and stops when you go quiet. The Applications key or Shift+F10 on the conversation list opens its menu. Your conversations are in the sections of the sidebar: Contacts, Private channels, Public channels and Local channels. Requests holds what waits for your answer, and Reports is for the server's staff. Ctrl+1 to Ctrl+6 go to a section. Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous section. F6 and Shift+F6 move between the sections, the list of the section shown and the history. In the sections, the arrow keys choose a section and the focus stays there; Enter or Tab goes into its list. Each section keeps its own selected row, and the selected row of the conversation section shown last is the one you talk to.\n\
 Ctrl+Shift+V shows the safety words to compare with the selected contact, to verify them.\n\
 The message field is under the history, while a conversation is selected: type and press Enter to send. Ctrl+M goes to it. Replying to a message in the history puts its reply in the field; Escape there makes it a message again. Ctrl+G nudges the selected contact, or the selected channel for its staff.\n\
 Ctrl+P plays the missed voice messages of the selected conversation; Ctrl+Shift+P plays the last one again; Ctrl+Shift+X stops playing. Ctrl+Shift+R reads the newest unread message.\n\
@@ -2133,6 +2136,10 @@ impl App {
                 self.missed = counts.into_iter().collect();
                 self.relabel();
             }
+            Event::Unread(counts) => {
+                self.unread = counts.into_iter().collect();
+                self.relabel();
+            }
             Event::Nudged { .. }
             | Event::Announcement { .. }
             | Event::AdminWarning { .. }
@@ -2284,12 +2291,18 @@ impl App {
         self.history_of = target.clone();
         self.history.clear();
         self.w.history.clear();
+        self.tell_viewing();
         if let Some(target) = target {
-            if self.unread.remove(&target).is_some() {
-                self.relabel();
-            }
             self.send(Command::History(target));
         }
+    }
+
+    /// Tells the engine which conversation is in front of the person:
+    /// what is in it, and what comes to it, is read. None while the window
+    /// is not.
+    fn tell_viewing(&self) {
+        let shown = self.history_of.clone().filter(|_| self.active);
+        self.send(Command::Viewing(shown));
     }
 
     /// An item came or changed in a conversation's history.
@@ -2330,17 +2343,12 @@ impl App {
     }
 
     /// A message came: read out, unless solo is on for another
-    /// conversation or reading is off; counted unread unless it is the
-    /// conversation in view.
+    /// conversation or reading is off. Read out, it is read on every
+    /// device; the engine counts what is not.
     fn message_came(&mut self, conversation: &Target, item: &HistoryItem) {
         let Some(line) = item.announcement(&engine::target_words(conversation)) else {
             return;
         };
-        let in_view = self.history_of.as_ref() == Some(conversation);
-        if !in_view {
-            *self.unread.entry(conversation.clone()).or_default() += 1;
-            self.relabel();
-        }
         let quiet = self
             .solo_on
             .as_ref()
@@ -2350,6 +2358,10 @@ impl App {
             self.last_unread = Some(line);
         } else {
             self.say(&line);
+            self.send(Command::ReadItem {
+                conversation: conversation.clone(),
+                id: item.id,
+            });
         }
     }
 
@@ -3586,7 +3598,9 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
                 a.say("Log in first.");
             }
         }
-        ID_NUDGE | ID_PLAY_MISSED | ID_KEEP | ID_CLEAR_HISTORY => {
+        ID_MARK_ALL => app.borrow().send(Command::MarkRead(None)),
+        ID_UNDO_MARK => app.borrow().send(Command::UndoMark),
+        ID_NUDGE | ID_PLAY_MISSED | ID_KEEP | ID_CLEAR_HISTORY | ID_MARK_READ => {
             let selected = app.borrow().selected().map(Item::target);
             let Some(target) = selected else {
                 app.borrow_mut().say("Select a conversation first.");
@@ -3595,6 +3609,7 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
             match id {
                 ID_NUDGE => app.borrow().send(Command::Nudge(target)),
                 ID_PLAY_MISSED => app.borrow().send(Command::PlayMissed(target)),
+                ID_MARK_READ => app.borrow().send(Command::MarkRead(Some(target))),
                 ID_KEEP => {
                     if let Target::Channel(_) = target {
                         app.borrow_mut().say(
@@ -4170,6 +4185,11 @@ fn conversation_menu(app: &Shared) {
             ID_PLAY_MISSED,
             "&Play missed voice messages\tCtrl+P",
             "Play what you missed",
+        )
+        .append_item(
+            ID_MARK_READ,
+            "Mark as rea&d and heard",
+            "Everything waiting here is read and heard, on all your devices",
         )
         .append_separator()
         .append_item(
@@ -5281,7 +5301,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "Read the newest &unread message\tCtrl+Shift+R",
             "Read aloud the newest message not yet read",
         )
-        .build();
+.build();
     // How the account listens to its channels.
     let listen = Menu::builder()
         .append_radio_item(
@@ -5449,6 +5469,22 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             ID_CLEAR_HISTORY,
             "Clear &history...",
             "Delete the selected conversation's history from this computer",
+        )
+        .append_separator()
+        .append_item(
+            ID_MARK_ALL,
+            "Mark &all as read and heard\tCtrl+Shift+E",
+            "Everything waiting in every conversation is read and heard, on all your devices",
+        )
+        .append_item(
+            ID_MARK_READ,
+            "Mark a&s read and heard",
+            "Everything waiting in the selected conversation is read and heard, on all your devices",
+        )
+        .append_item(
+            ID_UNDO_MARK,
+            "&Undo marking\tCtrl+Shift+Z",
+            "Within 10 seconds of marking as read and heard, what waited waits again",
         )
         .append_separator()
         .append_item(
@@ -6887,7 +6923,11 @@ fn main() {
                 if let WindowEventData::Activate(data) = &event {
                     let active = data.is_active();
                     with_app(&app, move |a| {
+                        let changed = a.active != active;
                         a.active = active;
+                        if changed {
+                            a.tell_viewing();
+                        }
                         if !active {
                             a.stop_talking_because("the window lost focus.");
                         }

@@ -186,6 +186,8 @@ pub(crate) struct State {
     pub(crate) current: Option<Target>,
     /// Turns waiting to be played, per conversation.
     pub(crate) missed: Vec<(Target, u32)>,
+    /// New messages to be read, where, as the engine counts them.
+    pub(crate) unread: Vec<(Target, u32)>,
     /// Talking, as far as this terminal knows: set at once on a press.
     pub(crate) talking: bool,
     /// Talking, as the engine last said.
@@ -1757,7 +1759,7 @@ pub(crate) fn talking_said(
 
 /// Says how many turns wait to be played, where.
 pub(crate) fn missed(s: &State) {
-    for line in commands::missed_lines(&s.missed) {
+    for line in commands::missed_lines(&s.missed, &s.unread) {
         out!("{line}");
     }
 }
@@ -2312,6 +2314,7 @@ pub(crate) fn on_event(
             s.shown = items;
         }
         Event::Missed(counts) => state.lock().missed = counts,
+        Event::Unread(counts) => state.lock().unread = counts,
         Event::Nudged { .. }
         | Event::ItemRemoved { .. }
         | Event::Announcement { .. }

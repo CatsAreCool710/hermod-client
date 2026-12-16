@@ -21,6 +21,7 @@ use hermod_proto::{
 };
 use tokio::time::Instant;
 
+use super::read_marks::{Edit as MarkEdit, Kind as MarkKind};
 use super::{
     Event, Mic, NOTE_FRESH_SECONDS, Note, Out, Session, SignedNote, Speaker, Stamped, account,
     one_line, room, unix_now,
@@ -42,6 +43,9 @@ const FRAME: Duration = Duration::from_millis(hermod_proto::FRAME_MS as u64);
 const LEAD: Duration = Duration::from_millis(300);
 /// The pause between one missed turn and the next.
 const NEXT_PAUSE: Duration = Duration::from_secs(1);
+/// A voice message stopped with no more than this left to play counts
+/// as heard.
+const HEARD_WITHIN: Duration = Duration::from_secs(1);
 /// A second nudge from the same person within this is ignored.
 const NUDGE_QUIET: Duration = Duration::from_secs(15);
 /// The most frames of one turn recorded here: twice the longest talk
@@ -60,7 +64,7 @@ const AUTO_PLAY_WAIT: Duration = Duration::from_secs(2);
 
 /// A stored turn being played.
 pub(super) struct Replay {
-    room: String,
+    pub(super) room: String,
     item: i64,
     frames: VecDeque<Vec<u8>>,
     /// What its audio is encoded with.
@@ -485,7 +489,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Whether a sound and reading out are wanted for a conversation now:
     /// not when busy, nor for another conversation while solo is on.
-    fn wants_alerts(&self, id: &str) -> bool {
+    pub(super) fn wants_alerts(&self, id: &str) -> bool {
         let solo_elsewhere = self
             .solo
             .as_ref()
@@ -634,6 +638,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             tracing::warn!("deleting a conversation's history: {e:#}");
         }
         self.keys.drop_history_keys(id);
+        if self.read_marks.rooms.contains_key(id) {
+            self.mark(MarkEdit::Forget {
+                room: id.to_string(),
+            });
+        }
     }
 
     pub(super) fn announcement(&mut self, at: i64, text: String) {
@@ -697,6 +706,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// A room is open on the server and its keys are here: fetch what was
     /// said in it since this device last caught up.
     pub(super) fn catch_up(&mut self, id: &str) -> Vec<Out> {
+        // What was read and heard on the account's other devices is
+        // known first, so it is not counted as new here.
+        if !self.read_marks_loaded {
+            return Vec::new();
+        }
         let Some(r) = self.rooms.get_mut(id) else {
             return Vec::new();
         };
@@ -719,6 +733,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // The server's numbers started over: the room was made again.
             let _ = self.history.reset_cursor(id);
             (text, voice) = (0, 0);
+            // And its marks with them.
+            if self.read_marks.rooms.contains_key(id) {
+                self.mark(MarkEdit::Reset {
+                    room: id.to_string(),
+                });
+            }
         }
         let mut out = Vec::new();
         if retention.keeps_text() && last > text {
@@ -753,10 +773,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 continue;
             };
             let kept = hermod_proto::keys::item_hash(&m.item.data);
-            // The account's own, written on another device, is not news.
+            // The account's own, written on another device, is not news,
+            // nor what was read on another.
             if self
                 .stored_message(&id, m.seq, opened, Some(&kept), false)
-                .is_some_and(|item| !item.own)
+                .is_some_and(|item| !item.own && !item.from.is_empty())
+                && !self.read_marks.covers(&id, MarkKind::Text, m.seq)
             {
                 new += 1;
             }
@@ -767,15 +789,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let Some(last) = last {
             let _ = self.history.advance(&id, last, 0);
         }
-        if new > 0
-            && let Some(conversation) = self.conversation_of(&id)
-        {
-            let name = super::target_name(&conversation).to_string();
-            self.say(match new {
-                1 => format!("1 new message in {name}."),
-                n => format!("{n} new messages in {name}."),
-            });
-        }
+        self.caught_up_with(&id, 0, new);
         match (more, last) {
             (true, Some(after)) => vec![room(RoomRequest::History {
                 room: id,
@@ -878,6 +892,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // by where another server hosts the channel.
         if let Some(hash) = kept_hash {
             let _ = self.history.set_sealed(id, &uid, hash);
+        }
+        // Read already: the account's own, what the account read on
+        // another device, and what comes to the conversation in view.
+        // Anything else waits to be read.
+        if let Some(item) = &new
+            && !own
+        {
+            if live && self.in_view(id) {
+                self.marks_follow(id, MarkKind::Text, &[seq]);
+            } else if !self.read_marks.covers(id, MarkKind::Text, seq) {
+                let _ = self.history.set_read(item.id, false);
+                self.unread_changed();
+            }
         }
         new
     }
@@ -1088,16 +1115,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let contact = matches!(self.conversation_of(&id), Some(Target::Contact(_)));
         if new > 0 {
-            if self.wants_alerts(&id) {
-                self.speaker.tone(Tone::Missed);
-            }
-            if let Some(conversation) = self.conversation_of(&id) {
-                let name = super::target_name(&conversation).to_string();
-                self.say(match new {
-                    1 => format!("1 missed voice message in {name}."),
-                    n => format!("{n} missed voice messages in {name}."),
-                });
-            }
+            // Said with what the other conversations caught up with.
+            self.caught_up_with(&id, new, 0);
             self.missed_changed();
             // With the account's setting on, a contact's play by
             // themselves, once every conversation has had the time to
@@ -1149,12 +1168,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let sealed = hermod_proto::keys::item_hash(&t.note);
         if self.history.has(id, &uid) {
             if let Ok(Some(item)) = self.history.number(id, &uid, t.seq) {
+                // Heard here before its number came: the account's other
+                // devices learn it now.
+                if let ItemKind::Voice { heard: true, .. } = item.kind
+                    && !item.own
+                {
+                    self.marks_follow(id, MarkKind::Voice, &[t.seq]);
+                }
                 self.item_changed(id, item, false);
             }
             let _ = self.history.set_sealed(id, &uid, &sealed);
             return None;
         }
         let own = member.address == self.address;
+        // Heard on another of the account's devices: not missed here.
+        let heard = own || self.read_marks.covers(id, MarkKind::Voice, t.seq);
         let kept = self.keep(
             id,
             NewItem {
@@ -1168,7 +1196,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 content: NewContent::Voice {
                     millis: t.millis,
                     frames: None,
-                    heard: own,
+                    heard,
                     codec,
                 },
             },
@@ -1222,6 +1250,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
                 if !heard {
                     let _ = self.history.set_heard(kept.id, true);
+                    self.heard_here(id, kept.id);
                 }
                 if let Ok(Some(item)) = self.history.item(kept.id) {
                     self.item_changed(id, item, false);
@@ -1719,6 +1748,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             && let ItemKind::Voice { .. } = found.kind
         {
             let _ = self.history.set_heard(item, heard);
+            if heard {
+                self.heard_here(&id, item);
+            }
             if let Ok(Some(found)) = self.history.item(item) {
                 self.emit(Event::Item {
                     conversation: of,
@@ -1930,6 +1962,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             && r.started
         {
             self.speaker.voice_ended(REPLAY_STREAM);
+            // Stopped within its last second: heard.
+            let left: Duration = r
+                .frames
+                .iter()
+                .map(|f| crate::audio::packet_duration(r.codec, f))
+                .sum();
+            if left <= HEARD_WITHIN {
+                let _ = self.history.set_heard(r.item, true);
+                self.heard_here(&r.room, r.item);
+                if let Ok(Some(item)) = self.history.item(r.item) {
+                    self.item_changed(&r.room, item, false);
+                }
+                self.missed_changed();
+            }
         }
         self.downloading = None;
         self.downloaded.clear();
@@ -2123,6 +2169,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         self.speaker.voice_ended(REPLAY_STREAM);
         let _ = self.history.set_heard(done.item, true);
+        self.heard_here(&done.room, done.item);
         if let Ok(Some(item)) = self.history.item(done.item)
             && let Some(conversation) = self.conversation_of(&done.room)
         {

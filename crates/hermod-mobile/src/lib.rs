@@ -1384,6 +1384,34 @@ mod tests {
     }
 
     #[test]
+    fn read_marks_are_the_json_the_phone_sends_and_reads() {
+        let read = |json: &str| serde_json::from_str::<Command>(json).unwrap();
+        let lobby = hermod_proto::Target::Channel("Lobby".into());
+        let lobby_json = r#"{"kind":"channel","name":"Lobby"}"#;
+        assert_eq!(read(r#"{"MarkRead":null}"#), Command::MarkRead(None));
+        assert_eq!(
+            read(&format!(r#"{{"MarkRead":{lobby_json}}}"#)),
+            Command::MarkRead(Some(lobby.clone()))
+        );
+        assert_eq!(read(r#""UndoMark""#), Command::UndoMark);
+        assert_eq!(read(r#"{"Viewing":null}"#), Command::Viewing(None));
+        assert_eq!(read(r#"{"Background":true}"#), Command::Background(true));
+        assert_eq!(
+            read(&format!(
+                r#"{{"ReadItem":{{"conversation":{lobby_json},"id":7}}}}"#
+            )),
+            Command::ReadItem {
+                conversation: lobby.clone(),
+                id: 7
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&Event::Unread(vec![(lobby, 2)])).unwrap(),
+            format!(r#"{{"Unread":[[{lobby_json},2]]}}"#)
+        );
+    }
+
+    #[test]
     fn events_are_one_line_of_json() {
         struct Lines(Mutex<Vec<String>>);
         impl EventSink for Lines {

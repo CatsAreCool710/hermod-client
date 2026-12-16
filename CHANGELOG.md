@@ -138,6 +138,8 @@ Delete the history, the key store and the settings that a development build left
 
 - Messages, nudges, replies, reactions, and the history of each conversation.
 - `history play N` in the terminal clients plays voice message N of the history last shown.
+- Read and heard on all your devices: a message read aloud or shown in the open conversation is read, and a voice message played to within its last second is heard, on every device of yours. The server keeps it encrypted, apart from your lists, and sees only when it changes and its size. On connecting, one summary says what is new and was not read or heard elsewhere, such as "Caught up: 3 missed voice messages in Kim, 2 in Lobby. 5 new messages in Testers."; muted conversations are counted, never said.
+- **Conversations > Mark all as read and heard** (Ctrl+Shift+E), **Mark as read and heard** and **Undo marking** (Ctrl+Shift+Z, for 10 seconds); `read all`, `read NAME` and `undo` in the terminal clients, where `missed` also counts new messages. A conversation's unread count comes from the engine in every app.
 - **Keep my history for**, your account's own limit on how long your server keeps your history, on every device: **File > Settings > History** in the desktop app, and `history mine` or `settings set keep-history` in the terminal clients. It is As long as the server allows by default, and offers only the choices within what the server keeps. Every device says a change: "Keep my history for is now: A week of messages, a day of voice."
 - A stored voice message as long as the longest talk time limit is kept whole, and is downloaded in parts.
 - Messages that wait: a message written while the server that hosts the conversation does not answer is kept on the device, reads "waiting to send" in the history, and goes by itself when the conversation is back, "Sent your waiting message to Lobby on example.org." After one hour it reads "not sent" and the app says "Not sent: example.org did not answer." Deleting a waiting message stops it from going.
@@ -246,6 +248,7 @@ Delete the history, the key store and the settings that a development build left
 
 ### Fixed
 
+- A voice message you heard on another of your devices is not said as missed on this one when it connects: it said "1 missed voice message in Kim." on the phone for a turn heard live on the laptop.
 - A message you wrote on another of your devices is not counted among the new messages a device says when it catches up: it said "1 new message in Kim." for your own message from the laptop.
 - A device waits for the server's answer to its own change to a conversation's encryption only while the way to the server that hosts it is open: when that server cannot be reached it gives the change up, and after a minute with no answer while nobody talks there it gives it up too and fetches the group again. A device whose change was on its way when the hosting server restarted read and sent nothing in the conversation, and talked to nobody there, until it connected again.
 - A message written just before a change to who is in a conversation reached the device is sealed again once the change is in, and goes, when the server turns it away for having been sealed for the group as it was: nothing is said of it.

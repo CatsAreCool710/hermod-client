@@ -48,7 +48,7 @@ event as it happens. The current state is the newest of each of these, as
 far as there are any: `Connected` (or `Reconnecting`), `OwnStatus`,
 `OwnProfile`, `OwnBot`, `Deafened`, `ServerName`, `Vox`, `Admin` or
 `AdminChanged`, `Sort`, `Lists`, `Invitations`, `ContactRequests`,
-`Blocked`, `LocalAccount`, `PlayMissed`, `Missed`, `Talking`,
+`Blocked`, `LocalAccount`, `PlayMissed`, `Missed`, `Unread`, `Talking`,
 `TalkTargets`, `Listening`, `Motd` and `Keep`.
 
 For example:
@@ -126,7 +126,10 @@ ends, even when it is interrupted.
 | `{"History":TARGET}` | Asks for a conversation's history on this computer, which comes as a `History` event. |
 | `{"React":{"conversation":TARGET,"id":ID,"emoji":"👍","on":true}}` | Reacts to item ID with an emoji or a short word, or with `"on":false` takes the reaction back. |
 | `{"DeleteItem":{"conversation":TARGET,"id":ID,"everywhere":false}}` | Deletes item ID from this computer; with `"everywhere":true`, for everyone (your own, or anyone's for a channel's staff). |
-| `{"MarkHeard":{"conversation":TARGET,"id":ID,"heard":true}}` | Marks a voice message heard, or not. |
+| `{"MarkHeard":{"conversation":TARGET,"id":ID,"heard":true}}` | Marks a voice message heard on all your devices, or with `"heard":false`, not heard on this one. |
+| `{"MarkRead":TARGET}` | Marks what waits in a conversation as read and heard on all your devices. `{"MarkRead":null}` marks every conversation. |
+| `"UndoMark"` | Within 10 seconds of a `MarkRead`, puts back what waited. |
+| `{"ReadItem":{"conversation":TARGET,"id":ID}}` | Item ID was read: shown or read aloud by your script. It is read on all your devices. |
 | `{"PlayMissed":TARGET}` | Plays a conversation's missed voice messages, one after another. |
 | `{"PlayItem":{"conversation":TARGET,"id":ID}}` | Plays one voice message of the history. |
 | `"PlayAgain"` | Plays the last one played again. |
@@ -359,6 +362,7 @@ as `{"Say":"..."}`.
 | `History` | A conversation's history on this computer, oldest first: `conversation` and `items`. |
 | `ItemRemoved` | A history item is gone: `conversation` and `id`. |
 | `Missed` | Missed voice messages, per conversation: a list of `[TARGET, count]`. |
+| `Unread` | Messages not yet read on any of your devices, per conversation: a list of `[TARGET, count]`. |
 | `Nudged` | Someone nudged you or a channel you are in: `conversation` and `from`. |
 | `Announcement` | From the server's admins, to everyone: `text` and `at`. |
 | `AdminWarning` | A warning from the server's admins, to you alone: `text` and `at`. |

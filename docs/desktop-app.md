@@ -202,9 +202,9 @@ section only.
 
 A row of **Sections** reads the section's name and what waits there:
 
-- `Private channels, 3 unread` counts the messages not read aloud in the
-  section's conversations. `, 1 missed` is added for voice messages not
-  heard.
+- `Private channels, 3 unread` counts the messages not yet read in the
+  section's conversations, here or on your other devices. `, 1 missed` is
+  added for voice messages not heard.
 - `Requests, 2` counts the answers that wait. Requests to join count
   one each.
 - `Reports, 4` counts the reports that wait.
@@ -345,8 +345,8 @@ Moderator`. A row can also end with:
 - `, notifications muted` or `, voice muted`;
 - `, volume 150%`, or `, volume 150% here` for this computer's own volume;
 - `, pinned`, `, pinned here` or `, not pinned here`;
-- `, 2 unread` for messages not read aloud, and `, 1 missed` for voice
-  messages not heard.
+- `, 2 unread` for messages not yet read, and `, 1 missed` for voice
+  messages not heard, on any of your devices.
 
 A channel you disconnected reads `, disconnected` in place of the
 counts. A contact's row also says `request pending` until they accept
@@ -541,13 +541,38 @@ reply from any other message.
   `:thumbsup:` is sent as 👍.
 - An incoming message plays a sound, is read aloud, as in "Kim in
   Testers: on my way", and is written in **Activity** and the history.
-  The conversation counts it as unread until you select the
-  conversation.
+  The conversation counts it as unread until it is read aloud or you
+  select the conversation, on this computer or another of your devices.
 - **Settings** > **Speech** > **Read messages aloud as they arrive**, on
   to start with, reads messages in every conversation. A conversation can
   have its own, in **Conversations** > **Conversation settings...**.
 - **Talk** > **Read the newest unread message** (Ctrl+Shift+R) reads the
   newest message that was not read aloud.
+
+### Read and heard on all your devices
+
+What you read or hear on one device is read or heard on all of them. A
+message read aloud, or shown in the conversation in front of you, is
+read. A voice message played to within its last second is heard. Your
+other devices stop counting it, and say nothing of it when they connect.
+
+When Hermod connects and something new waits that you did not read or
+hear elsewhere, it says it once, two seconds later, for example "Caught
+up: 3 missed voice messages in Kim, 2 in Lobby. 5 new messages in
+Testers." Conversations with notifications muted are counted, never
+said.
+
+- **Conversations** > **Mark all as read and heard** (Ctrl+Shift+E)
+  marks everything waiting, in every conversation, muted or not. It says
+  what it marked: "Marked as read and heard: 7 voice messages and 12
+  messages in 5 conversations. You can undo this for 10 seconds."
+- **Conversations** > **Mark as read and heard** does it for the
+  selected conversation.
+- **Conversations** > **Undo marking** (Ctrl+Shift+Z), within 10 seconds,
+  puts back what waited before.
+
+The server keeps what you read and heard encrypted, so it cannot read it.
+It sees when your devices save it, and how large it is.
 - **Talk** > **Nudge** (Ctrl+G), or the **Nudge** button, plays a sound for
   the selected contact and tells them "Kim nudged you.", with your name.
   In a channel, only its staff can nudge.
@@ -853,6 +878,9 @@ Every shortcut works from anywhere in the main window. **Help** >
 - **Clear history...**: deletes the selected conversation's history from
   this computer, after asking. What the server still keeps can be fetched
   again.
+- **Mark all as read and heard** (Ctrl+Shift+E), **Mark as read and
+  heard** and **Undo marking** (Ctrl+Shift+Z): see
+  [read and heard on all your devices](#read-and-heard-on-all-your-devices).
 - **Who is online** (Ctrl+W): says who is in the selected channel now.
 - **Who can hear** (Ctrl+Shift+W): lists everyone who can hear the
   selected conversation, from its encryption, with display name, address,

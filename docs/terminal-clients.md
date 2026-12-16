@@ -197,13 +197,14 @@ borders:
 
 1. **The status line**: connected or not, your status, whether you are
    talking and where, then, when there are any, invites waiting, "voice
-   activity", "deafened", contact requests and missed voice messages.
+   activity", "deafened", contact requests, missed voice messages and new
+   messages.
    Such as "Connected as kim@example.org. status available. not talking,
    Lobby selected. 1 invite waiting."
 2. **Conversations**: channels, then contacts, starting with Echo, the
    test contact. Each row reads as the desktop app's list does, then how
-   many voice messages are missed there, and ", selected" for the
-   selected one.
+   many messages are unread and voice messages missed there, and ",
+   selected" for the selected one.
 3. **History** of the selected conversation, as saved on this computer:
    messages, and voice messages heard, sent or missed, each with its
    number.
@@ -315,7 +316,10 @@ Hermod says "A script started talking to NAME."
 | `play [NAME]` | Plays a conversation's missed voice messages, one after another. |
 | `play again` | Plays the last one played again. |
 | `play stop` | Stops playing. |
-| `missed` | Says which conversations have missed voice messages, and how many. |
+| `missed` | Says which conversations have missed voice messages or new messages, and how many. |
+| `read all` | Marks everything waiting, in every conversation, as read and heard on all your devices. |
+| `read [NAME]` | Marks what waits in one conversation as read and heard. |
+| `undo` | Within 10 seconds of `read all` or `read`, puts back what waited. |
 | `solo [NAME]` | Hears only that contact; `solo off` hears everyone again. Solo is for contacts: for a channel, use `channel disconnect` or `channel voice off`. |
 | `status available`, `away`, `busy` or `invisible` `[MESSAGE]` | Sets your status, with a status message if you like. Without a message, the status message is cleared. `online` and `here` work in place of `available`, `dnd` in place of `busy`, and `hidden` and `offline` in place of `invisible`. `back` is `status available`. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them. |
 | `help` (or `h`, `?`) | Lists the commands. Staff commands show only to those whose role on the server, or level on a channel's staff, lets them use them. |

@@ -735,20 +735,22 @@ pub fn asked(command: &Command) -> Option<Asked> {
     }
 }
 
-/// How many voice messages wait to be played, where, one line each.
-pub fn missed_lines(missed: &[(Target, u32)]) -> Vec<String> {
-    if missed.is_empty() {
-        return vec!["No missed voice messages.".into()];
+/// What waits, where, one line each: missed voice messages to be played
+/// and new messages to be read, as the engine last counted them.
+pub fn missed_lines(missed: &[(Target, u32)], unread: &[(Target, u32)]) -> Vec<String> {
+    if missed.is_empty() && unread.is_empty() {
+        return vec!["No missed voice messages and no new messages.".into()];
     }
+    let plural = |n: u32| if n == 1 { "" } else { "s" };
+    let name = |target| crate::engine::printable(crate::engine::target_name(target));
     missed
         .iter()
-        .map(|(target, n)| {
-            format!(
-                "{}: {n} missed voice message{}.",
-                crate::engine::printable(crate::engine::target_name(target)),
-                if *n == 1 { "" } else { "s" }
-            )
-        })
+        .map(|(target, n)| format!("{}: {n} missed voice message{}.", name(target), plural(*n)))
+        .chain(
+            unread
+                .iter()
+                .map(|(target, n)| format!("{}: {n} new message{}.", name(target), plural(*n))),
+        )
         .collect()
 }
 
@@ -1805,7 +1807,7 @@ pub const HELP: &str = "\
 Talking: F1, or Enter on an empty line, starts talking to the selected conversation; press again to stop. stop also stops.
   talk NAME talks to a conversation; talk to NAME if it is called on, off or the like. talk on starts talking where talking goes; talk off stops; talk toggle does either. talk reply talks to whoever talked last. talk mode reply makes talking go to whoever talked last, talk mode selected to the selected conversation. talk status says whether you are talking and where talking goes.
 Everyday: list (or l) numbers the conversations; go NAME or go NUMBER selects one, and a name can be shortened. msg TEXT writes to the selected conversation, msg NAME: TEXT to another. nudge [NAME] gets a contact's attention, or a whole channel's if you are on its staff.
-  play [NAME] plays missed voice messages; play again repeats the last; play stop stops; missed says where they wait. solo [NAME] hears only that contact; solo off hears everyone again. Solo is for contacts: disconnect a channel, or mute its voice, to stop hearing it. status available, away, busy or invisible, optionally followed by a status message. back is status available. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them.
+  play [NAME] plays missed voice messages; play again repeats the last; play stop stops; missed says where they and new messages wait. read all marks everything as read and heard on all your devices; read [NAME] marks one conversation; undo takes back the last read all or read within 10 seconds. solo [NAME] hears only that contact; solo off hears everyone again. Solo is for contacts: disconnect a channel, or mute its voice, to stop hearing it. status available, away, busy or invisible, optionally followed by a status message. back is status available. Invisible shows you offline to your contacts; the server still knows you are connected, and members of your conversations still see you in them.
 Listening: listen all hears every connected channel; listen one hears only the selected channel live, and keeps the voice of the others as missed voice messages; listen scan hears the channels of the scan list, one voice at a time. listen alone says how you listen. listen talkback on makes the push-to-talk key talk to the channel last heard for the hold time while you listen to all channels; listen talkback off stops that.
   scan add [CHANNEL] and scan remove [CHANNEL] change the scan list. scan priority CHANNEL names the channel whose voice cuts in; scan priority off names none. scan on is listen scan, and scan off is listen all. scan hold SECONDS sets the hold time, 0 to 30, 4 to start. scan announce speech, sound or off chooses how a change of channel is announced. channel connect all and channel disconnect all connect or disconnect every channel.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
@@ -1897,6 +1899,7 @@ const KEEP_SETTING: &str = "keep-history";
 pub fn parse(line: &str, ctx: &Context) -> Input {
     let (word, rest) = split_word(line.trim());
     let (group, sub, args) = match word.as_str() {
+        "read" | "undo" => return marking(&word, rest, ctx),
         "channel" | "ch" | "channels" => return channel_command(rest, ctx),
         "contact" | "contacts" | "ct" => {
             let (sub, args) = split_word(rest);
@@ -3731,6 +3734,20 @@ fn channel_quality(arg: &str) -> Result<Moderate, String> {
 }
 
 /// The conversation `name` names, or the chosen one if it is empty.
+/// `read all`, `read [NAME]` and `undo`: marking what waits as read and
+/// heard on every device.
+fn marking(word: &str, rest: &str, ctx: &Context) -> Input {
+    match word {
+        "undo" if rest.is_empty() => Input::Engine(Command::UndoMark),
+        "undo" => Input::Say("undo takes nothing after it.".into()),
+        "read" if rest.eq_ignore_ascii_case("all") => Input::Engine(Command::MarkRead(None)),
+        _ => match chosen(rest, ctx) {
+            Ok(target) => Input::Engine(Command::MarkRead(Some(target))),
+            Err(e) => Input::Say(e),
+        },
+    }
+}
+
 fn chosen(name: &str, ctx: &Context) -> Result<Target, String> {
     if name.is_empty() {
         return ctx
@@ -4225,6 +4242,22 @@ mod tests {
         assert!(audio("vox on", false).is_err());
         assert!(audio("microphone", false).is_err());
         assert!(audio("loud", false).is_err());
+    }
+
+    #[test]
+    fn conversations_are_marked_read() {
+        let current = Target::Channel("Lobby".into());
+        let sam = Target::Contact("Sam@example.org".into());
+        let got = |line| match run(line, Some(&current)) {
+            Input::Engine(c) => Some(c),
+            _ => None,
+        };
+        assert_eq!(got("read all"), Some(Command::MarkRead(None)));
+        assert_eq!(got("read"), Some(Command::MarkRead(Some(current.clone()))));
+        assert_eq!(got("read Sam"), Some(Command::MarkRead(Some(sam.clone()))));
+        assert_eq!(got("undo"), Some(Command::UndoMark));
+        assert!(matches!(run("undo it", None), Input::Say(_)));
+        assert!(matches!(run("read", None), Input::Say(_)));
     }
 
     #[test]

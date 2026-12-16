@@ -1193,6 +1193,177 @@ impl History {
         self.prune(&item.room, Some(id))
     }
 
+    /// Marks a text item read or not; says whether it changed.
+    pub fn set_read(&mut self, id: i64, read: bool) -> anyhow::Result<bool> {
+        let done = block(
+            sqlx::query("UPDATE items SET read = ? WHERE id = ? AND kind = 0 AND read != ?")
+                .bind(read)
+                .bind(id)
+                .bind(read)
+                .execute(&mut self.conn),
+        )?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    /// The column that says whether an item of `kind` was read or heard.
+    fn flag(kind: crate::engine::read_marks::Kind) -> &'static str {
+        match kind {
+            crate::engine::read_marks::Kind::Text => "read",
+            crate::engine::read_marks::Kind::Voice => "heard",
+        }
+    }
+
+    /// The numbers in `seqs` as they go into a query: numbers of the
+    /// marks' own, so they go in as they are.
+    fn number_list(seqs: &[u64]) -> String {
+        let list = seqs
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        if list.is_empty() { "-1".into() } else { list }
+    }
+
+    /// Items of `kind` in `room` that the marks cover, up to `through`
+    /// and `also`, are read or heard: the ids of those that were not.
+    pub(crate) fn flag_covered(
+        &mut self,
+        room: &str,
+        kind: crate::engine::read_marks::Kind,
+        through: u64,
+        also: &[u64],
+    ) -> anyhow::Result<Vec<i64>> {
+        let flag = Self::flag(kind);
+        let list = Self::number_list(also);
+        Ok(block(
+            sqlx::query_scalar(&format!(
+                "UPDATE items SET {flag} = 1 WHERE room = ? AND kind = ? AND {flag} = 0
+                 AND seq > 0 AND (seq <= ? OR seq IN ({list})) RETURNING id"
+            ))
+            .bind(room)
+            .bind(kind.number())
+            .bind(through as i64)
+            .fetch_all(&mut self.conn),
+        )?)
+    }
+
+    /// Others' items of `kind` in `room` above `through` and not in
+    /// `also` are unread or missed again: the ids of those that change.
+    pub(crate) fn unflag_above(
+        &mut self,
+        room: &str,
+        kind: crate::engine::read_marks::Kind,
+        through: u64,
+        also: &[u64],
+    ) -> anyhow::Result<Vec<i64>> {
+        let flag = Self::flag(kind);
+        let list = Self::number_list(also);
+        Ok(block(
+            sqlx::query_scalar(&format!(
+                "UPDATE items SET {flag} = 0 WHERE room = ? AND kind = ? AND {flag} = 1
+                 AND own = 0 AND seq > ? AND seq NOT IN ({list}) RETURNING id"
+            ))
+            .bind(room)
+            .bind(kind.number())
+            .bind(through as i64)
+            .fetch_all(&mut self.conn),
+        )?)
+    }
+
+    /// Every item of `kind` in `room` is read or heard: the ids of those
+    /// that were not.
+    pub(crate) fn flag_all(
+        &mut self,
+        room: &str,
+        kind: crate::engine::read_marks::Kind,
+    ) -> anyhow::Result<Vec<i64>> {
+        let flag = Self::flag(kind);
+        Ok(block(
+            sqlx::query_scalar(&format!(
+                "UPDATE items SET {flag} = 1 WHERE room = ? AND kind = ? AND {flag} = 0 RETURNING id"
+            ))
+            .bind(room)
+            .bind(kind.number())
+            .fetch_all(&mut self.conn),
+        )?)
+    }
+
+    /// The highest number up to which every item of `kind` in `room`
+    /// that this device has is read or heard.
+    pub(crate) fn through(
+        &mut self,
+        room: &str,
+        kind: crate::engine::read_marks::Kind,
+    ) -> anyhow::Result<u64> {
+        let flag = Self::flag(kind);
+        let first: Option<i64> = block(
+            sqlx::query_scalar(&format!(
+                "SELECT MIN(seq) FROM items WHERE room = ? AND kind = ? AND {flag} = 0 AND seq > 0"
+            ))
+            .bind(room)
+            .bind(kind.number())
+            .fetch_one(&mut self.conn),
+        )?;
+        if let Some(first) = first {
+            return Ok(first.saturating_sub(1).max(0) as u64);
+        }
+        let newest: Option<i64> = block(
+            sqlx::query_scalar("SELECT MAX(seq) FROM items WHERE room = ? AND kind = ?")
+                .bind(room)
+                .bind(kind.number())
+                .fetch_one(&mut self.conn),
+        )?;
+        Ok(newest.unwrap_or(0).max(0) as u64)
+    }
+
+    /// The highest number of anything in `room`, 0 for none.
+    pub fn newest_seq(&mut self, room: &str) -> anyhow::Result<u64> {
+        let newest: Option<i64> = block(
+            sqlx::query_scalar("SELECT MAX(seq) FROM items WHERE room = ?")
+                .bind(room)
+                .fetch_one(&mut self.conn),
+        )?;
+        Ok(newest.unwrap_or(0).max(0) as u64)
+    }
+
+    /// The number of the newest numbered item in `room` that someone
+    /// else sent, if any.
+    pub fn newest_from_others(&mut self, room: &str) -> anyhow::Result<Option<u64>> {
+        let newest: Option<i64> = block(
+            sqlx::query_scalar("SELECT MAX(seq) FROM items WHERE room = ? AND own = 0 AND seq > 0")
+                .bind(room)
+                .fetch_one(&mut self.conn),
+        )?;
+        Ok(newest.map(|n| n as u64))
+    }
+
+    /// The text items not read yet in `room`, oldest first.
+    pub fn unread(&mut self, room: &str) -> anyhow::Result<Vec<i64>> {
+        Ok(block(
+            sqlx::query_scalar(
+                "SELECT id FROM items WHERE room = ? AND kind = 0 AND read = 0 ORDER BY at, id",
+            )
+            .bind(room)
+            .fetch_all(&mut self.conn),
+        )?)
+    }
+
+    /// How many text items are not read yet in `room`.
+    pub fn unread_in(&mut self, room: &str) -> anyhow::Result<u32> {
+        Ok(self.unread(room)?.len() as u32)
+    }
+
+    /// Text items not read yet, per room.
+    pub fn unread_counts(&mut self) -> anyhow::Result<Vec<(String, u32)>> {
+        let rows: Vec<(String, i64)> = block(
+            sqlx::query_as(
+                "SELECT room, COUNT(*) FROM items WHERE kind = 0 AND read = 0 GROUP BY room",
+            )
+            .fetch_all(&mut self.conn),
+        )?;
+        Ok(rows.into_iter().map(|(r, n)| (r, n as u32)).collect())
+    }
+
     pub fn set_heard(&mut self, id: i64, heard: bool) -> anyhow::Result<()> {
         block(
             sqlx::query("UPDATE items SET heard = ? WHERE id = ?")
@@ -2215,6 +2386,48 @@ mod tests {
             Kept::Copy
         ));
         assert!(h.has("r", "a"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn read_marks_follow_into_the_history_and_back() {
+        use crate::engine::read_marks::Kind;
+        let mut h = open().await;
+        let mut ids = Vec::new();
+        for (seq, uid) in [(2, "a"), (4, "b"), (7, "c")] {
+            let mut item = text("r", uid, seq, uid);
+            item.seq = seq as u64;
+            let Kept::New(kept) = h.add(item).unwrap() else {
+                panic!()
+            };
+            assert!(h.set_read(kept.id, false).unwrap());
+            ids.push(kept.id);
+        }
+        // Kept before, an item is read.
+        h.add(text("r", "notice", 9, "a notice")).unwrap();
+        assert_eq!(h.unread_counts().unwrap(), [("r".to_string(), 3)]);
+        assert_eq!(h.through("r", Kind::Text).unwrap(), 1);
+        assert_eq!(h.newest_from_others("r").unwrap(), Some(7));
+        assert_eq!(
+            h.flag_covered("r", Kind::Text, 3, &[7]).unwrap(),
+            [ids[0], ids[2]]
+        );
+        assert_eq!(h.unread("r").unwrap(), [ids[1]]);
+        assert_eq!(h.through("r", Kind::Text).unwrap(), 3);
+        assert!(h.set_read(ids[1], true).unwrap());
+        assert!(!h.set_read(ids[1], true).unwrap(), "read already");
+        assert_eq!(h.through("r", Kind::Text).unwrap(), 7);
+        // Unread again above 2, but for what the marks keep one by one.
+        assert_eq!(h.unflag_above("r", Kind::Text, 2, &[7]).unwrap(), [ids[1]]);
+        assert_eq!(h.unread_in("r").unwrap(), 1);
+        assert_eq!(h.flag_all("r", Kind::Text).unwrap(), [ids[1]]);
+        assert!(h.unread_counts().unwrap().is_empty());
+        // Voice follows the heard column.
+        assert!(
+            h.flag_covered("r", Kind::Voice, 10, &[])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(h.newest_seq("r").unwrap(), 7);
     }
 
     #[tokio::test(flavor = "multi_thread")]

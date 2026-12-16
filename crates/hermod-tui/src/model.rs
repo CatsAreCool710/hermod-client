@@ -458,6 +458,8 @@ pub struct Model {
 
     /// Turns waiting to be played, per conversation.
     pub missed: Vec<(Target, u32)>,
+    /// New messages waiting to be read, per conversation.
+    pub unread: Vec<(Target, u32)>,
     /// Talking, as far as this program knows: set at once on a press.
     pub talking: bool,
     /// Talking, as the engine last said, and where.
@@ -533,6 +535,7 @@ impl Model {
             recall: None,
             pending: None,
             missed: Vec::new(),
+            unread: Vec::new(),
             talking: false,
             engine_talking: false,
             talk_to: None,
@@ -714,6 +717,9 @@ impl Model {
     pub fn item_label(&self, item: &Item) -> String {
         let target = item.target();
         let mut label = printable(&item.label());
+        if let Some((_, n)) = self.unread.iter().find(|(t, _)| *t == target) {
+            label.push_str(&format!(", {n} unread"));
+        }
         if let Some((_, n)) = self.missed.iter().find(|(t, _)| *t == target) {
             label.push_str(&format!(", {n} missed"));
         }
@@ -776,6 +782,12 @@ impl Model {
             0 => {}
             1 => parts.push("1 missed voice message".to_string()),
             n => parts.push(format!("{n} missed voice messages")),
+        }
+        let unread: u32 = self.unread.iter().map(|(_, n)| n).sum();
+        match unread {
+            0 => {}
+            1 => parts.push("1 new message".to_string()),
+            n => parts.push(format!("{n} new messages")),
         }
         parts.join(". ") + "."
     }
@@ -1743,7 +1755,7 @@ impl Model {
             }
             Input::Say(text) => self.say(text),
             Input::Missed => {
-                for line in commands::missed_lines(&self.missed) {
+                for line in commands::missed_lines(&self.missed, &self.unread) {
                     self.say(line);
                 }
             }
@@ -2071,6 +2083,7 @@ impl Model {
                 }
             }
             Event::Missed(counts) => self.missed = counts,
+            Event::Unread(counts) => self.unread = counts,
             // The engine says these itself.
             Event::Nudged { .. }
             | Event::Announcement { .. }
@@ -2850,6 +2863,12 @@ mod tests {
             m.status_line(),
             "Connected as kim@example.org. status busy. talking to Echo. 2 missed voice messages."
         );
+        m.event(Event::Unread(vec![(Target::Channel("Lobby".into()), 1)]));
+        assert!(
+            m.status_line()
+                .ends_with("2 missed voice messages. 1 new message.")
+        );
+        m.event(Event::Unread(Vec::new()));
         // A turn elsewhere, such as a script's: where it really goes.
         m.event(talking(false, Some(echo())));
         m.event(Event::Talking {
