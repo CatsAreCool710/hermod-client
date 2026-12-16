@@ -2184,7 +2184,7 @@ pub(crate) fn on_event(
         // Leaving a channel: asked as above, or the only Owner told how
         // to hand it over or delete it.
         Event::Leaving(info) => {
-            let (lines, command) = commands::leaving(info);
+            let (lines, command) = commands::leaving(&info);
             let mut s = state.lock();
             let one_shot = s.one_shot;
             if let Some(command) = command {
