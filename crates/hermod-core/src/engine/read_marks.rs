@@ -503,6 +503,14 @@ impl<M: super::Mic, S: super::Speaker> Session<'_, M, S> {
         if self.summary_at.is_some_and(|at| at <= now) {
             self.summary_at = None;
             self.say_summary();
+            // A run of contacts' missed voice messages due about now
+            // waits its while after this ([`Session::auto_play_due`]), or
+            // goes, if it may not start now: put off, it would start once
+            // the device hears again.
+            let wait = now + super::messages::AUTO_PLAY_WAIT;
+            if self.auto_play_at.is_some_and(|at| at < wait) {
+                self.auto_play_at = self.auto_play_may().then_some(wait);
+            }
         }
         let mut out = Vec::new();
         if self.read_notes_at.is_some_and(|at| at <= now) {

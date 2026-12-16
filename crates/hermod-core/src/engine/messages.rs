@@ -60,7 +60,7 @@ const DOWNLOAD_WAIT: Duration = Duration::from_secs(30);
 /// How long after a contact's missed voice messages are listed the run
 /// that plays them starts: by then the other contacts' are listed too,
 /// and the oldest of them all is first.
-const AUTO_PLAY_WAIT: Duration = Duration::from_secs(2);
+pub(super) const AUTO_PLAY_WAIT: Duration = Duration::from_secs(2);
 
 /// A stored turn being played.
 pub(super) struct Replay {
@@ -2104,12 +2104,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.auto_play_at.is_none_or(|at| at > Instant::now()) {
             return Vec::new();
         }
-        self.auto_play_at = None;
-        // Not over our own talking, and not for someone who hears no one.
-        if !self.vault.play_missed || self.deafened || self.talk != super::Talk::Idle {
+        if !self.auto_play_may() {
+            self.auto_play_at = None;
             return Vec::new();
         }
+        // What waits after catching up is said first, and the run starts
+        // a while after it, not over it: there is time to stop it. The
+        // two come due together, in no set order: the summary, said
+        // first, puts the run off too.
+        if let Some(said) = self.summary_at {
+            self.auto_play_at = Some(said + AUTO_PLAY_WAIT);
+            return Vec::new();
+        }
+        self.auto_play_at = None;
         self.auto_play_next(false)
+    }
+
+    /// Whether a run of contacts' missed voice messages that is due may
+    /// start: not over our own talking, and not for someone who hears no
+    /// one. One that may not is dropped when it comes due, not put off:
+    /// hearing again later starts none.
+    pub(super) fn auto_play_may(&self) -> bool {
+        self.vault.play_missed && !self.deafened && self.talk == super::Talk::Idle
     }
 
     /// Plays the oldest missed voice message of any contact, if there is
