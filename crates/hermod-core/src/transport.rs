@@ -30,13 +30,42 @@ use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How long QUIC gets to answer before the WebSocket is used instead.
 const QUIC_WAIT: Duration = Duration::from_secs(3);
-/// Keep-alives keep NAT mappings open and notice a dead link: a server
-/// that vanished without closing the connection (a crash, a cable) sends
-/// nothing, and silence for [`IDLE`] is the only sign. Short, so that
-/// the app says the connection is lost, and starts coming back, within
-/// seconds and not a minute.
-const KEEP_ALIVE: Duration = Duration::from_secs(5);
-const IDLE: Duration = Duration::from_secs(20);
+/// Keep-alives keep NAT mappings open and show the link is alive. A
+/// server that vanished without closing the connection (a crash, a
+/// cable) sends nothing, and silence is the only sign.
+///
+/// QUIC takes the shorter of the two sides' idle timeouts, so [`IDLE`]
+/// is the server's too. A phone with its screen off sleeps: its timers
+/// stop and it sends nothing, not even these keep-alives, until a packet
+/// wakes it. What keeps the connection then is the server's keep-alive,
+/// every [`SERVER_KEEP_ALIVE`]: each one wakes the phone, which answers.
+/// So [`IDLE`] must outlast two of those, or a sleeping phone loses the
+/// connection every time and reconnects on waking. It was 20 seconds,
+/// under the server's 25, and phones did exactly that.
+///
+/// A dead server is noticed sooner than [`IDLE`] all the same: nothing
+/// heard from it for [`QUIC_SILENCE`] while this side's clock runs. That
+/// clock (tokio's, the monotonic one) stops while the phone sleeps, so
+/// sleeping never counts as silence; the server's clock does not stop.
+/// While awake, a keep-alive every [`KEEP_ALIVE`] has the server answer
+/// twice within [`QUIC_SILENCE`], and keeps the mappings of most NATs.
+const KEEP_ALIVE: Duration = Duration::from_secs(10);
+const IDLE: Duration = Duration::from_secs(60);
+const QUIC_SILENCE: Duration = Duration::from_secs(20);
+/// How often [`QUIC_SILENCE`] is checked.
+const SILENCE_CHECK: Duration = Duration::from_secs(2);
+/// How often the server sends QUIC keep-alives (hermod-protocol,
+/// "QUIC").
+const SERVER_KEEP_ALIVE: Duration = Duration::from_secs(25);
+// One of the server's keep-alives may be lost on the way without
+// ending the connection of a sleeping phone.
+const _: () = assert!(
+    IDLE.as_secs() >= 2 * SERVER_KEEP_ALIVE.as_secs(),
+    "a sleeping phone would lose its QUIC connection"
+);
+// Awake, the server answers two keep-alives before silence counts.
+const _: () = assert!(KEEP_ALIVE.as_secs() * 2 <= QUIC_SILENCE.as_secs());
+const _: () = assert!(QUIC_SILENCE.as_secs() < IDLE.as_secs());
 /// Over the WebSocket, the server pings every 25 seconds: nothing at all
 /// for this long, and it is gone, though nothing said so. Without it a
 /// dead server was only noticed when something was sent.
@@ -81,6 +110,10 @@ pub(crate) enum Link {
         /// The server closed the connection: what it sent before that is
         /// still read from the stream, then the link is over.
         over: bool,
+        /// When the server was last heard, by this side's clock, and how
+        /// many packets had come then ([`QUIC_SILENCE`]).
+        heard: tokio::time::Instant,
+        packets: u64,
     },
     Ws {
         tx: SplitSink<Ws, Message>,
@@ -166,6 +199,18 @@ fn frame(kind: u8, body: &[u8]) -> Bytes {
     f.freeze()
 }
 
+/// The QUIC connection's keep-alive and idle timeout (see [`IDLE`]).
+fn quic_transport() -> anyhow::Result<quinn::TransportConfig> {
+    let mut transport = quinn::TransportConfig::default();
+    transport
+        .keep_alive_interval(Some(KEEP_ALIVE))
+        .max_idle_timeout(Some(IDLE.try_into()?))
+        // We open the one stream; the server may not open any.
+        .max_concurrent_bidi_streams(0u32.into())
+        .max_concurrent_uni_streams(0u32.into());
+    Ok(transport)
+}
+
 async fn connect_quic(websocket: &str, doc: &QuicDoc) -> anyhow::Result<Link> {
     let url = reqwest::Url::parse(websocket)?;
     let host = match &doc.host {
@@ -205,14 +250,7 @@ async fn connect_quic(websocket: &str, doc: &QuicDoc) -> anyhow::Result<Link> {
     let mut config = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(tls)?,
     ));
-    let mut transport = quinn::TransportConfig::default();
-    transport
-        .keep_alive_interval(Some(KEEP_ALIVE))
-        .max_idle_timeout(Some(IDLE.try_into()?))
-        // We open the one stream; the server may not open any.
-        .max_concurrent_bidi_streams(0u32.into())
-        .max_concurrent_uni_streams(0u32.into());
-    config.transport_config(Arc::new(transport));
+    config.transport_config(Arc::new(quic_transport()?));
 
     let local: SocketAddr = if addr.is_ipv6() {
         "[::]:0".parse()?
@@ -230,6 +268,8 @@ async fn connect_quic(websocket: &str, doc: &QuicDoc) -> anyhow::Result<Link> {
         inc: FramedRead::new(recv, codec()),
         last_audio: None,
         over: false,
+        heard: tokio::time::Instant::now(),
+        packets: 0,
     })
 }
 
@@ -416,7 +456,12 @@ impl Link {
                 };
             },
             Link::Quic {
-                conn, inc, over, ..
+                conn,
+                inc,
+                over,
+                heard,
+                packets,
+                ..
             } => loop {
                 tokio::select! {
                     // Audio that has arrived goes first: the message ending
@@ -447,6 +492,15 @@ impl Link {
                             _ => continue,
                         },
                         Err(e) => Some(Err(e.to_string())),
+                    },
+                    _ = tokio::time::sleep(SILENCE_CHECK) => {
+                        let now = conn.stats().udp_rx.datagrams;
+                        if now != *packets {
+                            *packets = now;
+                            *heard = tokio::time::Instant::now();
+                        } else if heard.elapsed() >= QUIC_SILENCE {
+                            return Some(Err("the server stopped answering".into()));
+                        }
                     },
                 }
             },
@@ -527,6 +581,105 @@ impl ServerCertVerifier for Pin {
         self.provider
             .signature_verification_algorithms
             .supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod quic_sleep_tests {
+    use super::*;
+
+    /// The server's QUIC idle timeout (hermod-server's `quic.rs`).
+    const SERVER_IDLE: Duration = Duration::from_secs(90);
+
+    /// A server as hermod-server sets up QUIC: its keep-alive and idle
+    /// timeout. Sends where it listens, then, when asked, whether its
+    /// side of the connection was closed and why.
+    fn server(
+        listening: std::sync::mpsc::Sender<(SocketAddr, String)>,
+        ask: tokio::sync::oneshot::Receiver<()>,
+        answer: std::sync::mpsc::Sender<Option<String>>,
+    ) {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async move {
+            let made = rcgen::generate_simple_self_signed(vec!["hermod.test".into()]).unwrap();
+            let cert = made.cert.der().clone();
+            let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&cert));
+            let key = rustls::pki_types::PrivatePkcs8KeyDer::from(made.signing_key.serialize_der());
+            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+            let mut tls = rustls::ServerConfig::builder_with_provider(provider)
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![cert], key.into())
+                .unwrap();
+            tls.alpn_protocols = vec![QUIC_ALPN.to_vec()];
+            let mut config = quinn::ServerConfig::with_crypto(Arc::new(
+                quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap(),
+            ));
+            let mut transport = quinn::TransportConfig::default();
+            transport
+                .max_idle_timeout(Some(SERVER_IDLE.try_into().unwrap()))
+                .keep_alive_interval(Some(SERVER_KEEP_ALIVE));
+            config.transport_config(Arc::new(transport));
+            let endpoint = quinn::Endpoint::server(config, "127.0.0.1:0".parse().unwrap()).unwrap();
+            listening
+                .send((endpoint.local_addr().unwrap(), sha))
+                .unwrap();
+            let conn = endpoint.accept().await.unwrap().await.unwrap();
+            let _ = ask.await;
+            answer
+                .send(conn.close_reason().map(|e| e.to_string()))
+                .unwrap();
+        });
+    }
+
+    /// A phone with its screen off: the app's timers stop, and it sends
+    /// nothing, while the server's keep-alives still arrive and wake it.
+    /// The connection is still there when it wakes. With an idle timeout
+    /// under the server's keep-alive, both sides had dropped it.
+    #[test]
+    fn a_sleeping_phone_keeps_its_quic_connection() {
+        let (listening_tx, listening) = std::sync::mpsc::channel();
+        let (ask, asked) = tokio::sync::oneshot::channel();
+        let (answer_tx, answer) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || server(listening_tx, asked, answer_tx));
+        let (addr, sha) = listening.recv().unwrap();
+
+        // The phone's engine: it runs only inside block_on, as an app
+        // runs only while the phone is awake.
+        let phone = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // The connection is dropped inside it at the end.
+        let _phone = phone.enter();
+        let doc = QuicDoc {
+            port: addr.port(),
+            host: Some("127.0.0.1".into()),
+            cert_sha256: Some(sha),
+        };
+        let mut link = phone
+            .block_on(connect_quic("wss://hermod.test/", &doc))
+            .unwrap();
+        let Link::Quic { conn, .. } = &link else {
+            panic!("not QUIC");
+        };
+        let conn = conn.clone();
+
+        // Asleep past the old 20-second timeout and the server's first
+        // keep-alive.
+        std::thread::sleep(SERVER_KEEP_ALIVE + Duration::from_secs(5));
+        // Awake: the keep-alive waiting is taken and answered, and the
+        // engine reads on. Here the clock ran on while asleep, as it does
+        // not on a phone, and the sleep still does not count as silence.
+        let read =
+            phone.block_on(async { tokio::time::timeout(SILENCE_CHECK * 2, link.recv()).await });
+        assert!(read.is_err(), "{read:?}");
+
+        assert_eq!(conn.close_reason().map(|e| e.to_string()), None);
+        ask.send(()).unwrap();
+        assert_eq!(answer.recv().unwrap(), None, "the server dropped it");
+        server.join().unwrap();
     }
 }
 
