@@ -3031,10 +3031,11 @@ async fn an_owner_pairs_their_server_with_another() {
         ticket.starts_with(&format!("hermod-pair:{ORG}#")),
         "{about}"
     );
+    // "ends at 18:10", or "ends on 16 Dec 00:06" when the ten minutes
+    // pass midnight.
+    let start = format!("It pairs one server with {ORG}, once, and ends ");
     assert!(
-        about.starts_with(&format!(
-            "It pairs one server with {ORG}, once, and ends at "
-        )),
+        about.starts_with(&format!("{start}at ")) || about.starts_with(&format!("{start}on ")),
         "{about}"
     );
     assert!(
