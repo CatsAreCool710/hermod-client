@@ -613,6 +613,11 @@ invite-only.
   record only.
 - When you lift the suspension, people's apps open the channel again
   the next time they connect.
+- Lifting the suspension gives the channel back to its own Owners. Server
+  staff can suspend, lift and delete a channel, but never take it over
+  or give it to another account: a channel's Owners are on a staff list
+  that only an Owner signs. Only an Owner hands a channel on, by making
+  a member an Owner.
 
 Suspending a channel does not let anyone read it. Your server cannot
 read what is said in a channel, suspended or not.
