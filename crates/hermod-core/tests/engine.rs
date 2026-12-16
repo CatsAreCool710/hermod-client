@@ -3331,6 +3331,159 @@ async fn a_missed_turn_waits_and_plays_from_the_server() {
     )));
 }
 
+/// Sam's phone and laptop, with Kim's conversation on both; the phone
+/// is closed, as a phone often is, and has heard Kim before.
+async fn sam_on_a_laptop_and_a_closed_phone(
+    server: &str,
+    dir: &Path,
+) -> (Client, Client, std::path::PathBuf) {
+    let mut kim = Client::logged_in(server, "Kim").await;
+    let mut laptop = Client::with_keys(server, "Sam", &dir.join("laptop.db")).await;
+    befriend(&mut kim, &mut laptop).await;
+    let phone_store = dir.join("phone.db");
+    let mut phone = link_new_device(server, "Sam", &mut laptop, Some(&phone_store)).await;
+    let to_kim = Target::Contact("Kim".into());
+    phone
+        .wait_up_to(LOGIN_WAIT, |e| *e == Event::Secured(to_kim.clone()))
+        .await;
+    // Kim's device has the phone in the conversation's group: what Kim
+    // says from now on opens on it.
+    kim.send(Command::SendMessage {
+        to: Target::Contact("Sam".into()),
+        text: "hello both".into(),
+        reply_to: None,
+    });
+    phone
+        .wait_up_to(LOGIN_WAIT, |e| text_of(e).as_deref() == Some("hello both"))
+        .await;
+    laptop
+        .wait(|e| text_of(e).as_deref() == Some("hello both"))
+        .await;
+    close(&mut phone).await;
+    (kim, laptop, phone_store)
+}
+
+/// What the phone says and shows as it catches up, for `for_a_while`
+/// after `first` matched.
+async fn caught_up(
+    phone: &mut Client,
+    first: impl Fn(&Event) -> bool,
+    for_a_while: Duration,
+) -> (Event, Vec<Event>) {
+    let found = phone.wait_up_to(LOGIN_WAIT, first).await;
+    let mut after = Vec::new();
+    let end = tokio::time::Instant::now() + for_a_while;
+    while let Ok(Some(e)) = tokio::time::timeout_at(end, phone.events.recv()).await {
+        after.push(e);
+    }
+    (found, after)
+}
+
+/// A voice message heard live on one of the account's devices is not
+/// missed: the phone, connecting later, must not call it missed. It does:
+/// whether a turn was heard is this device's own (`heard` in its
+/// history), and a stored turn this device has no copy of is kept as
+/// missed (`stored_turn` in engine/messages.rs), whoever heard it where.
+/// So every conversation talked in while the phone was away says it has
+/// missed voice messages when the phone connects, on Android as on the
+/// desktop, whichever device was the one away.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "bug: heard is kept per device, so a turn heard on the laptop is missed on the phone"]
+async fn a_turn_heard_on_another_device_is_not_missed_on_this_one() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut kim, mut laptop, phone_store) =
+        sam_on_a_laptop_and_a_closed_phone(&server, dir.path()).await;
+    let to_kim = Target::Contact("Kim".into());
+
+    // Kim talks; Sam hears it on the laptop, live.
+    leave_voice(&mut kim, &Target::Contact("Sam".into())).await;
+    let heard_live = to_kim.clone();
+    laptop
+        .wait(move |e| {
+            matches!(e, Event::Item { conversation, item, .. }
+                if *conversation == heard_live
+                    && matches!(item.kind, hermod_core::history::ItemKind::Voice { heard: true, .. }))
+        })
+        .await;
+    assert!(laptop.played().iter().any(|p| p == "frame 1"));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // The phone connects: Kim's turn comes from the server's store.
+    let mut phone = Client::with_keys(&server, "Sam", &phone_store).await;
+    let stored = to_kim.clone();
+    let (item, after) = caught_up(
+        &mut phone,
+        move |e| {
+            matches!(e, Event::Item { conversation, item, .. }
+                if *conversation == stored
+                    && matches!(item.kind, hermod_core::history::ItemKind::Voice { .. }))
+        },
+        Duration::from_secs(2),
+    )
+    .await;
+    let Event::Item { item, .. } = item else {
+        unreachable!()
+    };
+    let said: Vec<&String> = after
+        .iter()
+        .filter_map(|e| match e {
+            Event::Say(t) if t.contains("missed voice message") => Some(t),
+            _ => None,
+        })
+        .collect();
+    let counted: Vec<&Event> = after
+        .iter()
+        .filter(|e| matches!(e, Event::Missed(counts) if !counts.is_empty()))
+        .collect();
+    assert!(
+        matches!(
+            item.kind,
+            hermod_core::history::ItemKind::Voice { heard: true, .. }
+        ),
+        "heard on the laptop, kept as missed on the phone: {:?}; said {said:?}; counted {counted:?}",
+        item.kind
+    );
+    assert!(said.is_empty(), "{said:?}");
+    assert!(counted.is_empty(), "{counted:?}");
+}
+
+/// A message this account wrote on another device is not news: the
+/// phone, connecting later, counts it among the "new messages" it says
+/// (`history_page` in engine/messages.rs counts every item new to this
+/// device, its account's own included).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "bug: an own message from another device is said as a new message"]
+async fn an_own_message_from_another_device_is_not_said_as_new() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (_kim, laptop, phone_store) = sam_on_a_laptop_and_a_closed_phone(&server, dir.path()).await;
+    let to_kim = Target::Contact("Kim".into());
+
+    laptop.send(Command::SendMessage {
+        to: to_kim.clone(),
+        text: "written on the laptop".into(),
+        reply_to: None,
+    });
+    tokio::time::sleep(Duration::from_millis(800)).await;
+
+    let mut phone = Client::with_keys(&server, "Sam", &phone_store).await;
+    let (_, after) = caught_up(
+        &mut phone,
+        |e| text_of(e).as_deref() == Some("written on the laptop"),
+        Duration::from_secs(2),
+    )
+    .await;
+    let said: Vec<&String> = after
+        .iter()
+        .filter_map(|e| match e {
+            Event::Say(t) if t.contains("new message") => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert!(said.is_empty(), "{said:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn one_account_s_keys_open_in_one_app_at_a_time() {
     let server = start_server().await;
