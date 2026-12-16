@@ -4258,7 +4258,11 @@ async fn talking_after_someone_unverified_joined_an_invite_only_channel_warns_fi
     });
     accept_invitation(&mut sam, "Book club").await;
     kim.wait_say("Sam joined Book club").await;
-    kim.wait_online("Book club", 1).await;
+    // Online is not enough: until Kim's device has checked Sam out, a
+    // turn is turned down with "Checking who is in Book club", and Sam
+    // is not counted among those who can hear.
+    kim.wait_lists(|c, _| c.iter().any(|c| c.name == "Book club" && c.can_hear == 1))
+        .await;
 
     kim.send(Command::TalkStart(club.clone()));
     let warning = kim.wait(|e| matches!(e, Event::Warning(_))).await;
