@@ -80,6 +80,7 @@ clients](terminal-clients.md#settings).
 | `sound-style` | this computer | `dispatch` (to start with), `handheld`, `digital`, `soft` or `classic`, or the start of a style's name as `sounds style` lists them |
 | `sounds-volume` | this computer | `0` to `100` percent; `50` to start with |
 | `replay-speed` | this computer | `100` (to start with), `125`, `150`, `175` or `200` percent |
+| `away-when-idle` | this computer | `never`, `5`, `10` (to start with), `15`, `30` or `60` minutes; the desktop app shows you as away after that long unused |
 | `while-talking` | this computer | `play`, `quieter` (to start with) or `silent` |
 | `hear-yourself` | this computer | `on` or `off` (to start with) |
 | `quality` | this computer | `auto` (to start with), `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high` |
@@ -185,7 +186,7 @@ not change, so going invisible looks the same as going offline.
 away when nobody has used this computer for a while; **Status > Away
 when idle...** opens it. It counts only while your
 status is available. You choose 5, 10, 15, 30 or 60 minutes, or never.
-It is 10 minutes by default. The setting is this computer's.
+It is 10 minutes by default. The setting is this computer's; the terminal clients set it with `settings set away-when-idle`.
 
 ## Who can hear
 

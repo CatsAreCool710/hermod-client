@@ -181,6 +181,12 @@ pub const SETTINGS: &[Setting] = &[
         account: false,
     },
     Setting {
+        name: "away-when-idle",
+        about: "Show as away after nobody has used this computer for this many minutes, while your status is available. The desktop app watches for it; every Hermod app on this computer shares it.",
+        values: "never, 5, 10 (to start with), 15, 30 or 60",
+        account: false,
+    },
+    Setting {
         name: "while-talking",
         about: "What other conversations' voices do while you talk.",
         values: "play, quieter or silent",
@@ -431,6 +437,10 @@ impl Values {
             "voice-packets" => crate::audio_settings::get().packet_ms.name(),
             "duplex" => crate::audio_settings::get().duplex.name().into(),
             "replay-speed" => crate::audio_settings::get().replay_speed.to_string(),
+            "away-when-idle" => match crate::audio_settings::get().away_minutes {
+                0 => "never".into(),
+                n => n.to_string(),
+            },
             "mic-volume" => crate::audio_settings::get().mic_volume.to_string(),
             "sound-style" => crate::sound_styles::current().name().into(),
             "sounds-volume" => crate::audio_settings::get().sounds_volume.to_string(),
@@ -671,6 +681,20 @@ impl Values {
                     }
                 })
                 .map_err(|e| e.to_string())?;
+                Change::Local(None)
+            }
+            "away-when-idle" => {
+                let word = value.trim().to_lowercase();
+                let minutes = match word.trim_end_matches("minutes").trim() {
+                    "never" | "off" | "0" => Some(0),
+                    n => n
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|m| crate::audio_settings::AWAY_MINUTES.contains(m)),
+                }
+                .ok_or_else(bad)?;
+                crate::audio_settings::update(|s| s.away_minutes = minutes)
+                    .map_err(|e| e.to_string())?;
                 Change::Local(None)
             }
             "replay-speed" => {
