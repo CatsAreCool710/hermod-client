@@ -2153,7 +2153,7 @@ struct Incoming {
     /// Frames sealed in the epoch after this device's, by a talker that
     /// took in a change first, with when they came: opened once this
     /// device takes it in, if it does within [`AHEAD_KEEP`].
-    ahead: Vec<(Instant, Vec<u8>)>,
+    ahead: Vec<(Came, Vec<u8>)>,
 }
 
 /// One account's row of safety words ([`Event::SafetyWords`]).
@@ -3261,7 +3261,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The server's message of the day, as it last said.
     motd_now: Option<String>,
     /// Audio for turns not announced yet, with when it came.
-    early: Vec<(Instant, Vec<u8>)>,
+    early: Vec<(Came, Vec<u8>)>,
+    /// How long this session has spent handling what came and what the
+    /// app asked, rather than reading the connection: see [`Came`].
+    busy: Duration,
     /// Our turn's id, for sealing its audio.
     turn: Turn,
     /// When to sound that our turn is nearly at its time limit.
@@ -4093,6 +4096,28 @@ const MAX_EARLY: usize = 100;
 /// the change that brings it there: over federation the audio and the
 /// change come different ways ([`Incoming::ahead`]).
 const AHEAD_KEEP: Duration = Duration::from_secs(2);
+
+/// When audio came that waits for something to come after it ([`EARLY_KEEP`],
+/// [`AHEAD_KEEP`]): by the clock, and by how long the session had then
+/// spent busy ([`Session::busy`]). It has waited only as long as the
+/// session was free to read what it waits for. The connection is read
+/// one message at a time: while a slow change is taken in, the message
+/// that starts a turn may already be waiting behind it, and the time
+/// spent on the change is not time it failed to come.
+#[derive(Clone, Copy)]
+struct Came {
+    at: Instant,
+    busy: Duration,
+}
+
+impl Came {
+    /// How long it has waited at `now`, with the session busy for
+    /// `busy` in all.
+    fn waited(self, now: Instant, busy: Duration) -> Duration {
+        now.saturating_duration_since(self.at)
+            .saturating_sub(busy.saturating_sub(self.busy))
+    }
+}
 /// Most incoming turns followed at once; more are not heard.
 const MAX_INCOMING: usize = 16;
 
@@ -4569,6 +4594,7 @@ async fn session<M: Mic, S: Speaker>(
         wipe: false,
         motd_now: None,
         early: Vec::new(),
+        busy: Duration::ZERO,
         turn: new_turn(),
         warn_at: None,
         echo_turn: new_turn(),
@@ -4763,7 +4789,10 @@ async fn session<M: Mic, S: Speaker>(
                                 suspended_words(domain, *until, reason),
                             ));
                         }
-                        s.server_message(event).await?
+                        let handling = Instant::now();
+                        let out = s.server_message(event).await?;
+                        s.busy += handling.elapsed();
+                        out
                     }
                     Frame::Binary(bytes) => {
                         s.audio_in(&bytes);
@@ -4803,11 +4832,15 @@ async fn session<M: Mic, S: Speaker>(
                     Some(command) => {
                         tracing::trace!(command = %kind(&command), "asked to");
                         s.kept.keep_setting(&command);
-                        s.command(command).await?
+                        let handling = Instant::now();
+                        let out = s.command(command).await?;
+                        s.busy += handling.elapsed();
+                        out
                     }
                 }
             }
         };
+        let handling = Instant::now();
         s.save_people().await?;
         if s.challenge.is_some() {
             for m in room_queue.drain(..) {
@@ -4840,6 +4873,7 @@ async fn session<M: Mic, S: Speaker>(
             }
             s.say_auto_quality();
         }
+        s.busy += handling.elapsed();
         if let Some(reason) = s.end.take() {
             return Ok(End::Final(reason));
         }
@@ -6394,12 +6428,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// epoch after this device's, now that it has taken in a change.
     fn audio_caught_up(&mut self, id: &str) {
         let room = Source::Room(id.to_string());
+        let (now, busy) = (Instant::now(), self.busy);
         let waiting: Vec<Vec<u8>> = self
             .streams
             .values_mut()
             .filter(|i| i.source == room)
             .flat_map(|i| std::mem::take(&mut i.ahead))
-            .filter(|(at, _)| at.elapsed() < AHEAD_KEEP)
+            .filter(|(came, _)| came.waited(now, busy) < AHEAD_KEEP)
             .map(|(_, bytes)| bytes)
             .collect();
         for bytes in waiting {
@@ -8149,6 +8184,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.voices_cut();
     }
 
+    /// Now, for audio that waits ([`Came`]).
+    fn came(&self) -> Came {
+        Came {
+            at: Instant::now(),
+            busy: self.busy,
+        }
+    }
+
     /// Opens an incoming frame and plays it.
     fn audio_in(&mut self, bytes: &[u8]) {
         let Ok(frame) = AudioDown::decode(bytes) else {
@@ -8157,9 +8200,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(incoming) = self.streams.get_mut(&frame.stream) else {
             // Over QUIC a turn's first frames can beat the message that
             // starts it: keep them a moment.
-            self.early.retain(|(at, _)| at.elapsed() < EARLY_KEEP);
+            let (now, busy) = (Instant::now(), self.busy);
+            self.early
+                .retain(|(came, _)| came.waited(now, busy) < EARLY_KEEP);
             if self.early.len() < MAX_EARLY {
-                self.early.push((Instant::now(), bytes.to_vec()));
+                self.early.push((self.came(), bytes.to_vec()));
             }
             return;
         };
@@ -8217,7 +8262,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         if incoming.ahead.len() < MAX_EARLY
                             && self.keys.audio_ahead(id, &frame.payload) =>
                     {
-                        incoming.ahead.push((Instant::now(), bytes.to_vec()));
+                        let came = Came {
+                            at: Instant::now(),
+                            busy: self.busy,
+                        };
+                        incoming.ahead.push((came, bytes.to_vec()));
                         return;
                     }
                     Err(hermod_e2ee::OpenError::Failed(e)) => Err(e),
@@ -9125,12 +9174,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         self.speaker.tone(Tone::IncomingStart);
         let early = std::mem::take(&mut self.early);
-        for (at, bytes) in early {
+        let (now, busy) = (Instant::now(), self.busy);
+        for (came, bytes) in early {
             let ours = AudioDown::decode(&bytes).is_ok_and(|f| f.stream == stream);
-            if ours && at.elapsed() < EARLY_KEEP {
+            if ours && came.waited(now, busy) < EARLY_KEEP {
                 self.audio_in(&bytes);
             } else if !ours {
-                self.early.push((at, bytes));
+                self.early.push((came, bytes));
             }
         }
     }
@@ -12083,6 +12133,36 @@ impl Speaker for Option<crate::audio::Speakers> {
 #[cfg(test)]
 mod tests {
     use super::{gap_words, server_url};
+
+    /// Audio that waits for its turn's start, or for a change, has waited
+    /// only while the session was free to read: time spent taking in
+    /// other messages does not count, however long.
+    #[test]
+    fn audio_waits_only_while_the_session_reads() {
+        use super::{Came, EARLY_KEEP};
+        use std::time::{Duration, Instant};
+        let at = Instant::now();
+        let came = Came {
+            at,
+            busy: Duration::from_secs(4),
+        };
+        let later = at + Duration::from_millis(2_300);
+        // Idle all the while: it waited the whole time, past the limit.
+        assert_eq!(
+            came.waited(later, Duration::from_secs(4)),
+            Duration::from_millis(2_300)
+        );
+        assert!(came.waited(later, Duration::from_secs(4)) >= EARLY_KEEP);
+        // Busy for 1.9 s of it, taking in a slow change: 400 ms of waiting.
+        let busy = Duration::from_millis(5_900);
+        assert_eq!(came.waited(later, busy), Duration::from_millis(400));
+        assert!(came.waited(later, busy) < EARLY_KEEP);
+        // Never less than nothing, nor before it came.
+        assert_eq!(came.waited(later, Duration::from_secs(9)), Duration::ZERO);
+        if let Some(before) = at.checked_sub(Duration::from_secs(1)) {
+            assert_eq!(came.waited(before, busy), Duration::ZERO);
+        }
+    }
 
     #[test]
     fn only_a_broken_or_silent_link_counts_against_quic() {
