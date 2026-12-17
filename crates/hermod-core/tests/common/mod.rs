@@ -94,7 +94,13 @@ fn spawn_server(config: &Path, log: Option<&Path>, clock_offset: i64) -> Child {
         None if std::env::var_os("HERMOD_TEST_LOG").is_some() => Stdio::inherit(),
         None => Stdio::null(),
     };
-    server_command(config)
+    let mut command = server_command(config);
+    if log.is_some() {
+        // A captured log must exercise the configured level even when
+        // the developer has a quieter RUST_LOG for interactive runs.
+        command.env_remove("RUST_LOG");
+    }
+    command
         .env("HERMOD_TEST_CLOCK_OFFSET", clock_offset.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
