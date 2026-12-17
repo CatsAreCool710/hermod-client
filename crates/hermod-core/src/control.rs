@@ -333,13 +333,16 @@ async fn listen() -> io::Result<(Listener, Claim)> {
     #[cfg(unix)]
     {
         // Started by systemd for its socket: the socket answers, but it is
-        // this program's to serve.
-        let mut fds = listenfd::ListenFd::from_env();
-        if let Ok(Some(std)) = fds.take_unix_listener(0) {
-            std.set_nonblocking(true)?;
-            let fd = std::os::fd::OwnedFd::from(std);
-            let uds = interprocess::os::unix::uds_local_socket::tokio::Listener::try_from(fd)?;
-            return Ok((Listener::from(uds), None));
+        // this program's to serve. Android has no systemd.
+        #[cfg(not(target_os = "android"))]
+        {
+            let mut fds = listenfd::ListenFd::from_env();
+            if let Ok(Some(std)) = fds.take_unix_listener(0) {
+                std.set_nonblocking(true)?;
+                let fd = std::os::fd::OwnedFd::from(std);
+                let uds = interprocess::os::unix::uds_local_socket::tokio::Listener::try_from(fd)?;
+                return Ok((Listener::from(uds), None));
+            }
         }
         let path = socket_path();
         if let Some(dir) = default_socket_dir() {
