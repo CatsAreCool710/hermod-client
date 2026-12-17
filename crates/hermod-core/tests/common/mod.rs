@@ -225,8 +225,6 @@ pub async fn start_server() -> Server {
 /// With `advertise`, its discovery document gives its own address as the
 /// WebSocket URL, as a server on another host than its domain would.
 pub async fn start_server_for(domain: &str, advertise: bool) -> Server {
-    // Deafening and the like stay in memory, off the tester's own files.
-    hermod_core::audio_settings::in_memory_only();
     start_server_with(domain, advertise, true).await
 }
 
@@ -273,7 +271,6 @@ pub const UNREACHABLE: &str = "example.com.hermod.test";
 /// each federates and knows where the others are. `more` gives lines to
 /// add to a domain's `[federation]` table, such as a block list.
 pub async fn start_federated(domains: &[&str], more: impl Fn(&str) -> String) -> Vec<Server> {
-    hermod_core::audio_settings::in_memory_only();
     let log = std::env::var("HERMOD_TEST_LOG").ok();
     let _ = tracing_subscriber::fmt()
         .with_env_filter(log.clone().unwrap_or_else(|| "off".into()))
@@ -311,6 +308,9 @@ async fn start_server_on(
     level: &str,
     keep_log: bool,
 ) -> Server {
+    // All test servers, including those with a captured log, start clients
+    // with in-memory settings. Never load or change the tester's audio choices.
+    hermod_core::audio_settings::in_memory_only();
     let addr = format!("127.0.0.1:{}", claim.port);
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("hermod.toml");
