@@ -105,8 +105,13 @@ ndk = { version = "0.9.0", default-features = false, features = ["audio", "api-l
 [target.'cfg(not(target_os = "android"))'.dependencies]
 keyring = "4.2.0"
 
-[target."cfg(unix)".dependencies]
+# systemd's socket activation, for the control socket on Linux and other
+# Unix desktops. Android has no systemd, and listenfd does not build for
+# 32-bit Android.
+[target.'cfg(all(unix, not(target_os = "android")))'.dependencies]
 listenfd = "1.0.2"
+
+[target."cfg(unix)".dependencies]
 rustix = { version = "1.1.6", features = ["process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
