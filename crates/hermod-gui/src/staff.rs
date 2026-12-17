@@ -13,8 +13,8 @@ use hermod_core::engine::{
 use hermod_core::history::{HistoryItem, ItemKind};
 use hermod_proto::moderation::Level;
 use hermod_proto::{
-    AccountInfo, AdminRequest, ClientMessage, Report, ReportCategory, ReportOutcome, ReportState,
-    ServerChannel, ServerRole, Target,
+    AccountInfo, AdminRequest, CaseDetail, CaseSummary, ClientMessage, ReportCategory,
+    ReportOutcome, ReportState, ServerChannel, ServerRole, Target,
 };
 use wxdragon::prelude::*;
 
@@ -95,7 +95,7 @@ pub(crate) const ROLES_TO_GIVE: [Option<ServerRole>; 3] =
 fn role_choice(role: Option<ServerRole>) -> &'static str {
     match role {
         Some(ServerRole::Moderator) => {
-            "Moderator: reports, the server's channels, blocking someone from one"
+            "Moderator: reports, public channels and reported invite-only channels"
         }
         Some(ServerRole::Admin) => {
             "Admin: that, and accounts, sign-ups, bots, announcements and blocked channel names"
@@ -1940,7 +1940,43 @@ pub(crate) struct ToolView {
     list: ListBox,
 }
 
+pub(crate) struct ReportView {
+    list: ListBox,
+    field: TextCtrl,
+    detail: Option<Box<CaseDetail>>,
+}
+
 impl App {
+    pub(crate) fn clear_staff_views(&mut self) {
+        self.server_channels.clear();
+        self.reports_seen.clear();
+        for view in [&self.channels_view, &self.blocked_view]
+            .into_iter()
+            .flatten()
+        {
+            view.list.clear();
+        }
+        if let Some(view) = &mut self.reports_view {
+            view.list.clear();
+            view.field.change_value("");
+            view.detail = None;
+        }
+    }
+
+    pub(crate) fn case_came(&mut self, number: u32, detail: Box<CaseDetail>) {
+        if self.role.is_some()
+            && let Some(view) = &mut self.reports_view
+        {
+            view.field
+                .change_value(&commands::report_in_full(&detail, number).join(
+                    "
+",
+                ));
+            view.field.set_focus();
+            view.detail = Some(detail);
+        }
+    }
+
     /// The admin state changed: open tools show it, and reports not seen
     /// before are told of.
     pub(crate) fn admin_changed(&mut self) {
@@ -1949,9 +1985,16 @@ impl App {
         };
         let ids: Vec<String> = admin.reports.iter().map(|r| r.id.clone()).collect();
         let new = told(&mut self.reports_seen, &ids);
-        if let Some(view) = &self.reports_view {
-            let own = engine::domain_of(&self.address).unwrap_or_default();
-            let mut rows = commands::all_report_lines(&admin.reports, &admin.report_numbers, &own);
+        if let Some(view) = &mut self.reports_view {
+            if view
+                .detail
+                .as_ref()
+                .is_some_and(|r| !admin.reports.contains(&r.summary))
+            {
+                view.field.change_value("");
+                view.detail = None;
+            }
+            let mut rows = commands::all_report_lines(&admin.reports, &admin.report_numbers);
             if admin.more_reports > 0 {
                 rows.push(more_reports_words(admin.more_reports));
             }
@@ -2041,7 +2084,7 @@ impl App {
     pub(crate) fn server_channels_came(&mut self, channels: Vec<ServerChannel>) {
         let rows: Vec<String> = channels.iter().map(commands::server_channel_line).collect();
         if let Some(view) = &self.channels_view {
-            fill(&view.list, &rows, "The server has no channels.");
+            fill(&view.list, &rows, "The server has no public channels.");
         }
         self.server_channels = channels;
     }
@@ -2049,7 +2092,7 @@ impl App {
 
 /// The row of the Reports dialog for reports the server did not send.
 pub(crate) fn more_reports_words(more: u32) -> String {
-    format!("{more} more did not fit here. Read them on the server with hermod-server report list.")
+    format!("{more} more did not fit here. Read them on the staff web page.")
 }
 
 /// What a moderator may make of a report, as the Resolve dialog lists
@@ -2064,9 +2107,8 @@ const OUTCOMES: [(ReportOutcome, &str); 3] = [
 ];
 
 /// What the Reports dialog asks before a report is passed on, or why it
-/// cannot be: said without asking the server. `number` is this
-/// computer's number for the report and `own` the server's domain.
-pub(crate) fn pass_on_question(report: &Report, number: u32, own: &str) -> Result<String, String> {
+/// it cannot be passed on after an authorized read.
+pub(crate) fn pass_on_question(report: &CaseDetail, number: u32) -> Result<String, String> {
     if let Some(by) = &report.forwarded_by {
         return Err(format!(
             "This report was passed on by {by}. It is not passed on again."
@@ -2075,14 +2117,12 @@ pub(crate) fn pass_on_question(report: &Report, number: u32, own: &str) -> Resul
     if let Some(to) = &report.passed_to {
         return Err(format!("This report was already passed on to {to}."));
     }
-    let Some(other) = report.other_server(own) else {
+    if !report.summary.forward {
+        return Err("The reporter does not allow passing this report on.".into());
+    }
+    let Some(other) = &report.destination else {
         return Err("This report is about nobody and no conversation on another server.".into());
     };
-    if !report.forward {
-        return Err(format!(
-            "The reporter does not allow passing this report on to {other}."
-        ));
-    }
     let with = |on: bool| if on { "with" } else { "without" };
     Ok(format!(
         "Pass report {number} on to the Admins of {other}, {} the reporter's name and {} their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back.",
@@ -2100,9 +2140,20 @@ pub(crate) fn reports_dialog(app: &Shared) {
     text(
         &dialog,
         &sizer,
-        "What people showed the server's Admins, oldest first. What a report holds is what its reporter copied out, not proof of what was said: messages are end-to-end encrypted, so the server never saw them. Recordings stay on the server, where hermod-server report show saves them as files.",
+        "What people showed the server's Admins, oldest first. What a report holds is what its reporter copied out, not proof of what was said: messages are end-to-end encrypted, so the server never saw them. Open a report on the staff web page to download a recording.",
     );
-    let list = labelled_list(&dialog, &sizer, "&Reports", 180);
+    let list = labelled_list(&dialog, &sizer, "&Reports", 140);
+    let field = text_box(
+        &dialog,
+        &sizer,
+        "R&eport details",
+        REVIEW_HEIGHT,
+        TextCtrlStyle::ReadOnly,
+    );
+    let controls = button_row(&dialog, &sizer);
+    let suspend = button(&dialog, &controls, "S&uspend reported channel...");
+    let lift = button(&dialog, &controls, "&Lift suspension...");
+    let remove_channel = button(&dialog, &controls, "Delete reported &channel...");
     let row = button_row(&dialog, &sizer);
     let read = button(&dialog, &row, "R&ead...");
     let resolve = button(&dialog, &row, "Re&solve...");
@@ -2111,59 +2162,83 @@ pub(crate) fn reports_dialog(app: &Shared) {
     let delete = button(&dialog, &row, "&Delete...");
     cancel_button(&dialog, &row, "Done");
     finish(&dialog, sizer);
-    app.borrow_mut().reports_view = Some(ToolView { list });
+    app.borrow_mut().reports_view = Some(ReportView {
+        list,
+        field,
+        detail: None,
+    });
     app.borrow_mut().admin_changed();
-    // The report selected, with this computer's number for it and the
-    // server's domain.
     let selected = {
         let app = app.clone();
-        move || -> Option<(Report, u32, String)> {
+        move || -> Option<(CaseSummary, u32)> {
             let a = app.borrow();
             let admin = a.admin.as_ref()?;
             let at = list.get_selection()? as usize;
-            let report = admin.reports.get(at)?.clone();
-            let number = admin
-                .report_numbers
-                .get(at)
-                .copied()
-                .unwrap_or(at as u32 + 1);
             Some((
-                report,
-                number,
-                engine::domain_of(&a.address).unwrap_or_default(),
+                admin.reports.get(at)?.clone(),
+                *admin.report_numbers.get(at)?,
             ))
+        }
+    };
+    let reviewed = {
+        let app = app.clone();
+        let selected = selected.clone();
+        move || {
+            let (report, number) = selected()?;
+            let a = app.borrow();
+            let detail = a.reports_view.as_ref()?.detail.as_ref()?;
+            (detail.summary == report).then(|| (detail.clone(), number))
         }
     };
     {
         let (app, selected) = (app.clone(), selected.clone());
         read.on_click(move |_| {
-            let Some((report, number, own)) = selected() else {
+            let Some((_, number)) = selected() else {
                 tell(&app, "Select a report first.", false);
                 return;
             };
-            let full = commands::report_in_full(&report, number, &own).join("\n");
-            let shown = Dialog::builder(&dialog, &format!("Report {number}")).build();
-            let sizer = BoxSizer::builder(Orientation::Vertical).build();
-            let field = text_box(
-                &shown,
-                &sizer,
-                "The &report",
-                REVIEW_HEIGHT,
-                TextCtrlStyle::ReadOnly,
-            );
-            field.change_value(&full);
-            let row = button_row(&shown, &sizer);
-            cancel_button(&shown, &row, "Close");
-            finish(&shown, sizer);
-            field.set_focus();
-            shown.show_modal();
-            shown.destroy();
+            if let Some(v) = &mut app.borrow_mut().reports_view {
+                v.field.change_value("");
+                v.detail = None;
+            }
+            app.borrow().send(Command::StaffReport {
+                number,
+                act: ReportAct::Show,
+            });
+        });
+    }
+    for (control, action) in [
+        (suspend, ServerChannelAction::Suspend(String::new())),
+        (lift, ServerChannelAction::Unsuspend),
+        (remove_channel, ServerChannelAction::Close),
+    ] {
+        let (app, reviewed) = (app.clone(), reviewed.clone());
+        control.on_click(move |_| {
+            let Some((_,number)) = reviewed().filter(|(d,_)| d.revision.is_some()) else {
+                tell(&app,"Read a report with a verified channel first.",false);
+                return;
+            };
+            let change = match &action {
+                ServerChannelAction::Suspend(_) => {
+                    let Some(reason) = ask_with(&dialog,&format!("Suspend the channel in report {number} for everyone until lifted? Give a reason safe for its members."),"Suspend channel","") else { return };
+                    ServerChannelAction::Suspend(reason)
+                }
+                ServerChannelAction::Close => {
+                    if !confirm(&dialog,&format!("Permanently delete the channel in report {number}, its settings and stored history for everyone?"),"Delete channel") {return}
+                    ServerChannelAction::Close
+                }
+                ServerChannelAction::Unsuspend => {
+                    if !confirm(&dialog,&format!("Lift the suspension from report {number}?"),"Lift suspension") {return}
+                    ServerChannelAction::Unsuspend
+                }
+            };
+            app.borrow().send(Command::StaffReport {number,act:ReportAct::Channel(change)});
         });
     }
     {
         let (app, selected) = (app.clone(), selected.clone());
         resolve.on_click(move |_| {
-            let Some((report, number, _)) = selected() else {
+            let Some((report, number)) = selected() else {
                 tell(&app, "Select a report first.", false);
                 return;
             };
@@ -2187,13 +2262,13 @@ pub(crate) fn reports_dialog(app: &Shared) {
         });
     }
     {
-        let (app, selected) = (app.clone(), selected.clone());
+        let app = app.clone();
         pass_on.on_click(move |_| {
-            let Some((report, number, own)) = selected() else {
-                tell(&app, "Select a report first.", false);
+            let Some((report, number)) = reviewed() else {
+                tell(&app, "Read the selected report first.", false);
                 return;
             };
-            match pass_on_question(&report, number, &own) {
+            match pass_on_question(&report, number) {
                 Err(why) => tell(&app, why, false),
                 Ok(question) => {
                     if confirm(&dialog, &question, "Pass on") {
@@ -2209,14 +2284,14 @@ pub(crate) fn reports_dialog(app: &Shared) {
     {
         let (app, selected) = (app.clone(), selected.clone());
         act.on_click(move |_| {
-            let Some((report, number, _)) = selected() else {
+            let Some((report, number)) = selected() else {
                 tell(&app, "Select a report first.", false);
                 return;
             };
             // The server's record then names this report with what was
             // done. The report itself stays open until it is resolved.
             match &report.about {
-                hermod_proto::ReportAbout::Person { address } => {
+                hermod_proto::CaseSubject::Person { address } => {
                     account_actions(&app, &dialog, &format!("#{number}"), address, None);
                 }
                 _ => tell(
@@ -2230,7 +2305,7 @@ pub(crate) fn reports_dialog(app: &Shared) {
     {
         let app = app.clone();
         delete.on_click(move |_| {
-            let Some((report, number, _)) = selected() else {
+            let Some((report, number)) = selected() else {
                 tell(&app, "Select a report first.", false);
                 return;
             };
@@ -2257,8 +2332,7 @@ pub(crate) fn reports_dialog(app: &Shared) {
     dialog.destroy();
 }
 
-/// Admin, Channels: the server's channels, to close or suspend one or
-/// keep someone out of one. Never what is said in them.
+/// Manage public channels on this server.
 pub(crate) fn channels_dialog(app: &Shared) {
     let frame = app.borrow().w.frame;
     let dialog = Dialog::builder(&frame, "Channels on this server").build();
@@ -2266,24 +2340,23 @@ pub(crate) fn channels_dialog(app: &Shared) {
     text(
         &dialog,
         &sizer,
-        "Each channel's name (the server does not know the names of invite-only ones), Owners, members, who is in it now, who is blocked, and whether it is suspended. What is said in them stays end-to-end encrypted.",
+        "Public channels, their Owners, membership and online counts, and suspensions. Open Reports to review a private case. What is said in them stays end-to-end encrypted.",
     );
     let list = labelled_list(&dialog, &sizer, "&Channels", 180);
     let row = button_row(&dialog, &sizer);
     let close = button(&dialog, &row, "&Delete channel...");
     let suspend = button(&dialog, &row, "&Suspend channel...");
     let lift = button(&dialog, &row, "&Lift suspension");
-    let remove = button(&dialog, &row, "&Block someone...");
-    let allow = button(&dialog, &row, "&Unblock someone...");
     let refresh = button(&dialog, &row, "R&efresh");
     cancel_button(&dialog, &row, "Done");
     finish(&dialog, sizer);
     fill(&list, &[], "Loading...");
+    app.borrow_mut().server_channels.clear();
     app.borrow_mut().channels_view = Some(ToolView { list });
 
     let ask_channels = |app: &Shared| {
         app.borrow()
-            .send_msg(ClientMessage::Admin(AdminRequest::Channels));
+            .send_msg(ClientMessage::Admin(AdminRequest::PublicChannels));
     };
     let selected = move |app: &Shared| -> Option<ServerChannel> {
         let found = picked(&list, &app.borrow().server_channels).cloned();
@@ -2292,10 +2365,11 @@ pub(crate) fn channels_dialog(app: &Shared) {
         }
         found
     };
-    let shown = |c: &ServerChannel| {
-        c.name
-            .clone()
-            .unwrap_or_else(|| "this invite-only channel".into())
+    let shown = |c: &ServerChannel| c.name.clone();
+    let command = |c: &ServerChannel, action| Command::ListedChannel {
+        action,
+        reference: c.reference,
+        revision: c.revision,
     };
     {
         let app = app.clone();
@@ -2312,7 +2386,7 @@ pub(crate) fn channels_dialog(app: &Shared) {
                 "Delete channel",
             ) {
                 app.borrow()
-                    .send(Command::ServerChannel(ServerChannelAction::Close, c.room));
+                    .send(command(&c,ServerChannelAction::Close));
                 ask_channels(&app);
             }
         });
@@ -2339,10 +2413,7 @@ pub(crate) fn channels_dialog(app: &Shared) {
             ) else {
                 return;
             };
-            app.borrow().send(Command::ServerChannel(
-                ServerChannelAction::Suspend(reason),
-                c.room,
-            ));
+            app.borrow().send(command(&c,ServerChannelAction::Suspend(reason)));
             ask_channels(&app);
         });
     }
@@ -2356,68 +2427,9 @@ pub(crate) fn channels_dialog(app: &Shared) {
                 tell(&app, format!("{} is not suspended.", shown(&c)), false);
                 return;
             }
-            app.borrow().send(Command::ServerChannel(
-                ServerChannelAction::Unsuspend,
-                c.room,
-            ));
+            app.borrow()
+                .send(command(&c, ServerChannelAction::Unsuspend));
             ask_channels(&app);
-        });
-    }
-    {
-        let app = app.clone();
-        remove.on_click(move |_| {
-            let Some(c) = selected(&app) else {
-                return;
-            };
-            let Some(name) = ask(
-                &dialog,
-                &format!(
-                    "Who to block from {}? Their account's name, or their full address if they are on another server, such as kim@example.net. They are removed now and cannot open it again until unblocked.",
-                    shown(&c)
-                ),
-                "Block someone",
-            ) else {
-                return;
-            };
-            app.borrow().send(Command::ServerChannel(
-                ServerChannelAction::Remove(name),
-                c.room,
-            ));
-            ask_channels(&app);
-        });
-    }
-    {
-        let app = app.clone();
-        allow.on_click(move |_| {
-            let Some(c) = selected(&app) else {
-                return;
-            };
-            let name = if c.removed.is_empty() {
-                ask(
-                    &dialog,
-                    &format!(
-                        "Who to unblock from {}? Their account's name, or their full address if they are on another server.",
-                        shown(&c)
-                    ),
-                    "Unblock someone",
-                )
-            } else {
-                choose(
-                    &dialog,
-                    &format!("Who to unblock from {}:", shown(&c)),
-                    "Unblock someone",
-                    &c.removed,
-                    0,
-                )
-                .map(|i| c.removed[i].clone())
-            };
-            if let Some(name) = name {
-                app.borrow().send(Command::ServerChannel(
-                    ServerChannelAction::Allow(name),
-                    c.room,
-                ));
-                ask_channels(&app);
-            }
         });
     }
     {
@@ -2428,6 +2440,7 @@ pub(crate) fn channels_dialog(app: &Shared) {
     list.set_focus();
     dialog.show_modal();
     app.borrow_mut().channels_view = None;
+    app.borrow_mut().server_channels.clear();
     dialog.destroy();
 }
 
@@ -3070,6 +3083,7 @@ mod tests {
 
     #[test]
     fn a_report_is_passed_on_only_as_its_reporter_allowed() {
+        use hermod_proto::Report;
         let report = Report {
             id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
             from: "sam@example.org".into(),
@@ -3093,7 +3107,7 @@ mod tests {
         };
         let own = "example.org";
         assert_eq!(
-            pass_on_question(&report, 3, own).unwrap(),
+            pass_on_question(&report.detail(own, None), 3).unwrap(),
             "Pass report 3 on to the Admins of example.net, without the reporter's name and with their note? They get the items the reporter chose, with nobody named but the person reported. This cannot be taken back."
         );
         let kept = Report {
@@ -3101,15 +3115,15 @@ mod tests {
             ..report.clone()
         };
         assert_eq!(
-            pass_on_question(&kept, 3, own).unwrap_err(),
-            "The reporter does not allow passing this report on to example.net."
+            pass_on_question(&kept.detail(own, None), 3).unwrap_err(),
+            "The reporter does not allow passing this report on."
         );
         let passed = Report {
             passed_to: Some("example.net".into()),
             ..report.clone()
         };
         assert!(
-            pass_on_question(&passed, 3, own)
+            pass_on_question(&passed.detail(own, None), 3)
                 .unwrap_err()
                 .contains("already passed on")
         );
@@ -3118,7 +3132,7 @@ mod tests {
             ..report.clone()
         };
         assert!(
-            pass_on_question(&from_there, 3, own)
+            pass_on_question(&from_there.detail(own, None), 3)
                 .unwrap_err()
                 .contains("not passed on again")
         );
@@ -3129,13 +3143,13 @@ mod tests {
             ..report
         };
         assert!(
-            pass_on_question(&here, 3, own)
+            pass_on_question(&here.detail(own, None), 3)
                 .unwrap_err()
                 .contains("nobody and no conversation on another server")
         );
         assert_eq!(
             more_reports_words(2),
-            "2 more did not fit here. Read them on the server with hermod-server report list."
+            "2 more did not fit here. Read them on the staff web page."
         );
     }
 }

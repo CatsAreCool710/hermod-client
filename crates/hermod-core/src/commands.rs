@@ -385,7 +385,7 @@ pub fn admin_lines(
         report_numbers,
         more_reports,
         blocked_names,
-        domain,
+        ..
     } = event
     else {
         return Vec::new();
@@ -414,10 +414,8 @@ pub fn admin_lines(
         if seen.insert(format!("report {}", r.id)) && !show {
             let number = report_number(report_numbers, n);
             lines.push(format!(
-                "New report {number}: {} reported {}{}. Type server report {number} to read it.",
-                reporter(r),
-                about_words(&r.about),
-                report_place(r)
+                "New report {number} about {}. Type server report {number} to read it.",
+                about_words(&r.about)
             ));
         }
     }
@@ -443,25 +441,14 @@ pub fn admin_lines(
                 format!("Blocked channel names: {}.", blocked_names.join(", "))
             });
         }
-        lines.extend(report_lines(reports, report_numbers, *more_reports, domain));
+        lines.extend(report_lines(reports, report_numbers, *more_reports));
     }
     lines
 }
 
-/// " in Lobby", " in a conversation on example.net", or nothing: where
-/// what was reported happened.
-fn report_place(r: &hermod_proto::Report) -> String {
-    match (&r.channel, &r.room, &r.hub) {
-        (Some(channel), _, _) => format!(" in {channel}"),
-        (None, Some(_), Some(hub)) => format!(" in a conversation on {hub}"),
-        (None, Some(_), None) => " in a conversation".into(),
-        (None, None, _) => String::new(),
-    }
-}
-
 /// Who made a report: their address, or "someone on example.net, who is
 /// not named," for one another server passed on without it.
-fn reporter(r: &hermod_proto::Report) -> String {
+fn reporter(r: &hermod_proto::CaseDetail) -> String {
     match (&r.forwarded_by, r.from.is_empty()) {
         (Some(by), true) => format!("someone on {by}, who is not named,"),
         _ => r.from.clone(),
@@ -476,35 +463,26 @@ fn report_number(numbers: &[u32], n: usize) -> u32 {
 
 /// Whom or what a report is about, in words: an address, "the channel
 /// #Lobby@example.org" or "an invite-only channel".
-pub fn about_words(about: &hermod_proto::ReportAbout) -> String {
+pub fn about_words(about: &hermod_proto::CaseSubject) -> String {
+    use hermod_proto::CaseSubject;
     match about {
-        hermod_proto::ReportAbout::Person { address } => address.clone(),
-        hermod_proto::ReportAbout::Channel { address } => format!("the channel {address}"),
-        hermod_proto::ReportAbout::PrivateChannel { .. } => "an invite-only channel".into(),
+        CaseSubject::Person { address } => address.clone(),
+        CaseSubject::Channel { address } => format!("the channel {address}"),
+        CaseSubject::PrivateChannel {} => "an invite-only channel".into(),
     }
 }
 
-/// What a report's line ends with about other servers: where it came
-/// from, where it went, or whether it may go. `own` is the server's
-/// domain, and `earlier` how many reports before it the same server
-/// passed on about the same person on the same day.
-fn report_servers(r: &hermod_proto::Report, own: &str, earlier: usize) -> Option<String> {
+fn report_servers(r: &hermod_proto::CaseDetail) -> Option<String> {
     if let Some(by) = &r.forwarded_by {
-        return Some(if earlier > 0 {
-            format!(
-                "Passed on by {by}. {by} passed on {earlier} more about them that day; together they count as one."
-            )
-        } else {
-            format!("Passed on by {by}.")
-        });
+        return Some(format!("Passed on by {by}."));
     }
     if let Some(to) = &r.passed_to {
         return Some(format!("Passed on to {to}."));
     }
-    let other = r.other_server(own)?;
+    let other = r.destination.as_ref()?;
     Some(format!(
         "{other} is another server; the reporter {}",
-        match (r.forward, r.forward_with_name, r.forward_note) {
+        match (r.summary.forward, r.forward_with_name, r.forward_note) {
             (false, _, _) => "does not allow passing it on.",
             (true, false, false) => "allows passing it on, without their name or their note.",
             (true, false, true) => "allows passing it on, with their note and without their name.",
@@ -518,10 +496,9 @@ fn report_servers(r: &hermod_proto::Report, own: &str, earlier: usize) -> Option
 /// `numbers` are the device's numbers for them, and `more` how many the
 /// server did not send.
 pub fn report_lines(
-    reports: &[hermod_proto::Report],
+    reports: &[hermod_proto::CaseSummary],
     numbers: &[u32],
     more: u32,
-    own: &str,
 ) -> Vec<String> {
     if reports.is_empty() && more == 0 {
         return vec!["No reports are waiting.".into()];
@@ -533,20 +510,17 @@ pub fn report_lines(
             n => format!("{n} reports"),
         }
     )];
-    lines.extend(all_report_lines(reports, numbers, own));
+    lines.extend(all_report_lines(reports, numbers));
     if more > 0 {
         lines.push(format!(
-            "{more} more did not fit here. Read them on the server with hermod-server report list."
+            "{more} more did not fit here. Open Reports on the staff web page to read them."
         ));
     }
     lines.push(
         "Type server report and a report's number to read it in full. Type server resolve, its number, then acted, no-action or false once it is dealt with; server delete-report and its number deletes it."
             .into(),
     );
-    if reports
-        .iter()
-        .any(|r| r.forward && r.passed_to.is_none() && r.other_server(own).is_some())
-    {
+    if reports.iter().any(|r| r.forward) {
         lines.push(
             "Type server forward and a report's number to pass it on to the other server's Admins."
                 .into(),
@@ -555,73 +529,38 @@ pub fn report_lines(
     lines
 }
 
-/// Every report's line, oldest first. Reports one server passed on about
-/// one person on one day are counted together.
-pub fn all_report_lines(
-    reports: &[hermod_proto::Report],
-    numbers: &[u32],
-    own: &str,
-) -> Vec<String> {
-    let same = |a: &hermod_proto::Report, b: &hermod_proto::Report| {
-        a.forwarded_by.is_some()
-            && a.forwarded_by == b.forwarded_by
-            && a.about.name().eq_ignore_ascii_case(b.about.name())
-            && a.at.div_euclid(86_400) == b.at.div_euclid(86_400)
-    };
+/// The queue cannot contain reporter details or evidence.
+pub fn all_report_lines(reports: &[hermod_proto::CaseSummary], numbers: &[u32]) -> Vec<String> {
     reports
         .iter()
         .enumerate()
         .map(|(n, r)| {
-            let earlier = reports[..n].iter().filter(|e| same(e, r)).count();
-            report_line(r, report_number(numbers, n), own, earlier)
+            format!(
+                "Report {}, {}: {}. About {}. {}",
+                report_number(numbers, n),
+                crate::history::when(r.at),
+                r.category.label(),
+                about_words(&r.about),
+                if r.forward {
+                    "Passing on allowed."
+                } else {
+                    "No permission to pass it on."
+                }
+            )
         })
         .collect()
 }
 
-/// One report: "Report 4, 14:02: Harassment or threats. Kim reported
-/// Sam in Lobby. 2 items, with a note.", then what [`report_servers`]
-/// says of it.
-pub fn report_line(r: &hermod_proto::Report, number: u32, own: &str, earlier: usize) -> String {
-    let mut line = format!(
-        "Report {number}, {}: {}. {} reported {}{}. {}{}.",
-        crate::history::when(r.at),
-        r.category.label(),
-        reporter(r),
-        about_words(&r.about),
-        report_place(r),
-        match r.items.len() {
-            0 => "No items".to_string(),
-            n => crate::engine::items_words(n),
-        },
-        if r.note.is_empty() {
-            ", no note"
-        } else {
-            ", with a note"
-        }
-    );
-    if let Some(servers) = report_servers(r, own, earlier) {
-        line.push(' ');
-        line.push_str(&servers);
-    }
-    line
-}
-
-/// One report in full, a line for each thing it holds: what a moderator
-/// reads before resolving it.
-pub fn report_in_full(r: &hermod_proto::Report, number: u32, own: &str) -> Vec<String> {
+pub fn report_in_full(r: &hermod_proto::CaseDetail, number: u32) -> Vec<String> {
     let mut lines = vec![
         format!(
             "Report {number}, {}, from {}",
-            crate::history::when_full(r.at),
+            crate::history::when_full(r.summary.at),
             reporter(r).trim_end_matches(',')
         ),
-        format!("About: {}", about_words(&r.about)),
-        format!("What happened: {}", r.category.label()),
+        format!("About: {}", about_words(&r.summary.about)),
+        format!("What happened: {}", r.summary.category.label()),
     ];
-    let place = report_place(r);
-    if !place.is_empty() {
-        lines.push(format!("In:{}", place.trim_start_matches(" in")));
-    }
     match r.items.len() {
         0 => lines.push("No items.".into()),
         n => lines.push(format!(
@@ -647,13 +586,18 @@ pub fn report_in_full(r: &hermod_proto::Report, number: u32, own: &str) -> Vec<S
     if !r.note.is_empty() {
         lines.push(format!("The reporter's note: {}", r.note));
     }
-    if let Some(servers) = report_servers(r, own, 0) {
+    if let Some(servers) = report_servers(r) {
         lines.push(servers);
     }
     if recordings {
+        lines.push("To download a recording, open the report on the staff web page.".into());
+    }
+    if r.revision.is_some() {
+        if r.summary.state == hermod_proto::ReportState::Open {
+            lines.push(format!("Type server case-suspend {number} REASON to suspend the reported channel, or server case-delete {number} to delete the channel."));
+        }
         lines.push(format!(
-            "The apps do not play a report's recordings. On the server, hermod-server report show {} --save-audio FOLDER saves them as files.",
-            r.id
+            "Type server case-lift {number} to lift a suspension authorized by this case."
         ));
     }
     lines
@@ -662,7 +606,7 @@ pub fn report_in_full(r: &hermod_proto::Report, number: u32, own: &str) -> Vec<S
 /// The server's channels, as staff see them: a line each.
 pub fn server_channel_lines(channels: &[hermod_proto::ServerChannel]) -> Vec<String> {
     if channels.is_empty() {
-        return vec!["The server has no channels.".into()];
+        return vec!["The server has no public channels.".into()];
     }
     let mut lines = vec![match channels.len() {
         1 => "1 channel on the server:".to_string(),
@@ -670,18 +614,14 @@ pub fn server_channel_lines(channels: &[hermod_proto::ServerChannel]) -> Vec<Str
     }];
     lines.extend(channels.iter().map(server_channel_line));
     lines.push(
-        "Type server delete CHANNEL to delete one, server channel-suspend CHANNEL to suspend one, which nobody can open until server channel-unsuspend CHANNEL, server channel-remove NAME from CHANNEL to remove someone and stop them rejoining, or server channel-allow NAME in CHANNEL to let them back. For someone on another server, NAME is their full address, like kim@example.net. An invite-only channel goes by its ID.".into(),
+        "For a listed public channel, type server delete CHANNEL, server channel-suspend CHANNEL or server channel-unsuspend CHANNEL. Refresh the list before another change.".into(),
     );
     lines
 }
 
-/// One of the server's channels: "Lobby: Owners Kim; 12 members, 3 online
-/// now", or "Invite-only, ID ab12...: ...".
+/// One public channel, without a routing handle.
 pub fn server_channel_line(c: &hermod_proto::ServerChannel) -> String {
-    let mut line = match &c.name {
-        Some(name) => format!("{name}:"),
-        None => format!("Invite-only, ID {}:", c.room),
-    };
+    let mut line = format!("{}:", c.name);
     if c.owners.is_empty() {
         line.push_str(" no Owners;");
     } else {
@@ -699,9 +639,6 @@ pub fn server_channel_line(c: &hermod_proto::ServerChannel) -> String {
         },
         c.online
     ));
-    if !c.removed.is_empty() {
-        line.push_str(&format!("; removed: {}", c.removed.join(", ")));
-    }
     if c.suspended {
         line.push_str("; suspended");
     }
@@ -1840,7 +1777,7 @@ Channel Admins: channel limit SECONDS sets the talk time limit; channel kick-and
 Channel Owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel private makes it invite-only, channel public makes it public. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; Admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
-Server Moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the Admins of the other server it is about, if the reporter allowed that. server channels lists the server's channels; server delete CHANNEL deletes one for everyone; server channel-remove NAME from CHANNEL removes someone from one and stops them rejoining, and server channel-allow NAME in CHANNEL lets them back. server channel-suspend CHANNEL suspends a channel: those in it are put out and nobody can open it, with nothing deleted, until server channel-unsuspend CHANNEL; add because and a reason for the record if you like, as in server channel-suspend Lobby because spam. An invite-only channel goes by its ID from server channels. server warn NAME TEXT sends someone a warning from the Admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
+Server Moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the Admins of the other server it is about, if the reporter allowed that. server channels lists public channels. Use server delete CHANNEL, server channel-suspend CHANNEL because REASON or server channel-unsuspend CHANNEL on a fresh listing. After reading an authorized private report, use server case-suspend N REASON, server case-lift N or server case-delete N to act on that channel. server warn NAME TEXT sends someone a warning from the Admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
 Server Admins: server shows the settings, sign-up requests and the accounts too. server approve NAME, reject NAME, disable NAME, enable NAME. server local NAME makes an account local to this server, after asking: other servers are told nothing about it, it reaches no other server, and the person cannot change it back; server federated NAME lets it reach other servers again. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
 Server Owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server pair makes a pairing ticket, shown once, that lets one other server pair with this one, so that each is on the other's allow list; it lasts 30 minutes, or as many as you add, as in server pair 60. Give it to the other server's operator, who enters it there with hermod-server federation pair use. server signups closed, approval or open sets who can sign up. server talk-limit 90s sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, voice-quality (the highest voice quality anyone talks at on the server: minimal, ultra-low, very-low, low, medium, standard or high), voice-packets (the shortest voice packets anyone sends on the server: 10, 20 or 40 ms), text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, refresh-hours (hours between fresh keys for conversations where something was said, 4 to 168), idle-days (days before a device that stayed away is taken out of conversations, 30 to 365), public-channels and private-channels (everyone, staff, admins for the server's Admins and Owners only, or nobody), channels-per-account (public channels one account can have), private-channels-per-account (invite-only ones), public-members-per-channel and private-members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; Owners are made on the server itself.
 Audio: audio says the microphone and speakers in use, and whether you are deafened. audio devices lists them, numbered; audio microphone N and audio speakers N choose one by number or part of its name, or default. audio deafen stops every voice playing, and again starts them; audio deafen on or off for one way. audio voice-activity turns voice activity on or off: talking starts when you speak and stops when you go quiet. They hold for every Hermod app on this computer.
@@ -1999,7 +1936,11 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
         ) => sub.as_str(),
         ("contact", "report") => return report_person(args, ctx),
         ("account", "reports" | "report") => return sent_reports(args),
-        ("server", "report" | "resolve" | "delete-report" | "forward") => {
+        (
+            "server",
+            "report" | "resolve" | "delete-report" | "forward" | "case-suspend" | "case-lift"
+            | "case-delete",
+        ) => {
             return staff_report(&sub, args);
         }
         ("contact", "requests" | "request" | "req") => {
@@ -2037,9 +1978,9 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
             "server",
             "signups" | "approve" | "reject" | "approve-bot" | "reject-bot" | "disable" | "enable"
             | "announce" | "motd" | "restart" | "talk-limit" | "set" | "make-admin"
-            | "remove-admin" | "staff" | "channels" | "delete" | "channel-remove" | "channel-allow"
-            | "channel-suspend" | "channel-unsuspend" | "block" | "unblock" | "reports" | "warn"
-            | "suspend" | "unsuspend" | "restrict" | "unrestrict" | "local" | "federated" | "pair",
+            | "remove-admin" | "staff" | "channels" | "delete" | "channel-suspend"
+            | "channel-unsuspend" | "block" | "unblock" | "reports" | "warn" | "suspend"
+            | "unsuspend" | "restrict" | "unrestrict" | "local" | "federated" | "pair",
         ) => sub.as_str(),
         (_, "") => {
             return Input::Say(format!(
@@ -2336,14 +2277,14 @@ fn command(group: &str, word: &str, rest: &str, ctx: &Context) -> Input {
             },
             None => need("the account's name and moderator, admin or none"),
         },
-        "channels" => admin(AdminRequest::Channels),
+        "channels" => admin(AdminRequest::PublicChannels),
         "delete" if !rest.is_empty() => Input::Confirm(
             Command::ServerChannel(ServerChannelAction::Close, rest.to_string()),
             format!(
                 "Delete {rest} for everyone? Its history and settings are deleted on the server, and this cannot be undone."
             ),
         ),
-        "delete" => need("the channel's name, or its ID from server channels"),
+        "delete" => need("the channel's name from server channels"),
         // server channel-suspend CHANNEL, or CHANNEL because REASON.
         "channel-suspend" if !rest.is_empty() => {
             // ASCII lower case keeps every byte where it was, so a
@@ -2368,28 +2309,7 @@ fn command(group: &str, word: &str, rest: &str, ctx: &Context) -> Input {
             rest.to_string(),
         )),
         "channel-suspend" | "channel-unsuspend" => {
-            need("the channel's name, or its ID from server channels")
-        }
-        // server channel-remove NAME from CHANNEL, server channel-allow
-        // NAME in CHANNEL.
-        "channel-remove" | "channel-allow" => {
-            let joiner = if word == "channel-remove" { " from " } else { " in " };
-            let lower = rest.to_ascii_lowercase();
-            match lower.rfind(joiner) {
-                Some(at) if at > 0 => {
-                    let name = rest[..at].trim().to_string();
-                    let channel = rest[at + joiner.len()..].trim().to_string();
-                    Input::Engine(Command::ServerChannel(
-                        if word == "channel-remove" {
-                            ServerChannelAction::Remove(name)
-                        } else {
-                            ServerChannelAction::Allow(name)
-                        },
-                        channel,
-                    ))
-                }
-                _ => need(&format!("the account's name, then{joiner}the channel")),
-            }
+            need("the channel's name from server channels")
         }
         "block" | "unblock" if !rest.is_empty() => admin(if word == "block" {
             AdminRequest::BlockName {
@@ -3524,6 +3444,21 @@ fn staff_report(sub: &str, args: &str) -> Input {
     let staff = |act| Command::StaffReport { number, act };
     match sub {
         "report" => Input::Engine(staff(ReportAct::Show)),
+        "case-suspend" => Input::Confirm(
+            staff(ReportAct::Channel(ServerChannelAction::Suspend(
+                rest.into(),
+            ))),
+            format!(
+                "Suspend the channel in report {number} for everyone until staff lift the suspension?"
+            ),
+        ),
+        "case-delete" => Input::Confirm(
+            staff(ReportAct::Channel(ServerChannelAction::Close)),
+            format!(
+                "Permanently delete the channel in report {number}, including its settings and stored history for everyone?"
+            ),
+        ),
+        "case-lift" => Input::Engine(staff(ReportAct::Channel(ServerChannelAction::Unsuspend))),
         "forward" => Input::Engine(staff(ReportAct::Forward)),
         "delete-report" => Input::Confirm(
             staff(ReportAct::Delete),
@@ -5002,7 +4937,10 @@ mod tests {
             server("server staff Sam owner").map(|r| r.needs()),
             Some(ServerRole::Owner)
         );
-        assert_eq!(server("server channels"), Some(AdminRequest::Channels));
+        assert_eq!(
+            server("server channels"),
+            Some(AdminRequest::PublicChannels)
+        );
         // Warnings, suspensions and keeping someone out of public
         // channels: by name, or for whoever a report is about.
         let account = |line: &str| match run(line, None) {
@@ -5182,28 +5120,17 @@ mod tests {
         for line in ["server close Lobby", "server turn 90s"] {
             assert!(matches!(run(line, None), Input::Say(_)), "{line}");
         }
-        assert!(matches!(
-            run("server channel-remove Sam from Lobby", None),
-            Input::Engine(Command::ServerChannel(ServerChannelAction::Remove(n), c))
-                if n == "Sam" && c == "Lobby"
-        ));
-        assert!(matches!(
-            run("server channel-allow Sam in Lobby", None),
-            Input::Engine(Command::ServerChannel(ServerChannelAction::Allow(n), c))
-                if n == "Sam" && c == "Lobby"
-        ));
-        // Someone on another server, by their full address.
-        assert!(matches!(
-            run("server channel-remove kim@example.net from Lobby", None),
-            Input::Engine(Command::ServerChannel(ServerChannelAction::Remove(n), c))
-                if n == "kim@example.net" && c == "Lobby"
-        ));
-        assert!(matches!(
-            run("server channel-allow kim@example.net in Lobby", None),
-            Input::Engine(Command::ServerChannel(ServerChannelAction::Allow(n), c))
-                if n == "kim@example.net" && c == "Lobby"
-        ));
-        // Suspending asks first, and takes a reason after "because".
+        for line in [
+            "server channel-remove Sam from Lobby",
+            "server channel-allow Sam in Lobby",
+            "server channel-remove kim@example.net from Lobby",
+            "server channel-allow kim@example.net in Lobby",
+        ] {
+            assert!(matches!(run(line, None), Input::Say(_)), "{line}");
+        }
+        assert!(
+            matches!(run("server case-delete 4",None),Input::Confirm(Command::StaffReport {number:4,act:ReportAct::Channel(ServerChannelAction::Close)},q) if q.contains("stored history"))
+        );
         assert!(matches!(
             run("server channel-suspend Lobby", None),
             Input::Confirm(Command::ServerChannel(ServerChannelAction::Suspend(why), c), q)
@@ -5225,11 +5152,6 @@ mod tests {
             run("server channel-suspend \u{130}\u{130}\u{130} Kul\u{fc}b\u{fc} because spam", None),
             Input::Confirm(Command::ServerChannel(ServerChannelAction::Suspend(why), c), _)
                 if why == "spam" && c == "\u{130}\u{130}\u{130} Kul\u{fc}b\u{fc}"
-        ));
-        assert!(matches!(
-            run("server channel-remove \u{130}\u{130}\u{130}pek From \u{130}\u{130}\u{130}", None),
-            Input::Engine(Command::ServerChannel(ServerChannelAction::Remove(n), c))
-                if n == "\u{130}\u{130}\u{130}pek" && c == "\u{130}\u{130}\u{130}"
         ));
         for line in ["server channel-suspend", "server channel-unsuspend"] {
             assert!(
@@ -5333,7 +5255,7 @@ mod tests {
             accounts: Vec::new(),
             bots: Vec::new(),
             settings,
-            reports: vec![report.clone()],
+            reports: vec![report.summary()],
             report_numbers: vec![4],
             more_reports: 2,
             blocked_names: vec!["Help".into()],
@@ -5344,14 +5266,16 @@ mod tests {
         let news = admin_lines(false, &mut seen, Some(ServerRole::Moderator), &event);
         assert_eq!(
             news,
-            [
-                "New report 4: kim@example.org reported sam@example.org in Lobby. Type server report 4 to read it."
-            ]
+            ["New report 4 about sam@example.org. Type server report 4 to read it."]
         );
         assert!(admin_lines(false, &mut seen, Some(ServerRole::Moderator), &event).is_empty());
         let shown = admin_lines(true, &mut seen, Some(ServerRole::Moderator), &event);
         assert!(shown.contains(&"3 reports waiting. What a report holds is what its reporter copied, not proof of what was said.".to_string()), "{shown:?}");
-        assert!(shown.iter().any(|l| l.starts_with("Report 4, ") && l.ends_with(": Spam. kim@example.org reported sam@example.org in Lobby. 2 items, with a note.")), "{shown:?}");
+        assert!(
+            shown.iter().any(|l| l.starts_with("Report 4, ")
+                && l.ends_with(": Spam. About sam@example.org. No permission to pass it on.")),
+            "{shown:?}"
+        );
         assert!(
             shown
                 .iter()
@@ -5362,26 +5286,22 @@ mod tests {
         // The list holds none of what was said: reading one in full
         // does, with what a recording is and where it is kept.
         assert!(!shown.iter().any(|l| l.contains("buy now")));
-        let full = report_in_full(&report, 4, "example.org");
+        assert!(
+            shown
+                .iter()
+                .all(|l| !l.contains("kim@example.org") && !l.contains("in Lobby"))
+        );
+        let full = report_in_full(&report.detail("example.org", None), 4);
         assert!(full[0].starts_with("Report 4, ") && full[0].ends_with(", from kim@example.org"));
         assert_eq!(
-            full[1..4],
-            ["About: sam@example.org", "What happened: Spam", "In: Lobby"]
+            full[1..3],
+            ["About: sam@example.org", "What happened: Spam"]
         );
-        assert_eq!(
-            full[4],
-            "2 items, as the reporter copied them. They are not proof of what was said:"
-        );
-        assert!(full[5].starts_with("sam@example.org, ") && full[5].ends_with(": buy now"));
-        assert!(
-            full[6].ends_with(", voice, 8 seconds, recording kept on the server, 2 kilobytes"),
-            "{full:?}"
-        );
-        assert_eq!(full[7], "The reporter's note: Every day.");
-        assert_eq!(
-            full[8],
-            "The apps do not play a report's recordings. On the server, hermod-server report show 019b0f5e-7c3a-7abc-8def-0123456789ab --save-audio FOLDER saves them as files."
-        );
+        assert!(full[3].starts_with("2 items, as the reporter copied them"));
+        assert!(full[4].starts_with("sam@example.org, ") && full[4].ends_with(": buy now"));
+        assert!(full[5].ends_with(", voice, 8 seconds, recording kept on the server, 2 kilobytes"));
+        assert_eq!(full[6], "The reporter's note: Every day.");
+        assert!(full[7].contains("staff web page"));
 
         // Reports that concern another server say where they may go and
         // where they came from.
@@ -5394,10 +5314,9 @@ mod tests {
             items: vec![said("sam@example.net", "buy now")],
             ..report.clone()
         };
-        let line = |r: &hermod_proto::Report| report_line(r, 5, "example.org", 0);
-        assert!(line(&base).ends_with(
-            "reported sam@example.net. 1 item, no note. example.net is another server; the reporter does not allow passing it on."
-        ), "{}", line(&base));
+        let line =
+            |r: &hermod_proto::Report| report_in_full(&r.detail("example.org", None), 5).join(" ");
+        assert!(!line(&base).contains("allows passing"));
         let allowed = hermod_proto::Report {
             forward: true,
             ..base.clone()
@@ -5407,7 +5326,7 @@ mod tests {
                 .ends_with("the reporter allows passing it on, without their name or their note.")
         );
         assert!(
-            report_lines(std::slice::from_ref(&allowed), &[5], 0, "example.org")
+            report_lines(&[allowed.summary()], &[5], 0)
                 .last()
                 .unwrap()
                 .starts_with("Type server forward")
@@ -5439,27 +5358,21 @@ mod tests {
             hub: Some("example.net".into()),
             ..allowed.clone()
         };
-        assert!(
-            line(&hosted).contains("reported ana@example.org in a conversation on example.net. ")
-        );
+        assert!(line(&hosted).contains("About: ana@example.org"));
         assert!(line(&hosted).ends_with("allows passing it on, without their name or their note."));
-        assert!(
-            report_in_full(&hosted, 5, "example.org")
-                .contains(&"In: a conversation on example.net".to_string())
-        );
-        // About a channel.
+        assert!(!line(&hosted).contains("In: a conversation"));
         let channel = hermod_proto::Report {
             about: ReportAbout::Channel {
                 address: "#Lobby@example.org".into(),
             },
             ..base.clone()
         };
-        assert!(line(&channel).contains("reported the channel #Lobby@example.org. "));
+        assert!(line(&channel).contains("About: the channel #Lobby@example.org "));
         let private = hermod_proto::Report {
             about: ReportAbout::PrivateChannel { room: "r".into() },
             ..base.clone()
         };
-        assert!(line(&private).contains("reported an invite-only channel. "));
+        assert!(line(&private).contains("About: an invite-only channel "));
         // From another server: nobody is named unless they chose, and
         // several about one person in a day count as one.
         let from_there = hermod_proto::Report {
@@ -5473,41 +5386,14 @@ mod tests {
             from: "ana@example.net".into(),
             ..from_there.clone()
         };
-        let all = all_report_lines(&[from_there.clone(), again], &[5, 6], "example.org");
-        assert!(
-            all[0]
-                .contains(". someone on example.net, who is not named, reported sam@example.org. ")
-        );
-        assert!(all[0].ends_with("Passed on by example.net."));
+        let all = all_report_lines(&[from_there.summary(), again.summary()], &[5, 6]);
         assert!(all[1].starts_with("Report 6, "));
-        assert!(all[1].contains(". ana@example.net reported sam@example.org. "));
-        assert!(all[1].ends_with(
-            "example.net passed on 1 more about them that day; together they count as one."
-        ));
+        assert!(all.iter().all(|l| !l.contains("example.net")));
+        assert!(line(&from_there).ends_with("Passed on by example.net."));
+        assert!(line(&again).contains("from ana@example.net"));
         assert!(
-            report_in_full(&from_there, 5, "example.org")[0]
+            report_in_full(&from_there.detail("example.org", None), 5)[0]
                 .ends_with(", from someone on example.net, who is not named")
-        );
-        let Event::Admin { settings, .. } = &event else {
-            unreachable!()
-        };
-        let passed_on = Event::Admin {
-            pending: Vec::new(),
-            accounts: Vec::new(),
-            bots: Vec::new(),
-            settings: settings.clone(),
-            reports: vec![from_there],
-            report_numbers: vec![5],
-            more_reports: 0,
-            blocked_names: Vec::new(),
-            domain: "example.org".into(),
-        };
-        let news = admin_lines(false, &mut seen, Some(ServerRole::Moderator), &passed_on);
-        assert_eq!(
-            news,
-            [
-                "New report 5: someone on example.net, who is not named, reported sam@example.org. Type server report 5 to read it."
-            ]
         );
 
         // The other server a report concerns.
@@ -5542,47 +5428,33 @@ mod tests {
         assert!(shown.contains(&"Waiting: ana.".to_string()));
         assert!(shown.contains(&"Channels: public ones created by everyone, invite-only ones by staff; public channels per account: 5; invite-only channels per account: 25; members per public channel: 1000; members per invite-only channel: 100; everyone joins Lobby.".to_string()), "{shown:?}");
         assert!(admin_lines(true, &mut seen, None, &Event::Say("x".into())).is_empty());
-        assert_eq!(
-            report_lines(&[], &[], 0, "example.org"),
-            ["No reports are waiting."]
-        );
+        assert_eq!(report_lines(&[], &[], 0), ["No reports are waiting."]);
     }
 
     #[test]
     fn server_channels_read_as_a_line_each() {
         let lobby = hermod_proto::ServerChannel {
-            room: "r1".into(),
-            name: Some("Lobby".into()),
+            reference: hermod_proto::PublicChannelRef([1; 16]),
+            revision: 1,
+            name: "Lobby".into(),
             created_at: 0,
             owners: vec!["kim@example.org".into()],
             members: 12,
             members_most: Some(40),
             online: 3,
-            removed: vec!["sam@example.org".into()],
-            suspended: false,
-        };
-        let hidden = hermod_proto::ServerChannel {
-            room: "ab12".into(),
-            name: None,
-            created_at: 0,
-            owners: Vec::new(),
-            members: 1,
-            members_most: None,
-            online: 0,
-            removed: Vec::new(),
             suspended: true,
         };
-        let lines = server_channel_lines(&[lobby, hidden]);
-        assert_eq!(lines[0], "2 channels on the server:");
+        let lines = server_channel_lines(&[lobby]);
+        assert_eq!(lines[0], "1 channel on the server:");
         assert_eq!(
             lines[1],
-            "Lobby: Owners kim@example.org; 12 members of at most 40, 3 online now; removed: sam@example.org."
+            "Lobby: Owners kim@example.org; 12 members of at most 40, 3 online now; suspended."
         );
+        assert!(!lines.join(" ").contains("channel-remove"));
         assert_eq!(
-            lines[2],
-            "Invite-only, ID ab12: no Owners; 1 member, 0 online now; suspended."
+            server_channel_lines(&[]),
+            ["The server has no public channels."]
         );
-        assert_eq!(server_channel_lines(&[]), ["The server has no channels."]);
     }
 
     #[test]

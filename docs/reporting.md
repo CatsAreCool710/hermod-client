@@ -468,13 +468,14 @@ at `/admin/reports` on the server's web address, to the same staff. The
 page has the same actions, and it is where a recording is downloaded.
 The server's operator guide describes it.
 
-In the desktop app, **Admin > Reports...** lists the reports that are
-waiting, oldest first, as in "Report 4, 14:02: Spam. sam@example.org
-reported kim@example.net. 2 items, with a note." A report that concerns
-another server ends with whether it may be passed on, where it went, or
-where it came from. The buttons are:
+In **Admin > Reports...** the queue shows the subject, date,
+category and permission to pass the report on. A private channel
+appears as “an invite-only channel”. Two reports with that label
+can be about different channels.
 
-- **Read...**: the whole report in a read-only text field.
+- **Read...** asks the server for one report. The server checks
+  access each time and records the read. Only then do you see
+  the permitted reporter details, note and copied items.
 - **Resolve...**: asks what was made of it: "Acted on it", "Looked at
   it, and did nothing", or "It was false: this counts against its
   reporter". The reporter is told that it was looked at, never which.
@@ -505,11 +506,9 @@ In the terminal clients:
 | `server forward N` | Passes report N on to the other server's Admins, if the reporter allowed that. |
 | `server delete-report N` | Deletes report N and what it holds, after asking. |
 
-The apps do not play a report's recordings, and do not download them.
-On the server, `hermod-server report show ID --save-audio FOLDER`
-saves them as Ogg Opus files. When more reports are waiting than fit in
-one answer, the list ends with how many more there are; `hermod-server
-report list` on the server shows all of them.
+To download recordings or see cases beyond the first page, sign
+in to the staff web page and open **Reports**. The server checks
+each download and records it.
 
 The staff's actions on reports go into a record on the server:
 resolving, passing on and deleting. Reading a report in an app is not
@@ -598,8 +597,9 @@ staff did to your account, write to them some other way.
 When a channel itself is the problem, you can suspend it as one of
 your server's staff. A suspended channel opens for nobody until you or
 another staff member lifts the suspension. Moderators, Admins and
-Owners can do this, for any channel your server hosts, public or
-invite-only.
+Owners can do this on their own server. For an invite-only channel
+the server needs a report it can bind to a verified place in the
+channel. A complaint alone gives no control over a channel.
 
 - Everyone who has the channel open is put out and told "An Admin of
   example.org suspended General. Nobody can open it until the suspension
@@ -609,8 +609,8 @@ invite-only.
   the same way.
 - Nothing is deleted. The channel keeps its history, its members, its
   settings and its encryption, and a public channel keeps its name.
-- People are not told why. A reason you give is for the server's
-  record only.
+- Leave identifying details out of reasons. Free text stays out of
+  the audit record.
 - When you lift the suspension, people's apps open the channel again
   the next time they connect.
 - Lifting the suspension gives the channel back to its own Owners. Server
@@ -622,32 +622,23 @@ invite-only.
 Suspending a channel does not let anyone read it. Your server cannot
 read what is said in a channel, suspended or not.
 
-In the desktop app, choose **Admin > Channels...**, select the channel,
-and choose **Suspend channel...**. It asks "Suspend General for
-everyone? Everyone in it is put out, and nobody can open it until you
-lift the suspension. Nothing in it is deleted. A reason for the record,
-if you like:". You can leave the reason empty. **Cancel** suspends
-nothing. A suspended channel's row ends with "suspended". To lift it,
-select the channel and choose **Lift suspension**.
+For a public channel use **Admin > Channels...** or type
+`server channels` first. Choose **Suspend channel...** or type
+`server channel-suspend Lobby because spam`. To undo this, refresh
+the list and use **Lift suspension** or `server channel-unsuspend Lobby`.
 
-In the terminal clients, and in the command box of the terminal UI,
-where Staff means the server's Moderators, Admins and Owners:
+For a private channel use **Read...** under **Admin > Reports...**
+or type `server report N` with its number. A verified case lets you
+choose **Suspend reported channel...** or `server case-suspend N REASON`.
+Suspension resolves the case. Reopen that case through the staff web
+page or its original report number, then choose **Lift suspension**
+or `server case-lift N`. A resolved case can lift only the hold it
+created.
 
-| Command | Who | What it does |
-|---------|-----|--------------|
-| `server channel-suspend CHANNEL` | Staff | Suspends the channel, after asking. To give a reason for the record, add `because` and the reason, as in `server channel-suspend Lobby because spam`. |
-| `server channel-unsuspend CHANNEL` | Staff | Lifts the suspension. |
-
-`CHANNEL` is a public channel's name. An invite-only channel has no
-name your server knows, so give its ID from `server channels`.
-
-The server answers each command, as in "Lobby is suspended. Nobody can
-open it until you lift the suspension. Nothing in it is deleted." and
-"Lobby can be opened again." For an invite-only channel the answers
-start with "That invite-only channel".
-
-Operators can do the same on the server with `hermod-server channel
-suspend NAME` and `hermod-server channel unsuspend NAME`.
+**Delete reported channel...** or `server case-delete N` asks before
+permanently deleting the channel, settings and stored history for
+everyone. **Delete...** or `server delete-report N` deletes the report
+alone. Staff never choose individual members through these tools.
 
 ## What your server keeps
 

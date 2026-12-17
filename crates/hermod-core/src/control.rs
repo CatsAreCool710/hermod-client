@@ -173,6 +173,8 @@ pub fn allowed(command: &Command) -> bool {
             // Server staff's channel tools, reports, and a channel's staff
             // for an app's channel settings.
             | Command::ServerChannel(..)
+            | Command::ListedChannel { .. }
+            | Command::LimitChannel { .. }
             | Command::Report(_)
             | Command::ReportReview(_)
             | Command::SentReports
@@ -427,12 +429,14 @@ impl State {
     fn keep(&mut self, event: &Event) {
         let kind = match event {
             Event::Connected { .. } => {
+                self.latest.remove("2 admin");
                 self.latest.remove(TOLD);
                 self.latest.remove(RECONNECTING);
                 "0 connected"
             }
             // Until it is back: a program connecting meanwhile is told.
             Event::Reconnecting => {
+                self.latest.remove("2 admin");
                 self.latest.remove("6 talking");
                 RECONNECTING
             }
@@ -488,6 +492,7 @@ fn for_socket(event: &Event) -> Option<Event> {
         | Event::RecoveryKey { .. }
         | Event::LoginLink { .. }
         | Event::Security(_)
+        | Event::CaseDetail { .. }
         | Event::InviteCreated { .. } => None,
         Event::NeedsLink { .. } => Some(Event::Say(LINK_WHERE_RUNNING.into())),
         other => Some(other.clone()),
@@ -529,6 +534,16 @@ impl Hub {
     /// client connecting later needs. A new server invitation a client
     /// asked for goes to that client alone, if it is still connected.
     pub fn publish(&self, event: &Event) {
+        if let Event::CaseDetail {
+            reader: Some(reader),
+            ..
+        } = event
+        {
+            if let Some(client) = self.0.state.lock().clients.get(reader) {
+                let _ = client.send(event.clone());
+            }
+            return;
+        }
         if let Event::InviteCreated { scripted: true, .. } = event {
             let mut state = self.0.state.lock();
             if let Some(asker) = state.invite_asker.take()
@@ -842,6 +857,11 @@ async fn client(
                             // Its code comes back to this client alone.
                             mine.state.lock().invite_asker = Some(mine.id);
                         }
+                        let command = match command {
+                            Command::StaffReport { number, act: crate::engine::ReportAct::Show } =>
+                                Command::StaffReport { number, act: crate::engine::ReportAct::ShowFor(mine.id) },
+                            other => other,
+                        };
                         commands(Command::Scripted(Box::new(command)));
                     }
                     Ok(command) => {
@@ -853,7 +873,7 @@ async fn client(
                         let no = Event::Say(ONLY_WHERE_RUNNING.into());
                         write_event(&mut write, &no).await?;
                     }
-                    Err(e) => tracing::debug!("control: not a command: {e}"),
+                    Err(_) => tracing::debug!("control: invalid command"),
                 },
             },
             Some(event) = mine.own.recv() => write_event(&mut write, &event).await?,
@@ -932,7 +952,7 @@ pub fn connect(mut on_event: impl FnMut(Event) + Send + 'static) -> io::Result<R
                         line = lines.next() => match line {
                             Some(Ok(line)) => match serde_json::from_str::<Event>(&line) {
                                 Ok(event) => on_event(event),
-                                Err(e) => tracing::debug!("control: not an event: {e}"),
+                                Err(_) => tracing::debug!("control: invalid event"),
                             },
                             _ => {
                                 on_event(Event::Closed(STOPPED.into()));
@@ -1252,6 +1272,68 @@ mod tests {
             )));
         });
         drop(hub);
+    }
+
+    #[test]
+    fn case_evidence_only_reaches_the_reader() {
+        use crate::engine::ReportAct;
+        use hermod_proto::{CaseDetail, CaseSubject, CaseSummary, ReportCategory, ReportState};
+        let (_guard, _dir) = use_test_socket();
+        let (got_tx, got_rx) = std::sync::mpsc::channel();
+        let hub = serve(move |c| drop(got_tx.send(c))).unwrap();
+        let (asker_tx, asker_rx) = std::sync::mpsc::channel();
+        let asker = connect(move |e| drop(asker_tx.send(e))).unwrap();
+        let (other_tx, other_rx) = std::sync::mpsc::channel();
+        let other = connect(move |e| drop(other_tx.send(e))).unwrap();
+        let wait = Duration::from_secs(5);
+        other.send(Command::TalkStop);
+        got_rx.recv_timeout(wait).unwrap();
+        asker.send(Command::StaffReport {
+            number: 4,
+            act: ReportAct::Show,
+        });
+        let Command::Scripted(command) = got_rx.recv_timeout(wait).unwrap() else {
+            unreachable!()
+        };
+        let Command::StaffReport {
+            number: 4,
+            act: ReportAct::ShowFor(id),
+        } = *command
+        else {
+            unreachable!()
+        };
+        assert!(serde_json::from_str::<ReportAct>(r#"{"show_for":1}"#).is_err());
+        let read = |reader| Event::CaseDetail {
+            number: 4,
+            reader,
+            detail: Box::new(CaseDetail {
+                summary: CaseSummary {
+                    id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
+                    about: CaseSubject::PrivateChannel {},
+                    category: ReportCategory::Spam,
+                    at: 1,
+                    state: ReportState::Open,
+                    forward: false,
+                },
+                from: "sam@example.org".into(),
+                note: "Submitted.".into(),
+                items: Vec::new(),
+                forward_with_name: false,
+                forward_note: false,
+                destination: None,
+                forwarded_by: None,
+                passed_to: None,
+                revision: Some(2),
+            }),
+        };
+        hub.publish(&read(None));
+        hub.publish(&read(Some(id)));
+        assert_eq!(asker_rx.recv_timeout(wait).unwrap(), read(None));
+        let end = Event::Say("done".into());
+        hub.publish(&end);
+        assert_eq!(other_rx.recv_timeout(wait).unwrap(), end);
+        assert_eq!(asker_rx.recv_timeout(wait).unwrap(), end);
+        hub.stop();
     }
 
     /// What changes keys or the login is refused, and only the client that

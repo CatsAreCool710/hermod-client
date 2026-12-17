@@ -273,11 +273,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         };
         if !self.keys.is_ready(id) || self.keys.is_waiting(id) {
-            tracing::debug!(
-                room = %id,
-                ready = self.keys.is_ready(id),
-                "dues wait for the group"
-            );
+            tracing::debug!(ready = self.keys.is_ready(id), "dues wait for the group");
             return Vec::new();
         }
         let Some(key) = self.rooms.get(id).map(|r| r.key.clone()) else {
@@ -322,7 +318,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let waiting = self.dues.entry(id.to_string()).or_default();
         for (n, reason) in carried.refused {
             waiting.remove(&n);
-            tracing::debug!(room = %id, due = n, ?reason, "refused to carry a due");
+            tracing::debug!(due = n, ?reason, "refused to carry a due");
             out.push(room(RoomRequest::DueRefused {
                 room: id.to_string(),
                 id: n,

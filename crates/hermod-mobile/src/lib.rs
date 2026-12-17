@@ -403,7 +403,7 @@ pub fn check_server_settings(now: String, change: String) -> SettingsCheck {
 }
 
 /// The least server role that may send an `AdminRequest`, given as JSON
-/// (`{"action":"channels"}`): "moderator", "admin" or "owner". Null for
+/// (`{"action":"public_channels"}`): "moderator", "admin" or "owner". Null for
 /// JSON that is not one. Offer each staff member only what their role
 /// (`role` in `Connected` and `AdminChanged`) reaches.
 #[uniffi::export]
@@ -1545,7 +1545,7 @@ mod tests {
     #[test]
     fn staff_needs_are_read_from_json() {
         assert_eq!(
-            admin_request_needs(r#"{"action":"channels"}"#.into()).as_deref(),
+            admin_request_needs(r#"{"action":"public_channels"}"#.into()).as_deref(),
             Some("moderator")
         );
         assert_eq!(
@@ -1556,6 +1556,14 @@ mod tests {
             admin_request_needs(r#"{"action":"set_role","name":"sam","role":"moderator"}"#.into())
                 .as_deref(),
             Some("owner")
+        );
+        assert_eq!(admin_request_needs(r#"{"action":"channels"}"#.into()), None);
+        assert_eq!(
+            admin_request_needs(
+                r#"{"action":"case_detail","id":"019b0f5e-7c3a-7abc-8def-0123456789ab"}"#.into()
+            )
+            .as_deref(),
+            Some("moderator")
         );
         assert_eq!(admin_request_needs("talk".into()), None);
         assert_eq!(
@@ -1659,26 +1667,37 @@ mod tests {
             );
         }
         assert_eq!(
-            read(r#"{"ServerChannel":[{"Remove":"sam"},"Lobby"]}"#),
-            Command::ServerChannel(
-                engine::ServerChannelAction::Remove("sam".into()),
-                "Lobby".into()
-            )
+            read(
+                r#"{"LimitChannel":{"reference":"AAAAAAAAAAAAAAAAAAAAAA","revision":2,"most":5}}"#
+            ),
+            Command::LimitChannel {
+                reference: hermod_proto::PublicChannelRef([0; 16]),
+                revision: 2,
+                most: Some(5)
+            }
+        );
+        for old in [
+            r#"{"ServerChannel":[{"Remove":"sam"},"Lobby"]}"#,
+            r#"{"ServerChannel":[{"Allow":"sam"},"Lobby"]}"#,
+        ] {
+            assert!(serde_json::from_str::<Command>(old).is_err());
+        }
+        assert_eq!(
+            read(
+                r#"{"ListedChannel":{"action":{"Suspend":"Spam."},"reference":"AAAAAAAAAAAAAAAAAAAAAA","revision":2}}"#
+            ),
+            Command::ListedChannel {
+                action: engine::ServerChannelAction::Suspend("Spam.".into()),
+                reference: hermod_proto::PublicChannelRef([0; 16]),
+                revision: 2
+            }
         );
         assert_eq!(
-            read(r#"{"ServerChannel":["Close","r1"]}"#),
-            Command::ServerChannel(engine::ServerChannelAction::Close, "r1".into())
-        );
-        assert_eq!(
-            read(r#"{"ServerChannel":[{"Suspend":"Spam."},"r1"]}"#),
-            Command::ServerChannel(
-                engine::ServerChannelAction::Suspend("Spam.".into()),
-                "r1".into()
-            )
-        );
-        assert_eq!(
-            read(r#"{"ServerChannel":["Unsuspend","Lobby"]}"#),
-            Command::ServerChannel(engine::ServerChannelAction::Unsuspend, "Lobby".into())
+            read(r#"{"StaffReport":{"number":4,"act":{"channel":"Unsuspend"}}}"#),
+            Command::StaffReport {
+                number: 4,
+                act: ReportAct::Channel(engine::ServerChannelAction::Unsuspend)
+            }
         );
         assert_eq!(
             read(r#"{"Moderate":{"channel":"Lobby","what":{"Staff":["sam",null]}}}"#),
@@ -1738,20 +1757,20 @@ mod tests {
         });
         assert_eq!(lists["Lists"]["channels"][0]["level"], "admin");
         let channels = json(&Event::ServerChannels(vec![hermod_proto::ServerChannel {
-            room: "r1".into(),
-            name: None,
+            reference: hermod_proto::PublicChannelRef([0; 16]),
+            revision: 2,
+            name: "Lobby".into(),
             created_at: 5,
             owners: vec!["kim@example.org".into()],
             members: 3,
             members_most: None,
             online: 1,
-            removed: Vec::new(),
             suspended: false,
         }]));
         assert_eq!(
             channels,
             serde_json::json!({"ServerChannels": [{
-                "room": "r1", "created_at": 5, "owners": ["kim@example.org"],
+                "reference":"AAAAAAAAAAAAAAAAAAAAAA", "revision":2, "name":"Lobby", "created_at": 5, "owners": ["kim@example.org"],
                 "members": 3, "online": 1
             }]})
         );
@@ -1766,6 +1785,34 @@ mod tests {
         });
         assert_eq!(staff["ChannelStaff"]["staff"][0]["level"], "owner");
         assert_eq!(staff["ChannelStaff"]["summary"], "Lobby: Owners: Kim.");
+        let report = hermod_proto::Report {
+            id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
+            from: "kim@example.org".into(),
+            about: hermod_proto::ReportAbout::Person {
+                address: "sam@example.org".into(),
+            },
+            category: hermod_proto::ReportCategory::Spam,
+            note: String::new(),
+            items: vec![hermod_proto::ReportedItem {
+                seq: None,
+                from: "sam@example.org".into(),
+                at: 5,
+                kind: hermod_proto::ReportedKind::Text {
+                    text: "buy now".into(),
+                },
+            }],
+            room: None,
+            channel: Some("Lobby".into()),
+            at: 7,
+            state: hermod_proto::ReportState::Open,
+            outcome: None,
+            forward: false,
+            forward_with_name: false,
+            forward_note: false,
+            hub: None,
+            forwarded_by: None,
+            passed_to: None,
+        };
         let admin = json(&Event::Admin {
             pending: Vec::new(),
             accounts: vec![hermod_proto::AccountInfo {
@@ -1786,34 +1833,7 @@ mod tests {
                 "channels":{"public":"staff","private":"staff","per_account":5,"private_per_account":25,"private_members":100,"public_members":1000}}"#,
             )
             .unwrap(),
-            reports: vec![hermod_proto::Report {
-                id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
-                from: "kim@example.org".into(),
-                about: hermod_proto::ReportAbout::Person {
-                    address: "sam@example.org".into(),
-                },
-                category: hermod_proto::ReportCategory::Spam,
-                note: String::new(),
-                items: vec![hermod_proto::ReportedItem {
-                    seq: None,
-                    from: "sam@example.org".into(),
-                    at: 5,
-                    kind: hermod_proto::ReportedKind::Text {
-                        text: "buy now".into(),
-                    },
-                }],
-                room: None,
-                channel: Some("Lobby".into()),
-                at: 7,
-                state: hermod_proto::ReportState::Open,
-                outcome: None,
-                forward: false,
-                forward_with_name: false,
-                forward_note: false,
-                hub: None,
-                forwarded_by: None,
-                passed_to: None,
-            }],
+            reports: vec![report.summary()],
             report_numbers: vec![4],
             more_reports: 1,
             blocked_names: vec!["Help".into()],
@@ -1825,14 +1845,25 @@ mod tests {
             body["reports"][0]["id"],
             "019b0f5e-7c3a-7abc-8def-0123456789ab"
         );
-        assert_eq!(body["reports"][0]["channel"], "Lobby");
+        for absent in ["channel", "items", "from", "room", "note", "hub"] {
+            assert!(body["reports"][0].get(absent).is_none());
+        }
+        let opened = json(&Event::CaseDetail {
+            reader: None,
+            number: 4,
+            detail: Box::new(report.detail("example.org", None)),
+        });
+        assert_eq!(
+            opened["CaseDetail"]["detail"]["summary"],
+            body["reports"][0]
+        );
         assert_eq!(
             body["reports"][0]["about"],
             serde_json::json!({"kind": "person", "address": "sam@example.org"})
         );
         assert_eq!(body["reports"][0]["category"], "spam");
         assert_eq!(
-            body["reports"][0]["items"][0],
+            opened["CaseDetail"]["detail"]["items"][0],
             serde_json::json!({"from": "sam@example.org", "at": 5, "kind": "text", "text": "buy now"})
         );
         assert_eq!(body["report_numbers"][0], 4);

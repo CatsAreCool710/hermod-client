@@ -2081,6 +2081,10 @@ pub(crate) fn on_event(
         // what needs the server.
         Event::Reconnecting => {
             let mut s = state.lock();
+            s.role = None;
+            s.confirm = None;
+            s.show_admin = false;
+            s.pending_seen.clear();
             s.reconnecting = true;
             s.talking = false;
             s.engine_talking = false;
@@ -2161,7 +2165,13 @@ pub(crate) fn on_event(
         | Event::Security(_) => {}
         // The engine has said it; help lists the commands from now on.
         Event::AdminChanged { role } => {
-            state.lock().role = role;
+            {
+                let mut s = state.lock();
+                s.role = role;
+                s.confirm = None;
+                s.show_admin = false;
+                s.pending_seen.clear();
+            }
             if role.is_some() {
                 say("Type help for what you may do now.".into());
             }
@@ -2239,6 +2249,12 @@ pub(crate) fn on_event(
                 for line in commands::report_draft_lines(&drafts) {
                     say(line);
                 }
+            }
+        }
+        Event::CaseDetail { reader: Some(_), .. } => {}
+        Event::CaseDetail { number, detail, .. } => {
+            for line in commands::report_in_full(&detail, number) {
+                say(line);
             }
         }
         Event::ServerChannels(channels) => {
@@ -2396,6 +2412,10 @@ pub(crate) fn on_event(
         }
         Event::Closed(reason) => {
             let mut s = state.lock();
+            s.role = None;
+            s.confirm = None;
+            s.show_admin = false;
+            s.pending_seen.clear();
             let refused = s.refused;
             let quitting = s.quitting;
             let attached = s.attached;

@@ -1634,13 +1634,24 @@ async fn a_report_goes_as_it_was_read_in_review() {
     else {
         unreachable!()
     };
+    root.send(Command::StaffReport {
+        number: 1,
+        act: engine::ReportAct::Show,
+    });
+    let Event::CaseDetail { detail, .. } = root
+        .wait(|e| matches!(e, Event::CaseDetail { number: 1, .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(reports[0], detail.summary);
     assert!(
         matches!(
-            reports[0].items.as_slice(),
+            detail.items.as_slice(),
             [item] if matches!(&item.kind, ReportedKind::Text { text } if text == "get lost")
         ),
         "{:?}",
-        reports[0].items
+        detail.items
     );
     // A report that was not read in review is made from what the
     // device holds and shown, not sent, and the item is no longer
@@ -5813,49 +5824,75 @@ async fn staff_suspend_a_channel_for_everyone_until_they_lift_it() {
     let act =
         |action: ServerChannelAction, channel: &str| Command::ServerChannel(action, channel.into());
     let listed = |root: &mut Client| {
-        root.send(Command::Send(ClientMessage::Admin(AdminRequest::Channels)));
+        root.send(Command::Send(ClientMessage::Admin(
+            AdminRequest::PublicChannels,
+        )));
     };
 
-    // Only the server's staff suspend a channel.
-    kim.send(act(ServerChannelAction::Suspend(String::new()), "Lobby"));
+    // An ordinary user cannot obtain a public action reference.
+    listed(&mut kim);
     kim.wait_say("Only server").await;
-
-    // By name: everyone in it is told, its owner as much as anyone,
-    // and it stays in their channels.
+    kim.send(act(ServerChannelAction::Suspend(String::new()), "Lobby"));
+    kim.wait_say("Choose a public channel").await;
+    listed(&mut root);
+    let Event::ServerChannels(first) = root.wait(|e| matches!(e, Event::ServerChannels(_))).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].name, "Lobby");
     root.send(act(ServerChannelAction::Suspend("Spam.".into()), "lobby"));
-    root.wait_say(
-        "Lobby is suspended. Nobody can open it until you lift the suspension. Nothing in it is deleted.",
-    )
-    .await;
+    root.wait_say("Channel suspended. Nobody can open it until the suspension is lifted.")
+        .await;
     kim.wait_say(&suspended("Lobby")).await;
     sam.wait_say(&suspended("Lobby")).await;
     sam.wait_lists(|channels, _| channels.iter().any(|c| c.name == "Lobby"))
         .await;
     root.send(act(ServerChannelAction::Suspend(String::new()), "Lobby"));
-    root.wait_say("Lobby is already suspended.").await;
-
-    // The staff's list says which are suspended, and gives the ID of
-    // the invite-only one.
+    root.wait_say("Choose a public channel").await;
     listed(&mut root);
     let Event::ServerChannels(channels) =
         root.wait(|e| matches!(e, Event::ServerChannels(_))).await
     else {
         unreachable!()
     };
-    let lobby = channels
-        .iter()
-        .find(|c| c.name.as_deref() == Some("Lobby"))
-        .unwrap();
-    assert!(lobby.suspended);
+    assert_eq!(channels.len(), 1);
+    let lobby = &channels[0];
+    assert!(lobby.suspended && lobby.revision > first[0].revision);
     assert!(commands::server_channel_line(lobby).ends_with("; suspended."));
-    let den = channels.iter().find(|c| c.name.is_none()).unwrap().clone();
-    assert!(!den.suspended);
+    root.send(Command::ListedChannel {
+        action: ServerChannelAction::Unsuspend,
+        reference: first[0].reference,
+        revision: first[0].revision,
+    });
+    root.wait_say("Choose a public channel").await;
+    root.send(act(ServerChannelAction::Suspend(String::new()), "Den"));
+    root.wait_say("Choose a public channel").await;
 
-    // The invite-only channel, by its ID: its owner hears its name,
-    // which the server never had.
-    root.send(act(ServerChannelAction::Suspend(String::new()), &den.room));
-    root.wait_say("That invite-only channel is suspended.")
+    // Only a report from the channel supplies a verified binding.
+    review_and_send(
+        &mut kim,
+        engine::ReportRequest::about(
+            engine::ReportWho::Channel("Den".into()),
+            Some(Target::Channel("Den".into())),
+        ),
+    )
+    .await;
+    kim.wait_say("Report sent to").await;
+    root.wait(|e|matches!(e,Event::Admin {reports,..} if reports.iter().any(|r|matches!(r.about,hermod_proto::CaseSubject::PrivateChannel{})))).await;
+    let case = |act| Command::StaffReport { number: 1, act };
+    let suspend = || {
+        case(engine::ReportAct::Channel(ServerChannelAction::Suspend(
+            "Review.".into(),
+        )))
+    };
+    root.send(suspend());
+    root.wait_say("Read that report again").await;
+    root.send(case(engine::ReportAct::Show));
+    root.wait(|e| matches!(e,Event::CaseDetail {number:1,detail,..} if detail.revision.is_some()))
         .await;
+    root.send(suspend());
+    root.wait_say("Channel suspended.").await;
     kim.wait_say(&suspended("Den")).await;
 
     // Someone who logs in while it lasts is told once, on opening it.
@@ -5866,12 +5903,15 @@ async fn staff_suspend_a_channel_for_everyone_until_they_lift_it() {
 
     // Lifted: the staff are told, and the list no longer says so.
     root.send(act(ServerChannelAction::Unsuspend, "Lobby"));
-    root.wait_say("Lobby can be opened again.").await;
-    root.send(act(ServerChannelAction::Unsuspend, &den.room));
-    root.wait_say("That invite-only channel can be opened again.")
-        .await;
+    root.wait_say("The channel can be opened again.").await;
+    root.send(case(engine::ReportAct::Show));
+    root.wait(|e|matches!(e,Event::CaseDetail {number:1,detail,..} if detail.revision.is_some() && detail.summary.state == hermod_proto::ReportState::Resolved)).await;
+    root.send(case(engine::ReportAct::Channel(
+        ServerChannelAction::Unsuspend,
+    )));
+    root.wait_say("The channel can be opened again.").await;
     root.send(act(ServerChannelAction::Unsuspend, "Lobby"));
-    root.wait_say("Lobby is not suspended.").await;
+    root.wait_say("Choose a public channel").await;
     listed(&mut root);
     let Event::ServerChannels(channels) =
         root.wait(|e| matches!(e, Event::ServerChannels(_))).await

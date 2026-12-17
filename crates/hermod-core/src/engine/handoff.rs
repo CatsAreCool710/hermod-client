@@ -46,7 +46,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 key,
             })],
             Err(e) => {
-                tracing::debug!(room = %id, "no hand-off key: {e:#}");
+                tracing::debug!("no hand-off key: {e:#}");
                 Vec::new()
             }
         }
@@ -67,7 +67,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         let (key, keep) = (key.clone(), *keep);
         let refuse = |reason| {
-            tracing::debug!(room = %id, due = n, ?reason, "refused a hand-off of history");
+            tracing::debug!(due = n, ?reason, "refused a hand-off of history");
             vec![room(RoomRequest::DueRefused {
                 room: id.to_string(),
                 id: n,
@@ -87,11 +87,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match self.joiner_stands(id, &key.address, &key.device) {
             Stands::Out => {
                 self.forget_held_handoff(id, n);
-                tracing::debug!(room = %id, due = n, "no hand-off to a joiner that does not check out");
+                tracing::debug!(due = n, "no hand-off to a joiner that does not check out");
                 return refuse(DueRefusal::BadBacking);
             }
             Stands::Waiting => {
-                tracing::debug!(room = %id, due = n, "a hand-off waits for its joiner to check out");
+                tracing::debug!(due = n, "a hand-off waits for its joiner to check out");
                 self.held_handoffs
                     .entry(id.to_string())
                     .or_default()
@@ -124,7 +124,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let bundle = match sealed {
             Ok(bundle) => bundle,
             Err(e) => {
-                tracing::debug!(room = %id, "no hand-off of history: {e:#}");
+                tracing::debug!("no hand-off of history: {e:#}");
                 return refuse(DueRefusal::BadBacking);
             }
         };
@@ -242,7 +242,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 continue;
             };
             tracing::debug!(
-                room = %id,
                 part,
                 text = opened.text.len(),
                 voice = opened.voice.len(),
@@ -285,7 +284,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             return self.catch_up(id);
         }
-        tracing::debug!(room = %id, part, "a history bundle for another device");
+        tracing::debug!(part, "a history bundle for another device");
         Vec::new()
     }
 
@@ -327,7 +326,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if bad.is_empty() {
             return Vec::new();
         }
-        tracing::info!(room = %id, ?kind, epochs = ?bad, "handed keys opened nothing");
+        tracing::info!(?kind, epochs = ?bad, "handed keys opened nothing");
         match kind {
             Kind::Text => self.keys.forget_handed(id, &bad, &[]),
             Kind::Voice => self.keys.forget_handed(id, &[], &bad),

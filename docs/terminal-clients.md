@@ -807,10 +807,11 @@ commands."
 | `server resolve N acted`, `server resolve N no-action`, `server resolve N false` | Moderators | Resolves report N: you acted on it, you looked and did nothing, or it was false, which counts against its reporter. The reporter is told that it was looked at, never which. |
 | `server delete-report N` | Moderators | Deletes report N and what it holds, after asking. Its reporter is not told. |
 | `server forward N` | Moderators | Passes report N on to the Admins of the other server it concerns, if the reporter allowed that. It says what happened, as in "Passed report 4 on to example.net, without the reporter's name and without their note." See [reporting](reporting.md#for-server-staff). |
-| `server channels` | Moderators | Lists the server's channels: name (or ID, for an invite-only one), Owners, members (with the channel's own limit, as in "12 members of at most 40", where the server's Admins gave it one), how many are online now, who is removed from it, and whether it is suspended. Never what is said in them. |
+| `server channels` | Moderators | Lists hosted public channels, their Owners, counts, limits and suspensions. Refresh before acting again. |
 | `server delete CHANNEL` | Moderators | Deletes a channel for everyone, after asking: its history and settings are deleted, and this cannot be undone. |
-| `server channel-remove NAME from CHANNEL` | Moderators | Removes an account from a channel and stops it rejoining. For an account on another server, NAME is its full address, such as `kim@example.net`. |
-| `server channel-allow NAME in CHANNEL` | Moderators | Lets it rejoin. |
+| `server case-suspend N REASON` | Moderators | After reading a verified report, suspend its channel for everyone. |
+| `server case-lift N` | Moderators | Reopen the same report to lift its suspension. |
+| `server case-delete N` | Moderators | Delete the reported channel and its stored history permanently, after confirmation. |
 | `server channel-suspend CHANNEL [because REASON]` | Moderators | Suspends a channel, after asking: everyone in it is put out, and nobody can open it until the suspension is lifted. Nothing in it is deleted. The reason is for the record, as in `server channel-suspend Lobby because spam`. See [suspending a channel](reporting.md#suspending-a-channel). |
 | `server channel-unsuspend CHANNEL` | Moderators | Lifts the suspension. |
 | `server warn NAME TEXT` | Moderators | Sends an account a warning from the Admins, which its apps show once. See [acting on an account](reporting.md#acting-on-an-account). |
@@ -875,9 +876,10 @@ In place of NAME, `server warn`, `suspend`, `unsuspend`, `restrict` and
 - `auto-join`: public channels everyone joins once, separated by commas,
   or `none`, which is the default.
 
-Each of the four limits on channels and members is 0 for no limit. An
-invite-only channel has no name the server knows: give its ID from
-`server channels` instead. Keeping less history deletes, within a minute,
+Each of the four limits on channels and members is 0 for no limit.
+Use a public name from `server channels`. For a private channel,
+open a verified report with `server report N`. The server records
+each read. Keeping less history deletes, within a minute,
 what is older or over the new limits. See [channels and
 staff](channels-and-staff.md) and [reporting](reporting.md#for-server-staff).
 

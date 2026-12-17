@@ -23,15 +23,16 @@
 use hermod_proto::moderation::Admin;
 use hermod_proto::report::{CHANNEL_REPORT, ChannelReport, MAX_CHANNEL_REPORT, MAX_REPORT_AUDIO};
 use hermod_proto::{
-    AdminRequest, ClientMessage, MAX_REPORT_ITEMS, MAX_REPORT_NOTE, MAX_REPORT_TEXT, NewReport,
-    Report, ReportAbout, ReportCategory, ReportOutcome, ReportState, ReportedItem, ReportedKind,
-    SentReport, Target, is_echo, same_address, split_address,
+    AdminRequest, CaseDetail, CaseSubject, CaseSummary, ClientMessage, MAX_REPORT_ITEMS,
+    MAX_REPORT_NOTE, MAX_REPORT_TEXT, NewReport, ReportAbout, ReportCategory, ReportOutcome,
+    ReportState, ReportedItem, ReportedKind, SentReport, Target, is_echo, same_address,
+    split_address,
 };
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Event, MAX_SERVER_TEXT, Mic, Out, ReportForward, Session, Speaker, account, domain_of,
-    one_line, room, target_name,
+    Event, MAX_SERVER_TEXT, Mic, Out, ReportForward, ServerChannelAction, Session, Speaker,
+    account, one_line, room, target_name,
 };
 use crate::audio::Codec;
 use crate::history::{HistoryItem, ItemKind};
@@ -360,11 +361,16 @@ pub fn channel_report_words(
 
 /// What a moderator does with a report, named by its number in the list
 /// this device was last shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReportAct {
+    /// Act on the case just opened, at the revision reviewed.
+    Channel(ServerChannelAction),
     /// Say it in full.
     Show,
+    /// Assigned by the local control socket for a single response.
+    #[serde(skip)]
+    ShowFor(u64),
     /// Close it, saying what was made of it.
     Resolve(ReportOutcome),
     /// Delete it and what it holds.
@@ -1435,54 +1441,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// The reports waiting for this server's admins, made safe to
     /// show, each with a number that stays its own while the app runs.
-    pub(super) fn staff_reports(&mut self, reports: Vec<Report>) -> (Vec<Report>, Vec<u32>) {
-        // Reports come from anyone, about anyone: each part on one
-        // line, so none can pass as another line in a terminal.
-        let line = |text: &str| one_line(text, MAX_SERVER_TEXT);
-        let reports: Vec<Report> = reports
+    pub(super) fn staff_reports(
+        &mut self,
+        reports: Vec<CaseSummary>,
+    ) -> (Vec<CaseSummary>, Vec<u32>) {
+        let reports: Vec<_> = reports
             .into_iter()
-            .map(|r| Report {
-                id: line(&r.id),
-                from: line(&r.from),
-                about: match r.about {
-                    ReportAbout::Person { address } => ReportAbout::Person {
-                        address: line(&address),
-                    },
-                    ReportAbout::Channel { address } => ReportAbout::Channel {
-                        address: line(&address),
-                    },
-                    ReportAbout::PrivateChannel { room } => {
-                        ReportAbout::PrivateChannel { room: line(&room) }
-                    }
-                },
-                note: one_line(&r.note, MAX_REPORT_NOTE),
-                items: r
-                    .items
-                    .into_iter()
-                    .map(|i| ReportedItem {
-                        from: line(&i.from),
-                        kind: match i.kind {
-                            ReportedKind::Text { text } => ReportedKind::Text {
-                                text: one_line(&text, MAX_REPORT_TEXT),
-                            },
-                            ReportedKind::Welcome { text } => ReportedKind::Welcome {
-                                text: one_line(&text, MAX_REPORT_TEXT),
-                            },
-                            voice @ ReportedKind::Voice { .. } => voice,
-                        },
-                        ..i
-                    })
-                    // A staff member's app is sent no recording, and
-                    // keeps none.
-                    .map(ReportedItem::without_audio)
-                    .collect(),
-                channel: r.channel.map(|c| line(&c)),
-                hub: r.hub.map(|d| line(&d)),
-                forwarded_by: r.forwarded_by.map(|d| line(&d)),
-                passed_to: r.passed_to.map(|d| line(&d)),
-                ..r
-            })
+            .filter(|r| hermod_proto::report::valid_report_id(&r.id))
+            .map(clean_summary)
             .collect();
+        if let Some((id, _)) = &self.reviewed_channel
+            && !reports.iter().any(|r| &r.id == id)
+        {
+            self.reviewed_channel = None;
+        }
         let numbers = reports
             .iter()
             .map(|r| {
@@ -1524,29 +1496,96 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .checked_sub(1)
             .and_then(|n| self.kept.report_numbers.get(n))
             .cloned();
-        let report = id.and_then(|id| self.staff_reports.iter().find(|r| r.id == id).cloned());
-        let Some(report) = report else {
+        let reader = match act {
+            ReportAct::ShowFor(reader) => Some(reader),
+            _ => None,
+        };
+        let Some(id) = id.filter(|id| {
+            self.staff_role.is_some()
+                && (matches!(
+                    act,
+                    ReportAct::Show | ReportAct::ShowFor(_) | ReportAct::Channel(_)
+                ) || self.staff_reports.iter().any(|r| &r.id == id))
+        }) else {
             self.say(format!(
                 "There is no report {number} waiting. Type server reports for the list."
             ));
             return Vec::new();
         };
-        let admin = |request| vec![account(ClientMessage::Admin(request))];
-        match act {
-            ReportAct::Show => {
-                let own = domain_of(&self.address).unwrap_or_default();
-                for line in crate::commands::report_in_full(&report, number, &own) {
-                    self.say(line);
-                }
-                Vec::new()
+        let request = match act {
+            // A number can still refer to a resolved suspension. Only the
+            // server can authorize reading it and issue a fresh revision.
+            ReportAct::Show | ReportAct::ShowFor(_) => {
+                self.reviewed_channel = None;
+                self.pending_case = Some((number, id.clone(), reader));
+                AdminRequest::CaseDetail { id }
             }
-            ReportAct::Resolve(outcome) => admin(AdminRequest::ResolveReport {
-                id: report.id,
-                outcome,
-            }),
-            ReportAct::Delete => admin(AdminRequest::DeleteReport { id: report.id }),
-            ReportAct::Forward => admin(AdminRequest::ForwardReport { id: report.id }),
+            ReportAct::Channel(action) => {
+                let Some((_, revision)) =
+                    self.reviewed_channel.take().filter(|(case, _)| case == &id)
+                else {
+                    self.say("Read that report again before acting on its channel.");
+                    return Vec::new();
+                };
+                AdminRequest::ReportChannelAction {
+                    id,
+                    revision,
+                    operation: uuid::Uuid::now_v7().to_string(),
+                    change: action.change(),
+                }
+            }
+            ReportAct::Resolve(outcome) => AdminRequest::ResolveReport { id, outcome },
+            ReportAct::Delete => AdminRequest::DeleteReport { id },
+            ReportAct::Forward => AdminRequest::ForwardReport { id },
+        };
+        vec![account(ClientMessage::Admin(request))]
+    }
+
+    pub(super) fn case_detail(&mut self, r: CaseDetail) {
+        let Some((number, id, reader)) = self.pending_case.as_ref() else {
+            return;
+        };
+        if id != &r.summary.id || self.staff_role.is_none() {
+            return;
         }
+        let (number, reader) = (*number, *reader);
+        self.pending_case = None;
+        self.reviewed_channel = r.revision.map(|revision| (r.summary.id.clone(), revision));
+        let line = |text: &str| one_line(text, MAX_SERVER_TEXT);
+        let detail = Box::new(CaseDetail {
+            summary: clean_summary(r.summary),
+            from: line(&r.from),
+            note: one_line(&r.note, MAX_REPORT_NOTE),
+            items: r
+                .items
+                .into_iter()
+                .map(|i| ReportedItem {
+                    from: line(&i.from),
+                    kind: match i.kind {
+                        ReportedKind::Text { text } => ReportedKind::Text {
+                            text: one_line(&text, MAX_REPORT_TEXT),
+                        },
+                        ReportedKind::Welcome { text } => ReportedKind::Welcome {
+                            text: one_line(&text, MAX_REPORT_TEXT),
+                        },
+                        voice @ ReportedKind::Voice { .. } => voice,
+                    },
+                    ..i
+                })
+                // A staff member's app is sent no recording, and
+                // keeps none.
+                .map(ReportedItem::without_audio)
+                .collect(),
+            destination: r.destination.map(|d| line(&d)),
+            forwarded_by: r.forwarded_by.map(|d| line(&d)),
+            passed_to: r.passed_to.map(|d| line(&d)),
+            ..r
+        });
+        self.emit(Event::CaseDetail {
+            number,
+            detail,
+            reader,
+        });
     }
 
     /// [`Command::StaffAccount`]: warns or suspends an account, keeps it
@@ -1568,7 +1607,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     ));
                     return Vec::new();
                 };
-                let ReportAbout::Person { address } = &report.about else {
+                let CaseSubject::Person { address } = &report.about else {
                     self.say(format!("Report {number} is about a channel, not a person."));
                     return Vec::new();
                 };
@@ -1648,6 +1687,16 @@ fn subject_of(about: &ReportAbout) -> String {
         ReportAbout::Channel { address } => format!("channel {}", address.to_lowercase()),
         ReportAbout::PrivateChannel { room } => format!("room {room}"),
     }
+}
+
+fn clean_summary(mut r: CaseSummary) -> CaseSummary {
+    match &mut r.about {
+        CaseSubject::Person { address } | CaseSubject::Channel { address } => {
+            *address = one_line(address, MAX_SERVER_TEXT);
+        }
+        CaseSubject::PrivateChannel {} => {}
+    }
+    r
 }
 
 fn new_report_id() -> String {

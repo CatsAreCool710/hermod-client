@@ -673,9 +673,20 @@ pub enum Command {
     /// [`Event::ChannelStaff`], for an app's channel settings: nothing is
     /// said.
     ChannelStaff(String),
-    /// As server staff, act on a channel named by its public name or by
-    /// its room from [`Event::ServerChannels`].
+    /// The terminal looks up a public name in the current listing.
     ServerChannel(ServerChannelAction, String),
+    /// A form carries the exact public row the user reviewed.
+    ListedChannel {
+        action: ServerChannelAction,
+        reference: hermod_proto::PublicChannelRef,
+        revision: u64,
+    },
+    /// A public channel's capacity override. None restores the server default.
+    LimitChannel {
+        reference: hermod_proto::PublicChannelRef,
+        revision: u64,
+        most: Option<u32>,
+    },
     /// Make the report a request asks for and give it back in words
     /// ([`Event::ReportReview`]), to read before it is sent. Nothing is
     /// sent.
@@ -1271,16 +1282,21 @@ impl ContactRequestInfo {
 pub enum ServerChannelAction {
     /// Close it for everyone.
     Close,
-    /// Keep an account out of it.
-    Remove(String),
-    /// Let an account kept out back in.
-    Allow(String),
-    /// Suspend it: nobody opens it until the suspension is lifted. The
-    /// reason is for the record of what the staff did, and may be
-    /// empty.
+    /// Suspend the channel until staff lift the hold.
     Suspend(String),
     /// Lift its suspension.
     Unsuspend,
+}
+
+impl ServerChannelAction {
+    fn change(self) -> hermod_proto::ChannelAction {
+        use hermod_proto::ChannelAction;
+        match self {
+            Self::Suspend(reason) => ChannelAction::Suspend { reason },
+            Self::Close => ChannelAction::Delete { confirmed: true },
+            Self::Unsuspend => ChannelAction::Lift,
+        }
+    }
 }
 
 /// One of a channel's staff ([`Event::ChannelStaff`]).
@@ -1375,9 +1391,9 @@ pub enum Event {
         /// Accounts asking to be marked as bots, with what each does.
         bots: Vec<PendingBot>,
         settings: hermod_proto::ServerSettings,
-        /// Open reports, oldest first, without their recordings.
+        /// Case summaries and continuing suspension receipts, oldest first.
         #[serde(default)]
-        reports: Vec<hermod_proto::Report>,
+        reports: Vec<hermod_proto::CaseSummary>,
         /// This device's number for each of `reports`, which stays the
         /// report's own while the app runs ([`Command::StaffReport`]).
         #[serde(default)]
@@ -1392,7 +1408,15 @@ pub enum Event {
         #[serde(default)]
         domain: String,
     },
-    /// For server staff: the server's channels ([`AdminRequest::Channels`]).
+    /// A separately authorized read of one report.
+    CaseDetail {
+        /// A control socket reader, assigned locally. Never accepted on the wire.
+        #[serde(skip)]
+        reader: Option<u64>,
+        number: u32,
+        detail: Box<hermod_proto::CaseDetail>,
+    },
+    /// The current public channels on this server.
     ServerChannels(Vec<hermod_proto::ServerChannel>),
     /// A channel's staff, owners first, and its rules in words as
     /// `channel info` says them: answer to [`Command::ChannelStaff`], and
@@ -2771,12 +2795,6 @@ struct Room {
     split: Option<split::Split>,
 }
 
-impl Room {
-    fn conversation_name(&self) -> &str {
-        target_name(&self.conversation)
-    }
-}
-
 /// What the directory said about an account.
 struct Listing {
     name: String,
@@ -3051,7 +3069,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// ([`Command::WithdrawReport`] names one by its place).
     sent_reports: Vec<String>,
     /// As server staff: the reports last sent by the server.
-    staff_reports: Vec<hermod_proto::Report>,
+    staff_reports: Vec<hermod_proto::CaseSummary>,
+    pending_case: Option<(u32, String, Option<u64>)>,
+    reviewed_channel: Option<(String, u64)>,
+    staff_role: Option<ServerRole>,
     /// The servers whose staff keep this account out of public
     /// channels, and when that was last said: it is said once for the
     /// channels closed together, not once for each.
@@ -4672,6 +4693,9 @@ async fn session<M: Mic, S: Speaker>(
         signed_at: std::cell::Cell::new(0),
         sent_reports: Vec::new(),
         staff_reports: Vec::new(),
+        pending_case: None,
+        reviewed_channel: None,
+        staff_role: None,
         restricted_said: HashMap::new(),
         suspended_said: HashSet::new(),
         full_said: HashSet::new(),
@@ -6577,7 +6601,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let changed = r.clean != clean;
         let committing = !out.is_empty();
         if changed {
-            tracing::debug!(room = %r.conversation_name(), clean, "room membership checked");
+            tracing::debug!(clean, "room membership checked");
             r.clean = clean;
         }
         let greet = r.secured && !r.announced;
@@ -7148,7 +7172,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 continue;
             }
             tracing::warn!(
-                room = %self.room_name(&removal.room),
                 by = %removal.by.address,
                 target = %target,
                 "a member was taken out of a group for no reason this device can see"
@@ -7260,7 +7283,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     // Counted as renewed once the server takes the commit
                     // (see `room_accepted`); if another change came first,
                     // it is tried again at the next check.
-                    tracing::info!(room = %self.room_name(&id), "renewing this device's keys");
+                    tracing::info!("renewing this device's keys");
                     out.extend(Self::commit_message(&id, c));
                 }
                 Ok(None) => {}
@@ -7358,7 +7381,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return None;
             }
             Err(e) => {
-                tracing::debug!(room = id, error = %e, "a note that does not open");
+                tracing::debug!(error = %e, "a note that does not open");
                 return None;
             }
         };
@@ -10538,31 +10561,31 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::AskBot(about) => self.ask_bot(about),
             Command::ChannelStaff(channel) => self.channel_staff(&channel),
             Command::ServerChannel(action, channel) => {
-                let channel = channel.trim();
-                let room = self
+                let key = hermod_proto::channel_key(channel.trim());
+                let row = self
                     .server_channels
                     .iter()
-                    .find(|c| {
-                        c.room == channel
-                            || c.name.as_deref().is_some_and(|n| {
-                                hermod_proto::channel_key(n) == hermod_proto::channel_key(channel)
-                            })
-                    })
-                    .map(|c| c.room.clone())
-                    // A public channel's room comes from its name.
-                    .unwrap_or_else(|| self.public_room(channel).id());
-                vec![account(ClientMessage::Admin(match action {
-                    ServerChannelAction::Close => AdminRequest::CloseChannel { room },
-                    ServerChannelAction::Remove(name) => {
-                        AdminRequest::RemoveFromChannel { room, name }
-                    }
-                    ServerChannelAction::Allow(name) => AdminRequest::AllowInChannel { room, name },
-                    ServerChannelAction::Suspend(reason) => {
-                        AdminRequest::SuspendChannel { room, reason }
-                    }
-                    ServerChannelAction::Unsuspend => AdminRequest::UnsuspendChannel { room },
-                }))]
+                    .find(|c| hermod_proto::channel_key(&c.name) == key);
+                self.public_action(action, row.map(|r| (r.reference, r.revision)))
             }
+            Command::ListedChannel {
+                action,
+                reference,
+                revision,
+            } => self.public_action(action, Some((reference, revision))),
+            Command::LimitChannel {
+                reference,
+                revision,
+                most,
+            } => self.listed_request(
+                Some((reference, revision)),
+                |reference, revision, operation| AdminRequest::SetChannelMembers {
+                    reference,
+                    revision,
+                    operation,
+                    most,
+                },
+            ),
             Command::ReportReview(request) => {
                 self.review_report(request);
                 Vec::new()
@@ -10834,6 +10857,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.invite_scripted = false;
                 }
                 if msg == (ClientMessage::ForgetDevice { device: None }) {
+                    self.clear_staff(None);
                     self.wipe = true;
                     // Logged out for good: this device comes off the
                     // account's signed device list first.
@@ -10843,6 +10867,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 out
             }
             Command::GiveBackLogin => {
+                self.clear_staff(None);
                 self.leaving = true;
                 vec![account(ClientMessage::ForgetDevice { device: None })]
             }
@@ -10927,6 +10952,50 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// Handles a message from the server; returns what to send.
+    fn public_action(
+        &mut self,
+        action: ServerChannelAction,
+        row: Option<(hermod_proto::PublicChannelRef, u64)>,
+    ) -> Vec<Out> {
+        self.listed_request(row, |reference, revision, operation| {
+            AdminRequest::PublicChannelAction {
+                reference,
+                revision,
+                operation,
+                change: action.change(),
+            }
+        })
+    }
+
+    fn listed_request(
+        &mut self,
+        row: Option<(hermod_proto::PublicChannelRef, u64)>,
+        request: impl FnOnce(hermod_proto::PublicChannelRef, u64, String) -> AdminRequest,
+    ) -> Vec<Out> {
+        let Some((reference, revision)) = row.filter(|pair| {
+            self.server_channels
+                .iter()
+                .any(|r| (r.reference, r.revision) == *pair)
+        }) else {
+            self.say("Choose a public channel from a fresh list. Type server channels.");
+            return Vec::new();
+        };
+        self.server_channels.retain(|r| r.reference != reference);
+        vec![account(ClientMessage::Admin(request(
+            reference,
+            revision,
+            uuid::Uuid::now_v7().to_string(),
+        )))]
+    }
+
+    fn clear_staff(&mut self, role: Option<ServerRole>) {
+        self.staff_role = role;
+        self.server_channels.clear();
+        self.staff_reports.clear();
+        self.pending_case = None;
+        self.reviewed_channel = None;
+    }
+
     async fn server_message(&mut self, event: ServerMessage) -> anyhow::Result<Vec<Out>> {
         let mut out = Vec::new();
         match event {
@@ -10950,6 +11019,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 server_keys,
                 ..
             } => {
+                self.clear_staff(role);
                 self.server_keys = server_keys;
                 // The server says so after this if another device is here.
                 self.set_others_connected(false);
@@ -11205,6 +11275,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 more_reports,
                 blocked_names,
             } => {
+                if self.staff_role.is_none() {
+                    return Ok(out);
+                }
                 let (reports, report_numbers) = self.staff_reports(reports);
                 let blocked_names = blocked_names
                     .into_iter()
@@ -11271,6 +11344,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.restarting = Some(seconds);
             }
             ServerMessage::AdminChanged { role } => {
+                self.clear_staff(role);
                 self.say(match role {
                     Some(ServerRole::Owner) => "You now own the server.",
                     Some(ServerRole::Admin) => "You are now a server Admin.",
@@ -11296,18 +11370,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     asked,
                 });
             }
+            ServerMessage::CaseDetail { detail } => self.case_detail(*detail),
             ServerMessage::ServerChannels { channels } => {
+                if self.staff_role.is_none() {
+                    return Ok(out);
+                }
                 let channels: Vec<hermod_proto::ServerChannel> = channels
                     .into_iter()
+                    .filter(|c| {
+                        !c.name.trim().is_empty() && !hermod_proto::valid_room(c.name.trim())
+                    })
                     .map(|c| hermod_proto::ServerChannel {
-                        name: c.name.map(|n| one_line(&n, MAX_SERVER_TEXT)),
+                        name: one_line(&c.name, MAX_SERVER_TEXT),
                         owners: c
                             .owners
-                            .iter()
-                            .map(|o| one_line(o, MAX_SERVER_TEXT))
-                            .collect(),
-                        removed: c
-                            .removed
                             .iter()
                             .map(|o| one_line(o, MAX_SERVER_TEXT))
                             .collect(),
@@ -11388,7 +11464,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             ServerMessage::Error { message } => {
                 let message = self.with_report_numbers(one_line(&message, MAX_SERVER_TEXT));
-                tracing::warn!("server error: {message}");
+                tracing::warn!("server refused a request");
                 // If the server closes the connection next and then
                 // refuses the kept login, this is why.
                 self.kept.told = Some((capitalize_sentence(&message), std::time::Instant::now()));
@@ -12120,7 +12196,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 request,
             } => {
                 let message = one_line(&message, MAX_SERVER_TEXT);
-                tracing::warn!(?id, ?request, "room error: {message}");
+                tracing::warn!("room request refused");
                 if let (Some(id), Some("create_ticket")) = (&id, request.as_deref()) {
                     self.ticket_not_created(id);
                 }

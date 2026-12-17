@@ -145,6 +145,33 @@ async fn nothing_secret_is_logged_even_at_trace() {
     sam.send(Command::History(Target::Contact("Kim".into())));
     sam.wait(|e| matches!(e, Event::History { .. })).await;
 
+    // Use the actual id derived from the new channel, including the
+    // exchanges that happen while reopening it after the restart.
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    kim.send(Command::ChannelLink("Den".into()));
+    let Event::ChannelLink {
+        link,
+        private: true,
+        ..
+    } = kim.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    let key = link
+        .parse::<hermod_proto::ChannelLink>()
+        .unwrap()
+        .key
+        .unwrap();
+    secrets.push((
+        "a private channel ID".into(),
+        hermod_e2ee::RoomKey::from_bytes(key).id(),
+    ));
+    secrets.push(("an invite-only link".into(), link.clone()));
+    sam.send(Command::JoinLink(link));
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+
     // The server restarts under them: both come back with kept logins.
     server.kill();
     server.start_again().await;

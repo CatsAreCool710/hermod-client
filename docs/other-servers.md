@@ -815,21 +815,17 @@ dialog, every command, and what a report holds.
 
 ### For server staff
 
-Each report in **Admin > Reports...** and in `server reports` ends
-with what it has to do with other servers:
+The report list shows forwarding consent. Open the case with
+**Read...** or `server report N` to check where it can go.
 
 - "example.net is another server; the reporter allows passing it on,
   without their name or their note.", or "with their name and without
   their note.", "without their name and with their note.", "with their
-  name and their note.", or "the reporter does not allow passing it
-  on."
+  their name and their note."
 - "Passed on to example.net." once it went.
 - "Passed on by example.net." for a report that came from another
   server. Its reporter reads "someone on example.net, who is not named,"
-  unless they chose to be named. When that server passed on more than
-  one report about the same person on the same day, the later ones end
-  with "example.net passed on 1 more about them that day; together they
-  count as one."
+  unless they chose to be named.
 
 **Pass on...** in the desktop app, and `server forward N` in the
 terminal clients, pass a report on. The desktop app asks first: "Pass

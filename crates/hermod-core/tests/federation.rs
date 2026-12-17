@@ -1598,7 +1598,7 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     }
 }
 
-async fn reports_of(staff: &mut Client, count: usize) -> Vec<hermod_proto::Report> {
+async fn reports_of(staff: &mut Client, count: usize) -> Vec<hermod_proto::CaseSummary> {
     staff.send(Command::Send(hermod_proto::ClientMessage::Admin(
         hermod_proto::AdminRequest::State,
     )));
@@ -1624,30 +1624,25 @@ async fn review(client: &mut Client, request: &ReportRequest) -> String {
     text
 }
 
-/// What this device's moderator is told when they ask to read report
-/// `number` in full: the lines up to the one that starts with `last`.
-async fn read_in_full(staff: &mut Client, number: u32, last: &str) -> Vec<String> {
+/// Evidence is delivered only after the moderator requests this one case.
+async fn read_in_full(staff: &mut Client, number: u32) -> Box<hermod_proto::CaseDetail> {
     staff.send(Command::StaffReport {
         number,
         act: ReportAct::Show,
     });
-    let mut lines = Vec::new();
-    loop {
-        let Event::Say(line) = staff.wait(|e| matches!(e, Event::Say(_))).await else {
-            unreachable!()
-        };
-        let done = line.starts_with(last);
-        lines.push(line);
-        if done {
-            return lines;
-        }
-    }
+    let Event::CaseDetail { detail, .. } = staff
+        .wait(|e| matches!(e,Event::CaseDetail {number:n,..} if *n==number))
+        .await
+    else {
+        unreachable!()
+    };
+    detail
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     use hermod_core::commands::{self, Pick, ReportOptions};
-    use hermod_proto::{ReportAbout, ReportOutcome, ReportState, ReportedKind};
+    use hermod_proto::{CaseSubject, ReportOutcome, ReportState, ReportedKind};
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
@@ -1788,13 +1783,14 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     // number that is its own on this device.
     root.wait_say("A new report is waiting.").await;
     let reports = reports_of(&mut root, 1).await;
-    let report = &reports[0];
+    let report = read_in_full(&mut root, 1).await;
+    assert_eq!(report.summary, reports[0]);
     assert!(report.from.eq_ignore_ascii_case(&at("sam", ORG)));
     assert!(
-        matches!(&report.about, ReportAbout::Person { address } if address.eq_ignore_ascii_case(&at("kim", NET)))
+        matches!(&report.summary.about, CaseSubject::Person { address } if address.eq_ignore_ascii_case(&at("kim", NET)))
     );
     assert_eq!(report.note, "Every day.");
-    assert_eq!(report.hub, None, "Sam's own server hosts the conversation");
+    assert_eq!(report.destination.as_deref(), Some(NET));
     let words: Vec<&str> = report
         .items
         .iter()
@@ -1804,7 +1800,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
         })
         .collect();
     assert_eq!(words, ["buy now", "stop it", "last chance", ""]);
-    assert!(report.items.iter().all(|i| i.seq.is_some()));
+    assert!(report.items.iter().all(|i| i.seq.is_none()));
     // The recording stays on the server: a moderator's app is told how
     // large it is, and is not sent it.
     assert!(
@@ -1815,7 +1811,8 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
         "{:?}",
         report.items[3]
     );
-    let full = read_in_full(&mut root, 1, "The apps do not play a report's recordings.").await;
+    let full = commands::report_in_full(&report, 1);
+    assert!(full.last().unwrap().contains("staff web page"));
     assert!(full[0].starts_with("Report 1, "), "{full:?}");
     assert!(full.iter().any(|l| l.ends_with(": buy now")), "{full:?}");
     assert!(
@@ -1857,31 +1854,38 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     their_root
         .wait_say(&format!("A new report is waiting, passed on by {ORG}."))
         .await;
-    let theirs = reports_of(&mut their_root, 1).await;
-    assert_eq!(theirs[0].from, "");
-    assert_eq!(theirs[0].note, "");
-    assert_eq!(theirs[0].forwarded_by.as_deref(), Some(ORG));
-    assert_ne!(theirs[0].id, report.id, "an id of that server's own");
-    let from: Vec<&str> = theirs[0].items.iter().map(|i| i.from.as_str()).collect();
+    let summaries = reports_of(&mut their_root, 1).await;
+    let theirs = read_in_full(&mut their_root, 1).await;
+    assert_eq!(theirs.summary, summaries[0]);
+    assert_eq!(theirs.from, "");
+    assert_eq!(theirs.note, "");
+    assert_eq!(theirs.forwarded_by.as_deref(), Some(ORG));
+    assert_ne!(
+        theirs.summary.id, report.summary.id,
+        "an id of that server's own"
+    );
+    let from: Vec<&str> = theirs.items.iter().map(|i| i.from.as_str()).collect();
     assert!(from[0].eq_ignore_ascii_case(&at("kim", NET)), "{from:?}");
     assert_eq!(from[1], "The reporter");
     assert!(from[2].eq_ignore_ascii_case(&at("kim", NET)), "{from:?}");
     assert!(from[3].eq_ignore_ascii_case(&at("kim", NET)), "{from:?}");
     assert!(matches!(
-        theirs[0].items[3].kind,
+        theirs.items[3].kind,
         ReportedKind::Voice { audio: None, kept_audio, .. } if kept_audio > 0
     ));
     // That server does not host the conversation: the items' numbers
     // would mean nothing there.
-    assert!(theirs[0].items.iter().all(|i| i.seq.is_none()));
-    assert_eq!(theirs[0].room, None);
-    let lines = commands::report_lines(&theirs, &[1], 0, NET);
+    assert!(theirs.items.iter().all(|i| i.seq.is_none()));
+    let queue = commands::report_lines(&summaries, &[1], 0);
+    assert!(!queue[1].contains(ORG));
+    let lines = commands::report_in_full(&theirs, 1);
+    assert!(lines[0].ends_with(&format!("from someone on {ORG}, who is not named")));
     assert!(
-        lines[1].to_lowercase().contains(&format!(
-            ". someone on {ORG}, who is not named, reported kim@{NET}. 4 items, no note."
-        )) && lines[1].ends_with(&format!("Passed on by {ORG}.")),
-        "{lines:?}"
+        lines
+            .iter()
+            .any(|line| line.to_lowercase().contains(&format!("about: kim@{NET}")))
     );
+    assert!(lines.contains(&format!("Passed on by {ORG}.")));
     their_root.send(forward);
     their_root
         .wait_say(&format!(
@@ -1939,12 +1943,9 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
         .await;
     let waiting = reports_of(&mut root, 1).await;
     assert!(
-        matches!(&waiting[0].about, ReportAbout::Channel { address } if *address == format!("#Lobby@{ORG}"))
+        matches!(&waiting[0].about, CaseSubject::Channel { address } if *address == format!("#Lobby@{ORG}"))
     );
-    assert_eq!(
-        waiting[0].channel.as_deref(),
-        Some(format!("#Lobby@{ORG}").as_str())
-    );
+    assert_eq!(read_in_full(&mut root, 2).await.summary, waiting[0]);
     bo.send(Command::WithdrawReport(1));
     bo.wait_say("There is no report 1 in the list of reports you sent.")
         .await;

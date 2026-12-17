@@ -382,20 +382,16 @@ new report is waiting for the server's Admins: see Admin, Reports."
   channels...** and **Let back into public channels**; Admins and Owners
   also get **Suspend...** and **End the suspension**. See [for server
   staff](reporting.md#for-server-staff).
-- **Channels...**: opens **Channels on this server**: each channel's name
-  (the server does not know the names of invite-only ones), Owners,
-  members, who is in it now, who is blocked from it, and whether it is
-  suspended. Its buttons:
+- **Channels...** lists public channels on this server with Owners,
+  member and online counts, limits and suspensions. A voluntary listing
+  in the directory gives staff no access to an invite-only channel.
+  For that, open a verified report under **Reports...**.
   - **Delete channel...**: deletes it for everyone, after asking, with
     its history and settings. This cannot be undone.
   - **Suspend channel...**: puts everyone in it out, and nobody can open
     it until **Lift suspension**. Nothing is deleted. See [suspending a
     channel](reporting.md#suspending-a-channel).
   - **Lift suspension**.
-  - **Block someone...**: asks for an account's name, or the full address
-    of one on another server, removes it from the channel now, and stops
-    it opening the channel again until unblocked.
-  - **Unblock someone...**.
   - **Refresh**.
 
 ### For Admins
@@ -474,7 +470,7 @@ new report is waiting for the server's Admins: see Admin, Reports."
   app asks first. The rest, such as the server's domain and storage, is
   in the server's configuration file.
 - **Staff...**: choose an account, then its role: **Moderator: reports,
-  the server's channels, blocking someone from one**, **Admin: that, and
+  public channels and reported invite-only channels**, **Admin: that, and
   accounts, sign-ups, bots, announcements and blocked channel names**, or
   **None: not on the server's staff**.
 - **Schedule a restart...**: asks how long, such as `5m`, `1h30m` or

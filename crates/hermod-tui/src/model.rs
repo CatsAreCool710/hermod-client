@@ -1874,6 +1874,10 @@ impl Model {
             // The connection is down; the engine has said so, and gets it
             // back by itself. The status line shows it meanwhile.
             Event::Reconnecting => {
+                self.role = None;
+                self.pending_seen.clear();
+                self.show_admin = false;
+                self.pending = None;
                 self.reconnecting = true;
                 self.talking = false;
                 self.engine_talking = false;
@@ -1943,6 +1947,9 @@ impl Model {
             | Event::Security(_) => {}
             // The engine has said it; help lists the commands from now on.
             Event::AdminChanged { role } => {
+                self.pending_seen.clear();
+                self.show_admin = false;
+                self.pending = None;
                 self.role = role;
                 if role.is_some() {
                     self.say("Type help for what you may do now.");
@@ -2015,7 +2022,13 @@ impl Model {
                     }
                 }
             }
-            Event::ServerChannels(channels) => {
+            Event::CaseDetail { reader: Some(_), .. } => {},
+        Event::CaseDetail { number, detail,.. } => {
+            for line in commands::report_in_full(&detail, number) {
+                self.say(line);
+            }
+        }
+        Event::ServerChannels(channels) => {
                 for line in commands::server_channel_lines(&channels) {
                     self.say(line);
                 }
@@ -2210,6 +2223,10 @@ impl Model {
     }
 
     fn closed(&mut self, reason: &str) {
+        self.role = None;
+        self.pending = None;
+        self.pending_seen.clear();
+        self.show_admin = false;
         let was_connected = self.connected;
         self.connected = false;
         self.reconnecting = false;
@@ -3238,7 +3255,7 @@ mod tests {
                 refresh_hours: 24,
                 idle_days: 90,
             },
-            reports: vec![report],
+            reports: vec![report.summary()],
             report_numbers: vec![9],
             more_reports: 0,
             blocked_names: vec!["Help".into()],
@@ -3247,7 +3264,7 @@ mod tests {
         m.event(state.clone());
         assert_eq!(
             m.log.last().unwrap(),
-            "New report 9: ana@example.org reported sam@example.org. Type server report 9 to read it."
+            "New report 9 about sam@example.org. Type server report 9 to read it."
         );
         let a = m.submit("server reports");
         assert!(matches!(
@@ -3261,14 +3278,14 @@ mod tests {
         // A moderator is not shown the blocked names: those are admins'.
         assert!(!m.log.iter().any(|l| l.contains("Blocked")));
         m.event(Event::ServerChannels(vec![hermod_proto::ServerChannel {
-            room: "r".into(),
-            name: Some("Lobby".into()),
+            reference: hermod_proto::PublicChannelRef([1; 16]),
+            revision: 1,
+            name: "Lobby".into(),
             created_at: 0,
             owners: vec!["kim@example.org".into()],
             members: 2,
             members_most: None,
             online: 1,
-            removed: Vec::new(),
             suspended: false,
         }]));
         assert!(

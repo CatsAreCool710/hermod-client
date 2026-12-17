@@ -420,7 +420,7 @@ struct AdminView {
     /// The server's settings, once they have come.
     settings: Option<hermod_proto::ServerSettings>,
     /// Reports waiting for a moderator, oldest first.
-    reports: Vec<hermod_proto::Report>,
+    reports: Vec<hermod_proto::CaseSummary>,
     /// This computer's number for each of them, which stays its own
     /// while the app runs.
     report_numbers: Vec<u32>,
@@ -581,7 +581,7 @@ struct App {
     channel_level: Option<Level>,
     /// The staff tools' dialogs, while open.
     channel_view: Option<staff::ChannelView>,
-    reports_view: Option<staff::ToolView>,
+    reports_view: Option<staff::ReportView>,
     channels_view: Option<staff::ToolView>,
     blocked_view: Option<staff::ToolView>,
     /// Reports already told of, by id.
@@ -880,9 +880,8 @@ impl App {
         if role == self.role {
             return;
         }
-        if role.is_some() != self.admin.is_some() {
-            self.admin = role.map(|_| AdminView::default());
-        }
+        self.clear_staff_views();
+        self.admin = role.map(|_| AdminView::default());
         self.role = role;
         self.refresh_menus();
         self.fill_reports();
@@ -1110,9 +1109,7 @@ impl App {
     fn fill_reports(&mut self) {
         let mut rows = match &self.admin {
             Some(admin) => {
-                let own = engine::domain_of(&self.address).unwrap_or_default();
-                let mut rows =
-                    commands::all_report_lines(&admin.reports, &admin.report_numbers, &own);
+                let mut rows = commands::all_report_lines(&admin.reports, &admin.report_numbers);
                 if admin.more_reports > 0 {
                     rows.push(staff::more_reports_words(admin.more_reports));
                 }
@@ -1833,6 +1830,7 @@ impl App {
                 self.show_state();
             }
             Event::Reconnecting => {
+                self.role_changed(None);
                 self.reconnecting = true;
                 // Whatever turn was on ended with the connection.
                 self.key_held = false;
@@ -1979,6 +1977,10 @@ impl App {
             Event::ChannelReports { channel, reports } => {
                 self.channel_reports_came(&channel, reports)
             }
+            Event::CaseDetail {
+                reader: Some(_), ..
+            } => {}
+            Event::CaseDetail { number, detail, .. } => self.case_came(number, detail),
             Event::ServerChannels(channels) => self.server_channels_came(channels),
             Event::ChannelStaff {
                 channel,
@@ -2274,6 +2276,7 @@ impl App {
         self.talk_scripted = false;
         self.address.clear();
         self.unlinked = false;
+        self.clear_staff_views();
         self.admin = None;
         self.role = None;
         self.tokens.pending = None;
@@ -6006,7 +6009,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             .append_item(
                 ID_ADMIN_CHANNELS,
                 "&Channels...",
-                "The server's channels: delete one, or block someone from one",
+                "Public channels on this server",
             );
         if role >= ServerRole::Admin {
             admin_menu = admin_menu

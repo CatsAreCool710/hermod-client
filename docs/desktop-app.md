@@ -1722,13 +1722,13 @@ Only the server's staff have this menu: its Moderators, Admins and
 Owners. Each role sees what it may do, and what the roles below it may.
 See also [server staff](channels-and-staff.md#server-staff).
 
-- **Reports...** (Moderators): what people showed the server's Admins,
-  oldest first, each with who reported whom, where, when, what happened,
-  and how many items it holds. What a report holds is what its reporter
-  copied, not proof of what was said. A report that concerns another
-  server says whether it may be passed on, where it went or where it came
-  from. New reports are announced as they arrive. The buttons:
-  - **Read...** shows the whole report.
+- **Reports...** shows Moderators the subject, category, date and
+  forwarding consent for each open report. New reports are announced.
+  - **Read...** asks the server for just that report. It checks access
+    and records the read. The reporter chose what to send.
+  - A verified private case lets you suspend or delete the reported
+    channel. The action applies to everyone. Deleting the report
+    itself leaves the channel alone.
   - **Resolve...** asks what was made of it: "Acted on it", "Looked at
     it, and did nothing" or "It was false: this counts against its
     reporter". The reporter is told that it was looked at, never which.
@@ -1744,18 +1744,12 @@ See also [server staff](channels-and-staff.md#server-staff).
   - **Done** closes the dialog.
 
   See [reporting](reporting.md#for-server-staff).
-- **Channels...** (Moderators): the server's channels: each one's name
-  (invite-only ones have none the server knows), Owners, members (with
-  the channel's own limit, as in "12 members of at most 40", where the
-  server's Admins gave it one), who is in it now, who is blocked from it
-  and whether it is suspended. **Delete channel...** deletes one for
-  everyone, after asking, with its history and settings. **Suspend
-  channel...** suspends one until **Lift suspension**: those in it are
-  put out, nobody can open it, and nothing is deleted (see [suspending a
-  channel](reporting.md#suspending-a-channel)). **Block someone...**
-  removes an account from it and stops it rejoining: type the account's
-  name, or its full address for an account on another server, such as
-  kim@example.net. **Unblock someone...** undoes that.
+- **Channels...** lists hosted public channels, their Owners,
+  member counts and limits, online counts and suspension status.
+  **Suspend channel...** stops everyone opening it until **Lift
+  suspension**. **Delete channel...** permanently removes the channel,
+  its settings and stored history. Both ask first. A change to the
+  channel may require **Refresh** before you can act again.
 - **Sign-up requests...** (Admins): approve or reject sign-up requests.
 - **Bot requests...** (Admins): lists accounts asking for the bot label,
   with what each says it does and who runs it; approve or reject one.
