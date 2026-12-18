@@ -89,12 +89,14 @@ impl Latch {
         Do::Start
     }
 
-    pub fn up(&mut self, mode: Mode, now: Instant) -> Do {
+    /// Only an already live turn may run through a double tap. Release
+    /// while waiting for membership or the floor must cancel at once.
+    pub fn up(&mut self, mode: Mode, live: bool, now: Instant) -> Do {
         if mode == Mode::Toggle || self.locked {
             return Do::Nothing;
         }
         match self.down_at.take() {
-            Some(at) if now.saturating_duration_since(at) < DOUBLE_TAP => {
+            Some(at) if live && now.saturating_duration_since(at) < DOUBLE_TAP => {
                 self.waiting = true;
                 Do::Wait
             }
@@ -122,11 +124,21 @@ mod tests {
     }
 
     #[test]
+    fn a_quick_release_before_the_floor_cancels_without_waiting_for_a_second_tap() {
+        let t = Instant::now();
+        let mut l = Latch::default();
+        assert_eq!(l.down(Mode::Hold, false, t), Do::Start);
+        assert_eq!(l.up(Mode::Hold, false, t + ms(20)), Do::Stop);
+        assert_eq!(l.wait_over(), Do::Nothing);
+        assert!(!l.locked());
+    }
+
+    #[test]
     fn holding_talks_until_let_go() {
         let t = Instant::now();
         let mut l = Latch::default();
         assert_eq!(l.down(Mode::Hold, false, t), Do::Start);
-        assert_eq!(l.up(Mode::Hold, t + ms(900)), Do::Stop);
+        assert_eq!(l.up(Mode::Hold, true, t + ms(900)), Do::Stop);
     }
 
     #[test]
@@ -134,13 +146,13 @@ mod tests {
         let t = Instant::now();
         let mut l = Latch::default();
         assert_eq!(l.down(Mode::Hold, false, t), Do::Start);
-        assert_eq!(l.up(Mode::Hold, t + ms(80)), Do::Wait);
+        assert_eq!(l.up(Mode::Hold, true, t + ms(80)), Do::Wait);
         assert_eq!(l.down(Mode::Hold, true, t + ms(150)), Do::Lock);
-        assert_eq!(l.up(Mode::Hold, t + ms(220)), Do::Nothing);
+        assert_eq!(l.up(Mode::Hold, true, t + ms(220)), Do::Nothing);
         assert_eq!(l.wait_over(), Do::Nothing);
         assert!(l.locked());
         assert_eq!(l.down(Mode::Hold, true, t + ms(5000)), Do::Stop);
-        assert_eq!(l.up(Mode::Hold, t + ms(5100)), Do::Nothing);
+        assert_eq!(l.up(Mode::Hold, true, t + ms(5100)), Do::Nothing);
         assert!(!l.locked());
     }
 
@@ -149,7 +161,7 @@ mod tests {
         let t = Instant::now();
         let mut l = Latch::default();
         l.down(Mode::Hold, false, t);
-        assert_eq!(l.up(Mode::Hold, t + ms(80)), Do::Wait);
+        assert_eq!(l.up(Mode::Hold, true, t + ms(80)), Do::Wait);
         assert_eq!(l.wait_over(), Do::Stop);
         assert_eq!(l.down(Mode::Hold, false, t + ms(600)), Do::Start);
     }
@@ -159,7 +171,7 @@ mod tests {
         let t = Instant::now();
         let mut l = Latch::default();
         l.down(Mode::Hold, false, t);
-        l.up(Mode::Hold, t + ms(50));
+        l.up(Mode::Hold, true, t + ms(50));
         l.down(Mode::Hold, true, t + ms(100));
         assert_eq!(l.down(Mode::Hold, false, t + ms(9000)), Do::Start);
     }
@@ -169,9 +181,9 @@ mod tests {
         let t = Instant::now();
         let mut l = Latch::default();
         assert_eq!(l.down(Mode::Toggle, false, t), Do::Start);
-        assert_eq!(l.up(Mode::Toggle, t + ms(50)), Do::Nothing);
+        assert_eq!(l.up(Mode::Toggle, true, t + ms(50)), Do::Nothing);
         assert_eq!(l.down(Mode::Toggle, true, t + ms(3000)), Do::Stop);
-        assert_eq!(l.up(Mode::Toggle, t + ms(3050)), Do::Nothing);
+        assert_eq!(l.up(Mode::Toggle, true, t + ms(3050)), Do::Nothing);
         assert_eq!(Mode::from_saved(Mode::Toggle.saved()), Mode::Toggle);
         assert_eq!(Mode::from_saved("anything else"), Mode::Hold);
     }

@@ -1284,7 +1284,10 @@ impl App {
 
     /// A talk key, the app's or the global one, was let go.
     fn latch_up(&mut self) {
-        match self.latch.up(self.talk_mode, Instant::now()) {
+        match self
+            .latch
+            .up(self.talk_mode, self.engine_talking, Instant::now())
+        {
             talk_key::Do::Stop => self.talk_stop(),
             talk_key::Do::Wait => {
                 self.tap_timer

@@ -99,6 +99,7 @@ Delete the history, the key store and the settings that a development build left
 
 ### Voice
 
+- Letting go before a turn starts cancels it immediately, even on a quick tap. Only a live turn can lock on a double tap.
 - Push-to-talk in channels and with contacts, end-to-end encrypted, with talk tones, Reply to talk back to whoever talked last, and **Talk or stop talking**.
 - The push-to-talk key, the backtick by default, changeable in **File > Settings**; keys the screen reader needs are refused. A global push-to-talk key that works from any app, none by default, and a choice of holding it to talk or pressing it to start and stop.
 - **Voice activity**, off by default: talking starts when you speak and stops when you go quiet, with six sensitivities and how long a pause ends it.

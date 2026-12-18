@@ -249,9 +249,10 @@ panes while they are shown.
 
 **F1** works two ways. In a terminal that says when a key is let go (one
 that supports the kitty keyboard protocol), hold F1 to talk and let go to
-stop. Double-tap it, pressing again within 200 milliseconds of letting go,
-to lock talking on; it says "Talk lock on. F1 stops.", and the next press
-stops. In other terminals, F1 starts talking, and pressing again stops.
+stop. Releasing F1 before your turn begins cancels the request at once.
+Once talking, press again within 200 milliseconds of letting go to lock
+the turn on. The app says "Talk lock on. F1 stops." The next press stops
+the turn. In other terminals, F1 starts talking, and pressing again stops.
 
 ## Selecting a conversation
 

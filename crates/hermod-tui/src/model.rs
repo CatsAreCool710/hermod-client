@@ -1462,7 +1462,10 @@ impl Model {
 
     /// F1 let go.
     fn f1_up(&mut self) -> Vec<Action> {
-        match self.latch.up(Mode::Hold, Instant::now()) {
+        match self
+            .latch
+            .up(Mode::Hold, self.engine_talking, Instant::now())
+        {
             Do::Stop => self.stop_now(),
             Do::Wait => vec![Action::TapWait],
             _ => Vec::new(),

@@ -873,9 +873,9 @@ impl TalkKey {
     }
 
     /// The button came up.
-    pub fn up(&self, toggle: bool) -> TalkAction {
+    pub fn up(&self, toggle: bool, live: bool) -> TalkAction {
         self.latch()
-            .up(talk_mode(toggle), std::time::Instant::now())
+            .up(talk_mode(toggle), live, std::time::Instant::now())
             .into()
     }
 
@@ -1448,13 +1448,21 @@ mod tests {
     }
 
     #[test]
+    fn releasing_the_button_before_the_grant_stops_the_request() {
+        let key = TalkKey::new();
+        assert_eq!(key.down(false, false), TalkAction::Start);
+        assert_eq!(key.up(false, false), TalkAction::Stop);
+        assert_eq!(key.wait_over(), TalkAction::Nothing);
+    }
+
+    #[test]
     fn the_talk_button_holds_and_locks() {
         let key = TalkKey::new();
         assert_eq!(key.down(false, false), TalkAction::Start);
-        assert_eq!(key.up(false), TalkAction::Wait);
+        assert_eq!(key.up(false, true), TalkAction::Wait);
         assert_eq!(key.down(false, true), TalkAction::Lock);
         assert!(key.locked());
-        assert_eq!(key.up(false), TalkAction::Nothing);
+        assert_eq!(key.up(false, true), TalkAction::Nothing);
         assert_eq!(key.down(false, true), TalkAction::Stop);
         assert_eq!(key.down(true, false), TalkAction::Start);
         assert_eq!(key.down(true, true), TalkAction::Stop);
