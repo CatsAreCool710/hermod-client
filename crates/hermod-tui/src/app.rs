@@ -330,7 +330,7 @@ impl App {
             self.model.need_password(address);
         } else {
             self.model.show_login(
-                "Type your address, such as name@example.org, or paste a Hermod link. F2 signs up for a new account.",
+                "Type your address, such as name@example.org, or paste a Hermod link. F2 signs up for a new account. F4 opens Forgot password.",
             );
             self.model.login.field = LoginField::Address;
         }
@@ -620,6 +620,9 @@ impl App {
                 None,
                 How::default(),
             ),
+            Action::Forgot(address) => {
+                self.start_engine(&address, Secret::Reset, None, How::default())
+            }
             Action::LoginLink(link) => self.start_engine(
                 &link.address,
                 Secret::Token(link.token),

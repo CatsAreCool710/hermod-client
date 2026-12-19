@@ -1030,6 +1030,282 @@ fn browser_finished(
 // ---------------------------------------------------------------------
 // Second factors.
 
+thread_local! {
+    static EMAIL_SETTINGS: Cell<bool> = const {Cell::new(false)};
+}
+pub(crate) fn request_mail_settings(app: &Shared) {
+    EMAIL_SETTINGS.set(true);
+    app.borrow()
+        .send(Command::Email(hermod_proto::email::Request::Policy));
+}
+
+// Email prompts run on the UI thread, after the event callback has
+// returned. The typed value is handed to the engine only on confirmation.
+pub(crate) fn mail_prompt(app: &Shared, prompt: engine::email::EmailPrompt) {
+    use engine::email::EmailPrompt as Prompt;
+    if app.borrow().engine.is_none() {
+        return;
+    }
+    let frame = app.borrow().w.frame;
+    let dialog = Dialog::builder(&frame, "Account verification").build();
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    let mut entry = None;
+    let mut agree = None;
+    if let Prompt::Rules(rules) = &prompt {
+        let view = field(
+            &dialog,
+            &sizer,
+            "Server rules",
+            TextCtrlStyle::MultiLine | TextCtrlStyle::ReadOnly,
+        );
+        view.change_value(rules);
+        let tick = CheckBox::builder(&dialog)
+            .with_label(prompt.label())
+            .build();
+        sizer.add(&tick, 0, SizerFlag::All, dialog.from_dip_int(crate::GAP));
+        agree = Some(tick);
+    } else {
+        if let Prompt::Code(message) = &prompt {
+            text(&dialog, &sizer, message);
+        }
+        let style = if matches!(
+            prompt,
+            Prompt::NewPassword | Prompt::ConfirmPassword | Prompt::Second
+        ) {
+            TextCtrlStyle::Password
+        } else {
+            TextCtrlStyle::empty()
+        };
+        entry = Some(field(&dialog, &sizer, prompt.label(), style));
+    }
+    let row = button_row(&dialog, &sizer);
+    let ok = button(&dialog, &row, "Continue");
+    ok.set_default();
+    let app2 = app.clone();
+    ok.on_click(move |_| {
+        if let Some(tick) = agree
+            && !tick.is_checked()
+        {
+            tick.set_focus();
+            tell(&app2, "Agree to the rules to sign up.", true);
+            return;
+        }
+        if let Some(control) = entry
+            && control.get_value().trim().is_empty()
+        {
+            control.set_focus();
+            return;
+        }
+        dialog.end_modal(ID_OK);
+    });
+    if matches!(prompt, Prompt::Code(_)) {
+        button(&dialog, &row, "Send again").on_click(move |_| dialog.end_modal(2));
+    }
+    cancel_button(&dialog, &row, "Cancel");
+    finish(&dialog, sizer);
+    if let Some(control) = entry {
+        control.set_focus();
+    }
+    let answer = match dialog.show_modal() {
+        ID_OK => Some(
+            entry
+                .map(|c| c.get_value())
+                .unwrap_or_else(|| "agree".into()),
+        ),
+        2 => Some(String::new()),
+        _ => None,
+    };
+    dialog.destroy();
+    app.borrow().send(
+        answer
+            .map(|s| Command::EmailAnswer(s.into()))
+            .unwrap_or(Command::Quit),
+    );
+}
+
+fn email_address(app: &Shared) {
+    if let Some(email) = ask_code(
+        app,
+        "Change email address",
+        "We will send a six-digit code. Your current address stays in effect until you enter the code.",
+        "New email address",
+        "Send code",
+    ) {
+        app.borrow()
+            .send(Command::Email(hermod_proto::email::Request::Change {
+                email,
+            }));
+    }
+}
+
+pub(crate) fn mail_event(app: &Shared, event: hermod_proto::email::Event) {
+    use hermod_proto::email::{Event as Reply, Kind, Request};
+    if !app.borrow().logged_in() {
+        return;
+    }
+    let words = engine::email::describe(&event);
+    let frame = app.borrow().w.frame;
+    let mut pending = Vec::new();
+    match event {
+        Reply::ChangeCode => {
+            if let Some(code) = ask_code(
+                app,
+                "Email address",
+                "Enter the code we emailed to you. Choose Change email address again to send another.",
+                "Six-digit code",
+                "Verify",
+            ) {
+                app.borrow()
+                    .send(Command::Email(Request::VerifyChange { code }));
+            }
+            return;
+        }
+        Reply::Policy { policy } => {
+            if EMAIL_SETTINGS.replace(false) {
+                mail_settings(app, policy)
+            } else {
+                tell(app, "Server settings updated.", true)
+            }
+            return;
+        }
+        Reply::Status { status } => pending = status.pending,
+        Reply::Notice { pending: p } => {
+            tell(app, words.clone(), true);
+            pending.push(p)
+        }
+        Reply::Rules { .. } => {
+            let dialog = Dialog::builder(&frame, "Updated server rules").build();
+            let sizer = BoxSizer::builder(Orientation::Vertical).build();
+            let body = field(
+                &dialog,
+                &sizer,
+                "Server rules",
+                TextCtrlStyle::MultiLine | TextCtrlStyle::ReadOnly,
+            );
+            body.change_value(&words);
+            cancel_button(&dialog, &button_row(&dialog, &sizer), "Close");
+            finish(&dialog, sizer);
+            body.set_focus();
+            dialog.show_modal();
+            dialog.destroy();
+            return;
+        }
+        _ => {}
+    }
+    if pending.is_empty() {
+        tell(app, words, true);
+        return;
+    }
+    for item in pending {
+        let dialog = Dialog::builder(&frame, "Account security").build();
+        let sizer = BoxSizer::builder(Orientation::Vertical).build();
+        text(&dialog, &sizer, &engine::email::notice(&item));
+        let row = button_row(&dialog, &sizer);
+        button(&dialog, &row, "Stop it").on_click(move |_| dialog.end_modal(ID_OK));
+        if item.kind == Kind::Reset && item.applies_at.is_some() {
+            button(&dialog, &row, "Approve it now").on_click(move |_| dialog.end_modal(2));
+        }
+        cancel_button(&dialog, &row, "Close");
+        finish(&dialog, sizer);
+        let action = dialog.show_modal();
+        dialog.destroy();
+        match action {
+            ID_OK => app.borrow().send(Command::Email(Request::Stop {
+                kind: item.kind,
+                id: item.id,
+            })),
+            2 => app
+                .borrow()
+                .send(Command::Email(Request::ApproveReset { id: item.id })),
+            _ => {}
+        }
+    }
+}
+
+fn mail_settings(app: &Shared, policy: hermod_proto::email::Policy) {
+    use hermod_proto::email::{Change, Request};
+    let frame = app.borrow().w.frame;
+    let dialog = Dialog::builder(&frame, "Server settings — Email and rules").build();
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    text(
+        &dialog,
+        &sizer,
+        if policy.ready {
+            "Email delivery is configured."
+        } else {
+            "Email delivery is off."
+        },
+    );
+    let tick = |name: &str, value: bool| {
+        let check = CheckBox::builder(&dialog).with_label(name).build();
+        check.set_value(value);
+        sizer.add(&check, 0, SizerFlag::All, dialog.from_dip_int(crate::GAP));
+        check
+    };
+    let require = tick("Require a verified email address", policy.require);
+    let reset = tick("Password reset by email", policy.password_reset);
+    let wait = field(
+        &dialog,
+        &sizer,
+        "Seconds before reset or web deletion (0 to 604800)",
+        TextCtrlStyle::empty(),
+    );
+    wait.change_value(&policy.wait_seconds.to_string());
+    let limit = field(
+        &dialog,
+        &sizer,
+        "Accounts per address",
+        TextCtrlStyle::empty(),
+    );
+    limit.change_value(&policy.accounts_per_address.to_string());
+    let rules = field(
+        &dialog,
+        &sizer,
+        "Server rules (empty for none)",
+        TextCtrlStyle::MultiLine,
+    );
+    rules.change_value(&policy.rules);
+    let row = button_row(&dialog, &sizer);
+    button(&dialog, &row, "Save").on_click(move |_| dialog.end_modal(ID_OK));
+    let test = button(&dialog, &row, "Send a test email");
+    test.enable(policy.ready);
+    test.on_click(move |_| dialog.end_modal(2));
+    cancel_button(&dialog, &row, "Cancel");
+    finish(&dialog, sizer);
+    let action = dialog.show_modal();
+    if action == ID_OK {
+        match (
+            wait.get_value().parse::<u32>(),
+            limit.get_value().parse::<u32>(),
+        ) {
+            (Ok(seconds), Ok(n)) if seconds <= hermod_proto::email::MAX_WAIT_SECONDS && n > 0 => {
+                app.borrow().send(Command::Email(Request::Set {
+                    change: Change {
+                        require: Some(require.is_checked()),
+                        password_reset: Some(reset.is_checked()),
+                        wait_seconds: Some(seconds),
+                        accounts_per_address: Some(n),
+                        rules: Some(rules.get_value()),
+                    },
+                }));
+            }
+            _ => tell(app, "Check the wait time and the number of accounts.", true),
+        }
+    }
+    dialog.destroy();
+    if action == 2
+        && let Some(email) = ask_code(
+            app,
+            "Send a test email",
+            "This sends a code only.",
+            "Email address",
+            "Send",
+        )
+    {
+        app.borrow().send(Command::Email(Request::Test { email }));
+    }
+}
+
 /// Asks for one code: `intro` says what for. None if cancelled.
 fn ask_code(app: &Shared, title: &str, intro: &str, label: &str, go: &str) -> Option<String> {
     let frame = app.borrow().w.frame;
@@ -1158,6 +1434,31 @@ pub(crate) fn security_dialog(app: &Shared) {
     let row = button_row(&dialog, &sizer);
     let totp_on = button(&dialog, &row, "Set up an au&thenticator app...");
     let totp_off = button(&dialog, &row, "Turn the authenticator app &off...");
+    let row = button_row(&dialog, &sizer);
+    {
+        let app = app.clone();
+        button(&dialog, &row, "Email and pending requests").on_click(move |_| {
+            app.borrow()
+                .send(Command::Email(hermod_proto::email::Request::Status))
+        });
+    }
+    {
+        let app = app.clone();
+        button(&dialog, &row, "Change email address").on_click(move |_| email_address(&app));
+    }
+    {
+        let app = app.clone();
+        button(&dialog, &row, "Remove email address").on_click(move |_| {
+            if confirm(
+                &frame,
+                "Remove your verified address and cancel email recovery?",
+                "Remove email address",
+            ) {
+                app.borrow()
+                    .send(Command::Email(hermod_proto::email::Request::Remove));
+            }
+        });
+    }
     let row = button_row(&dialog, &sizer);
     let codes = button(&dialog, &row, "New &backup codes...");
     let approve = button(&dialog, &row, "Appro&ve a browser's login...");

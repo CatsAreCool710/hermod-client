@@ -414,8 +414,13 @@ pub fn admin_lines(
             } else {
                 format!(": {}", p.note)
             };
+            let verified = if p.verified_at.is_some() {
+                ", email verified"
+            } else {
+                ""
+            };
             lines.push(format!(
-                "{} asks for an account{note}. Type server approve {} or server reject {}.",
+                "{} asks for an account{verified}{note}. Type server approve {} or server reject {}.",
                 p.name, p.name, p.name
             ));
         }
@@ -446,7 +451,12 @@ pub fn admin_lines(
                 } else {
                     format!(", saying: {}", p.note)
                 };
-                lines.push(format!("Waiting: {}{note}.", p.name));
+                let verified = if p.verified_at.is_some() {
+                    ", email verified"
+                } else {
+                    ""
+                };
+                lines.push(format!("Waiting: {}{verified}{note}.", p.name));
             }
             lines.extend(bots.iter().map(bot_request_line));
             lines.push(accounts_line(accounts));
@@ -770,9 +780,114 @@ pub fn complete_address(text: &str, domain: Option<&str>) -> Result<String, Stri
     Ok(address)
 }
 
+/// A terminal collects these values at a separate hidden prompt, never
+/// in a command, shell argument, or the control socket.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MailInput {
+    Change,
+    Check,
+    Test,
+    StopReset,
+    StopClosure,
+    Approve,
+}
+impl MailInput {
+    pub fn prompt(self) -> Option<&'static str> {
+        match self {
+            Self::Change | Self::Test => Some("Email address"),
+            Self::Check => Some("Six-digit email code"),
+            _ => None,
+        }
+    }
+    pub fn answer(
+        self,
+        typed: String,
+        pending: &[hermod_proto::email::Pending],
+    ) -> Result<Command, &'static str> {
+        use hermod_proto::email::{Kind, Request};
+        let request = match self {
+            Self::Change => Request::Change { email: typed },
+            Self::Check => Request::VerifyChange { code: typed },
+            Self::Test => Request::Test { email: typed },
+            _ => {
+                let kind = if self == Self::StopClosure {
+                    Kind::Closure
+                } else {
+                    Kind::Reset
+                };
+                let op = pending
+                    .iter()
+                    .find(|p| p.kind == kind)
+                    .ok_or("Type account email to check for pending requests.")?;
+                let id = op.id.clone();
+                if self == Self::Approve {
+                    if op.applies_at.is_none() {
+                        return Err("No new password is waiting yet.");
+                    }
+                    Request::ApproveReset { id }
+                } else {
+                    Request::Stop { kind, id }
+                }
+            }
+        };
+        Ok(Command::Email(request))
+    }
+}
+
+pub fn mail_update(
+    event: &hermod_proto::email::Event,
+    pending: &mut Vec<hermod_proto::email::Pending>,
+) -> String {
+    use hermod_proto::email::Event;
+    let mut words = crate::engine::email::describe(event);
+    match event {
+        Event::Notice { pending: p } => {
+            pending.retain(|q| q.kind != p.kind);
+            pending.push(p.clone());
+        }
+        Event::Status { status } => pending.clone_from(&status.pending),
+        Event::Changed { .. } => pending.retain(|p| p.kind == hermod_proto::email::Kind::Closure),
+        Event::ChangeCode => {
+            words.push_str(" Type account email verify, or account email change to send again.")
+        }
+        _ => {}
+    }
+    for p in pending {
+        match p.kind {
+            hermod_proto::email::Kind::Reset => {
+                words.push_str(" Type account email stop reset.");
+                if p.applies_at.is_some() {
+                    words.push_str(" To approve it now, type account email approve.");
+                }
+            }
+            hermod_proto::email::Kind::Closure => {
+                words.push_str(" Type account email stop deletion.")
+            }
+        }
+    }
+    words
+}
+
+fn mail_setting(args: &str) -> Input {
+    use hermod_proto::email::{Change, MAX_WAIT_SECONDS, Request};
+    let (key, value) = split_word(args);
+    let mut change = Change::default();
+    match (key.as_str(),value.trim()){
+        ("","")=>return Input::Engine(Command::Email(Request::Policy)),
+        ("test","")=>return Input::Mail(MailInput::Test),
+        ("require",v@("on"|"off"))=>change.require=Some(v=="on"),
+        ("reset",v@("on"|"off"))=>change.password_reset=Some(v=="on"),
+        ("wait",v) if v.parse::<u32>().is_ok_and(|n|n<=MAX_WAIT_SECONDS)=>change.wait_seconds=v.parse().ok(),
+        ("limit",v) if v.parse::<u32>().is_ok_and(|n|n>0)=>change.accounts_per_address=v.parse().ok(),
+        _=>return Input::Say("Type server email, or add require on/off, reset on/off, wait SECONDS, limit COUNT, or test.".into())
+    }
+    Input::Engine(Command::Email(Request::Set { change }))
+}
+
 /// What a line asks for.
 #[derive(Debug)]
 pub enum Input {
+    Mail(MailInput),
     /// Start talking to the chosen conversation, or stop if talking.
     Toggle,
     /// Choose a conversation and start talking to it.
@@ -1797,6 +1912,7 @@ Channels: channel create NAME creates an invite-only channel: only those invited
   channel invites lists channel invites waiting; channel invites join N or decline N answers one; channel invites auto on joins those from verified contacts automatically, auto off has them wait.
 Contacts: contact add ADDRESS, contact remove [NAME], contact words [NAME] shows the safety words, contact verify [NAME], contact unverify [NAME], contact accept [NAME] accepts their new keys. contact requests lists contact requests; contact requests accept N or decline N answers one. contact link makes a link that lets 1 person send you a contact request for 7 days, whatever requests you take otherwise; contact link create takes expires, uses and label as channel link create does; contact link list lists your open contact links; contact link revoke N or contact link revoke all ends them. requests lists contact requests and channel invites together; requests accept N, decline N or block N answers one, and requests block N server blocks everyone on their server. block ADDRESS stops contact requests and channel invites from someone; block @DOMAIN from everyone on a server, and what they say or write in any channel is not played, shown or kept; unblock ADDRESS or @DOMAIN takes them again; blocked lists whom you block. They are not told. settings set invites-from anyone, server or contacts sets whose contact requests and channel invites reach you at all. contact report [NAME] reports someone, by name or address, to your server's Admins; channel report [in CHANNEL] reports a channel. history report shows them what was said. contact hear [NAME] says who can hear your conversation. contact mute [NAME] and contact unmute [NAME] mute or unmute their notifications (messages and nudges). contact voice off [NAME] mutes their voice everywhere, channels included; contact voice on [NAME] unmutes it. contact read on, off or default [NAME]. contact volume PERCENT [NAME] sets how loud they play, everywhere, channels too, on every device of your account: 0 to 200, or default. contact volume here PERCENT [NAME] sets it for this computer only; contact volume here account [NAME] follows the account's again. contact pin [NAME] and contact unpin [NAME] put them at the top of the lists or not, on every device; contact pin here [NAME] and contact unpin here [NAME] on this device only; contact pin here account [NAME] follows the account's again. sort added, name, online or recent orders the lists on every device, as settings set sort does; sort here NAME does it on this device only, and sort here account follows the account's again. sort alone, or sort here, says which order is in force. sort unread on puts the conversations with anything unread or missed first, after the pinned ones; sort unread off stops that. list unread lists only those.
 History: history [NAME] shows what this device saved, each item with a number. history reply N TEXT answers item N of the history last shown, and history play N plays voice message N of the history last shown, downloading it first if it is not on this device. history reply last TEXT the newest message from someone else in it; which message it answers is encrypted with the reply. history original N shows the message that item N answers. history react N EMOJI reacts to item N, and the same again removes the reaction. history report N reports whoever sent item N to your server's Admins, with that item and up to 4 earlier ones of theirs; history report N N N sends exactly those items. Words go as plain text and voice messages as plain recordings, never as signed messages. After any report command, add as and what happened (spam, harassment, hate, sexual, impersonation, illegal or other), then note and your own words. A report stays on your server. For someone, or a conversation, on another server, pass-on lets your server's Admins pass it on to that server's Admins, named lets your name be passed on with it, and with-note your note; no-recordings leaves recordings out. In a channel, admins also sends the words to the channel's Admins without your name, and admins-named with it. block also blocks the person when the report is sent. The report is shown first: yes sends it. history delete N deletes item N from this device; history delete N everyone deletes it for everyone (your own, or anyone's in a channel where you are staff). history emoji WORDS finds emoji by name, with their short codes: a short code such as :thumbsup: becomes the emoji in messages and reactions. history clear [NAME], or history clear all, deletes it from this device. History on this device has no time limit: settings set history-messages, history-voice-messages and history-megabytes set how much it keeps. contact keep [NAME] none, day, week, month or all sets how long the server keeps a contact conversation's messages and voice (channel keep for a channel's Admins); days of messages and hours of voice also work, as in contact keep Sam 7 24. history keep does the same for either. account keep says Keep on the server for, how long your server keeps your history in every conversation, for your devices to catch up and for a new device to take on; account keep none, day, week, month or all changes it, within what your server keeps. history mine is the same.
+Email: account email shows verification and pending requests. Add change, verify, remove, stop reset, approve or stop deletion. Owners can use server email, server email test, server email require on/off, server email reset on/off, server email wait SECONDS, server email limit COUNT and server rules TEXT or off.
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Hermod link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover restores keys on an unlinked device with your recovery key's twelve words: hermod-cli asks for them without showing them, and hermod-tui takes them after the command. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account keep says or sets Keep on the server for (see History). account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the Admins have not resolved it. account reports drafts lists the reports that were not sent, which this device keeps; account reports draft N reads one again and sends it, and account reports draft delete N deletes it.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys shows the same, passkeys included; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
 Channel staff: channel info lists the staff (Owners, Admins and Moderators) and the rules. Moderators: channel kick NAME removes someone. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link. channel reports lists the reports members sent to the channel's Admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
@@ -1962,6 +2078,21 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
             | "unmute" | "read" | "volume" | "voice" | "pin" | "unpin",
         ) => sub.as_str(),
         ("contact", "report") => return report_person(args, ctx),
+        ("account","email")=>return match args.trim(){
+            ""=>Input::Engine(Command::Email(hermod_proto::email::Request::Status)),
+            "remove"=>Input::Confirm(Command::Email(hermod_proto::email::Request::Remove),"Remove your verified email address?".into()),
+            "change"=>Input::Mail(MailInput::Change),
+            "verify"=>Input::Mail(MailInput::Check),
+            "stop reset"=>Input::Mail(MailInput::StopReset),
+            "stop deletion"=>Input::Mail(MailInput::StopClosure),
+            "approve"=>Input::Mail(MailInput::Approve),
+            _=>Input::Say("Type account email, or add change, verify, remove, stop reset, approve or stop deletion.".into())
+        },
+        ("server","email")=>return mail_setting(args),
+        ("server","rules") if args.is_empty()=>return mail_setting(""),
+        ("server","rules")=>return Input::Engine(Command::Email(hermod_proto::email::Request::Set{
+            change:hermod_proto::email::Change{rules:Some(if args=="off"{String::new()}else{args.to_string()}),..Default::default()}
+        })),
         ("account", "reports" | "report") => return sent_reports(args),
         (
             "server",
@@ -5299,6 +5430,7 @@ mod tests {
         };
         let event = Event::Admin {
             pending: vec![hermod_proto::PendingSignup {
+                verified_at: None,
                 name: "ana".into(),
                 note: String::new(),
                 requested_at: 0,
@@ -7528,5 +7660,47 @@ mod tests {
     #[test]
     fn unknown_words_point_to_help() {
         assert!(matches!(run("frobnicate", None), Input::Say(e) if e.contains("help")));
+    }
+}
+
+#[cfg(test)]
+mod mail_tests {
+    use super::*;
+    use hermod_proto::email::{Event, Kind, Pending, Request, Status};
+
+    #[test]
+    fn cancellation_is_local_and_bound_to_the_last_notice() {
+        let mut rows = Vec::new();
+        let closure = Pending {
+            kind: Kind::Closure,
+            id: "first".into(),
+            applies_at: Some(1200),
+        };
+        let text = mail_update(
+            &Event::Notice {
+                pending: closure.clone(),
+            },
+            &mut rows,
+        );
+        assert!(text.contains("stop deletion") && !text.contains("approve"));
+        assert!(MailInput::Approve.answer(String::new(), &rows).is_err());
+        let next = Pending {
+            id: "second".into(),
+            ..closure
+        };
+        mail_update(&Event::Notice { pending: next }, &mut rows);
+        let stop = MailInput::StopClosure.answer(String::new(), &rows).unwrap();
+        assert!(!crate::control::allowed(&stop));
+        assert!(
+            matches!(stop,Command::Email(Request::Stop{kind:Kind::Closure,id}) if id=="second")
+        );
+        mail_update(
+            &Event::Status {
+                status: Status::default(),
+            },
+            &mut rows,
+        );
+        assert!(MailInput::StopClosure.answer(String::new(), &rows).is_err());
+        assert!(!crate::control::allowed(&Command::EmailAnswer("".into())));
     }
 }

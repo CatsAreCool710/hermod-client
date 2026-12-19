@@ -1269,6 +1269,9 @@ struct Rogue {
     /// It sends that account's devices the first voice packet of each
     /// connection again, once a second.
     never_ends_talks_for: Option<String>,
+    /// Send this listener the last microphone frame after the release.
+    late_packet_for: Option<String>,
+    cut_before_late_packet: bool,
     /// The account it hands the ticket of the first room it joined
     /// for every room after, in lower case, with that room, ticket and
     /// what the account signed for it, once seen.
@@ -1477,6 +1480,12 @@ impl RogueHub {
     /// with what it has, since it cannot make voice of its own.
     pub fn never_ends_talks_for(&self, account: &str) {
         self.state.lock().unwrap().never_ends_talks_for = Some(account.to_lowercase());
+    }
+
+    pub fn delay_last_packet_for(&self, account: &str, cut: bool) {
+        let mut state = self.state.lock().unwrap();
+        state.late_packet_for = Some(account.to_lowercase());
+        state.cut_before_late_packet = cut;
     }
 
     /// The hub drops the next request for the floor that one of
@@ -1963,8 +1972,10 @@ async fn rogue_connection(
     // The room and stream of the talk the hub itself let this device
     // start.
     let mut talk: Option<(String, u32)> = None;
+    let mut packets = hermod_proto::voice::PacketWindow::default();
     // A voice packet is being sent to this device again and again.
     let mut repeating = false;
+    let mut last_packet = None;
     loop {
         tokio::select! {
             sent = from_device.next() => {
@@ -2143,6 +2154,7 @@ async fn rogue_connection(
                         }) if talk.is_some() => {
                             if let Some((room, stream)) = talk.take() {
                                 others(event(RoomEvent::TalkEnded {
+                                    tail: std::mem::take(&mut packets).release(),
                                     room,
                                     stream,
                                     reason: None,
@@ -2154,6 +2166,7 @@ async fn rogue_connection(
                     },
                     Message::Binary(bytes) => {
                         if let (Some((_, stream)), Ok(up)) = (&talk, AudioUp::decode(bytes)) {
+                            packets.record(up.seq);
                             let frame = AudioDown {
                                 stream: *stream,
                                 seq: up.seq,
@@ -2194,6 +2207,41 @@ async fn rogue_connection(
                     && *who == account
                 {
                     *refused = true;
+                }
+                if state.lock().unwrap().late_packet_for.as_deref() == Some(account.as_str()) {
+                    if let Message::Binary(bytes) = &message
+                        && let Ok(frame) = AudioDown::decode(bytes)
+                        && frame.seq == 2
+                    {
+                        last_packet = Some(frame);
+                        continue;
+                    }
+                    if let Message::Text(text) = &message
+                        && let Ok(ServerMessage::Room {event: RoomEvent::TalkEnded {room, stream, ..}}) =
+                            ServerMessage::from_json(text.as_str())
+                        && let Some(frame) = last_packet.take()
+                    {
+                        assert_eq!(stream, frame.stream);
+                        // Send together, in this order. A packet with the right
+                        // number but bad sealed bytes cannot fill the gap.
+                        let next = if state.lock().unwrap().cut_before_late_packet {
+                            event(RoomEvent::TalkEnded {
+                                room, stream, tail: hermod_proto::voice::TalkTail::Cut, reason: None,
+                            })
+                        } else {
+                            let mut bad = frame.clone();
+                            bad.payload[0] ^= 1;
+                            Message::binary(bad.encode())
+                        };
+                        if to_device.feed(message.clone()).await.is_err()
+                            || to_device.feed(next).await.is_err()
+                            || to_device.feed(Message::binary(frame.encode())).await.is_err()
+                            || to_device.send(message).await.is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                 }
                 if state.lock().unwrap().never_ends_talks_for.as_deref() == Some(account.as_str()) {
                     match &message {

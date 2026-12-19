@@ -145,6 +145,7 @@ pub struct LoginInfo {
 
 #[derive(uniffi::Enum)]
 pub enum LoginSecret {
+    Reset,
     Password {
         password: String,
     },
@@ -207,6 +208,7 @@ impl TryFrom<LoginInfo> for engine::Login {
                 }
                 engine::Secret::Token(token)
             }
+            LoginSecret::Reset => engine::Secret::Reset,
             LoginSecret::Signup {
                 password,
                 invite,
