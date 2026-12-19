@@ -4,6 +4,9 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- A new channel's talk time limit offers only what the server allows, and **The server's limit** says how long that is. The server now says its limit at login.
+- Local channels shows in the sidebar to start with, like the other sections, and each section but Contacts can be turned off on this computer in **Conversations > Sections**.
+
 - See what a server says about itself before you sign up, and later under Help > About this server or `server about`: its name, description, sign-ups, languages, location, contact, pages and version, as text.
 
 - Owners set the server's description and the web pages' accent colors in Server settings, next to its name.

@@ -1489,6 +1489,9 @@ pub enum Event {
     /// The server's name as its owners set it, if they did: at login and
     /// when it changes.
     ServerName(Option<String>),
+    /// The server's talk time limit, in seconds, at login. A channel
+    /// made here can only set a shorter one.
+    ServerTalkLimit(u32),
     /// The conversation lists, in display order: channels, then contacts
     /// with Echo first; in each, the pinned first, then the rest as
     /// [`Event::Sort`] says.
@@ -1579,13 +1582,6 @@ pub enum Event {
         channels: Vec<hermod_proto::ListedChannel>,
         more: bool,
         lines: Vec<String>,
-    },
-    /// What this account's own server lists, as its public list last
-    /// came: `local` says it has a channel of this server only. An app
-    /// shows its Local channels section then, though the account is in
-    /// none ([`crate::sections::Shown::server_local`]).
-    ServerLists {
-        local: bool,
     },
     /// Whether this account is local to its server, `domain`: other
     /// servers are told nothing of it, and it reaches none. `locked`
@@ -11267,6 +11263,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 device_list,
                 motd,
                 history,
+                talk_seconds,
                 keep,
                 now: server_now,
                 server_name,
@@ -11339,6 +11336,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     resumed: self.resumed,
                 });
                 self.emit(Event::ServerName(server_name));
+                self.emit(Event::ServerTalkLimit(talk_seconds));
                 self.emit(Event::Deafened(self.deafened));
                 self.emit(Event::Vox(crate::audio_settings::get().vox));
                 self.server_history(history);

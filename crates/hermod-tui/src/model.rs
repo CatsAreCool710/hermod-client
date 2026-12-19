@@ -1939,8 +1939,7 @@ impl Model {
             | Event::Secured(_)
             | Event::Linked
             | Event::TalkTargets { .. }
-            | Event::Listening { .. }
-            | Event::ServerLists { .. } => {}
+            | Event::Listening { .. } => {}
             // What `settings` shows; the engine says a change.
             Event::LocalAccount { on, .. } => self.settings.local_account = on,
             Event::PlayMissed(on) => self.settings.play_missed = on,
@@ -2001,7 +2000,7 @@ impl Model {
             Event::Notify { .. } => {}
             // For phones: the desktop and terminals do not use push.
             // The engine says it when it changes.
-            Event::PushKey(_) | Event::ServerName(_) => {}
+            Event::PushKey(_) | Event::ServerName(_) | Event::ServerTalkLimit(_) => {}
             // Only the desktop and phone apps ask for one, to show as a QR code.
             Event::LoginLink { .. } => {}
             // Asked for by the desktop and phone apps' channel settings;

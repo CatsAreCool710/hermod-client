@@ -209,6 +209,18 @@ const ID_CONNECT_ALL: i32 = 1131;
 const ID_DISCONNECT_ALL: i32 = 1132;
 /// Go to a section: this and the five after it, in the sections' order.
 const ID_SECTION: i32 = 1133;
+/// Conversations, Sections: whether each section shows, by its index;
+/// Contacts (index 0) always does and has none.
+const ID_SECTION_ON: i32 = 1181;
+/// The keys a section's choice is kept under on this computer.
+const SECTION_OFF_KEYS: [&str; 6] = [
+    "section_off_contacts",
+    "section_off_private",
+    "section_off_public",
+    "section_off_local",
+    "section_off_requests",
+    "section_off_reports",
+];
 const ID_SECTION_NEXT: i32 = 1139;
 const ID_SECTION_PREVIOUS: i32 = 1140;
 const ID_PANE_NEXT: i32 = 1141;
@@ -535,8 +547,11 @@ struct App {
     /// The conversation section shown last: its selected row is the
     /// selected conversation, also while Requests or Reports is shown.
     conversations: Section,
-    /// The server's public list has a channel of this server only.
-    server_local: bool,
+    /// The sections turned off on this computer, by index.
+    sections_off: [bool; 6],
+    /// The server's talk time limit in seconds, as its welcome said; 0
+    /// before one did. A new channel offers nothing longer.
+    server_talk: u32,
     /// Whether the account is local to its server, whether the server's
     /// admins set that, and the server's domain, as the engine last said.
     local_account: (bool, bool),
@@ -993,9 +1008,8 @@ impl App {
             .admin
             .as_ref()
             .map_or(0, |a| a.reports.len() as u32 + a.more_reports);
-        shown.server_local = self.server_local;
         shown.local_account = self.local_account.0;
-        shown.may_make_local = self.may_make(new_channel::Kind::Local);
+        shown.off = self.sections_off;
         shown
     }
 
@@ -1029,7 +1043,8 @@ impl App {
     /// not if the section is not in the sidebar.
     fn show_section(&mut self, section: Section) -> bool {
         let Some(row) = self.sections.iter().position(|s| *s == section) else {
-            self.say(section.hidden_words());
+            let words = self.shown().hidden_words(section);
+            self.say(&words);
             return false;
         };
         if self.w.sidebar.get_selection() != Some(row as u32) {
@@ -2037,6 +2052,7 @@ impl App {
                 staff,
                 summary,
             } => self.channel_staff_came(channel, staff, summary),
+            Event::ServerTalkLimit(seconds) => self.server_talk = seconds,
             Event::ServerName(name) => {
                 self.server_name = name;
                 if self.logged_in() && !self.reconnecting {
@@ -2086,10 +2102,6 @@ impl App {
                 self.sort_here = here;
                 self.unread_first = unread_first;
                 self.show_sort_state();
-            }
-            Event::ServerLists { local } => {
-                self.server_local = local;
-                self.refresh_sidebar();
             }
             // Shown in File, Settings, Output; the engine says a change.
             Event::PlayMissed(on) => self.play_missed = on,
@@ -2395,7 +2407,7 @@ impl App {
             list.clear();
         }
         self.requests.clear();
-        self.server_local = false;
+        self.server_talk = 0;
         self.local_account = (false, false);
         self.play_missed = false;
         self.read_receipts = false;
@@ -2808,6 +2820,26 @@ impl App {
         } else {
             "Missed voice messages are downloaded when you play them."
         });
+    }
+
+    /// Turns a section of the sidebar on or off on this computer, and
+    /// says so. Contacts is always shown.
+    fn set_section_on(&mut self, section: Section, on: bool) {
+        if section == Section::Contacts {
+            return;
+        }
+        let i = section.index();
+        self.sections_off[i] = !on;
+        self.keep_bool(SECTION_OFF_KEYS[i], !on);
+        if let Some(bar) = self.w.frame.get_menu_bar() {
+            bar.check_item(ID_SECTION_ON + i as i32, on);
+        }
+        self.refresh_sidebar();
+        self.say(&format!(
+            "{} {}.",
+            section.title(),
+            if on { "shown" } else { "turned off" }
+        ));
     }
 
     fn set_say_servers(&mut self, on: bool) {
@@ -3297,8 +3329,15 @@ fn action(app: &Shared, id: i32) {
                     _ => None,
                 })
                 .collect();
-            if let Some(new) = new_channel::ask(&frame, &contacts, limits.as_ref(), &offered, most)
-            {
+            let server_talk = app.borrow().server_talk;
+            if let Some(new) = new_channel::ask(
+                &frame,
+                &contacts,
+                limits.as_ref(),
+                &offered,
+                most,
+                server_talk,
+            ) {
                 app.borrow().send(Command::NewChannel(new));
             }
         }
@@ -3329,6 +3368,13 @@ fn action(app: &Shared, id: i32) {
                 } else {
                     app.borrow().send(Command::AddChannel(text));
                 }
+            }
+        }
+        id if (ID_SECTION_ON + 1..ID_SECTION_ON + 6).contains(&id) => {
+            if let Some(section) = Section::at((id - ID_SECTION_ON) as usize) {
+                let mut a = app.borrow_mut();
+                let on = a.sections_off[section.index()];
+                a.set_section_on(section, on);
             }
         }
         id if (ID_SECTION..ID_SECTION + 6).contains(&id) => {
@@ -6039,6 +6085,21 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
                 &format!("Go to the {} section", section.title()),
             )
         })
+        .append_separator();
+    // Which sections show, each on to start with. Contacts always does.
+    let sections_menu = Section::ALL
+        .into_iter()
+        .skip(1)
+        .fold(sections_menu, |menu, section| {
+            menu.append_check_item(
+                ID_SECTION_ON + section.index() as i32,
+                &format!("Show {}", section.title()),
+                &format!(
+                    "Show the {} section in the sidebar on this computer",
+                    section.title()
+                ),
+            )
+        })
         .append_separator()
         .append_item(
             ID_SECTION_NEXT,
@@ -6644,6 +6705,8 @@ fn main() {
         let notifications = config.read_bool("notifications", true);
         let say_listeners = config.read_bool("say_listeners", true);
         let say_servers = config.read_bool("say_servers", false);
+        let sections_off: [bool; 6] =
+            std::array::from_fn(|i| i > 0 && config.read_bool(SECTION_OFF_KEYS[i], false));
         let voice_ahead = config.read_bool("voice_ahead", true);
         let reply_mode = config.read_bool("reply_mode", false);
         let tray_settings = TraySettings {
@@ -6992,7 +7055,8 @@ fn main() {
             sections: Vec::new(),
             section: Section::Contacts,
             conversations: Section::Contacts,
-            server_local: false,
+            sections_off,
+            server_talk: 0,
             local_account: (false, false),
             local_domain: String::new(),
             play_missed: false,
@@ -7095,6 +7159,14 @@ fn main() {
             portal_asked: false,
         }));
         APP.with(|a| *a.borrow_mut() = Rc::downgrade(&app));
+        {
+            let a = app.borrow();
+            if let Some(bar) = a.w.frame.get_menu_bar() {
+                for (i, off) in a.sections_off.iter().enumerate().skip(1) {
+                    bar.check_item(ID_SECTION_ON + i as i32, !off);
+                }
+            }
+        }
         start_global_keys(&app);
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         app.borrow_mut().tray_changed();

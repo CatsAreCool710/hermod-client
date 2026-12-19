@@ -229,24 +229,29 @@ for your account:
   server and you are in no public channel that other servers can reach.
   An account is not local to start with. See
   [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server).
-- **Local channels** is left out while your server's public list has no
-  local channel, you are in none, and your server does not let you make
-  them. It appears when any of those changes: a server's Owner and
-  Admins always see it.
 - **Reports** is shown only to the server's staff.
 
-The other three are always shown. A section with no rows says so in its
+The others, Local channels included, are shown to start with.
+
+You can turn any section but **Contacts** off on this computer, in
+**Conversations > Sections**: **Show Private channels**, **Show Public
+channels**, **Show Local channels**, **Show Requests** and **Show
+Reports** are checked while the section shows. The app says "Local
+channels turned off." or "Local channels shown." A section you turn off
+stays off when Hermod starts again. Turning one off changes only the
+sidebar: a request that arrives still says so. A section with no rows says so in its
 list, as in "No local channels yet.", and its buttons find or create
 one.
 
 Keys:
 
 - Ctrl+1 to Ctrl+6 go to a section and put the focus in its list. For a
-  section that is left out, the app says so. For **Local channels** it
-  says "Local channels is not shown: this server lists no local
-  channels, and you are in none." For **Reports** it says "Reports is for
-  the server's staff." For **Public channels** it says "That section is
-  not shown."
+  section that is left out, the app says why. For one you turned off,
+  as in "Local channels is turned off. Turn it on in Conversations,
+  Sections." For **Reports** it says "Reports is for the server's staff."
+  For **Public channels** on an account that is local to its server it
+  says "Public channels is not shown: your account is local to its
+  server."
 - Ctrl+Tab goes to the next section and Ctrl+Shift+Tab to the previous
   one, round at the ends. From **Sections**, the focus stays there. From
   anywhere else, it goes to the section's list.
@@ -914,8 +919,11 @@ Every shortcut works from anywhere in the main window. **Help** >
     start with) or **Other servers too**. It is there when a private
     channel is offered, and applies to an invite-only channel only: see [channels on your server
     only](other-servers.md#channels-on-your-server-only).
-  - **Talk time limit**: **The server's limit** (to start with), or 15
-    seconds, 30 seconds, 1 minute, 2 minutes or 5 minutes.
+  - **Talk time limit**: **The server's limit** (to start with), which
+    says how long it is, as in "The server's limit (1 minute)", or a
+    shorter one: 15 seconds, 30 seconds, 1 minute, 2 minutes, 5 minutes
+    or 10 minutes, as far as the server allows. A longer one would be
+    cut to the server's, so none is offered.
   - **Keep on the server for**: **The server's default** (to start
     with), **Nothing**, **A day of messages, an hour of voice**, **A week
     of messages, a day of voice**, **A month of messages, a day of

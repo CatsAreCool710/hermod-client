@@ -2177,7 +2177,7 @@ pub(crate) fn on_event(
         say(line);
     }
     match event {
-        Event::TalkTargets { .. } | Event::Listening { .. } | Event::ServerLists { .. } => {}
+        Event::TalkTargets { .. } | Event::Listening { .. } => {}
         // What `settings` shows; the engine says a change.
         Event::LocalAccount { on, .. } => state.lock().local_account = on,
         // Said by event_lines when it changed.
@@ -2256,7 +2256,7 @@ pub(crate) fn on_event(
         Event::Notify { .. } => {}
         // For phones: the desktop and terminals do not use push.
         // The engine says it when it changes.
-        Event::PushKey(_) | Event::ServerName(_) => {}
+        Event::PushKey(_) | Event::ServerName(_) | Event::ServerTalkLimit(_) => {}
         // Only the desktop and phone apps ask for one, to show as a QR code.
         Event::LoginLink { .. } => {}
         // Asked for by the desktop and phone apps' channel settings;

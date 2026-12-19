@@ -93,17 +93,6 @@ impl Section {
             Section::Reports => "No reports waiting.",
         }
     }
-
-    /// What is said when its key is pressed while it is not shown.
-    pub fn hidden_words(self) -> &'static str {
-        match self {
-            Section::Local => {
-                "Local channels is not shown: this server lists no local channels, and you are in none."
-            }
-            Section::Reports => "Reports is for the server's staff.",
-            _ => "That section is not shown.",
-        }
-    }
 }
 
 /// One thing that waits for this account's answer.
@@ -191,15 +180,12 @@ pub struct Shown {
     pub role: Option<ServerRole>,
     /// Reports that wait for the server's staff.
     pub reports: u32,
-    /// The server's public list has a channel of this server only.
-    pub server_local: bool,
     /// The account is local to its server: it can be in no channel that
     /// other servers can reach.
     pub local_account: bool,
-    /// The server lets this account make channels for its people only:
-    /// their section shows, with its New local channel, though none
-    /// exist yet.
-    pub may_make_local: bool,
+    /// The sections the person turned off on this device. Contacts
+    /// cannot be: it is always shown.
+    pub off: [bool; 6],
 }
 
 impl Shown {
@@ -221,19 +207,37 @@ impl Shown {
         shown
     }
 
-    /// Whether a section is in the sidebar. One that is always empty for
-    /// the account is left out: Reports for all but the server's staff,
-    /// Local channels while the server lists none and the account is in
-    /// none, and Public channels for an account that is local to its
-    /// server and has none left. The others can always get a row.
+    /// Whether a section is in the sidebar. Every one is, to start with,
+    /// except what is always empty for the account: Reports for all but
+    /// the server's staff, and Public channels for an account that is
+    /// local to its server and has none left. The person can turn any
+    /// but Contacts off ([`Shown::off`]).
     pub fn shows(&self, section: Section) -> bool {
+        if section != Section::Contacts && self.off[section.index()] {
+            return false;
+        }
         match section {
             Section::Reports => self.role.is_some(),
-            Section::Local => {
-                self.rows[section.index()] > 0 || self.server_local || self.may_make_local
-            }
             Section::Public => self.rows[section.index()] > 0 || !self.local_account,
             _ => true,
+        }
+    }
+
+    /// What is said when a section's key is pressed while it is not
+    /// shown: why, and how to show it when the person turned it off.
+    pub fn hidden_words(&self, section: Section) -> String {
+        if section != Section::Contacts && self.off[section.index()] {
+            return format!(
+                "{} is turned off. Turn it on in Conversations, Sections.",
+                section.title()
+            );
+        }
+        match section {
+            Section::Reports => "Reports is for the server's staff.".into(),
+            Section::Public => {
+                "Public channels is not shown: your account is local to its server.".into()
+            }
+            _ => format!("{} is not shown.", section.title()),
         }
     }
 
@@ -413,13 +417,25 @@ mod tests {
         assert_eq!(shown.label(Section::Reports), "Reports, 7");
     }
 
-    /// A section that is always empty for the account is not shown.
+    /// Every section shows to start with, Local channels included, and
+    /// the person can turn any but Contacts off.
     #[test]
-    fn local_channels_show_for_who_may_make_them() {
-        let mut shown = Shown::default();
-        assert!(!shown.sections().contains(&Section::Local));
-        shown.may_make_local = true;
-        assert!(shown.sections().contains(&Section::Local));
+    fn sections_show_until_turned_off() {
+        let mut shown = Shown {
+            role: Some(ServerRole::Moderator),
+            ..Shown::default()
+        };
+        assert_eq!(shown.sections(), Section::ALL);
+        shown.off[Section::Local.index()] = true;
+        shown.off[Section::Contacts.index()] = true;
+        assert!(!shown.shows(Section::Local));
+        assert!(shown.shows(Section::Contacts));
+        assert_eq!(
+            shown.hidden_words(Section::Local),
+            "Local channels is turned off. Turn it on in Conversations, Sections."
+        );
+        shown.off[Section::Reports.index()] = true;
+        assert!(!shown.shows(Section::Reports));
     }
 
     #[test]
@@ -431,22 +447,15 @@ mod tests {
                 Section::Contacts,
                 Section::Private,
                 Section::Public,
+                Section::Local,
                 Section::Requests
             ]
         );
-        assert!(!none.shows(Section::Local));
         assert!(!none.shows(Section::Reports));
-
-        // The server lists a local channel: there is one to find.
-        let listed = Shown {
-            server_local: true,
-            ..Shown::default()
-        };
-        assert!(listed.shows(Section::Local));
-        // Or the account is in one the server does not list.
-        let rows = split(vec![channel("&Lobby", false, true)], vec![]);
-        let member = Shown::count(&rows, &HashMap::new(), &HashMap::new());
-        assert!(member.shows(Section::Local));
+        assert_eq!(
+            none.hidden_words(Section::Reports),
+            "Reports is for the server's staff."
+        );
 
         // An account that is local to its server joins no public channel
         // that other servers can reach: the section goes once it is
@@ -457,7 +466,12 @@ mod tests {
         };
         assert_eq!(
             local.sections(),
-            [Section::Contacts, Section::Private, Section::Requests]
+            [
+                Section::Contacts,
+                Section::Private,
+                Section::Local,
+                Section::Requests
+            ]
         );
         let rows = split(vec![channel("Lobby", false, false)], vec![]);
         let mut left = Shown::count(&rows, &HashMap::new(), &HashMap::new());
@@ -482,9 +496,10 @@ mod tests {
 
     #[test]
     fn the_keys_go_round_the_sections_shown() {
-        let shown = Shown::default();
+        let mut shown = Shown::default();
+        shown.off[Section::Local.index()] = true;
         assert_eq!(shown.step(Section::Contacts, true), Section::Private);
-        // Local channels is hidden, so it is passed over.
+        // Local channels is turned off, so it is passed over.
         assert_eq!(shown.step(Section::Public, true), Section::Requests);
         assert_eq!(shown.step(Section::Requests, true), Section::Contacts);
         assert_eq!(shown.step(Section::Contacts, false), Section::Requests);

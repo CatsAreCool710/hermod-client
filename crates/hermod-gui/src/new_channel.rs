@@ -7,15 +7,32 @@ use wxdragon::prelude::*;
 
 use crate::account::{button_row, cancel_button, field, finish};
 
-/// Longest turn choices, in seconds; 0 follows the server's limit.
-const TURNS: [(&str, u32); 6] = [
-    ("The server's limit", 0),
-    ("15 seconds", 15),
-    ("30 seconds", 30),
-    ("1 minute", 60),
-    ("2 minutes", 120),
-    ("5 minutes", 300),
-];
+/// Shorter talk time limits a channel can set, in seconds. The first
+/// choice, the server's own limit, comes before them.
+const TURNS: [u32; 6] = [15, 30, 60, 120, 300, 600];
+
+/// The talk time limit choices for a channel on a server whose limit is
+/// `server` seconds (0 if it has not said): the server's own first, by
+/// its length when known, then each shorter one. A longer one would be
+/// cut to the server's, so none is offered.
+fn turn_choices(server: u32) -> Vec<(String, u32)> {
+    let first = if server == 0 {
+        "The server's limit".to_string()
+    } else {
+        format!(
+            "The server's limit ({})",
+            hermod_proto::duration_words(server)
+        )
+    };
+    std::iter::once((first, 0))
+        .chain(
+            TURNS
+                .into_iter()
+                .filter(|s| server == 0 || *s < server)
+                .map(|s| (hermod_proto::duration_words(s), s)),
+        )
+        .collect()
+}
 
 /// What a new channel can be, asked first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +140,7 @@ pub fn ask(
     limits: Option<&crate::ChannelLimits>,
     offered: &[Kind],
     most: hermod_proto::Retention,
+    server_talk: u32,
 ) -> Option<NewChannel> {
     let first = *offered.first()?;
     let title = match offered {
@@ -172,7 +190,8 @@ pub fn ask(
             reach.enable(chosen_kind(&Some(who)) == Kind::Private);
         });
     }
-    let turns: Vec<&str> = TURNS.iter().map(|(l, _)| *l).collect();
+    let turn_choices = turn_choices(server_talk);
+    let turns: Vec<&str> = turn_choices.iter().map(|(l, _)| l.as_str()).collect();
     let turn = choice(&dialog, &sizer, "&Talk time limit", &turns);
     // Only what the server keeps at most is offered.
     let presets = hermod_core::engine::keep_choices(most);
@@ -231,7 +250,7 @@ pub fn ask(
         }
         let mut rules = Vec::new();
         let at = |c: &Choice| c.get_selection().map_or(0, |i| i as usize);
-        if let Some((_, seconds)) = TURNS.get(at(&turn)).filter(|(_, s)| *s != 0) {
+        if let Some((_, seconds)) = turn_choices.get(at(&turn)).filter(|(_, s)| *s != 0) {
             rules.push(Moderate::TalkLimit(*seconds));
         }
         if let Some(c) = at(&history).checked_sub(1).and_then(|i| presets.get(i)) {
@@ -270,6 +289,26 @@ pub fn ask(
 
 #[cfg(test)]
 mod tests {
+    /// A server set to one minute offers only shorter limits, and says
+    /// how long its own is; one up to ten minutes offers up to it.
+    #[test]
+    fn talk_limits_stop_at_the_servers() {
+        let labels = |server| -> Vec<String> {
+            super::turn_choices(server)
+                .into_iter()
+                .map(|(l, _)| l)
+                .collect()
+        };
+        assert_eq!(
+            labels(60),
+            ["The server's limit (1 minute)", "15 seconds", "30 seconds"]
+        );
+        assert_eq!(super::turn_choices(600).last().unwrap().1, 300);
+        assert_eq!(super::turn_choices(601).last().unwrap().1, 600);
+        assert_eq!(labels(0).len(), 7);
+        assert_eq!(super::turn_choices(15).len(), 1);
+    }
+
     use super::*;
     use hermod_proto::ChannelPool;
 
