@@ -217,8 +217,25 @@ fn default_socket_dir() -> Option<std::path::PathBuf> {
     }
     match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(dir) => Some(std::path::PathBuf::from(dir).join("hermod")),
-        None => crate::links::data_dir(),
+        // A socket's path has a limit, and a long home folder can pass it:
+        // then a private folder among the temporary files.
+        None => crate::links::data_dir()
+            .filter(|dir| socket_fits(dir))
+            .or_else(|| crate::links::private_temp_dir(&std::env::var("USER").unwrap_or_default())),
     }
+}
+
+/// Whether `control.sock` in `dir` is a path a Unix socket can have:
+/// 103 bytes on macOS and the BSDs, 107 on Linux, with the closing zero.
+#[cfg(unix)]
+fn socket_fits(dir: &std::path::Path) -> bool {
+    const LIMIT: usize = if cfg!(target_os = "linux") || cfg!(target_os = "android") {
+        107
+    } else {
+        103
+    };
+    use std::os::unix::ffi::OsStrExt;
+    dir.join("control.sock").as_os_str().as_bytes().len() <= LIMIT
 }
 
 /// The pipe's name: after the user's security id, which, unlike the user
@@ -1162,6 +1179,15 @@ pub(crate) mod win {
 mod tests {
     use super::*;
     use hermod_proto::{AdminRequest, Target};
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_path_must_fit_its_limit() {
+        let home = std::path::Path::new("/Users/kim/Library/Application Support/Hermod");
+        assert!(socket_fits(home));
+        let long = std::path::PathBuf::from(format!("/Users/{}/Hermod", "k".repeat(100)));
+        assert!(!socket_fits(&long));
+    }
 
     /// One socket for the tests of this module, which take turns at it.
     static SOCKET: std::sync::Mutex<()> = std::sync::Mutex::new(());

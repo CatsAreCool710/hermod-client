@@ -85,10 +85,15 @@ libsqlite3-sys = { version = "0.30.1", default-features = false, features = ["bu
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 # SQLite as sqlx links it, built as SQLCipher so the key store and the
-# history are encrypted files. On Linux and macOS it uses the system's
-# OpenSSL, which the app links anyway.
-[target.'cfg(not(any(windows, target_os = "android")))'.dependencies]
+# history are encrypted files. On Linux it uses the system's OpenSSL,
+# which the app links anyway.
+[target.'cfg(not(any(windows, target_os = "android", target_os = "macos")))'.dependencies]
 libsqlite3-sys = { version = "0.30.1", default-features = false, features = ["bundled-sqlcipher"] }
+
+# macOS has no OpenSSL headers to build against: SQLCipher's OpenSSL is
+# built from source, as on Windows. TLS goes through Security.framework.
+[target.'cfg(target_os = "macos")'.dependencies]
+libsqlite3-sys = { version = "0.30.1", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
 
 # Android has no OpenSSL to link: SQLCipher and TLS use one built from
 # source, as on Windows. The credential store there is the app's own

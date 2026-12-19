@@ -533,8 +533,20 @@ pub fn data_dir() -> Option<PathBuf> {
     if let Some(dir) = APP_DATA_DIR.get() {
         return Some(dir.clone());
     }
-    let name = if cfg!(windows) { "Hermod" } else { "hermod" };
+    // `%APPDATA%\Hermod`, `~/Library/Application Support/Hermod`, or
+    // `~/.local/share/hermod`.
+    let name = if cfg!(any(windows, target_os = "macos")) {
+        "Hermod"
+    } else {
+        "hermod"
+    };
     dirs::data_dir().map(|d| d.join(name))
+}
+
+/// Whether the data folder is the system's place for it, not a portable
+/// copy's or one an app chose.
+pub fn data_dir_is_default() -> bool {
+    portable_dir().is_none() && APP_DATA_DIR.get().is_none()
 }
 
 /// A name for this device on the account page: the computer's name.
@@ -692,9 +704,16 @@ pub fn ipc_service() -> String {
 /// only this user can open. `None` if one by that name is someone else's
 /// or open to others.
 #[cfg(unix)]
-fn private_temp_dir(user: &str) -> Option<PathBuf> {
+pub(crate) fn private_temp_dir(user: &str) -> Option<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    let dir = std::env::temp_dir().join(format!("hermod-{user}"));
+    // macOS gives each user a temporary folder of their own, with a long
+    // name: a short one in it keeps socket paths under 104 bytes.
+    let name = if cfg!(target_os = "macos") {
+        "hermod".to_string()
+    } else {
+        format!("hermod-{user}")
+    };
+    let dir = std::env::temp_dir().join(name);
     match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
         Ok(()) => return Some(dir),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -708,7 +727,7 @@ fn private_temp_dir(user: &str) -> Option<PathBuf> {
 }
 
 #[cfg(not(unix))]
-fn private_temp_dir(_user: &str) -> Option<PathBuf> {
+pub(crate) fn private_temp_dir(_user: &str) -> Option<PathBuf> {
     None
 }
 

@@ -126,6 +126,12 @@ static FROM_ENV: AtomicU8 = AtomicU8::new(0);
 
 /// Where the log files go.
 pub fn dir() -> Option<PathBuf> {
+    // On macOS, where the system keeps every app's logs, and Console
+    // shows them: `~/Library/Logs/Hermod`.
+    #[cfg(target_os = "macos")]
+    if crate::links::data_dir_is_default() {
+        return dirs::home_dir().map(|h| h.join("Library").join("Logs").join("Hermod"));
+    }
     crate::links::data_dir().map(|d| d.join("logs"))
 }
 
@@ -144,8 +150,8 @@ pub fn init(level: Level) {
     let file = dir().and_then(|dir| {
         // The data folder keeps keys and logins too: made private before
         // anything is written in it, like the log folder itself.
-        if let Some(data) = dir.parent() {
-            crate::links::create_private_dir(data).ok()?;
+        if let Some(data) = crate::links::data_dir() {
+            crate::links::create_private_dir(&data).ok()?;
         }
         crate::links::create_private_dir(&dir).ok()?;
         RollingFileAppender::builder()
