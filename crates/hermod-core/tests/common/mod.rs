@@ -2556,7 +2556,13 @@ async fn rogue_connection(
                                 state.places=page.places.clone();
                                 false
                             }
-                            hermod_proto::wire::Event::Commit{..}=>true,
+                            // The first notification of a pending removal is a
+                            // manifest. Delivering it lets the device request
+                            // the signed state even while State is held.
+                            hermod_proto::wire::Event::Evidence{manifest}
+                                if manifest.object==hermod_proto::objects::Object::RemovalState => true,
+                            hermod_proto::wire::Event::Nominated{..}
+                            | hermod_proto::wire::Event::Commit{..}=>true,
                             _=>false,
                         },
                         RoomEvent::Due{due:hermod_proto::due::Due::Rules,..}=>true,
@@ -2603,7 +2609,10 @@ async fn rogue_connection(
                     && matches!(
                         ServerMessage::from_json(text.as_str()),
                         Ok(ServerMessage::Room {
+                            // A rules notification reopens the room with the
+                            // signed policy, even when ChannelChanged is hidden.
                             event: RoomEvent::ChannelChanged { .. }
+                                | RoomEvent::Due { due: hermod_proto::due::Due::Rules, .. }
                         })
                     )
                 {
