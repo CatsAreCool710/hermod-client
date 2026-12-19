@@ -69,6 +69,8 @@ pub(super) enum Verdict {
     Unjudged,
     /// The ticket checks out.
     Keep,
+    /// A member signed the ticket but their directory answer is pending.
+    Waiting,
     /// A signed pass has ended. Wait for the host’s guest removal.
     Expired,
     /// The newcomer showed no ticket.
@@ -106,7 +108,9 @@ pub(super) struct Makers<'a> {
     /// join it turned down, whom the rules ban, or whose guest pass is
     /// over. Such a member is in the group only until the change that
     /// takes it out goes through.
-    pub(super) belongs: &'a dyn Fn(&hermod_e2ee::Member) -> bool,
+    /// A review that needs the maker's device list returns None while
+    /// it waits. Only a definite refusal can count against the newcomer.
+    pub(super) belongs: &'a dyn Fn(&hermod_e2ee::Member) -> Option<bool>,
     /// The kicks of the newcomer's account this account remembers.
     pub(super) kicks: &'a [hermod_proto::due::ChannelAction],
     /// The newest list of the newcomer's account's devices this device
@@ -216,7 +220,17 @@ pub(super) fn verdict(room: &str, joined: &Joined, makers: &Makers<'_>) -> Verdi
     // A maker this device is taking out of the group invites nobody:
     // someone who came in with no ticket would otherwise bring in the
     // next, before the change that takes them out goes through.
-    if !signed.any(|m| (makers.belongs)(m)) {
+    let mut waiting = false;
+    if !signed.any(|m| match (makers.belongs)(m) {
+        Some(belongs) => belongs,
+        None => {
+            waiting = true;
+            false
+        }
+    }) {
+        if waiting {
+            return Verdict::Waiting;
+        }
         return Verdict::Refuse("whoever made the link does not belong in the channel");
     }
     if makers.rules.is_some_and(|rules| rules.no_member_invites) {
@@ -270,7 +284,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     rules: rules.as_ref(),
                     guest: &|address| self.guest_until(id, address).is_some(),
                     listener: &|address| self.is_listener(id, address),
-                    belongs: &|m| policy.belongs(m),
+                    // Record the join against the rules at this change.
+                    // The separate admission review waits for the maker's
+                    // device list before releasing anything.
+                    belongs: &|m| Some(policy.belongs(m)),
                     kicks: &kicks,
                     newest: newest.as_ref(),
                     now: super::unix_now(),
@@ -315,7 +332,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     out.extend(self.join_taken(id, &who));
                     continue;
                 }
-                Verdict::Expired => continue,
+                Verdict::Waiting | Verdict::Expired => continue,
                 Verdict::NoTicket => None,
                 Verdict::Refuse(why) => Some(why),
             };
@@ -576,7 +593,7 @@ mod tests {
                     rules: None,
                     guest: &|_| false,
                     listener: &|_| false,
-                    belongs: &|_| true,
+                    belongs: &|_| Some(true),
                     kicks: &[],
                     newest: None,
                     now: 0,
@@ -813,7 +830,7 @@ mod tests {
         // Eve is in the group, as the change found it.
         let mut joined = s.joined(Some(eves), Some(s.accept(false)));
         joined.before.push(member("eve@example.net", &eve));
-        let judge = |belongs: &dyn Fn(&hermod_e2ee::Member) -> bool| {
+        let judge = |belongs: &dyn Fn(&hermod_e2ee::Member) -> Option<bool>| {
             verdict(
                 ROOM,
                 &joined,
@@ -830,17 +847,18 @@ mod tests {
             )
         };
         // A member like any other: her ticket counts.
-        assert_eq!(judge(&|_| true), Verdict::Keep);
+        assert_eq!(judge(&|_| Some(true)), Verdict::Keep);
+        assert_eq!(judge(&|_| None), Verdict::Waiting);
         // Turned down herself, or banned, or a guest whose pass is
         // over: it does not.
         assert_eq!(
-            judge(&|m| m.address != "eve@example.net"),
+            judge(&|m| Some(m.address != "eve@example.net")),
             Verdict::Refuse("whoever made the link does not belong in the channel")
         );
         // A device under Eve's address with another key says nothing
         // about Eve: the one that signed is hers.
         let eve_key = eve.identity_key();
-        assert_eq!(judge(&|m| m.identity_key == eve_key), Verdict::Keep);
+        assert_eq!(judge(&|m| Some(m.identity_key == eve_key)), Verdict::Keep);
     }
 
     /// What is shown as the newcomer's signature counts only if it is:
@@ -894,7 +912,7 @@ mod tests {
                     rules,
                     guest: &|a| guest && a == "kim@example.org",
                     listener: &|a| listener && a == "kim@example.org",
-                    belongs: &|_| true,
+                    belongs: &|_| Some(true),
                     kicks: &[],
                     newest: None,
                     now: 0,

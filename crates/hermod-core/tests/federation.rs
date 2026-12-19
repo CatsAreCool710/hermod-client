@@ -2074,6 +2074,55 @@ async fn a_server_is_said_the_first_time_and_when_names_clash() {
     );
 }
 
+/// When a member invites someone across servers, the newcomer's own
+/// admission can arrive before its directory answer about the inviter.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_invitation_waits_for_the_inviters_device_list() {
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    let hub = RogueHub::before(&servers[1]).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
+    sam.send(Command::CreatePrivateChannel("#Den".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
+        .await;
+    sam.send(Command::ChannelLink("Den".into()));
+    let Event::ChannelLink { link, .. } =
+        sam.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    let there = Target::Channel(chan("Den", ORG));
+    kim.send(Command::JoinLink(link));
+    kim.wait(|e| *e == Event::Secured(there.clone())).await;
+    kim.send(Command::ChannelLink(chan("Den", ORG)));
+    let Event::ChannelLink { link, .. } =
+        kim.wait(|e| matches!(e, Event::ChannelLink { .. })).await
+    else {
+        unreachable!()
+    };
+    // Both are on NET, so the directory names Kim without a domain.
+    hub.holds_entry_to("Bo", "Kim");
+    bo.send(Command::JoinLink(link));
+    let first = bo.wait(|e| {
+        matches!(e, Event::Say(s) if s.contains("Checking a new device") || s.contains("until an unverified device"))
+            || *e == Event::Secured(there.clone())
+    }).await;
+    assert!(
+        matches!(first, Event::Say(ref s) if s.contains("Checking a new device")),
+        "{first:?}"
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while hub.lookups_held() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("waiting for directory answers");
+    hub.lets_lookups_go();
+    bo.wait(|e| *e == Event::Secured(there.clone())).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invite_link_brings_someone_on_another_server_in_once() {
     use hermod_core::engine::LinkTerms;

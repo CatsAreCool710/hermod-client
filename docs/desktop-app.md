@@ -1387,6 +1387,10 @@ you opened the link:
   first, then open the link again. You need a new link if the link is
   not as its maker sent it.
 
+If a member invited you, your app may still be waiting for that
+member's device list when you join. Messages wait while the app
+checks it. Once the channel is ready, press Talk again to speak.
+
 For an invitation the messages say "This invite" in place of "This
 invite link".
 

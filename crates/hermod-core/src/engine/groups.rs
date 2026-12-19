@@ -2373,7 +2373,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 rules: rules.as_ref(),
                 guest: &|address| self.guest_until(id, address).is_some(),
                 listener: &|address| self.is_listener(id, address),
-                belongs: &|m| policy.known(m) && policy.trusted(m),
+                belongs: &|m| policy.known(m).then(|| policy.trusted(m)),
                 kicks: &kicks,
                 newest: newest.as_ref(),
                 now: unix_now(),
@@ -2444,7 +2444,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 };
                 match self.ticket_check(id, &base, place, proof) {
                     Some(Verdict::Keep | Verdict::Unjudged) => {}
-                    Some(Verdict::Expired) => continue,
+                    Some(Verdict::Waiting | Verdict::Expired) => continue,
                     Some(Verdict::NoTicket | Verdict::Refuse(_)) => {
                         refused.push((place, proof));
                         continue;

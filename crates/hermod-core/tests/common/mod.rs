@@ -1321,6 +1321,8 @@ struct Rogue {
     /// The account whose lookup answers it holds, in lower case, and the
     /// answers held ([`RogueHub::holds_lookups_to`]).
     holds_lookups_to: Option<String>,
+    /// Limit delayed replies to one directory entry.
+    held_address: Option<String>,
     /// The account whose answers about key logs it holds with them.
     holds_log_answers_to: Option<String>,
     held_lookups: Vec<tokio_tungstenite::tungstenite::Message>,
@@ -1697,7 +1699,14 @@ impl RogueHub {
         }
     }
 
-    /// Tells `account`'s devices `event`, as if the server had.
+    /// Delay only the named member's directory entry, leaving the
+    /// other lookups needed to open the group alone.
+    pub fn holds_entry_to(&self, account: &str, address: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.holds_lookups_to = Some(account.to_lowercase());
+        state.held_address = Some(address.into());
+    }
+
     /// From here on the hub holds every directory answer to `account`'s
     /// devices, until [`RogueHub::lets_lookups_go`].
     pub fn holds_lookups_to(&self, account: &str) {
@@ -1726,6 +1735,7 @@ impl RogueHub {
     /// more.
     pub fn lets_lookups_go(&self) {
         let mut state = self.state.lock().unwrap();
+        state.held_address = None;
         let lookups = state.holds_lookups_to.take();
         let Some(account) = state.holds_log_answers_to.take().or(lookups) else {
             return;
@@ -2529,7 +2539,8 @@ async fn rogue_connection(
                     let mut state = state.lock().unwrap();
                     let log = matches!(event, RoomEvent::LogConsistency { .. });
                     let holds = match event {
-                        RoomEvent::DirectoryEntry { .. } => &state.holds_lookups_to,
+                        RoomEvent::DirectoryEntry { ref name, .. }
+                            if state.held_address.as_ref().is_none_or(|a| hermod_proto::same_address(a,name)) => &state.holds_lookups_to,
                         RoomEvent::LogConsistency { .. } => &state.holds_log_answers_to,
                         _ => &None,
                     };

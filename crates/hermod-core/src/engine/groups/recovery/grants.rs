@@ -853,7 +853,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 rules: rules.as_ref(),
                 guest: &|a| self.guest_until(id, a).is_some(),
                 listener: &|a| self.is_listener(id, a),
-                belongs: &|m| policy.known(m) && policy.trusted(m),
+                belongs: &|m| policy.known(m).then(|| policy.trusted(m)),
                 kicks: &kicks,
                 newest: newest.as_ref(),
                 now: unix_now(),

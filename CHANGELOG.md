@@ -277,6 +277,8 @@ Delete the history, the key store and the settings that a development build left
 
 ### Fixed
 
+- When you follow a member's invite link, the app waits for the server to send that member's device list. A slow reply could leave the channel paused.
+
 - A voice message you heard on another of your devices is not said as missed on this one when it connects: it said "1 missed voice message in Kim." on the phone for a turn heard live on the laptop.
 - A message you wrote on another of your devices is not counted among the new messages a device says when it catches up: it said "1 new message in Kim." for your own message from the laptop.
 - A device waits for the server's answer to its own change to a conversation's encryption only while the way to the server that hosts it is open: when that server cannot be reached it gives the change up, and after a minute with no answer while nobody talks there it gives it up too and fetches the group again. A device whose change was on its way when the hosting server restarted read and sent nothing in the conversation, and talked to nobody there, until it connected again.
