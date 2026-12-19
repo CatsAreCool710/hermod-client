@@ -9120,7 +9120,12 @@ async fn a_device_drops_a_listeners_talk_that_the_server_lets_through() {
     let heard = frames_once_played(&bo).await;
 
     // Kim makes Sam a Listener. Sam's device is not told.
+    // The hub keeps Sam's device wholly unaware: neither the rules nor
+    // the channel's new signed state reach it. With the state alone,
+    // Sam's device would pause sending to check the change, and a talk
+    // pressed meanwhile is refused, which is not what this test is about.
     hub.keeps_rules_from("Sam");
+    hub.holds_commits_to("Sam");
     kim.send(Command::Moderate {
         channel: "Lobby".into(),
         what: Moderate::Listener("Sam".into(), true),

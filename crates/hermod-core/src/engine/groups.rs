@@ -199,14 +199,16 @@ use std::collections::HashMap;
 /// server issued, such as when a challenge or binding expires, so they
 /// go by its clock: a device clock a minute or two off must not break
 /// encryption setup. The encryption library is told the same
-/// measurement for this device. It is kept as measured: each
+/// measurement for this device. A difference within two seconds counts as
+/// none, as the clocks are read in whole seconds: each
 /// check of another machine's time allows for the second or two the
 /// measurement can be off.
 pub(super) fn server_clock_at(server_now: i64) {
-    SERVER_AHEAD.store(
-        server_now.saturating_sub(unix_now() as i64),
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    let ahead = server_now.saturating_sub(unix_now() as i64);
+    // Both clocks are read in whole seconds: a second or two apart is
+    // the measurement, not the clocks.
+    let ahead = if ahead.abs() <= 2 { 0 } else { ahead };
+    SERVER_AHEAD.store(ahead, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// How far the server's clock is ahead of this device's, in seconds, as
