@@ -97,7 +97,8 @@ impl<M: super::Mic, S: super::Speaker> Session<'_, M, S> {
         }
         let mut out = Vec::new();
         for (id, (read, heard)) in pending {
-            let Some(plain) = Self::text_plain(&Note::Seen { read, heard }) else {
+            let Some(plain) = Self::text_plain(&Note::Seen { read, heard }, super::unix_now())
+            else {
                 continue;
             };
             let item_id = uuid::Uuid::now_v7().to_string();

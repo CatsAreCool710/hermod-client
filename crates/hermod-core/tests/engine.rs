@@ -3872,7 +3872,19 @@ async fn read_receipts_show_on_your_message_when_the_contact_read_it() {
         text: "and me".into(),
         reply_to: None,
     });
-    sam.wait(|e| text_of(e).as_deref() == Some("and me")).await;
+    let Event::Item { item: received, .. } =
+        sam.wait(|e| text_of(e).as_deref() == Some("and me")).await
+    else {
+        unreachable!()
+    };
+    let Event::Item { item: sent, .. } =
+        kim.wait(|e| text_of(e).as_deref() == Some("and me")).await
+    else {
+        unreachable!()
+    };
+    assert!(sent.own && !received.own);
+    assert_eq!(sent.uid, received.uid);
+    assert_eq!(sent.at, received.at, "a receipt uses the signed send time");
     close(&mut kim).await;
     sam.send(Command::Viewing(Some(to_kim.clone())));
     let of = to_kim.clone();

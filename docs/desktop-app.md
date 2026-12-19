@@ -1958,8 +1958,9 @@ for the server's Admins and Owners.
 - **Read receipts**: off to start with, on every device you use, with
   contacts only. When both of you have it on, each sees when the other
   read their messages or heard their voice messages: your messages end
-  with "read" or "heard". Your server sees when you read, in which
-  conversation. `read-receipts` in the terminal clients.
+  with "read" or "heard". If someone reads a message while you are away,
+  the receipt can update your copy when you reconnect. Your server sees
+  when you read and in which conversation. `read-receipts` in the terminal clients.
 - **Local to this server**: off to start with. Under it is how the
   account stands, as in "This account can reach other servers." A local
   account is known to its server only: other servers are told nothing

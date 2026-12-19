@@ -191,6 +191,7 @@ Delete the history, the key store and the settings that a development build left
 - Private channels have one Owner. A successor must accept while they have a device in the channel and stay eligible until the transfer. Closing a suspended account closes its private channels.
 - Check the full idle period up to the server's signed observation. Report missing history separately from contradictory backing for each removal.
 - Rejoin with the original device credential when a ban ends before the group removes that device. Check the signed change of rules before releasing the hold.
+- Match a read receipt to the signed send time even if the sender saves the message a second later.
 - Include the wait for permission to speak in the delay test’s time from pressing Talk to hearing the first sound.
 - Keep a request to talk active when a background check for another conversation fails. Only a refusal for that request ends the wait early.
 - When live audio arrives ahead of a membership change, the listener keeps the sealed start and frames for up to two seconds while waiting to verify the new group. The two servers still relay voice immediately.

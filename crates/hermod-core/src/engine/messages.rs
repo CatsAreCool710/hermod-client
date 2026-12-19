@@ -223,9 +223,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// A text message or deletion as sealed: the note, stamped with the
     /// time. MLS signs it with this device's key and pads it.
-    pub(super) fn text_plain(note: &Note) -> Option<Vec<u8>> {
+    pub(super) fn text_plain(note: &Note, at: u64) -> Option<Vec<u8>> {
         serde_json::to_vec(&Stamped {
-            at: unix_now(),
+            at,
             note: note.clone(),
         })
         .ok()
@@ -240,7 +240,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         id: &str,
         note: &Note,
     ) -> Option<(Vec<u8>, hermod_proto::HistoryItem)> {
-        let plain = Self::text_plain(note)?;
+        self.seal_note_at(id, note, unix_now())
+    }
+
+    fn seal_note_at(
+        &mut self,
+        id: &str,
+        note: &Note,
+        at: u64,
+    ) -> Option<(Vec<u8>, hermod_proto::HistoryItem)> {
+        let plain = Self::text_plain(note, at)?;
         let data = self.keys.seal_text(id, &plain).ok()?;
         // An item is named by the message it is or is about; a note about
         // no message by a name of its own.
@@ -1541,7 +1550,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             body: text.clone(),
             reply_to: reply_uid.clone(),
         };
-        let Some((data, item)) = self.seal_note(&id, &note) else {
+        // A receipt names the time in the signed message. Sealing and
+        // saving can cross a second boundary, so read the clock only once.
+        let at = unix_now();
+        let Some((data, item)) = self.seal_note_at(&id, &note, at) else {
             self.say(format!(
                 "Encryption for {} is not ready.",
                 super::target_name(&to)
@@ -1565,7 +1577,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             NewItem {
                 room: &id,
                 seq: 0,
-                at: unix_now() as i64,
+                at: at as i64,
                 from: &address,
                 own: true,
                 uid: &uid,
