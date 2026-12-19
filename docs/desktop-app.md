@@ -438,6 +438,11 @@ select the row first. The menu has:
   stops.
   **Settings** > **Talking** > **Push-to-talk key mode** can make it a
   toggle instead: press to start, press again to stop.
+- **While a conversation checks a change**, such as new rules, a press
+  waits instead of being refused. The app says "Checking a change in
+  NAME. Keep holding to talk, or release to cancel." and the turn starts
+  when the check is done. Released first, or still checking after five
+  seconds, the press ends.
 - **The global push-to-talk key** talks to the selected conversation from
   any app, with Hermod in the background or in the notification area.
   There is none to start with. It works as the push-to-talk key does,

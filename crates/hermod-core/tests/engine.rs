@@ -9083,6 +9083,74 @@ async fn a_member_kicked_from_an_invite_only_channel_needs_a_new_link() {
     .await;
 }
 
+/// Talk pressed while a room checks a change to its signed state, here
+/// new rules, waits for the check instead of being refused, and starts
+/// once it is done. Released before then, it ends without a turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn talk_pressed_during_a_rules_check_waits_for_it() {
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let mut bo = Client::logged_in(&hub.addr, "Bo").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    bo.send(Command::AddChannel("lobby".into()));
+    bo.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    for client in [&mut kim, &mut sam, &mut bo] {
+        client.wait_online("Lobby", 2).await;
+    }
+    hub.gives_floor_to("Sam");
+
+    // Kim changes the rules; Sam's device gets the new signed state, and
+    // the hub holds the answer it needs to finish checking it.
+    async fn rules_change(kim: &mut Client, hub: &RogueHub, bo_listens: bool) {
+        hub.holds_snapshot_to("Sam");
+        kim.send(Command::Moderate {
+            channel: "Lobby".into(),
+            what: Moderate::Listener("Bo".into(), bo_listens),
+        });
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while hub.commits_held() == 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("Sam's device did not start checking the new rules");
+    }
+    let checking =
+        |e: &Event| matches!(e, Event::Say(t) if t.starts_with("Checking a change in Lobby"));
+
+    // Held through the check, the press starts its turn after it.
+    rules_change(&mut kim, &hub, true).await;
+    sam.send(Command::TalkStart(lobby.clone()));
+    sam.wait(|e| {
+        assert_ne!(*e, talking(true, &lobby), "talked before the check");
+        assert!(
+            !matches!(e, Event::Say(t) if t.contains("still being set up")),
+            "the press was refused: {e:?}"
+        );
+        checking(e)
+    })
+    .await;
+    hub.lets_commits_go();
+    sam.wait(|e| *e == talking(true, &lobby)).await;
+    sam.send(Command::TalkStop);
+    sam.wait(|e| *e == talking(false, &lobby)).await;
+
+    // Released during the check, the press ends and no turn follows.
+    rules_change(&mut kim, &hub, false).await;
+    sam.send(Command::TalkStart(lobby.clone()));
+    sam.wait(checking).await;
+    sam.send(Command::TalkStop);
+    sam.wait(|e| *e == talking(false, &lobby)).await;
+    hub.lets_commits_go();
+    while let Ok(Some(e)) =
+        tokio::time::timeout(Duration::from_millis(1500), sam.events.recv()).await
+    {
+        assert_ne!(e, talking(true, &lobby), "a released press talked");
+    }
+}
+
 /// A device takes nothing new from a Listener, whatever the server
 /// does. Here the server is one that does not keep to the rules
 /// ([`RogueHub`]): it gives Sam the floor itself and passes his voice
@@ -9120,7 +9188,12 @@ async fn a_device_drops_a_listeners_talk_that_the_server_lets_through() {
     let heard = frames_once_played(&bo).await;
 
     // Kim makes Sam a Listener. Sam's device is not told.
+    // The hub keeps Sam's device wholly unaware: neither the rules nor
+    // the channel's new signed state reach it. With the state alone,
+    // Sam's device would pause sending to check the change, and a talk
+    // pressed meanwhile is refused, which is not what this test is about.
     hub.keeps_rules_from("Sam");
+    hub.holds_commits_to("Sam");
     kim.send(Command::Moderate {
         channel: "Lobby".into(),
         what: Moderate::Listener("Sam".into(), true),

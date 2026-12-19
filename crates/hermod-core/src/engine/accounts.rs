@@ -426,9 +426,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .server_keys
             .iter()
             .find_map(|k| {
-                event
-                    .open(&k.key)
-                    .filter(|s| k.origin(&self.domain).issued(&s.issuer, unix_now() as i64))
+                event.open(&k.key).filter(|s| {
+                    k.origin(&self.domain)
+                        .issued(&s.issuer, super::groups::now())
+                })
             })
             .context("wrong home key")?;
         let expected = pending
@@ -933,7 +934,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         if self
             .keys_of(host)
-            .is_some_and(|list| list.iter().any(|k| k.valid_at(unix_now() as i64)))
+            .is_some_and(|list| list.iter().any(|k| k.valid_at(super::groups::now())))
         {
             self.controls.awaiting_host.remove(id);
             return None;

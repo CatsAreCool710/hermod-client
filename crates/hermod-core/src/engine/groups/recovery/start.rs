@@ -679,7 +679,7 @@ impl Starting {
                 && ch.room == u.attempt.group.room
                 && ch.account == b.proof.binding.challenge.account
                 && ch.expires > now()
-                && ch.expires <= now() + hermod_proto::binding::CHALLENGE_SECONDS,
+                && ch.expires <= now() + hermod_proto::binding::CHALLENGE_SECONDS + CLOCK_LEEWAY,
             "different restart challenge"
         );
         let (proof, _) = Signer::Existing(u.actor.clone()).prove(device, &ch.hub, ch, list)?;
