@@ -34,3 +34,9 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.openmls]
 opt-level = 3
+
+# Optimized release builds: CI downloads, packages and PKGBUILDs all
+# build with --release.
+[profile.release]
+lto = "thin"
+codegen-units = 1
