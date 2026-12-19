@@ -277,6 +277,8 @@ Delete the history, the key store and the settings that a development build left
 
 ### Fixed
 
+- A device whose clock is a minute or two off sets up encryption: times the server issued, such as when a group challenge expires, are judged by the server's clock as measured at login. A computer 77 seconds slow got "Could not set up encryption for Kim: waiting for a verified update." for every new contact, and could not talk to them.
+- When the app cannot set up or verify encryption, an account update, a departure or a choice of Owner, the log says why, such as which check of a group challenge failed. The reasons name the check only, never what was said or written, nor keys.
 - When you follow a member's invite link, the app waits for the server to send that member's device list. A slow reply could leave the channel paused.
 
 - A voice message you heard on another of your devices is not said as missed on this one when it connects: it said "1 missed voice message in Kim." on the phone for a turn heard live on the laptop.

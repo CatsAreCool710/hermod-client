@@ -677,7 +677,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     pub(super) async fn account_answer(&mut self, answer: Answer) -> Vec<Out> {
         match self.answer(answer).await {
             Ok(out) => out,
-            Err(_) => {
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "an account update was not verified");
                 self.say("Could not verify the account update. Waiting for a matching answer.");
                 Vec::new()
             }

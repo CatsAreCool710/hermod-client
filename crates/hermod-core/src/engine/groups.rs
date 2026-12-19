@@ -195,9 +195,30 @@ use hermod_proto::{
 };
 use std::collections::HashMap;
 
-fn now() -> i64 {
-    unix_now() as i64
+/// How far the server's clock is ahead of this device's, in seconds, as
+/// measured at login.
+static SERVER_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Notes the server's clock at login. Group checks compare times the
+/// server issued, such as when a challenge or binding expires, so they
+/// go by its clock: a device clock a minute or two off must not break
+/// encryption setup.
+pub(super) fn server_clock_at(server_now: i64) {
+    let ahead = server_now - unix_now() as i64;
+    // Both clocks are read in whole seconds: a second or two apart is
+    // the measurement, not the clocks.
+    let ahead = if ahead.abs() <= 2 { 0 } else { ahead };
+    SERVER_AHEAD.store(ahead, std::sync::atomic::Ordering::Relaxed);
 }
+
+/// The time now by the server's clock.
+fn now() -> i64 {
+    unix_now() as i64 + SERVER_AHEAD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Leeway for the login measurement, which is in whole seconds and
+/// includes the network's delay.
+const CLOCK_LEEWAY: i64 = 5;
 
 pub(super) fn send(hub: Option<String>, session: Option<Id>, action: Request) -> Out {
     debug_assert_eq!(session.is_some(), action.needs_session());
@@ -550,14 +571,19 @@ impl Exchange {
         ch: &Challenge,
         list: &SignedDeviceList,
     ) -> Result<Out> {
+        ensure!(self.asking, "group challenge not asked for");
         ensure!(
-            self.asking
-                && hub == ch.hub
-                && home == ch.home
-                && ch.account.address == device.address()
-                && ch.expires > now()
-                && ch.expires <= now() + hermod_proto::binding::CHALLENGE_SECONDS,
-            "unexpected group challenge"
+            hub == ch.hub && home == ch.home,
+            "group challenge for other servers"
+        );
+        ensure!(
+            ch.account.address == device.address(),
+            "group challenge for another account"
+        );
+        let left = ch.expires - now();
+        ensure!(
+            left > 0 && left <= hermod_proto::binding::CHALLENGE_SECONDS + CLOCK_LEEWAY,
+            "group challenge expiry {left} s away by the server's clock"
         );
         let signer = self.signer.as_ref().context("no pending authentication")?;
         let (proof, enrollment) = signer.prove(device, hub, ch, list)?;
@@ -1282,7 +1308,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.say(msg);
                 return Vec::new();
             }
-            if self.keys.departure_delivered(host, request).is_err() {
+            if let Err(e) = self.keys.departure_delivered(host, request) {
+                tracing::warn!(error = %format!("{e:#}"), "could not save a departure's answer");
                 self.say("Could not save the answer to a departure. This device will try again.");
             }
             return Vec::new();

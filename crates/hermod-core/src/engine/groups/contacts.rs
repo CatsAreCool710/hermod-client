@@ -61,7 +61,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return None;
         }
         r.clean = false;
-        let out = r.group.start(&mut self.keys, &r.key, r.hub.clone()).ok()?;
+        let out = match r.group.start(&mut self.keys, &r.key, r.hub.clone()) {
+            Ok(out) => out,
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "could not start a contact's group binding");
+                return None;
+            }
+        };
         r.fetching = true;
         self.unanswered.insert(id.into(), std::time::Instant::now());
         self.changes_check = Some(tokio::time::Instant::now() + std::time::Duration::from_secs(1));

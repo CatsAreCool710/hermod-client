@@ -449,7 +449,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         })();
         match request {
             Ok(msg) => vec![msg],
-            Err(_) => {
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "an ownership choice was not verified");
                 self.say(format!("Could not verify that choice for {name}. Wait for membership checks to finish. The new Owner needs a current device in the channel and an account on its server. Nothing changed."));
                 Vec::new()
             }
@@ -597,7 +598,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         })();
         match request {
             Ok(out) => Some(out),
-            Err(_) => {
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "a membership or rules decision was not verified");
                 self.say(format!(
                     "The membership or rules of {} changed. Check them before choosing again.",
                     self.room_name(id)

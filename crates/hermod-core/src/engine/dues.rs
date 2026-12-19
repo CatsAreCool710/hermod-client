@@ -167,14 +167,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                             departure,
                         },
                     )),
-                    Err(_) => {
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "could not save a departure");
                         self.say("Could not save the departure. This device will keep the channel closed.");
                         return out;
                     }
                 }
             }
             Ok(None) => {}
-            Err(_) => {
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "no confirmed membership to leave from");
                 self.say("Waiting for a confirmed membership before leaving.");
                 return out;
             }
