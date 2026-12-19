@@ -267,6 +267,37 @@ jobs:
           path: dist/*.tar.gz*
           if-no-files-found: error
 
+  macos-package:
+    name: macOS disk image
+    needs: changes
+    # Only for a dev build or a release, as the Linux downloads.
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      HERMOD_RELEASE: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-bundle --locked --version 0.12.0
+      - run: scripts/package-macos.sh
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.dmg
+      # Named outside hermod-* until the macOS jobs are among those the
+      # pre-release waits for, so a pre-release never takes it half made.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: dist/*.dmg*
+          if-no-files-found: error
+
   # Every push to dev that passes everything is published as a pre-release,
   # v<version>, such as v0.1.1-dev.57, for anyone trying the newest
   # Hermod. Each keeps its own tag, so a build that breaks something can

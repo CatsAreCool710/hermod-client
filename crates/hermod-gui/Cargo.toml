@@ -52,3 +52,18 @@ futures-util = "0.3.34"
 
 [build-dependencies]
 pkg-config = "0.3.34"
+
+# The macOS app bundle, made by cargo-bundle (scripts/package-macos.sh,
+# which also sets its version and signs it).
+[package.metadata.bundle]
+name = "Hermod"
+identifier = "fail.terrible.dev.hermod"
+icon = ["../../packaging/macos/hermod.svg"]
+category = "public.app-category.social-networking"
+short_description = "Privacy-first, end-to-end encrypted push-to-talk"
+copyright = "Hermod contributors, GPL-3.0-or-later"
+
+[package.metadata.bundle.osx]
+minimum_system_version = "11.0"
+url_schemes = ["hermod"]
+info_plist_exts = ["../../packaging/macos/Info.plist.ext"]

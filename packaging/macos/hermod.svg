@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Hermod's icon: the tray icon's white H on a rounded dark blue square, drawn on its 32-unit grid at 32 times the size. -->
+  <rect width="1024" height="1024" rx="128" fill="#16366e"/>
+  <path fill="#ffffff" d="M256 192h128v256h256v-256h128v640h-128v-256h-256v256h-128z"/>
+</svg>
