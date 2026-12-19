@@ -36,8 +36,42 @@ pub(super) struct Controls {
     deleting: bool,
     plan: Option<Checklist>,
     number: Option<u32>,
-    pub(super) retiring: std::collections::HashMap<String, hermod_proto::retirement::Pending>,
+    retiring: std::collections::HashMap<String, Retirement>,
+    vacant: std::collections::HashMap<String, Id>,
+    // Only remember a request for the local question. Never queue a
+    // destructive command while the copy is still being checked.
+    ask_when_checked: std::collections::HashSet<String>,
     pub(super) closed: std::collections::HashMap<u32, (String, Id)>,
+}
+
+struct Retirement {
+    pending: hermod_proto::retirement::Pending,
+    sent: std::time::Instant,
+    again: bool,
+    empty: bool,
+    open: bool,
+}
+
+impl Controls {
+    // Do not race an unbound public name against its historical answer.
+    pub(super) fn defer_open(&mut self, id: &str) -> bool {
+        if let Some(check) = self.retiring.get_mut(id).filter(|c| c.empty) {
+            check.open = true;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn bound(&mut self, id: &str) {
+        self.vacant.remove(id);
+        self.closed.retain(|_, (room, _)| room != id);
+    }
+
+    pub(super) fn forget_room(&mut self, id: &str) {
+        self.bound(id);
+        self.ask_when_checked.remove(id);
+        self.retiring.remove(id);
+    }
 }
 
 enum AfterSave {
@@ -935,28 +969,76 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         out
     }
 
+    fn empty_name(&mut self, id: &str) -> bool {
+        // A pin saved by another device is still checked on join. It
+        // does not make this device an old member.
+        !self.private_room(id) && matches!(self.history.has_room_items(id), Ok(false))
+    }
+
     pub(super) fn check_end(&mut self, id: &str) -> Vec<Out> {
+        if self.challenge.is_none() {
+            // Ready checks every room once the session is authenticated.
+            return Vec::new();
+        }
+        if let Some(check) = self.controls.retiring.get_mut(id)
+            && check.sent.elapsed() < std::time::Duration::from_secs(30)
+        {
+            // Closed and ChannelEnded can describe the same deletion.
+            // Preserve the outstanding challenge. If its answer predates
+            // the notice, get one fresh answer after it.
+            check.again = true;
+            return Vec::new();
+        }
         if let Some(wait) = self.need_host(id) {
             return wait;
         }
-        let Some(room) = self.rooms.get(id) else {
-            return Vec::new();
-        };
-        if !matches!(room.conversation, Target::Channel(_)) {
+        if !self
+            .rooms
+            .get(id)
+            .is_some_and(|room| matches!(room.conversation, Target::Channel(_)))
+        {
             return Vec::new();
         }
+        let empty = self.empty_name(id);
+        let room = &self.rooms[id];
         let host = room.hub.as_ref().unwrap_or(&self.domain);
-        match self.keys.retirement_state(id) {
-            Ok(Action::Keep) => {
-                if let Ok((pending, query)) = self.keys.check_retirement(host, &room.key) {
-                    self.controls.retiring.insert(id.into(), pending);
-                    return vec![ask(Request::CheckRetirement { query })];
+        let probe = if empty {
+            self.keys.check_empty_name(host, &room.key)
+        } else {
+            Ok(None)
+        };
+        let (pending, query, empty) = match probe {
+            Ok(Some((p, q))) => (p, q, true),
+            Ok(None) => match self.keys.retirement_state(id) {
+                Ok(Action::Keep) => match self.keys.check_retirement(host, &room.key) {
+                    Ok((p, q)) => (p, q, false),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "could not check channel retirement");
+                        return Vec::new();
+                    }
+                },
+                Ok(state) => return self.apply_end(id, state),
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not read the channel copy");
+                    return Vec::new();
                 }
+            },
+            Err(e) => {
+                tracing::warn!(error = %e, "could not check the public name");
+                return Vec::new();
             }
-            Ok(state) => return self.apply_end(id, state),
-            Err(_) => {}
-        }
-        Vec::new()
+        };
+        self.controls.retiring.insert(
+            id.into(),
+            Retirement {
+                pending,
+                sent: std::time::Instant::now(),
+                again: false,
+                empty,
+                open: false,
+            },
+        );
+        vec![ask(Request::CheckRetirement { query })]
     }
 
     fn retirement_answer(
@@ -967,7 +1049,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .controls
             .retiring
             .iter()
-            .find_map(|(id, pending)| {
+            .find_map(|(id, check)| {
+                let pending = &check.pending;
                 let keys = self.keys_of(&pending.request().host)?;
                 keys.iter()
                     .any(|k| {
@@ -978,11 +1061,35 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .then(|| (id.clone(), keys.to_vec()))
             })
             .context("other retirement")?;
-        let pending = self.controls.retiring.remove(&id).unwrap();
-        let action = self
-            .keys
-            .settle_retirement(pending, &signed, &keys, unix_now() as i64)?
-            .context("stale retirement")?;
+        let check = self.controls.retiring.remove(&id).unwrap();
+        let now = unix_now() as i64;
+        let action = if check.empty && self.empty_name(&id) {
+            let room = self.rooms.get(&id).context("no longer listed")?;
+            self.keys
+                .settle_empty_name(&room.key, check.pending, &signed, &keys, now)?
+        } else {
+            self.keys
+                .settle_retirement(check.pending, &signed, &keys, now)?
+        }
+        .context("stale retirement")?;
+        if let Action::Vacant(token) = action {
+            self.controls.vacant.insert(id.clone(), token);
+        }
+        if action == Action::Keep && check.again {
+            let mut out = self.check_end(&id);
+            if check.open {
+                out.extend(self.open_room(&id));
+            }
+            return Ok(out);
+        }
+        if self.controls.ask_when_checked.remove(&id)
+            && matches!(action, Action::Vacant(_) | Action::Closed(_))
+        {
+            self.offer_closed_copy(&id, &self.room_name(&id));
+        }
+        if check.open && matches!(action, Action::Keep | Action::Vacant(_)) {
+            return Ok(self.open_room(&id).into_iter().collect());
+        }
         if action == Action::Keep
             && self
                 .rooms
@@ -999,18 +1106,70 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         Ok(self.apply_end(&id, action))
     }
 
+    /// An explicit Delete or Leave can bring back the local question.
+    /// Never turn a missing challenge alone into evidence of deletion.
+    pub(super) fn offer_closed_copy(&mut self, id: &str, name: &str) -> bool {
+        let token = match self.keys.retirement_state(id) {
+            Ok(Action::Closed(token)) => token,
+            Ok(Action::Keep)
+                if self.controls.vacant.contains_key(id)
+                    && !self.vault.group_heads.contains_key(id)
+                    && !self.vault.room_floors.contains_key(id)
+                    && self.empty_name(id)
+                    && matches!(self.keys.checkpoint(id), Ok(None)) =>
+            {
+                self.controls.vacant[id]
+            }
+            Ok(Action::Keep)
+                if (self.challenge.is_none()
+                    || self
+                        .controls
+                        .retiring
+                        .get(id)
+                        .is_some_and(|check| check.empty))
+                    && self.empty_name(id) =>
+            {
+                self.controls.ask_when_checked.insert(id.into());
+                self.say(format!("Checking whether this device still has a copy of {name}. If it does, try again when it connects."));
+                return true;
+            }
+            _ => return false,
+        };
+        let n = number();
+        self.controls.closed.retain(|_, (room, _)| room != id);
+        self.controls.closed.insert(n, (id.into(), token));
+        let question = format!(
+            "This device has no live copy of {name} to sign a deletion. Remove this entry and its local history from your list? This won't delete a new channel of that name."
+        );
+        self.emit(Event::EraseCopy {
+            number: n,
+            question,
+        });
+        true
+    }
+
     pub(super) fn confirm_erasure(&mut self, n: u32) -> Vec<Out> {
-        if let Some((id, token)) = self.controls.closed.remove(&n)
-            && let Ok(Some(state)) = self.keys.confirm_retirement(&id, token)
-        {
-            return self.apply_end(&id, state);
+        if let Some((id, token)) = self.controls.closed.remove(&n) {
+            let action = if self.controls.vacant.get(&id) == Some(&token)
+                && self.empty_name(&id)
+                && !self.vault.group_heads.contains_key(&id)
+                && !self.vault.room_floors.contains_key(&id)
+            {
+                self.keys.dismiss_empty_name(&id, token)
+            } else {
+                self.keys.confirm_retirement(&id, token)
+            };
+            if let Ok(Some(state)) = action {
+                return self.apply_end(&id, state);
+            }
         }
         self.say("That copy is no longer waiting for confirmation.");
         Vec::new()
     }
 
-    pub(super) fn retirements_saved(&mut self, saved: usize) {
+    pub(super) fn retirements_saved(&mut self, saved: usize) -> Vec<Out> {
         let mut retry = false;
+        let before = self.kept.retire_edits.len();
         self.kept.retire_edits.retain(|room, (token, index)| {
             *index = index.saturating_sub(saved);
             if *index > 0 {
@@ -1027,10 +1186,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if retry {
             self.say("This device will finish clearing the old copy on reconnect.");
         }
+        if self.kept.retire_edits.len() < before {
+            // A new list entry may already have arrived under the same name.
+            return self.sync_rooms();
+        }
+        Vec::new()
     }
 
     fn apply_end(&mut self, id: &str, state: Action) -> Vec<Out> {
-        if state == Action::Keep {
+        if matches!(state, Action::Keep | Action::Vacant(_)) {
             return Vec::new();
         }
         self.keys.hold_output(id);
@@ -1055,12 +1219,39 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 });
             }
             Action::Cleanup(token) => {
+                let pin = self.vault.group_heads.get(id).cloned();
+                let replacement = match pin
+                    .as_ref()
+                    .map(|p| p.covered_by_cleanup(&mut self.keys, id, token))
+                    .transpose()
+                {
+                    Ok(Some(false)) => true,
+                    Ok(_) => false,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "could not compare channel lifetimes");
+                        return Vec::new();
+                    }
+                };
+                let local = self.controls.vacant.contains_key(id);
                 self.forget_history(id);
                 self.forget_away(id);
                 self.room_gone(id);
                 self.rooms.remove(id);
+                if replacement {
+                    // Another device already saved a new creation. The
+                    // local cleanup has nothing to change in the vault.
+                    if matches!(self.keys.finish_retirement(id, token), Ok(true)) {
+                        return self.sync_rooms();
+                    }
+                    self.say("This device will finish clearing the old copy on reconnect.");
+                    return Vec::new();
+                }
                 let room = id.to_string();
-                self.say(format!("{name} was deleted."));
+                if local {
+                    self.say(format!("Removed {name} from your list."));
+                } else {
+                    self.say(format!("{name} was deleted."));
+                }
                 let key = hermod_proto::channel_key(&name);
                 let prior = self.vault.channel_rosters.get(&key).cloned();
                 let secret = self.vault.private_channels.get(&key).cloned();
@@ -1071,6 +1262,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     // A vault conflict can reapply this edit to another
                     // device's later, same-named channel. Never erase it.
                     if v.channel_rosters.get(&key) == prior.as_ref()
+                        && v.group_heads.get(&room) == pin.as_ref()
                         && v.private_channels.get(&key) == secret.as_ref()
                     {
                         super::channels::forget_channel(v, &name, &room);

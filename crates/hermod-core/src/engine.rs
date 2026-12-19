@@ -6250,6 +6250,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         for (key, conversation, hub) in want {
             let id = key.id();
+            // A new entry can arrive before the old vault edit is saved.
+            // Let the acknowledgement finish that instance before opening
+            // another one. Never apply the same cleanup to both.
+            if self.kept.retire_edits.contains_key(&id) {
+                continue;
+            }
             if let Some(r) = self.rooms.get_mut(&id) {
                 // A channel's spelling, or a contact's name, may change.
                 r.conversation = conversation;
@@ -6312,6 +6318,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return self.contact_start(id);
         }
         let r = self.rooms.get(id).filter(|r| !r.closed)?;
+        if self.controls.defer_open(id) {
+            return None;
+        }
         self.open_request(&r.key, r.hub.as_deref(), self.watch_id(id))
     }
 
@@ -7060,6 +7069,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let conversation = r.conversation.clone();
         let mut out = Vec::new();
         if newly {
+            self.controls.bound(id);
             self.arrivals_continue();
             // Joined, or joined again: the room is told once it is clean.
             if let Some(r) = self.rooms.get_mut(id) {
@@ -8495,6 +8505,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// A room is gone from this device: our turn there ends, and so do
     /// turns we were hearing there.
     fn room_gone(&mut self, id: &str) {
+        self.controls.forget_room(id);
         if let Some((_, stream, _)) = self.early_starts.remove(id) {
             self.early.retain(|f| f.stream != stream);
         }
@@ -11248,7 +11259,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 if let Some(n) = self.saving.take() {
                     let saved = n.min(self.edits.len());
                     self.edits.drain(..saved);
-                    self.retirements_saved(saved);
+                    out.extend(self.retirements_saved(saved));
                     self.restarts_saved(saved);
                     out.extend(self.saved_endings(saved));
                 }

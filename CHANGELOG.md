@@ -6,6 +6,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 - Refresh an unfinished join if another device joins while the app is downloading the group.
 
+- Use a public or local channel name again after deletion. Reopening the app also recovers an empty entry stuck on an earlier deletion.
+
 This is the first release of the Hermod desktop app and the terminal clients.
 
 Data from development builds is not supported.

@@ -293,6 +293,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 continue;
             }
             if follow {
+                if !matches!(
+                    self.keys.retirement_state(&id),
+                    Ok(hermod_e2ee::retirement::Action::Keep)
+                ) {
+                    continue;
+                }
                 r.closed = false;
                 out.extend(self.open_room(&id));
                 continue;

@@ -1173,6 +1173,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(format!("{channel} is not in your channels."));
             return Vec::new();
         }
+        if what == Moderate::Close && self.offer_closed_copy(&id, channel) {
+            return Vec::new();
+        }
         if what == Moderate::Show {
             return self.show_rules(channel, &id);
         }

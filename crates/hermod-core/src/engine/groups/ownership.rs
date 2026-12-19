@@ -271,6 +271,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     pub(in crate::engine) fn list_leaving(&mut self, name: &str, remove: bool) -> Vec<Out> {
         let id = self.channel_id(name);
+        if self.offer_closed_copy(&id, name) {
+            return Vec::new();
+        }
         let Some(r) = self.rooms.get_mut(&id) else {
             self.say(format!("{name} is not in your channels."));
             return Vec::new();

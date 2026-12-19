@@ -187,6 +187,15 @@ An Owner's account must be on the server that hosts the channel.
   a handover or deleting a channel based on the member count.
   A member without ownership can still choose to leave.
 
+A public or local channel made under an old name starts fresh. If
+your device was offline when the old channel closed, it checks the
+deletion when you reconnect. You can then join the new channel.
+
+If this device has only a closed copy or an empty entry left after
+a deletion, choose Leave or Delete to remove it from your list.
+Check the confirmation before erasing any local history. This does
+not delete a new channel with the same name.
+
 ### When the app cannot check a removal
 
 The app names the server that proposed the removal and the person

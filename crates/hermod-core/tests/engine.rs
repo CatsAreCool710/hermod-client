@@ -11978,6 +11978,55 @@ async fn the_last_member_of_an_invite_only_channel_deletes_it_by_leaving() {
     .await;
 }
 
+/// An Admin who deletes the local channel they made sees it leave their
+/// list, and can make one of that name again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_local_channel_leaves_the_list_and_its_name_is_free() {
+    let server = start_server().await;
+    let mut root = Client::logged_in(&server, "Rae").await;
+    let lobby = Target::Channel("Lobby".into());
+    root.send(Command::CreateChannel("Lobby".into()));
+    root.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    root.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::Close,
+    });
+    root.wait_say("Lobby was deleted.").await;
+    root.wait_lists(|channels, _| channels.iter().all(|c| c.name != "Lobby"))
+        .await;
+    root.send(Command::CreateChannel("Lobby".into()));
+    root.wait(|e| *e == Event::Secured(lobby.clone())).await;
+}
+
+/// Another device may already have saved a verified new head in the
+/// account vault by the time this device settles its old local state.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_returning_device_preserves_the_recreated_lobby_on_its_other_device() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("phone.db");
+    let mut root = Client::logged_in(&server, "Rae").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    share_channel(&mut root, &mut sam, "Lobby").await;
+    let mut phone = link_new_device(&server, "Sam", &mut sam, Some(&store)).await;
+    secure_lobby(&mut phone, "Lobby").await;
+    close(&mut phone).await;
+    delete_lobby(&mut root).await;
+    sam.wait_lists(|channels, _| channels.is_empty()).await;
+    root.send(Command::CreateChannel("Lobby".into()));
+    secure_lobby(&mut root, "Lobby").await;
+    sam.send(Command::AddChannel("Lobby".into()));
+    secure_lobby(&mut sam, "Lobby").await;
+    root.wait_online("Lobby", 1).await;
+    close(&mut sam).await;
+
+    let mut phone = Client::with_keys(&server, "Sam", &store).await;
+    secure_lobby(&mut phone, "Lobby").await;
+    write_in_recreated_lobby(&root, &mut phone).await;
+    let mut laptop = link_new_device(&server, "Sam", &mut phone, None).await;
+    secure_lobby(&mut laptop, "Lobby").await;
+}
+
 /// A device downloading a snapshot has no leaf yet. It won't receive
 /// the announcement that invalidated its in-flight admissions request.
 #[tokio::test(flavor = "multi_thread")]
@@ -12010,4 +12059,183 @@ async fn a_new_joiner_refreshes_a_snapshot_superseded_by_another_join() {
     kim.wait_online("Den", 2).await;
     sam.send(Command::TalkStart(den));
     sam.wait_say("You are a Listener in Den").await;
+}
+
+async fn delete_lobby(root: &mut Client) {
+    root.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::Close,
+    });
+    root.wait_say("Lobby was deleted.").await;
+    root.wait_lists(|channels, _| channels.iter().all(|c| c.name != "Lobby"))
+        .await;
+}
+
+async fn secure_lobby(client: &mut Client, name: &str) {
+    client
+        .wait(|e| {
+            assert!(
+                !matches!(e, Event::EraseCopy { .. }),
+                "asked about a different creation"
+            );
+            *e == Event::Secured(Target::Channel(name.into()))
+        })
+        .await;
+}
+
+async fn write_in_recreated_lobby(sender: &Client, receiver: &mut Client) {
+    sender.send(Command::SendMessage {
+        to: Target::Channel("Lobby".into()),
+        text: "after re-creation".into(),
+        reply_to: None,
+    });
+    receiver.wait(|e| matches!(e, Event::Item {item,..} if !item.own &&
+        matches!(&item.kind, hermod_core::history::ItemKind::Text {text} if text=="after re-creation"))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recreated_public_channel_can_be_joined_from_the_other_server_again() {
+    let host = "example.org.hermod.test";
+    let servers = start_federated(&[host, "example.net.hermod.test"], |_| String::new()).await;
+    let mut root = Client::logged_in(&servers[0], "Rae").await;
+    let mut sam = Client::logged_in(&servers[1], "Sam").await;
+    let remote = hermod_proto::channel_address("Lobby", host);
+    for pass in 0..2 {
+        root.send(Command::CreateChannel("#Lobby".into()));
+        secure_lobby(&mut root, "Lobby").await;
+        sam.send(Command::AddChannel(remote.clone()));
+        secure_lobby(&mut sam, &remote).await;
+        root.wait_online("Lobby", 1).await;
+        sam.wait_online(&remote, 1).await;
+        if pass == 0 {
+            delete_lobby(&mut root).await;
+            sam.wait_lists(|channels, _| channels.is_empty()).await;
+        }
+    }
+    write_in_recreated_lobby(&root, &mut sam).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offline_member_settles_the_old_lobby_then_joins_the_recreated_one() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let mut root = Client::logged_in(&server, "Rae").await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    share_channel(&mut root, &mut sam, "Lobby").await;
+    close(&mut sam).await;
+    delete_lobby(&mut root).await;
+    root.send(Command::CreateChannel("Lobby".into()));
+    secure_lobby(&mut root, "Lobby").await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.wait_say("Lobby was deleted.").await;
+    sam.wait_lists(|channels, _| channels.is_empty()).await;
+    sam.send(Command::AddChannel("Lobby".into()));
+    secure_lobby(&mut sam, "Lobby").await;
+    root.wait_online("Lobby", 1).await;
+    sam.wait_online("Lobby", 1).await;
+    write_in_recreated_lobby(&root, &mut sam).await;
+}
+
+/// Stop before Sam has installed any group. The list entry is real,
+/// saved in the vault, but checking the name is all this device can do.
+async fn listed_without_group(server: &Server, store: &Path) {
+    let hub = RogueHub::before(server).await;
+    hub.keeps_trees_from("Sam");
+    let mut sam = Client::with_keys(&hub.addr, "Sam", store).await;
+    sam.send(Command::AddChannel("Lobby".into()));
+    sam.wait_say("Could not set up encryption for Lobby: waiting for a verified update.")
+        .await;
+    close(&mut sam).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_empty_copy_recovers_the_recreated_lobby_on_start() -> anyhow::Result<()> {
+    use hermod_proto::{
+        binding::{Channel, Id},
+        federation::{ServerKey, key_id},
+        record::Signed,
+        retirement::{Answer, End},
+    };
+    let server = start_server().await;
+    let dir = tempfile::tempdir()?;
+    let store = dir.path().join("sam.db");
+    let mut root = Client::logged_in(&server, "Rae").await;
+    root.send(Command::CreateChannel("Lobby".into()));
+    secure_lobby(&mut root, "Lobby").await;
+    listed_without_group(&server, &store).await;
+    delete_lobby(&mut root).await;
+    root.send(Command::CreateChannel("Lobby".into()));
+    secure_lobby(&mut root, "Lobby").await;
+
+    // Reproduce the old client's unbound check and closed record through
+    // the real encrypted store. No old keys, content or saved group.
+    let secret = hermod_core::links::store_key(&store).unwrap();
+    let mut device = hermod_e2ee::Device::open_with_key(Some(&store), Some(&secret)).await?;
+    let key = RoomKey::for_channel("Lobby", "example.org", hermod_proto::Reach::Local);
+    let (pending, query) = device.check_retirement("example.org", &key)?;
+    assert!(query.check.creation.is_none());
+    let signer = ed25519_dalek::SigningKey::from_bytes(&[31; 32]);
+    let public = signer.verifying_key().to_bytes().to_vec();
+    let trusted = [ServerKey {
+        id: key_id(&public),
+        key: public,
+        generation: 1,
+        since: 0,
+        expires: 200,
+    }];
+    let reply = Signed::sign(
+        &Answer {
+            check: query.check,
+            ended: Some(End {
+                channel: Channel {
+                    host: "example.org".into(),
+                    creation: Id::fresh(),
+                    origin_hash: hermod_proto::moderation::first_link(&key.id()),
+                },
+                generation: 1,
+                group: None,
+            }),
+        },
+        &signer,
+    )
+    .unwrap();
+    assert!(matches!(
+        device.settle_retirement(pending, &reply, &trusted, 100)?,
+        Some(hermod_e2ee::retirement::Action::Ask(_))
+    ));
+    device.close().await?;
+
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    secure_lobby(&mut sam, "Lobby").await;
+    root.wait_online("Lobby", 1).await;
+    write_in_recreated_lobby(&root, &mut sam).await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retired_lobby_without_a_group_can_be_dropped_from_the_list() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let mut root = Client::logged_in(&server, "Rae").await;
+    root.send(Command::CreateChannel("Lobby".into()));
+    secure_lobby(&mut root, "Lobby").await;
+    listed_without_group(&server, &store).await;
+    delete_lobby(&mut root).await;
+    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    sam.wait_lists(|channels, _| channels.iter().any(|c| c.name == "Lobby"))
+        .await;
+    sam.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::Close,
+    });
+    let Event::EraseCopy { number, question } =
+        sam.wait(|e| matches!(e, Event::EraseCopy { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(question.contains("from your list"));
+    sam.send(Command::EraseCopy(number));
+    sam.wait_lists(|channels, _| channels.is_empty()).await;
 }

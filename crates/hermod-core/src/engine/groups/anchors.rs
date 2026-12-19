@@ -23,6 +23,15 @@ pub(in crate::engine) struct SavedHead {
 }
 
 impl SavedHead {
+    pub(in crate::engine) fn covered_by_cleanup(
+        &self,
+        device: &mut Device,
+        room: &str,
+        token: hermod_proto::binding::Id,
+    ) -> Result<bool> {
+        device.cleanup_covers(room, token, &self.channel, &self.group)
+    }
+
     pub(super) fn checks(&self, channel: &Channel, at: &Position, head: Digest) -> bool {
         self.conflict.is_none()
             && self.channel == *channel

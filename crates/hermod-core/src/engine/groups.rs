@@ -669,6 +669,9 @@ impl Exchange {
             p.generation > 0 && p.channel.as_ref().is_none_or(|c| c.host == bound.host()),
             "unexpected host"
         );
+        if let Some(channel) = &p.channel {
+            device.check_creation(channel, p.generation)?;
+        }
         let signer = if let Some(frozen) = &p.frozen {
             ensure!(
                 frozen.room == id && frozen.generation == p.generation,
@@ -1360,7 +1363,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match answer {
             Err(error) => {
                 // Logged in full: it says why, where the message cannot.
-                tracing::warn!(room = %id, error = %format!("{error:#}"), "an encryption update was not verified");
+                tracing::warn!(error = %format!("{error:#}"), "an encryption update was not verified");
                 room.clean = false;
                 self.keys.hold_output(&id);
                 self.group_failed(&id, "waiting for a verified update");
@@ -1981,6 +1984,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let at = w.at()?;
         let bound = w.bound()?;
         let head = v.head(at, bound.host())?;
+        self.keys
+            .check_creation(&head.channel, at.group.generation)?;
         if let Some(floor) = self.vault.room_floors.get(id) {
             ensure!(
                 floor.channel == head.channel

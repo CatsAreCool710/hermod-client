@@ -1083,6 +1083,15 @@ impl History {
         Ok(item.map(|i| self.resolved(i)))
     }
 
+    /// Even an unreadable history row makes this more than an empty name.
+    pub(crate) fn has_room_items(&mut self, room: &str) -> anyhow::Result<bool> {
+        Ok(block(
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items WHERE room = ?)")
+                .bind(room)
+                .fetch_one(&mut self.conn),
+        )?)
+    }
+
     /// A room's newest `limit` items, oldest first.
     pub fn items(&mut self, room: &str, limit: u32) -> anyhow::Result<Vec<HistoryItem>> {
         let rows = block(
