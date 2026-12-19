@@ -198,17 +198,25 @@ use std::collections::HashMap;
 /// Notes the server's clock at login. Group checks compare times the
 /// server issued, such as when a challenge or binding expires, so they
 /// go by its clock: a device clock a minute or two off must not break
-/// encryption setup. The encryption library keeps the measurement, so it
-/// and the engine go by the same clock. It is kept as measured: each
+/// encryption setup. The encryption library is told the same
+/// measurement for this device. It is kept as measured: each
 /// check of another machine's time allows for the second or two the
 /// measurement can be off.
 pub(super) fn server_clock_at(server_now: i64) {
-    hermod_e2ee::note_server_clock(server_now);
+    SERVER_AHEAD.store(
+        server_now.saturating_sub(unix_now() as i64),
+        std::sync::atomic::Ordering::Relaxed,
+    );
 }
+
+/// How far the server's clock is ahead of this device's, in seconds, as
+/// measured at login. One program runs one engine; the encryption
+/// library keeps its own copy per device.
+static SERVER_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
 /// The time now by the server's clock.
 pub(super) fn now() -> i64 {
-    (unix_now() as i64).saturating_add(hermod_e2ee::server_ahead())
+    (unix_now() as i64).saturating_add(SERVER_AHEAD.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// Leeway for the login measurement, which is in whole seconds and

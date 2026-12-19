@@ -8666,6 +8666,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// them. The server's time is only compared, never used.
     fn compare_clocks(&mut self, server_now: i64) {
         groups::server_clock_at(server_now);
+        self.keys.note_server_clock(server_now);
         let off = unix_now() as i64 - server_now;
         if off.unsigned_abs() <= CLOCK_SAY_SECONDS {
             return;
