@@ -234,6 +234,19 @@ pub async fn start_server_with(domain: &str, advertise: bool, quic: bool) -> Ser
     start_server_configured(domain, advertise, quic, "").await
 }
 
+/// Sends the engine's log to the test's own output, which the test
+/// runner prints only for a test that fails. By default that is the
+/// engine's warnings alone, so a failure in CI shows why the engine
+/// held or dropped something; `HERMOD_TEST_LOG` sets the filter
+/// instead, and with it the test servers write their own logs too.
+fn init_test_log(filter: Option<&str>) {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter.unwrap_or("hermod_core=warn"))
+        .with_ansi(false)
+        .with_test_writer()
+        .try_init();
+}
+
 /// As [`start_server_with`], with `extra` added to the config file.
 pub async fn start_server_configured(
     domain: &str,
@@ -241,12 +254,8 @@ pub async fn start_server_configured(
     quic: bool,
     extra: &str,
 ) -> Server {
-    // Logs show with --nocapture, for a failing test.
     let log = std::env::var("HERMOD_TEST_LOG").ok();
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(log.clone().unwrap_or_else(|| "off".into()))
-        .with_test_writer()
-        .try_init();
+    init_test_log(log.as_deref());
     let level = if log.is_some() { "info" } else { "warn" };
     start_server_logging(domain, advertise, quic, extra, level, false).await
 }
@@ -273,10 +282,7 @@ pub const UNREACHABLE: &str = "example.com.hermod.test";
 /// add to a domain's `[federation]` table, such as a block list.
 pub async fn start_federated(domains: &[&str], more: impl Fn(&str) -> String) -> Vec<Server> {
     let log = std::env::var("HERMOD_TEST_LOG").ok();
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(log.clone().unwrap_or_else(|| "off".into()))
-        .with_test_writer()
-        .try_init();
+    init_test_log(log.as_deref());
     let level = if log.is_some() { "info" } else { "warn" };
     let claims: Vec<PortClaim> = domains.iter().map(|_| own_port()).collect();
     let ports: Vec<u16> = claims.iter().map(|c| c.port).collect();
