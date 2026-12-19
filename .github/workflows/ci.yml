@@ -134,6 +134,39 @@ jobs:
           # their waits; four at a time keeps them in time.
           RUST_TEST_THREADS: 4
 
+  # The desktop app and the engine on macOS, Apple silicon only. The
+  # terminal clients are Linux only, so only these two crates. Not yet
+  # among the jobs a dev pre-release or a release waits for.
+  macos:
+    name: Format, lint and test (macOS)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/hermod-server
+          ref: dev
+          path: hermod-server
+          submodules: recursive
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            hermod-server
+      - run: cargo build --locked --manifest-path hermod-server/Cargo.toml --profile test-server -p hermod-server-bin
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked -p hermod-core -p hermod-gui --all-targets -- -D warnings
+      - run: cargo test --locked -p hermod-core -p hermod-gui
+        env:
+          HERMOD_SERVER: ${{ github.workspace }}/hermod-server/target/test-server/hermod-server
+          # As on Windows: the runner's few cores keep each engine test
+          # in time when four run at once.
+          RUST_TEST_THREADS: 4
+
   windows-package:
     name: Windows installer and portable zip
     needs: changes
