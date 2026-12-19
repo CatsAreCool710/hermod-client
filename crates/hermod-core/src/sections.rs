@@ -196,6 +196,10 @@ pub struct Shown {
     /// The account is local to its server: it can be in no channel that
     /// other servers can reach.
     pub local_account: bool,
+    /// The server lets this account make channels for its people only:
+    /// their section shows, with its New local channel, though none
+    /// exist yet.
+    pub may_make_local: bool,
 }
 
 impl Shown {
@@ -225,7 +229,9 @@ impl Shown {
     pub fn shows(&self, section: Section) -> bool {
         match section {
             Section::Reports => self.role.is_some(),
-            Section::Local => self.rows[section.index()] > 0 || self.server_local,
+            Section::Local => {
+                self.rows[section.index()] > 0 || self.server_local || self.may_make_local
+            }
             Section::Public => self.rows[section.index()] > 0 || !self.local_account,
             _ => true,
         }
@@ -408,6 +414,14 @@ mod tests {
     }
 
     /// A section that is always empty for the account is not shown.
+    #[test]
+    fn local_channels_show_for_who_may_make_them() {
+        let mut shown = Shown::default();
+        assert!(!shown.sections().contains(&Section::Local));
+        shown.may_make_local = true;
+        assert!(shown.sections().contains(&Section::Local));
+    }
+
     #[test]
     fn sections_that_stay_empty_are_hidden() {
         let none = Shown::default();

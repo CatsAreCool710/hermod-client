@@ -222,7 +222,9 @@ for your account:
   An account is not local to start with. See
   [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server).
 - **Local channels** is left out while your server's public list has no
-  local channel and you are in none. It appears when either changes.
+  local channel, you are in none, and your server does not let you make
+  them. It appears when any of those changes: a server's Owner and
+  Admins always see it.
 - **Reports** is shown only to the server's staff.
 
 The other three are always shown. A section with no rows says so in its

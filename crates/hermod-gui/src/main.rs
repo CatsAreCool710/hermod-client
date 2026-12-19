@@ -971,6 +971,7 @@ impl App {
             .map_or(0, |a| a.reports.len() as u32 + a.more_reports);
         shown.server_local = self.server_local;
         shown.local_account = self.local_account.0;
+        shown.may_make_local = self.may_make(new_channel::Kind::Local);
         shown
     }
 
@@ -1974,6 +1975,7 @@ impl App {
                 public, private, ..
             } => {
                 self.channel_limits = Some(ChannelLimits { public, private });
+                self.refresh_sidebar();
                 self.refresh_menus();
                 self.refresh_conversation_controls();
             }
