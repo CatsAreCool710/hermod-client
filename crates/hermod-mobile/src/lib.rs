@@ -352,6 +352,49 @@ pub fn parse_login_link(link: String) -> Option<LoginLinkInfo> {
     })
 }
 
+/// One fact a server says about itself: its label, such as "Languages",
+/// and its value, as text.
+#[derive(uniffi::Record)]
+pub struct ServerInfoLine {
+    pub label: String,
+    pub value: String,
+}
+
+/// What a server says about itself ([`server_info`]).
+#[derive(uniffi::Record)]
+pub struct ServerInfo {
+    /// The facts in the order to show them; empty when they could not be
+    /// read.
+    pub lines: Vec<ServerInfoLine>,
+    /// Why they could not be read, as a sentence; null when they were.
+    pub problem: Option<String>,
+}
+
+/// What the server for `address` (an address such as kim@example.org, or
+/// a server's domain) says about itself, read from its discovery
+/// document: for the sign-up screen and About this server. As text only;
+/// the server's logo is never shown. Blocks while it reads: call it off
+/// the main thread.
+#[uniffi::export]
+pub fn server_info(address: String) -> ServerInfo {
+    match hermod_core::about::fetch_blocking(&address) {
+        Ok(doc) => ServerInfo {
+            lines: hermod_core::about::lines(&doc)
+                .into_iter()
+                .map(|l| ServerInfoLine {
+                    label: l.label.to_string(),
+                    value: l.value,
+                })
+                .collect(),
+            problem: None,
+        },
+        Err(e) => ServerInfo {
+            lines: Vec::new(),
+            problem: Some(format!("{e:#}")),
+        },
+    }
+}
+
 /// What [`check_server_settings`] found about an owner's change.
 #[derive(uniffi::Record)]
 pub struct SettingsCheck {

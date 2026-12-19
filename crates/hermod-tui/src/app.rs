@@ -77,6 +77,8 @@ enum Msg {
     Browser(u64, Result<(String, String, u64), String>),
     /// The address and the login token the approval brought, or why not.
     BrowserToken(u64, Result<(String, hermod_core::engine::Hidden), String>),
+    /// What a server says about itself, one line each.
+    About(Vec<String>),
 }
 
 /// How a login is made, besides the address and the secret.
@@ -480,6 +482,10 @@ impl App {
             }
             Msg::Redraw => Vec::new(),
             Msg::TapOver => self.model.tap_over(),
+            Msg::About(lines) => {
+                self.model.about_server(lines);
+                Vec::new()
+            }
             Msg::Engine(session, event) => {
                 if session == self.session {
                     self.engine_event(*event);
@@ -592,6 +598,14 @@ impl App {
     fn act(&mut self, action: Action) {
         match action {
             Action::Engine(command) => self.send(command),
+            Action::AboutServer(address) => {
+                // Reading it takes a moment: not on this thread, which
+                // draws the screen.
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(Msg::About(hermod_core::about::terminal_lines(&address)));
+                });
+            }
             Action::TapWait => {
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {

@@ -290,6 +290,18 @@ pub struct Discovery {
     /// Whether its web pages, and with them logging in through the
     /// browser, are there.
     pub web_login: bool,
+    /// What its Owners call it.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Who may sign up.
+    #[serde(default)]
+    pub signups: Option<hermod_proto::SignupMode>,
+    /// The server software's name and version.
+    #[serde(default)]
+    pub server: Option<String>,
+    /// What it says about itself ([`crate::about`]).
+    #[serde(flatten)]
+    pub about: hermod_proto::about::About,
 }
 
 /// Finds the server for a domain, so users only need their address: users
