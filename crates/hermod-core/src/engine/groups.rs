@@ -837,6 +837,7 @@ impl Exchange {
         }
         self.preparation = None;
         self.view = None;
+        self.download = None;
         // Replay judges removals against the *prior* authenticated
         // admissions. Forget a proof only once its leaf changes.
         if let Some(pin) = device.checkpoint(&id)? {
@@ -1054,6 +1055,23 @@ impl Exchange {
 
     pub(super) fn fetch_move(&self, id: &str) -> Option<Out> {
         if self.moved.is_some() || self.expiring() {
+            return None;
+        }
+        self.ask(Request::State { room: id.into() }).ok()
+    }
+
+    /// Before admission the host does not push state to us. A concurrent
+    /// join can invalidate a snapshot between any two pages. Re-read the
+    /// signed position on the existing binding. Only a different verified
+    /// state can replace the snapshot we are already fetching.
+    pub(super) fn refresh_join(&self, id: &str) -> Option<Out> {
+        if !matches!(self.signer, Some(Signer::Fresh(_)))
+            || self.live.is_none()
+            || self.lookup.is_some()
+            || self.proposer.is_none()
+            || self.recovery.is_some()
+            || self.starting.is_some()
+        {
             return None;
         }
         self.ask(Request::State { room: id.into() }).ok()

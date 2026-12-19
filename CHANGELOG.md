@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Refresh an unfinished join if another device joins while the app is downloading the group.
+
 This is the first release of the Hermod desktop app and the terminal clients.
 
 Data from development builds is not supported.

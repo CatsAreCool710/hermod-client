@@ -1241,6 +1241,7 @@ struct Rogue {
     no_rules_to: Option<String>,
     /// The account it hands no group's ratchet tree, in lower case.
     no_trees_to: Option<String>,
+    hold_snapshot: bool,
     /// The account it tells of the server's limits in one room only,
     /// in lower case, and whether it has.
     limits_once_to: Option<(String, bool)>,
@@ -1752,6 +1753,14 @@ impl RogueHub {
         }
     }
 
+    /// Hold the snapshot response so its next page can go stale before
+    /// a joining device requests it. Release with lets_commits_go.
+    pub fn holds_snapshot_to(&self, account: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.holds_commits_to = Some(account.to_lowercase());
+        state.hold_snapshot = true;
+    }
+
     /// Delay authenticated state and commit delivery on one link.
     pub fn holds_commits_to(&self, account: &str) {
         let mut state = self.state.lock().unwrap();
@@ -1817,6 +1826,7 @@ impl RogueHub {
         let Some(account) = state.holds_commits_to.take() else {
             return;
         };
+        state.hold_snapshot = false;
         let held = std::mem::take(&mut state.held_commits);
         for (name, device) in &state.devices {
             if *name == account {
@@ -2580,6 +2590,9 @@ async fn rogue_connection(
                         RoomEvent::Due{due:hermod_proto::due::Due::Rules,..}=>true,
                         _=>false,
                     };
+                    let delay = if state.hold_snapshot {
+                        matches!(&event, RoomEvent::Group{answer,..} if matches!(&**answer, hermod_proto::wire::Event::Snapshot{..}))
+                    } else {delay};
                     if delay && state.holds_commits_to.as_deref() == Some(account.as_str())
                     {
                         state.held_commits.push(message);

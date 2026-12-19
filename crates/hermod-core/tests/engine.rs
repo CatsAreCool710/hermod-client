@@ -11977,3 +11977,37 @@ async fn the_last_member_of_an_invite_only_channel_deletes_it_by_leaving() {
     )
     .await;
 }
+
+/// A device downloading a snapshot has no leaf yet. It won't receive
+/// the announcement that invalidated its in-flight admissions request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_joiner_refreshes_a_snapshot_superseded_by_another_join() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    kim.send(Command::CreatePrivateChannel("Den".into()));
+    let den = Target::Channel("Den".into());
+    kim.wait(|e| *e == Event::Secured(den.clone())).await;
+    let (listen, _) = invite_link(
+        &mut kim,
+        "Den",
+        engine::LinkTerms {
+            listener: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let (plain, _) = invite_link(&mut kim, "Den", engine::LinkTerms::default()).await;
+    hub.holds_snapshot_to("Sam");
+    sam.send(Command::JoinLink(listen));
+    hub_reaches("Sam's first snapshot", || hub.commits_held() == 1).await;
+    bo.send(Command::JoinLink(plain));
+    bo.wait(|e| *e == Event::Secured(den.clone())).await;
+    hub.lets_commits_go();
+    sam.wait(|e| *e == Event::Secured(den.clone())).await;
+    kim.wait_online("Den", 2).await;
+    sam.send(Command::TalkStart(den));
+    sam.wait_say("You are a Listener in Den").await;
+}

@@ -6671,6 +6671,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 continue;
             }
             if !self.rooms[id].group.expiring() && now.duration_since(*since) < CHANGE_ANSWER_WAIT {
+                // An unadmitted device misses the notification when
+                // another commit overtakes its snapshot. Leave the
+                // ordinary timeout and durable submission checks intact.
+                if self.rooms[id].fetching
+                    && matches!(self.rooms[id].conversation, Target::Channel(_))
+                    && !self.keys.is_waiting(id)
+                    && self.keys.epoch(id).is_none()
+                {
+                    out.extend(self.rooms[id].group.refresh_join(id));
+                }
                 continue;
             }
             self.unanswered.remove(id);
