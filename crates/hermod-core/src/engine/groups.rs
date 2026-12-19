@@ -1313,7 +1313,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             room.group = work;
         }
         match answer {
-            Err(_) => {
+            Err(error) => {
+                // Logged in full: it says why, where the message cannot.
+                tracing::warn!(room = %id, error = %format!("{error:#}"), "an encryption update was not verified");
                 room.clean = false;
                 self.keys.hold_output(&id);
                 self.group_failed(&id, "waiting for a verified update");
