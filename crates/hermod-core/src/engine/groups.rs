@@ -346,7 +346,7 @@ impl Lookup {
         let verified = self
             .query
             .verify(proof, &key.origin(host), now())
-            .map_err(|_| anyhow::anyhow!("unverified proposer"))?;
+            .map_err(|problem| anyhow::anyhow!("unverified proposer: {problem:?}"))?;
         // A concurrent directory lookup may have changed the saved head.
         // Require consistency from that newer pin before using this one.
         ensure!(

@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Stop refusing a server's key log answers when the server's clock is a fraction of a second ahead. This showed as "an encryption update was not verified" every few minutes, and as contacts waiting for a verified update. The log now says why such a check failed.
+
 - Refresh an unfinished join if another device joins while the app is downloading the group.
 
 - Use a public or local channel name again after deletion. Reopening the app also recovers an empty entry stuck on an earlier deletion.
