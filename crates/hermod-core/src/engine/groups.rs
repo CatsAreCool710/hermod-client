@@ -195,25 +195,20 @@ use hermod_proto::{
 };
 use std::collections::HashMap;
 
-/// How far the server's clock is ahead of this device's, in seconds, as
-/// measured at login.
-static SERVER_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-
 /// Notes the server's clock at login. Group checks compare times the
 /// server issued, such as when a challenge or binding expires, so they
 /// go by its clock: a device clock a minute or two off must not break
-/// encryption setup.
+/// encryption setup. The encryption library keeps the measurement, so it
+/// and the engine go by the same clock. It is kept as measured: each
+/// check of another machine's time allows for the second or two the
+/// measurement can be off.
 pub(super) fn server_clock_at(server_now: i64) {
-    let ahead = server_now - unix_now() as i64;
-    // Both clocks are read in whole seconds: a second or two apart is
-    // the measurement, not the clocks.
-    let ahead = if ahead.abs() <= 2 { 0 } else { ahead };
-    SERVER_AHEAD.store(ahead, std::sync::atomic::Ordering::Relaxed);
+    hermod_e2ee::note_server_clock(server_now);
 }
 
 /// The time now by the server's clock.
-fn now() -> i64 {
-    unix_now() as i64 + SERVER_AHEAD.load(std::sync::atomic::Ordering::Relaxed)
+pub(super) fn now() -> i64 {
+    (unix_now() as i64).saturating_add(hermod_e2ee::server_ahead())
 }
 
 /// Leeway for the login measurement, which is in whole seconds and
