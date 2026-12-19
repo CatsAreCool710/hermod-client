@@ -425,6 +425,11 @@ packet carries the whole packet before it, and one lost packet is heard
 exactly as it was sent. That doubles the voice in each packet. It is
 why medium takes more data than standard does in 40 ms packets.
 
+When someone lets go of the talk button, you can answer right away. If
+some of the last packets are missing, the app gives them up to 60
+milliseconds to arrive. A new turn in that conversation ends the wait.
+An interruption stops playback immediately.
+
 **Voice packets** (`voice-packets`) is how much voice goes in each
 packet. A shorter packet is heard sooner and takes more data:
 

@@ -69,6 +69,7 @@ mod people;
 mod pins;
 pub(crate) mod read_marks;
 mod receipts;
+mod tail;
 pub use ahead::{MOBILE_CAP_MB, VoiceAhead};
 mod reporting;
 mod split;
@@ -2306,7 +2307,8 @@ struct Incoming {
     recorded: Vec<(u64, Vec<u8>)>,
     /// When it started, by our clock.
     at: u64,
-    started: Instant,
+    started: tokio::time::Instant,
+    tail: tail::Tail,
     /// When a frame of it last came that opened as the talker's: a
     /// turn whose end never comes (the message lost, the server gone
     /// quiet) ends here after [`STREAM_SILENCE`] without one. A frame
@@ -3502,6 +3504,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     motd_now: Option<String>,
     /// Audio for turns not announced yet, with when it came.
     early: Vec<EarlyFrame>,
+    closed_streams: VecDeque<u32>,
     /// How long this session has spent handling what came and what the
     /// app asked, rather than reading the connection: see [`Came`].
     busy: Duration,
@@ -4947,6 +4950,7 @@ async fn session<M: Mic, S: Speaker>(
         wipe: false,
         motd_now: None,
         early: Vec::new(),
+        closed_streams: VecDeque::new(),
         busy: Duration::ZERO,
         turn: new_turn(),
         warn_at: None,
@@ -5050,7 +5054,7 @@ async fn session<M: Mic, S: Speaker>(
         let streams_quiet_at = s
             .streams
             .values()
-            .flat_map(|i| [Some(i.heard + STREAM_SILENCE), i.ends_by])
+            .flat_map(|i| [Some(i.heard + STREAM_SILENCE), i.ends_by, i.tail.deadline()])
             .flatten()
             .min();
         let out = tokio::select! {
@@ -5401,8 +5405,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let streams: Vec<u32> = self.streams.keys().copied().collect();
         for stream in streams {
-            self.incoming_end(stream, Some("the connection was lost".into()));
+            self.finish_incoming(stream, Some("the connection was lost".into()), true);
         }
+        self.talks_in.clear();
+        self.early_starts.clear();
+        self.early.clear();
+        self.closed_streams.clear();
         // No channel is held for the push-to-talk key across a lost
         // connection, and the apps are told so: the next connection
         // starts with none, and would not say what has not changed.
@@ -8507,7 +8515,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn room_gone(&mut self, id: &str) {
         self.controls.forget_room(id);
         if let Some((_, stream, _)) = self.early_starts.remove(id) {
-            self.early.retain(|f| f.stream != stream);
+            self.forget_audio(stream);
         }
         self.talks_in.remove(id);
         self.welcome_waiting.remove(id);
@@ -8525,6 +8533,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .map(|(s, _)| *s)
             .collect();
         for stream in streams {
+            self.forget_audio(stream);
             if let Some(incoming) = self.streams.remove(&stream)
                 && !incoming.ignored
             {
@@ -8533,7 +8542,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     frames = incoming.frames,
                     "talking ended with its room"
                 );
-                self.speaker.voice_ended(stream);
+                self.speaker.voice_cut(stream);
             }
         }
         self.voices_cut();
@@ -8553,6 +8562,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return;
         };
         let Some(incoming) = self.streams.get_mut(&frame.stream) else {
+            if self.closed_streams.contains(&frame.stream) {
+                return;
+            }
             // Over QUIC a turn's first frames can beat the message that
             // starts it: keep them a moment.
             let (now, busy) = (Instant::now(), self.busy);
@@ -8571,6 +8583,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             return;
         };
+        // A ready datagram can win the select against a ready timer.
+        if incoming.tail.expired(tokio::time::Instant::now()) {
+            self.incoming_end(frame.stream, None);
+            return;
+        }
         if incoming.held || incoming.ignored {
             // Dropped unopened, so nothing says whose it is.
             incoming.heard = tokio::time::Instant::now();
@@ -8647,7 +8664,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     let kept = incoming.codec.kept_packet(&voice).to_vec();
                     incoming.recorded.push((u64::from(seq), kept));
                 }
-                self.speaker.voice_frame(stream, seq, &voice)
+                self.speaker.voice_frame(stream, seq, &voice);
+                if incoming.tail.opened(frame.seq) {
+                    self.incoming_end(stream, None);
+                }
             }
             Err(e) if !incoming.warned => {
                 tracing::warn!(stream, "a frame would not open: {e:#}");
@@ -9290,6 +9310,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         if matches!(self.talk, Talk::Talking | Talk::Releasing) {
+            if self.seq == u32::MAX {
+                let end = self.turn_end();
+                self.cut_off(Some("the turn reached its packet limit".into()));
+                return end.into_iter().collect();
+            }
             return self.audio(packet).into_iter().collect();
         }
         Vec::new()
@@ -9350,6 +9375,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.emit_talking(false);
             self.turn_over();
             return vec![Self::end_for(&source)];
+        }
+        if let Source::Room(id) = &source {
+            self.finish_tail(id);
         }
         self.own_started = Instant::now();
         self.own_at = unix_now();
@@ -9532,6 +9560,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.last_heard = heard;
             self.emit_talk_targets();
         }
+        self.closed_streams.retain(|s| *s != stream);
         let ends_by = self.stream_ends_by(&source);
         self.streams.insert(
             stream,
@@ -9546,7 +9575,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ignored: false,
                 recorded: Vec::new(),
                 at: unix_now(),
-                started: Instant::now(),
+                started: tokio::time::Instant::now(),
+                tail: tail::Tail::default(),
                 heard: tokio::time::Instant::now(),
                 ends_by,
                 warned: false,
@@ -9606,6 +9636,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         source: Source,
         talker: Option<(String, String)>,
     ) {
+        self.closed_streams.retain(|s| *s != stream);
         let ends_by = self.stream_ends_by(&source);
         self.streams.insert(
             stream,
@@ -9623,7 +9654,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 span: tracing::Span::none(),
                 recorded: Vec::new(),
                 at: unix_now(),
-                started: Instant::now(),
+                started: tokio::time::Instant::now(),
+                tail: tail::Tail::default(),
                 heard: tokio::time::Instant::now(),
                 warned: false,
                 frames: 0,
@@ -9656,7 +9688,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         for stream in silence {
             if let Some(i) = self.streams.get_mut(&stream) {
                 i.ignored = true;
-                self.speaker.voice_ended(stream);
+                self.speaker.voice_cut(stream);
+                if i.tail.deadline().is_some() {
+                    self.incoming_end(stream, None);
+                }
             }
         }
         self.voices_cut();
@@ -9677,6 +9712,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         for stream in cut {
             tracing::debug!(stream, "cut off while playing");
             self.speaker.voice_cut(stream);
+            if self.streams[&stream].tail.deadline().is_some() {
+                self.incoming_end(stream, None);
+            }
         }
         self.voices_cut();
     }
@@ -9689,20 +9727,29 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .streams
             .iter()
             .filter(|(_, i)| {
-                i.heard + STREAM_SILENCE <= now || i.ends_by.is_some_and(|by| by <= now)
+                i.tail.expired(now)
+                    || i.heard + STREAM_SILENCE <= now
+                    || i.ends_by.is_some_and(|by| by <= now)
             })
             .map(|(stream, _)| *stream)
             .collect();
         for stream in quiet {
-            tracing::warn!(stream, "incoming voice went quiet without ending");
+            if self.streams[&stream].tail.deadline().is_none() {
+                tracing::warn!(stream, "incoming voice went quiet without ending");
+            }
             self.incoming_end(stream, None);
         }
     }
 
     fn incoming_end(&mut self, stream: u32, reason: Option<String>) {
+        self.finish_incoming(stream, reason, false);
+    }
+
+    fn finish_incoming(&mut self, stream: u32, reason: Option<String>, cut: bool) {
         let Some(incoming) = self.streams.remove(&stream) else {
             return;
         };
+        self.forget_audio(stream);
         if incoming.source == Source::Echo {
             // Its recording cannot be played again.
             self.echo_turn = new_turn();
@@ -9711,7 +9758,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.voices_cut();
             return;
         }
-        let speaker_stream = stream;
         let _turn = incoming.span.clone().entered();
         tracing::debug!(
             stream,
@@ -9719,9 +9765,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             failed = incoming.failed,
             "incoming voice over"
         );
-        self.speaker.voice_ended(speaker_stream);
+        if cut {
+            self.speaker.voice_cut(stream);
+        } else {
+            self.speaker.voice_ended(stream);
+        }
         if let (Source::Room(id), Some((address, _))) = (&incoming.source, &incoming.talker) {
-            let millis = u32::try_from(incoming.started.elapsed().as_millis()).unwrap_or(u32::MAX);
+            let millis = incoming
+                .tail
+                .duration_ms(incoming.started, tokio::time::Instant::now());
             self.keep_turn(
                 id,
                 address,
@@ -9740,7 +9792,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             None => self.say(format!("{} done.", incoming.from)),
         }
         // The hold time starts where the account scans or talks back.
-        self.voice_over(stream);
+        if incoming.tail.deadline().is_none() {
+            self.voice_over(stream);
+        }
     }
 
     // --- linking ------------------------------------------------------------
@@ -11330,7 +11384,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ServerMessage::EchoEnded { stream, reason } => {
                 if self.my_stream == Some(stream) && self.talk_to == Some(Source::Echo) {
                     self.cut_off(reason);
-                } else {
+                } else if self
+                    .streams
+                    .get(&stream)
+                    .is_some_and(|i| i.source == Source::Echo)
+                {
                     self.incoming_end(stream, reason);
                 }
             }
@@ -12116,6 +12174,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 note,
                 ..
             } => {
+                self.finish_tail(&id);
+                if self.streams.contains_key(&stream) {
+                    return out;
+                }
+                self.closed_streams.retain(|s| *s != stream);
                 self.talks_in.insert(id.clone(), (stream, Instant::now()));
                 self.early_starts.remove(&id);
                 // Notes and audio use the same epoch marker. This is
@@ -12138,21 +12201,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             RoomEvent::TalkEnded {
                 room: id,
                 stream,
+                tail,
                 reason,
             } => {
-                if self.talks_in.get(&id).is_some_and(|(s, _)| *s == stream) {
-                    self.talks_in.remove(&id);
-                    self.early_starts.remove(&id);
-                    self.early.retain(|f| f.stream != stream);
-                }
-                if self.my_stream == Some(stream)
-                    && matches!(self.talk_to, Some(Source::Room(_)))
-                    && reason.is_some()
-                {
-                    self.cut_off(reason);
-                } else {
-                    self.incoming_end(stream, reason);
-                }
+                self.room_end(&id, stream, tail, reason);
             }
             RoomEvent::Error {
                 message,

@@ -2256,6 +2256,70 @@ async fn volumes_of_channels_and_people_multiply() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_verified_last_packet_after_release_plays_and_is_kept_once() {
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    hub.delay_last_packet_for("Sam", false);
+    sam.send(Command::Background(true));
+    kim.send(Command::TalkStart(lobby.clone()));
+    sam.wait_say("Kim talking in Lobby").await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    sam.send(Command::Background(false));
+    sam.send(Command::History(lobby.clone()));
+    let Event::History { items, .. } = sam.wait(|e| matches!(e, Event::History { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        items
+            .iter()
+            .filter(|item| matches!(
+                item.kind,
+                hermod_core::history::ItemKind::Voice {
+                    heard: true,
+                    downloaded: true,
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    let played = sam.played();
+    let heard: Vec<_> = played
+        .iter()
+        .map(String::as_str)
+        .filter(|s| s.starts_with("frame ") || *s == "end")
+        .collect();
+    assert_eq!(heard, ["frame 1", "frame 2", "frame 3", "end"]);
+
+    // Another release followed immediately by a reasonless cut. The
+    // delayed packet and duplicate release cannot revive that stream.
+    hub.delay_last_packet_for("Sam", true);
+    kim.send(Command::TalkStart(lobby.clone()));
+    sam.wait_say("Kim talking in Lobby").await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    sam.send(Command::TalkStart(lobby));
+    kim.wait_say("Sam talking in Lobby").await;
+    let played = sam.played();
+    let heard: Vec<_> = played
+        .iter()
+        .map(String::as_str)
+        .filter(|s| s.starts_with("frame ") || *s == "end")
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            "frame 1", "frame 2", "frame 3", "end", "frame 1", "frame 2", "end"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn channel_talk_and_busy() {
     let server = start_server_for_public_creation().await;
     let mut kim = Client::logged_in(&server, "Kim").await;

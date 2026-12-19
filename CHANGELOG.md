@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Update the server and apps together. A release now says which voice packet was last. Listeners can finish immediately or wait up to 60 ms for missing audio while the next person answers.
+
 - Refresh an unfinished join if another device joins while the app is downloading the group.
 
 - Use a public or local channel name again after deletion. Reopening the app also recovers an empty entry stuck on an earlier deletion.
