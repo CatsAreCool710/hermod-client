@@ -3132,6 +3132,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     reopen_due: bool,
     /// A held press can carry a removal, never wait through a join.
     removal_press: Option<groups::Press>,
+    /// A held press can also wait through a check of the room's signed
+    /// state ([`Session::wait_for_check`]).
+    check_press: Option<groups::CheckPress>,
     floor_epoch: Option<(Vec<u8>, u64)>,
     wait_announced: HashSet<String>,
     restart_edits: Vec<(hermod_proto::binding::Attempt, usize)>,
@@ -4790,6 +4793,7 @@ async fn session<M: Mic, S: Speaker>(
         vox_asking: false,
         reopen_due: false,
         removal_press: None,
+        check_press: None,
         floor_epoch: None,
         wait_announced: HashSet::new(),
         restart_edits: Vec::new(),
@@ -6817,6 +6821,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             out.extend(self.pause_speech(id));
         }
         out.extend(self.resume_press(id));
+        out.extend(self.resume_check_press(id));
         // History for joiners that were not checked yet.
         out.extend(self.held_handoffs_now(id));
         out
@@ -8841,7 +8846,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Stops the turn on, or starts one as [`Command::Talk`] does.
     fn talk_toggle(&mut self, scripted: bool) -> Vec<Out> {
-        if self.removal_press.is_some() {
+        if self.removal_press.is_some() || self.check_press.is_some() {
             self.cancel_press();
             return Vec::new();
         }
@@ -8970,6 +8975,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     return Vec::new();
                 }
                 if !self.keys.is_ready(&id) {
+                    if let Some(out) = self.wait_for_check(&id, &to, scripted) {
+                        return out;
+                    }
                     return refuse(
                         self,
                         format!(
@@ -8978,6 +8986,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     );
                 }
                 if !self.room_clean(&id) {
+                    if let Some(out) = self.wait_for_check(&id, &to, scripted) {
+                        return out;
+                    }
                     return refuse(
                         self,
                         format!(
@@ -9425,7 +9436,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             _ => self
                 .removal_press
                 .as_ref()
-                .map(|press| press.started + FLOOR_WAIT),
+                .map(|press| press.started)
+                .or(self.check_press.as_ref().map(|press| press.started))
+                .map(|started| started + FLOOR_WAIT),
         }
     }
 
@@ -9454,6 +9467,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// back at once, so the server, which answers in order, ends what it
     /// may have granted before a new request comes.
     fn floor_timeout(&mut self) -> Vec<Out> {
+        if self.check_press.is_some() {
+            self.cancel_press();
+            self.say("A change is still being checked. Press again in a moment.");
+            return Vec::new();
+        }
         if self.removal_press.is_some() {
             self.cancel_press();
             self.say("Membership is still being updated. Press again when the room is ready.");

@@ -21,6 +21,16 @@ pub(super) struct Press {
     pub(super) started: tokio::time::Instant,
 }
 
+/// A press of talk held while the room checks a change to its signed
+/// state, such as new rules: the room is secured, but this device holds
+/// its output until the check is done ([`Session::wait_for_check`]).
+pub(super) struct CheckPress {
+    room: String,
+    target: Target,
+    scripted: bool,
+    pub(super) started: tokio::time::Instant,
+}
+
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
     pub(super) fn cancel_press(&mut self) {
         if let Some(press) = self.removal_press.take() {
@@ -30,6 +40,77 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 scripted: press.scripted,
             });
         }
+        if let Some(press) = self.check_press.take() {
+            self.emit(super::Event::Talking {
+                on: false,
+                to: Some(press.target),
+                scripted: press.scripted,
+            });
+        }
+    }
+
+    /// Talk was pressed in a secured room that is checking a change to
+    /// its signed state. Instead of refusing, the press is held, and the
+    /// turn starts once the check is done ([`Session::resume_check_press`]),
+    /// or ends on release or after [`super::FLOOR_WAIT`]. `None` when the
+    /// room is not in such a check, such as before it was ever secured.
+    pub(super) fn wait_for_check(
+        &mut self,
+        id: &str,
+        target: &Target,
+        scripted: bool,
+    ) -> Option<Vec<Out>> {
+        let r = self.rooms.get(id)?;
+        if !r.secured
+            || !r.opened
+            || r.closed
+            || r.shut_out
+            || !(r.fetching || !r.clean)
+            || r.channel.as_ref().is_some_and(|c| c.missing)
+            || self.vox_asking
+        {
+            return None;
+        }
+        self.check_press = Some(CheckPress {
+            room: id.into(),
+            target: target.clone(),
+            scripted,
+            started: tokio::time::Instant::now(),
+        });
+        if self.wait_announced.insert(id.into()) {
+            self.say(format!(
+                "Checking a change in {}. Keep holding to talk, or release to cancel.",
+                self.room_name(id)
+            ));
+        }
+        Some(Vec::new())
+    }
+
+    /// The room finished a check: a press held through it starts its
+    /// turn, if it is still wanted.
+    pub(super) fn resume_check_press(&mut self, id: &str) -> Vec<Out> {
+        let Some(press) = self.check_press.as_ref().filter(|p| p.room == id) else {
+            return Vec::new();
+        };
+        if press.started.elapsed() >= super::FLOOR_WAIT
+            || self.talk != super::Talk::Idle
+            || !self.rooms.get(id).is_some_and(|r| {
+                r.conversation == press.target && !r.closed && !r.shut_out && r.opened
+            })
+        {
+            self.cancel_press();
+            return Vec::new();
+        }
+        if !(self.keys.is_ready(id) && self.room_clean(id)) {
+            return Vec::new();
+        }
+        let press = self.check_press.take().unwrap();
+        let out = self.talk_start(press.target, press.scripted);
+        // One deadline covers the whole press.
+        if self.talk == super::Talk::Requesting {
+            self.asked_at = Some(press.started);
+        }
+        out
     }
 
     pub(super) fn pause_speech(&mut self, id: &str) -> Vec<Out> {
