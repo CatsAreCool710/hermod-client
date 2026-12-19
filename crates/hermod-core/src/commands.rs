@@ -791,6 +791,9 @@ pub enum Input {
     Confirm(Command, String),
     /// Ask the server for its admin state and show it.
     AdminShow,
+    /// Show what a server says about itself: the one named (an address
+    /// or a domain), or, when empty, the account's own.
+    AboutServer(String),
     /// Say how many turns wait to be played, where.
     Missed,
     Log(crate::logs::Level),
@@ -1399,6 +1402,18 @@ pub fn settings_lines(s: &hermod_proto::ServerSettings) -> Vec<String> {
             Some(name) => format!("Name: {name}."),
             None => "No name.".into(),
         },
+        match &s.description {
+            Some(d) => format!("Description: {d}"),
+            None => "No description.".into(),
+        },
+        match (&s.accent, &s.accent_dark) {
+            (None, None) => "Web pages' accent colors: Hermod's.".into(),
+            (light, dark) => format!(
+                "Web pages' accent colors: {} in the light theme, {} in the dark theme.",
+                light.as_deref().unwrap_or("Hermod's"),
+                dark.as_deref().unwrap_or("Hermod's")
+            ),
+        },
         format!("Sign-ups: {}.", s.signups.as_str()),
         format!(
             "Talk time limit: {}.",
@@ -1471,7 +1486,12 @@ fn settings_change(rest: &str) -> Result<hermod_proto::SettingsChange, String> {
         Some((k, v)) => (k.to_lowercase(), v.trim()),
         None => (rest.to_lowercase(), ""),
     };
-    if value.is_empty() && key != "name" {
+    if value.is_empty()
+        && !matches!(
+            key.as_str(),
+            "name" | "description" | "accent" | "accent-dark"
+        )
+    {
         return Err(format!(
             "Type server set {SETTING_NAMES} followed by its value."
         ));
@@ -1489,6 +1509,20 @@ fn settings_change(rest: &str) -> Result<hermod_proto::SettingsChange, String> {
             } else {
                 value.to_string()
             })
+        }
+        // The server checks these: the description's length, and the
+        // colors' contrast, saying which background one fails against.
+        "description" | "accent" | "accent-dark" => {
+            let value = if value.eq_ignore_ascii_case("off") {
+                String::new()
+            } else {
+                value.to_string()
+            };
+            match key.as_str() {
+                "description" => c.description = Some(value),
+                "accent" => c.accent = Some(value),
+                _ => c.accent_dark = Some(value),
+            }
         }
         "signups" => {
             c.signups = Some(
@@ -1573,7 +1607,7 @@ fn settings_change(rest: &str) -> Result<hermod_proto::SettingsChange, String> {
     Ok(c)
 }
 
-const SETTING_NAMES: &str = "name, signups, talk-limit, voice-quality, voice-packets, text-days, text-count, voice-hours, voice-count, member-invites, invite-days, invites-per-member, announcement-days, refresh-hours, idle-days, public-channels, private-channels, private-channels-per-account, public-members-per-channel, private-members-per-channel or auto-join";
+const SETTING_NAMES: &str = "name, description, accent, accent-dark, signups, talk-limit, voice-quality, voice-packets, text-days, text-count, voice-hours, voice-count, member-invites, invite-days, invites-per-member, announcement-days, refresh-hours, idle-days, public-channels, private-channels, private-channels-per-account, public-members-per-channel, private-members-per-channel or auto-join";
 
 /// The account list in the terminal clients: "3 accounts: Bo,
 /// Kim (Admin), Sam (bot)".
@@ -1803,10 +1837,10 @@ Channel staff: channel info lists the staff (Owners, Admins and Moderators) and 
 Channel Admins: channel limit SECONDS sets the talk time limit; channel kick-and-change-key NAME (or kick-key NAME), in an invite-only channel, removes someone and changes the channel's key at once, after asking, so that the server that hosts the channel cannot let them back in: use it when you do not trust that server. channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, and channel any-server deletes the list. channel mod NAME makes someone a Moderator, channel unstaff NAME removes their role; channel staff NAME moderator or none does the same. channel listener NAME makes someone a Listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's Admins, and channel reports on allows it again. channel set history-for-newcomers followed by none, hour, day, week or all says how far back people who join can read and hear, and channel set guest-history on gives guests the same; off, guests get nothing from before they joined. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
 Channel Owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; Admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
-Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed.
+Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed. server about says what your server says about itself: its name, description, sign-ups, languages, contact and its pages, as before signing up. server about DOMAIN says the same of another server.
 Server Moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the Admins of the other server it is about, if the reporter allowed that. server channels lists public channels. Use server delete CHANNEL, server channel-suspend CHANNEL because REASON or server channel-unsuspend CHANNEL on a fresh listing. After reading an authorized private report, use server case-suspend N REASON, server case-lift N or server case-delete N to act on that channel. server warn NAME TEXT sends someone a warning from the Admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
 Server Admins: server shows the settings, sign-up requests and the accounts too. server approve NAME, reject NAME, disable NAME, enable NAME. server local NAME makes an account local to this server, after asking: other servers are told nothing about it, it reaches no other server, and the person cannot change it back; server federated NAME lets it reach other servers again. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
-Server Owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server pair makes a pairing ticket, shown once, that lets one other server pair with this one, so that each is on the other's allow list; it lasts 30 minutes, or as many as you add, as in server pair 60. Give it to the other server's operator, who enters it there with hermod-server federation pair use. server signups closed, approval or open sets who can sign up. server talk-limit 90s sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), signups, talk-limit, voice-quality (the highest voice quality anyone talks at on the server: minimal, ultra-low, very-low, low, medium, standard or high), voice-packets (the shortest voice packets anyone sends on the server: 10, 20 or 40 ms), text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, refresh-hours (hours between fresh keys for conversations where something was said, 4 to 168), idle-days (days before a device that stayed away is taken out of conversations, 30 to 365), public-channels for listing private channels and private-channels for creating them (everyone, staff, admins for the server's Admins and Owners only, or nobody), private-channels-per-account (invite-only channels one account can have), public-members-per-channel and private-members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; Owners are made on the server itself.
+Server Owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server pair makes a pairing ticket, shown once, that lets one other server pair with this one, so that each is on the other's allow list; it lasts 30 minutes, or as many as you add, as in server pair 60. Give it to the other server's operator, who enters it there with hermod-server federation pair use. server signups closed, approval or open sets who can sign up. server talk-limit 90s sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), description (a sentence or two shown on the web pages and before signing up; off for none), accent and accent-dark (the web pages' color for links and buttons in the light and dark themes, such as #1d4ed8; off for Hermod's), signups, talk-limit, voice-quality (the highest voice quality anyone talks at on the server: minimal, ultra-low, very-low, low, medium, standard or high), voice-packets (the shortest voice packets anyone sends on the server: 10, 20 or 40 ms), text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, refresh-hours (hours between fresh keys for conversations where something was said, 4 to 168), idle-days (days before a device that stayed away is taken out of conversations, 30 to 365), public-channels for listing private channels and private-channels for creating them (everyone, staff, admins for the server's Admins and Owners only, or nobody), private-channels-per-account (invite-only channels one account can have), public-members-per-channel and private-members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; Owners are made on the server itself.
 Audio: audio says the microphone and speakers in use, and whether you are deafened. audio devices lists them, numbered; audio microphone N and audio speakers N choose one by number or part of its name, or default. audio deafen stops every voice playing, and again starts them; audio deafen on or off for one way. audio voice-activity turns voice activity on or off: talking starts when you speak and stops when you go quiet. They hold for every Hermod app on this computer.
 Settings: settings list shows every setting, its value and what it does. settings get NAME; settings set NAME VALUE, as in settings set display-name Sam Jones or settings set say-listeners off.
   settings report FILE saves a diagnostic report to that file, to attach to a bug report: a zip file with the version, the system, this computer's settings, the log level, the last two log files and the newest crash report. Nothing is sent anywhere.
@@ -2023,6 +2057,7 @@ pub fn parse(line: &str, ctx: &Context) -> Input {
         ) => return account_security(&sub, args),
         ("account", "forget") => "forget-device",
         ("server", "invite" | "invites") => return server_invite(args),
+        ("server", "about") => return Input::AboutServer(args.trim().to_string()),
         ("server", "" | "show" | "info") => "admin",
         (
             "server",
@@ -5162,6 +5197,10 @@ mod tests {
             );
         }
         assert!(matches!(run("server reports", None), Input::AdminShow));
+        assert!(matches!(run("server about", None), Input::AboutServer(a) if a.is_empty()));
+        assert!(
+            matches!(run("server about example.net", None), Input::AboutServer(a) if a == "example.net")
+        );
         assert!(matches!(
             run("server delete Lobby", None),
             Input::Confirm(Command::ServerChannel(ServerChannelAction::Close, c), q)
@@ -6645,6 +6684,24 @@ mod tests {
         );
         assert_eq!(
             set("server set name off").unwrap().name.as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            set("server set description A server for the Kim family")
+                .unwrap()
+                .description
+                .as_deref(),
+            Some("A server for the Kim family")
+        );
+        assert_eq!(
+            set("server set accent #1D4ED8").unwrap().accent.as_deref(),
+            Some("#1D4ED8")
+        );
+        assert_eq!(
+            set("server set accent-dark off")
+                .unwrap()
+                .accent_dark
+                .as_deref(),
             Some("")
         );
         assert_eq!(

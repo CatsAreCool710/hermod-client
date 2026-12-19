@@ -4,7 +4,12 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- See what a server says about itself before you sign up, and later under Help > About this server or `server about`: its name, description, sign-ups, languages, location, contact, pages and version, as text.
+
+- Owners set the server's description and the web pages' accent colors in Server settings, next to its name.
+
 - Talk pressed while a conversation checks a change, such as new rules, now waits for the check instead of being refused with "Encryption is still being set up". The app says "Checking a change in NAME. Keep holding to talk, or release to cancel.", and the turn starts when the check is done. Released first, or still checking after five seconds, the press ends.
+
 - Stop refusing a server's key log answers when the server's clock is a fraction of a second ahead. This showed as "an encryption update was not verified" every few minutes, and as contacts waiting for a verified update. The log now says why such a check failed.
 
 - Encryption goes by the server's clock, as measured at login, everywhere: a device clock a second, a minute or an hour off no longer stalls channel restarts, removals or member lists, or breaks setting up encryption.

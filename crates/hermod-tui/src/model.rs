@@ -379,6 +379,9 @@ pub fn pasted(text: &str) -> Pasted {
 pub enum Action {
     /// To the engine, or the program running it.
     Engine(Command),
+    /// Read what the server for this address or domain says about
+    /// itself, and give it to [`Model::about_server`].
+    AboutServer(String),
     /// Log in. Without a password: with the saved login if there is one,
     /// else ask for the password.
     Login {
@@ -617,6 +620,18 @@ impl Model {
     /// Adds to the activity log. Text from the server or other people may
     /// hold control characters that would move the cursor or recolour the
     /// terminal: they are taken out.
+    /// What a server says about itself, one line each: on the sign-up
+    /// form while signing up, else said as any message is.
+    pub fn about_server(&mut self, lines: Vec<String>) {
+        if self.screen == Screen::Login {
+            self.login.message = lines;
+        } else {
+            for line in lines {
+                self.say(line);
+            }
+        }
+    }
+
     pub fn say(&mut self, text: impl AsRef<str>) {
         let follow = self.log_pane.at_end(self.log.len());
         for line in printable(text.as_ref()).lines() {
@@ -1065,7 +1080,17 @@ impl Model {
             return Vec::new();
         }
         if form.field != LoginField::Note {
+            let leaving_address = form.field == LoginField::Address;
             form.step(true);
+            // What the server says about itself, before signing up there.
+            let typed = form.address.text().trim().to_string();
+            if leaving_address
+                && let Some(target) = hermod_core::about::domain_of(&typed)
+                    .filter(|_| typed.contains('@'))
+                    .or_else(|| form.domain.clone())
+            {
+                return vec![Action::AboutServer(target)];
+            }
             return Vec::new();
         }
         let problem = |form: &mut LoginForm, field, text: &str| {
@@ -1802,6 +1827,18 @@ impl Model {
                 self.say(format!("{question} Type yes to go ahead."));
                 self.pending = Some(Pending::Command(Box::new(command)));
                 self.focus = Focus::Command;
+            }
+            Input::AboutServer(named) => {
+                let address = if named.is_empty() {
+                    self.address.clone()
+                } else {
+                    named
+                };
+                if address.is_empty() {
+                    self.say("Name a server, as in server about example.org, or log in first.");
+                } else {
+                    return vec![Action::AboutServer(address)];
+                }
             }
             Input::AdminShow if !self.connected => self.say("Not connected. Type account login."),
             Input::AdminShow => {
@@ -3250,6 +3287,9 @@ mod tests {
             bots: Vec::new(),
             settings: hermod_proto::ServerSettings {
                 name: None,
+                description: None,
+                accent: None,
+                accent_dark: None,
                 signups: hermod_proto::SignupMode::Closed,
                 talk_seconds: 90,
                 voice_quality: hermod_proto::moderation::VoiceQuality::High,
@@ -3444,8 +3484,15 @@ mod tests {
         // Nothing of the code is said.
         assert!(!m.login.message.iter().any(|l| l.contains("abcdefgh")));
         type_text(&mut m, "kim");
-        assert!(enter(&mut m).is_empty());
+        // Leaving the address asks what the server says about itself,
+        // which is shown on the form.
+        assert!(matches!(&enter(&mut m)[..], [Action::AboutServer(d)] if d == "example.org"),);
         assert_eq!(m.login.field, LoginField::Password);
+        m.about_server(vec![
+            "About example.org:".into(),
+            "Name: Example Talk".into(),
+        ]);
+        assert_eq!(m.login.message[1], "Name: Example Talk");
         type_text(&mut m, "secret");
         enter(&mut m);
         type_text(&mut m, "secret");
@@ -3472,6 +3519,28 @@ mod tests {
         assert_eq!(note, "Kim from the book club");
         assert_eq!(server.as_deref(), Some("wss://ptt.example.org/ws"));
         assert!(m.login.password.text().is_empty() && m.login.again.text().is_empty());
+    }
+
+    #[test]
+    fn server_about_reads_the_account_s_server_or_one_named() {
+        let mut m = connected();
+        m.address = "kim@example.org".into();
+        m.focus = Focus::Command;
+        type_text(&mut m, "server about");
+        let a = m.key(key(KeyCode::Enter));
+        assert!(
+            matches!(&a[..], [Action::AboutServer(a)] if a == "kim@example.org"),
+            "{a:?}"
+        );
+        type_text(&mut m, "server about example.net");
+        let a = m.key(key(KeyCode::Enter));
+        assert!(
+            matches!(&a[..], [Action::AboutServer(a)] if a == "example.net"),
+            "{a:?}"
+        );
+        // Said as any message is, away from the sign-up form.
+        m.about_server(vec!["Name: Example Talk".into()]);
+        assert!(m.log.iter().any(|l| l.contains("Example Talk")));
     }
 
     #[test]

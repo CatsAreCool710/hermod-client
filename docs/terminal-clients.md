@@ -103,6 +103,8 @@ hermod-cli account signup --invite
   `hermod-cli login` once it is approved. With `--invite`, it first asks
   "Invite code or link (not shown), or Enter for none". An invite link
   names its server and domain, so a bare name will do for the address.
+  Once it has the address, it says what that server says about itself,
+  as `server about` does, before it asks for the password.
   `account signup` also takes `-a` or `--address`, `-s` or `--server`,
   and `--no-remember`. An invite is never taken on the command line.
 
@@ -177,6 +179,9 @@ them.
   **Confirm password**, **Invite code or link (optional)** and **Note to
   the Admins (optional)**. Enter goes on to the next line, and on the last
   it signs up. With an invite link, a bare name will do for the address.
+  Leaving **Address** shows, above the lines, what that server says about
+  itself, as `server about` does, so you can tell what it is before you
+  sign up.
   The passwords and the invite show as stars. If the account must wait
   for an Admin's approval, it says so and goes back to logging in.
 - **The browser (F3),** for the address typed: it shows a web address and
@@ -797,6 +802,7 @@ these; the invite commands only if the server lets members invite.
 | `server invite list` (or `server invite`) | Lists unused invites. |
 | `server invite revoke ID` (or `server invite withdraw ID`, `server invite remove ID`) | Revokes one. |
 | `server motd` | Says the server's message of the day again. |
+| `server about [DOMAIN]` | Says what your server, or the server for DOMAIN or an address, says about itself, one line each: its name, description, who can sign up, languages, location, contact, how to reach the staff, the number of accounts and blocked servers if it publishes them, its pages and its version. Lines it leaves out are not shown. |
 
 The server's staff are its Moderators, Admins and Owners. Each role may
 do what the roles below it may; `help` lists what yours allows. At login,
@@ -843,6 +849,13 @@ In place of NAME, `server warn`, `suspend`, `unsuspend`, `restrict` and
 `server set` takes these names:
 
 - `name`: the server's name, shown when people log in; `off` for none.
+- `description`: a sentence or two, at most 300 characters, shown on the
+  web pages and before people sign up; `off` for none.
+- `accent` and `accent-dark`: the color of links and buttons on the
+  server's web pages in the light and dark themes, in any CSS form, such
+  as `#1d4ed8`; `off` for Hermod's. The server refuses a color with less
+  than 4.5 to 1 contrast against that theme's background, and says which
+  one it failed against.
 - `signups`: `closed`, `approval` or `open`.
 - `talk-limit`: the talk time limit, as in `90s`, `2m` or `60`.
 - `voice-quality` (or `quality`): the highest voice quality anyone talks
