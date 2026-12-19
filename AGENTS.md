@@ -9,7 +9,8 @@ end-to-end encrypted push-to-talk system, and very experimental.
 - `crates/hermod-core`: the engine every app shares: connection, MLS
   and SFrame, audio, history (SQLCipher), the control socket, links.
 - `crates/hermod-gui`: the desktop app (`hermod`, wxDragon), for
-  Windows and Linux.
+  Windows, macOS (Apple silicon, built and tested only in CI) and Linux.
+  macOS code stays behind `cfg(target_os = "macos")`.
 - `crates/hermod-cli` and `crates/hermod-tui`: the terminal client
   and the terminal UI, Linux only.
 - `crates/hermod-mobile`: the engine for hermod-android through

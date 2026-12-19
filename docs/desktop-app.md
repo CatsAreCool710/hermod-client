@@ -1,6 +1,6 @@
 # The desktop app
 
-`hermod` is the desktop app for Windows and Linux. This guide goes
+`hermod` is the desktop app for Windows, macOS and Linux. This guide goes
 through the login window, then the main window from top to bottom, then
 each menu in the menu bar's order, and then the **Account** and
 **Settings** dialogs, setting by setting.
@@ -8,6 +8,10 @@ each menu in the menu bar's order, and then the **Account** and
 To install it, see [installing and building](install.md). The terminal
 apps, `hermod-cli` and `hermod-tui`, have their own guide:
 [the terminal clients](terminal-clients.md).
+
+Keys and menus are written as on Windows and Linux. On macOS, Ctrl is
+Command and Alt is Option, and a few things are elsewhere: see [on
+macOS](#on-macos).
 
 `hermod -V` prints the version, and `hermod --version` prints the
 version and the build. Neither opens a window. `hermod --quit` closes
@@ -682,6 +686,67 @@ stop talking**, to the selected conversation, and **Quit**. On Windows,
 Windows+B moves to the notification area, Enter on Hermod's icon shows
 the window, and the Applications key opens its menu. On Linux the icon
 has only the menu.
+
+### On macOS
+
+Hermod on macOS is the same app, made to fit the Mac.
+
+**Menus.** **Settings...** (Command+comma), **About Hermod** and **Quit
+Hermod** (Command+Q) are in the **Hermod** menu, the first in the menu
+bar, rather than in **File** and **Help**. The Hermod menu also has
+macOS's own **Hide Hermod** (Command+H).
+
+**Shortcuts.** Every Ctrl shortcut in this guide is Command, and every
+Alt is Option, except these, which macOS keeps for itself:
+
+| On Windows and Linux | On macOS | Why |
+|----------------------|----------|-----|
+| Ctrl+Tab, Ctrl+Shift+Tab: next and previous section | Control+Tab, Control+Shift+Tab | Command+Tab switches apps |
+| Ctrl+Shift+1 to Ctrl+Shift+4: Available, Away, Busy, Invisible | Command+Option+1 to Command+Option+4 | Command+Shift+3 and 4 take screenshots |
+| Ctrl+M: write a message | Command+Option+E | Command+M minimizes the window |
+| Ctrl+W: who is online | Command+Option+O | Command+W closes the window |
+| The Applications key or Shift+F10: a list's menu | VO+Shift+M | |
+
+**Help** > **Keys** (F1) lists the keys as macOS has them, and spoken
+messages name them so. F1, F6 and the other function keys may need the
+Fn key, depending on your keyboard's settings.
+
+**Closing the window** keeps Hermod running, logged in and playing
+voice, as Mac apps do; Hermod says "Hermod keeps running. Click Hermod in
+the Dock to bring the window back." Click Hermod in the Dock, or open it
+again from Applications, and the window comes back. **Hermod** > **Quit
+Hermod** (Command+Q) quits, and so do **Quit** in its Dock menu and
+logging out of macOS.
+
+**The menu bar item.** With **Show Hermod in the menu bar** on, in
+**Settings** > **Window**, Hermod has an item on the right of the menu
+bar, a white H on blue. Its menu has **Show Hermod**, **Talk or stop
+talking**, to the selected conversation, and **Quit**. With VoiceOver,
+VO+M twice moves to the menu bar's items.
+
+**Speech.** Announcements are spoken by VoiceOver, as announcements at
+high priority, while VoiceOver is on. **Speak announcements through
+VoiceOver** (Command+Shift+S) is on to start with when VoiceOver is
+running when Hermod first starts. With VoiceOver off, nothing is spoken
+unless **With VoiceOver off, speak with the system voice** is on, in
+**Settings** > **Speech**.
+
+**The global push-to-talk key** is held with Command and Option, as in
+Command+Option+T, or is F13 to F19 alone. Control+Option is refused, as
+VoiceOver uses it. It needs no permission in **Privacy & Security**.
+
+**The microphone.** Before the first turn, macOS asks whether Hermod may
+use the microphone. If it may not, Hermod says where to allow it:
+**System Settings** > **Privacy & Security** > **Microphone**. See [the
+microphone](install.md#the-microphone).
+
+**Links.** `hermod://` links open Hermod from any app, as soon as it is
+in Applications and has been opened once. If it is running, the link
+goes to it.
+
+**Notifications** come from Hermod in Notification Center. To change how
+they show, or allow them again, use **System Settings** >
+**Notifications** > **Hermod**.
 
 ## The menus
 
@@ -2133,6 +2198,9 @@ page](sounds.md#the-sounds-page-in-the-desktop-app).
 - **Read messages aloud as they arrive**: on to start with. A
   conversation can have its own, in its [conversation
   settings](#conversation-settings).
+- On macOS, the first is **Speak announcements through VoiceOver**, and
+  there is **With VoiceOver off, speak with the system voice**, off to
+  start with. See [on macOS](#on-macos).
 
 ### Notifications
 
@@ -2178,6 +2246,17 @@ notification area, each off to start with, and **Start Hermod when I log
 in to Windows**, or **Start Hermod when I log in** on Linux, off to start
 with. See [the notification area](#the-notification-area).
 
+On macOS, where closing the window always keeps Hermod running, each off
+to start with:
+
+- **Show Hermod in the menu bar**: the [menu bar item](#on-macos).
+- **Start with the window hidden when the login is saved**: Hermod logs
+  in by itself and stays in the Dock; click it there to see the window.
+- **Start Hermod when I log in**: a launch agent,
+  `~/Library/LaunchAgents/Hermod.plist`, which **System Settings** >
+  **General** > **Login Items & Extensions** lists. It starts Hermod
+  where it is now, so move it to Applications first.
+
 ## Verifying a contact
 
 **Conversations** > **Verify contact...** (Ctrl+Shift+V) shows two rows of
@@ -2214,8 +2293,8 @@ it comes, the app says the connection was lost and reconnects by itself.
 - Your address, the server if you gave one, and this computer's
   settings.
 - With **Stay logged in on this computer** on, a device token in the
-  system's credential store: Windows Credential Manager, or the Secret
-  Service on Linux. **File** > **Log out** revokes it.
+  system's credential store: Windows Credential Manager, your login
+  keychain on macOS, or the Secret Service on Linux. **File** > **Log out** revokes it.
 - This device's encryption keys and its history of each conversation,
   encrypted with a key kept in the same credential store. **File** >
   **Log out** deletes them, after asking; closing the window or **Quit**

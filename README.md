@@ -16,16 +16,17 @@ AI help; see [How Hermod is made](#how-hermod-is-made).
 - `crates/hermod-core`: what every client shares: the engine
   (connections, encryption, talking, moderation), audio, saved logins
   and the diagnostic log.
-- `crates/hermod-gui`: the desktop app for Windows and Linux, made with
+- `crates/hermod-gui`: the desktop app for Windows, macOS and Linux, made with
   native controls (wxWidgets, through wxDragon). The program is called `hermod`.
 - `crates/hermod-cli`: the terminal client for Linux, `hermod-cli`.
 - `crates/hermod-tui`: the terminal UI for Linux, a full-screen app,
   `hermod-tui`.
 - `crates/hermod-mobile`: the engine for the Android app
   (hermod-android), made callable from Kotlin with UniFFI.
-- `scripts/`: building and packaging on Windows and Linux, installing
+- `scripts/`: building and packaging on Windows, macOS and Linux, installing
   build dependencies, running the tests.
-- `packaging/`: the Windows installer and the Linux menu entry. The Arch
+- `packaging/`: the Windows installer, the macOS icon and `Info.plist`
+  additions, and the Linux menu entry. The Arch
   packages are in their own repository,
   [hermod-pkgbuilds](https://github.com/CatsAreCool710/hermod-pkgbuilds).
 - `protocol/`: the wire protocol and encryption shared with the server, a

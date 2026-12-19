@@ -490,6 +490,45 @@ The desktop app speaks through your screen reader with
 `hermod.exe`. The installer and the portable copy include them. A copy
 you built has them in `target\release`.
 
+## On macOS
+
+### "Hermod" Not Opened
+
+macOS refuses to open an app that is not notarized until you allow it.
+Choose **Done**, then **Open Anyway** in **System Settings** > **Privacy
+& Security**. It is needed again after each update. See [Open
+Anyway](install.md#opening-it-the-first-time-open-anyway).
+
+### "Hermod may not use the microphone"
+
+Allow it in **System Settings** > **Privacy & Security** >
+**Microphone**. After an update macOS may count the new version as not
+allowed, as its signature changed: turn **Hermod** off and on there. See
+[the microphone](install.md#the-microphone).
+
+### Nothing is spoken
+
+Announcements are spoken by VoiceOver while it is on. With VoiceOver
+off, turn on **With VoiceOver off, speak with the system voice** in
+**Hermod** > **Settings...** > **Speech**. Check that **Speak
+announcements** (Command+Shift+S) is on.
+
+### The window is gone
+
+Closing the window keeps Hermod running. Click Hermod in the Dock to
+bring it back, or choose **Show Hermod** in its menu bar item.
+
+### The copy fails when updating
+
+The Finder cannot replace Hermod while it runs. Quit it with **Hermod** >
+**Quit Hermod** (Command+Q), then copy the new one again.
+
+### No notifications
+
+Check **System Settings** > **Notifications** > **Hermod**, and that
+**Show desktop notifications when Hermod is not in front** is on in
+Hermod's **Settings** > **Notifications**.
+
 ## Links do not open the app
 
 - A portable copy does not register itself for `hermod://` links, so
@@ -500,7 +539,8 @@ you built has them in `target\release`.
   browser or another
   program](desktop-app.md#links-opened-from-a-browser-or-another-program).
 - The desktop app, unless it is a portable copy, makes `hermod://` links
-  open it each time it starts. Run it once. On Linux, the Arch package's
+  open it each time it starts. Run it once. On macOS, the links open
+  Hermod once it is in Applications and has been opened once. On Linux, the Arch package's
   menu entry does it too.
 - A login link works once, for a few minutes. Get a new one.
 
@@ -528,11 +568,13 @@ loses what this computer kept of your conversations, and nothing else.
 ## Logs
 
 Each app keeps a diagnostic log, a file for each day, for a week, in the
-`logs` folder of its data folder:
+`logs` folder of its data folder, or on macOS in the system's folder for
+logs, where the Console app shows them too:
 
 | System | Folder |
 |--------|--------|
 | Windows | `%APPDATA%\Hermod\logs` |
+| macOS | `~/Library/Logs/Hermod` |
 | Linux | `~/.local/share/hermod/logs` |
 | A portable copy | `data\logs` beside the program |
 

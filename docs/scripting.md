@@ -28,6 +28,7 @@ The terminal programs always serve it while they run Hermod themselves.
 | System | Socket |
 |--------|--------|
 | Windows | The named pipe `\\.\pipe\hermod-control-SID`, where SID is your account's security id, such as `S-1-5-21-...` (`whoami /user` shows it). Only you and the system can open it. |
+| macOS | `~/Library/Application Support/Hermod/control.sock`, in Hermod's data folder, which only you can open. If that path is longer than a socket's may be (103 bytes, with a very long user name), it is `control.sock` in a `hermod` folder in your temporary folder (`$TMPDIR`). |
 | Linux | `$XDG_RUNTIME_DIR/hermod/control.sock`, in a folder only you can open. Without `XDG_RUNTIME_DIR`, it is in Hermod's data folder. |
 
 `HERMOD_SOCKET` set to another pipe name or path moves it; set it the
@@ -466,6 +467,26 @@ See [talk commands](terminal-clients.md#talk-commands),
 for binding keys under Wayland. With the systemd user socket enabled, the
 first use starts `hermod-cli daemon` by itself; see [running in the
 background](terminal-clients.md#running-in-the-background).
+
+## From a shell on macOS
+
+The terminal clients are not made for macOS, so a script talks to the
+socket itself. This one, in the Perl that comes with macOS, talks in
+Lobby for three seconds, then stops:
+
+```sh
+perl -MIO::Socket::UNIX -e '
+    my $path = "$ENV{HOME}/Library/Application Support/Hermod/control.sock";
+    my $s = IO::Socket::UNIX->new(Peer => $path)
+        or die "Hermod is not running: $!\n";
+    $s->autoflush(1);
+    # On Ctrl+C too, so the microphone is never left on.
+    $SIG{INT} = sub { print $s qq("TalkStop"\n); exit 1 };
+    print $s qq({"TalkStart":{"kind":"channel","name":"Lobby"}}\n);
+    sleep 3;
+    print $s qq("TalkStop"\n);
+'
+```
 
 ## From PowerShell on Windows
 

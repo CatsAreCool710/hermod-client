@@ -32,12 +32,14 @@ the app's data folder, named after your address, such as
 | System | Folder |
 |--------|--------|
 | Windows | `%APPDATA%\Hermod\keys` |
+| macOS | `~/Library/Application Support/Hermod/keys` |
 | Linux | `~/.local/share/hermod/keys` |
 | A portable copy | `data\keys` beside the program |
 
 The key and history files are encrypted with SQLCipher. The key that
 opens them is kept in the system's credential store (Windows Credential
-Manager, or the Secret Service keyring on Linux), so the files alone, in a
+Manager, your login keychain on macOS, or the Secret Service keyring on
+Linux), so the files alone, in a
 backup or on a disk taken out of the computer, cannot be read.
 
 Where there is no credential store, such as a computer without a desktop,

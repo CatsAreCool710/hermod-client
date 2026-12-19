@@ -5,7 +5,7 @@ voice with talk tones, text messages and missed voice, all end-to-end
 encrypted, on a server that cannot hear or read what is said. This is the
 guide to the apps for computers:
 
-- `hermod`, the desktop app for Windows and Linux;
+- `hermod`, the desktop app for Windows, macOS and Linux;
 - `hermod-cli`, the line-by-line terminal client for Linux;
 - `hermod-tui`, the full-screen terminal app for Linux.
 

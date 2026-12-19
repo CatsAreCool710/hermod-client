@@ -1,7 +1,7 @@
 # Installing and building
 
-Hermod has a desktop app, `hermod`, for Windows and Linux, and two
-terminal clients, `hermod-cli` and `hermod-tui`, for Linux only. This
+Hermod has a desktop app, `hermod`, for Windows, macOS and Linux, and
+two terminal clients, `hermod-cli` and `hermod-tui`, for Linux only. This
 page covers getting each one onto your computer, where each keeps what it
 saves, and building them yourself.
 
@@ -238,6 +238,105 @@ console as well as on a desktop. Without it, they use ALSA directly.
 - The `HERMOD_AUDIO=alsa` environment variable skips OpenAL Soft and
   uses ALSA directly.
 
+## macOS
+
+The download is `hermod-VERSION-macos.dmg`, a disk image holding
+`Hermod.app` and a link to your Applications folder. It is for Macs with
+Apple silicon (M1 and later) and macOS 11 or later. It has no Intel
+build, and the terminal clients are not made for macOS.
+
+Hermod for macOS is not notarized by Apple: it has no Apple developer
+signature, only the ad hoc one every app on Apple silicon needs. So the
+first time it opens, and after each update, macOS refuses to open it
+until you allow it, once, in System Settings. The steps are below. To
+check that a download is the one CI built, compare it with its `.sha256`
+file (`shasum -a 256 hermod-VERSION-macos.dmg`), or check its build
+attestation with `gh attestation verify hermod-VERSION-macos.dmg --repo
+OWNER/hermod-client`, using the repository's owner.
+
+### Installing
+
+1. Open `hermod-VERSION-macos.dmg` from your Downloads folder. A Finder
+   window named **Hermod** opens, holding **Hermod** and **Applications**.
+2. Drag **Hermod** onto **Applications**. With VoiceOver: select
+   **Hermod** and press Command+C, then press Command+Shift+A to open
+   your Applications folder and press Command+V.
+3. Eject the disk image: in the Finder sidebar, or with Command+E while
+   its window is in front.
+
+### Opening it the first time: Open Anyway
+
+1. Open **Hermod** from Applications. macOS says that **"Hermod" Not
+   Opened**, as Apple could not check it for malicious software. Choose
+   **Done**. Do not choose **Move to Trash**.
+2. Open **System Settings** (Apple menu > **System Settings...**) and
+   choose **Privacy & Security** in the sidebar. With VoiceOver: in the
+   sidebar's list, type P to move to it, or use the search field at the
+   top of the sidebar.
+3. In the settings on the right, move down to the **Security** heading.
+   Under it is the text that **"Hermod" was blocked to protect your
+   Mac**, and an **Open Anyway** button beside it. With VoiceOver, press
+   VO+Command+H to move by heading to **Security**, then VO+Right Arrow
+   to the button. It is there for about an hour after you tried to open
+   Hermod; if it is not there, open Hermod once more and come back.
+4. Choose **Open Anyway**, then confirm with your login password or
+   Touch ID.
+5. macOS asks once more whether to open Hermod. Choose **Open Anyway**.
+
+Hermod opens, and from then on it opens like any other app until the
+next update. If you use the terminal, `xattr -dr com.apple.quarantine
+/Applications/Hermod.app` before the first opening does the same.
+
+### The microphone
+
+The first time you talk, macOS asks whether Hermod may use the
+microphone: **"Hermod" would like to access the microphone.** Choose
+**Allow**. Hermod says "macOS asks whether Hermod may use the microphone.
+Allow it, then talk again." and does not start that turn, so talk again
+once you have answered.
+
+If you chose **Don't Allow**, Hermod says "Hermod may not use the
+microphone. Allow it in System Settings > Privacy & Security >
+Microphone, then talk again." when you talk. Turn **Hermod** on there.
+
+Because the app's signature is new with each build, macOS may ask again
+after an update, or count the new version as not allowed. If talking
+stops working after an update, open **System Settings** > **Privacy &
+Security** > **Microphone** and turn **Hermod** off and on again.
+
+### Updating on macOS
+
+1. Quit Hermod: **Hermod** > **Quit Hermod** (Command+Q). Closing the
+   window is not enough, as Hermod keeps running.
+2. Open the new disk image and copy **Hermod** into Applications as when
+   installing. When the Finder asks, choose **Replace**. If the Finder
+   says the item is in use, Hermod is still running: quit it first.
+3. Open Hermod, and allow it again as in [Open
+   Anyway](#opening-it-the-first-time-open-anyway).
+
+Your settings, keys, history and saved login are not in the app, so an
+update keeps them.
+
+### Uninstalling on macOS
+
+Quit Hermod and move it from Applications to the Trash. Your data stays,
+so installing again picks up where you left off. To remove it too,
+delete `~/Library/Application Support/Hermod` and `~/Library/Logs/Hermod`,
+and in the Keychain Access app delete the **Hermod** entries of your
+login keychain. If **Start Hermod when I log in** was on, turn it off
+before uninstalling, or delete `~/Library/LaunchAgents/Hermod.plist`.
+
+### Where things are saved on macOS
+
+| What | Where |
+|------|-------|
+| The program | `/Applications/Hermod.app` |
+| Settings, encryption keys and history (`keys`), and sound packs | `~/Library/Application Support/Hermod` |
+| Logs and crash reports | `~/Library/Logs/Hermod` |
+| The saved login, and the key that encrypts the key and history files | Your login keychain, as **Hermod** entries |
+| The control socket | `~/Library/Application Support/Hermod/control.sock` |
+| Starting at login | `~/Library/LaunchAgents/Hermod.plist` |
+
 ## Building from source
 
 The protocol is a git submodule, so clone with it:
@@ -252,8 +351,8 @@ clone made without `--recursive`, run `git submodule update --init`.
 You need Rust 1.95 or newer.
 
 The apps keep each account's keys and history in database files encrypted
-with SQLCipher. On Windows, building SQLCipher compiles OpenSSL from
-source. On Linux, it uses the system's OpenSSL.
+with SQLCipher. On Windows and macOS, building SQLCipher compiles OpenSSL
+from source. On Linux, it uses the system's OpenSSL.
 
 ### On Windows
 
@@ -347,6 +446,33 @@ scripts\package-windows.ps1
 It builds the release app, then writes the installer and the portable zip
 to `dist\`. `-SkipBuild` packs the release build that is already there
 instead of building it again.
+
+### On macOS
+
+On a Mac with Apple silicon, you need Xcode's command line tools
+(`xcode-select --install`), which bring the compiler, Perl and make that
+SQLCipher's OpenSSL needs, and CMake for wxWidgets (`brew install cmake`,
+for one). Then:
+
+```sh
+cargo build --release -p hermod-gui
+```
+
+The program is `target/release/hermod`. Started on its own, outside an
+app bundle, macOS has no microphone description for it and may stop it
+when it first records: make the bundle below and open that instead.
+
+### Making the macOS download
+
+With cargo-bundle installed (`cargo install cargo-bundle --locked`):
+
+```sh
+scripts/package-macos.sh
+```
+
+It builds the release app, makes `Hermod.app` with its icon and
+`Info.plist`, signs it ad hoc, and writes `hermod-VERSION-macos.dmg` and
+its `.sha256` to `dist/`.
 
 ### On Linux
 

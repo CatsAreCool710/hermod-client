@@ -133,6 +133,7 @@ itself is never saved.
 Where it is saved:
 
 - on Windows, in Windows Credential Manager;
+- on macOS, in your login keychain, as a **Hermod** entry;
 - on Linux, in the Secret Service keyring, such as GNOME Keyring or
   KWallet, when one is running, or else in a file only you can read, in
   `~/.local/share/hermod/tokens/`;
@@ -242,7 +243,9 @@ shell's command line either.
 ### Opening a link in the desktop app
 
 - An installed copy opens `hermod://` links from your browser and other
-  programs. If the app is already running, the link goes to it.
+  programs. If the app is already running, the link goes to it. On
+  macOS, Hermod takes them once it is in Applications and has been
+  opened once.
 - A portable copy does not register itself for `hermod://` links, so
   nothing opens it when you follow one. If an installed copy has
   registered itself on the computer, a link you follow opens that copy
