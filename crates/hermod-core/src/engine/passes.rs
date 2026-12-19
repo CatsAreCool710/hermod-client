@@ -65,8 +65,9 @@ pub(super) struct Passes {
     /// Guests whose passes ended: the address, when this device heard,
     /// and when the guest signed for the pass. Taken out of the group.
     ended: Vec<(String, Instant, u64)>,
-    /// The end of this account's own pass, as last said to the user.
-    said_until: Option<u64>,
+    /// The display clock belongs to the host. Keep the actual signed
+    /// admission alongside it so a promotion cannot match a later pass.
+    said_pass: Option<GuestInfo>,
     /// The user was told this account is a Listener here.
     said_listener: bool,
 }
@@ -183,6 +184,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             match rooms.last().and_then(|r| self.kept.moved_from.get(r)) {
                 Some(old) if !rooms.contains(old) => rooms.push(old.clone()),
                 _ => break,
+            }
+        }
+        if let Some(floor) = self.vault.room_floors.get(id) {
+            for previous in &floor.origins {
+                if rooms.len() >= ROOMS_BACK {
+                    break;
+                }
+                if !rooms.contains(previous) {
+                    rooms.push(previous.clone())
+                }
             }
         }
         rooms
@@ -345,26 +356,67 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let mine = guests
             .iter()
             .find(|g| same_address(&g.address, &self.address))
-            .map(|g| g.until);
+            .cloned();
         let p = self.passes.entry(id.to_string()).or_default();
         // Someone back with a new pass is not one whose pass ended.
         p.ended
             .retain(|(a, ..)| !guests.iter().any(|g| same_address(&g.address, a)));
-        let said = std::mem::replace(&mut p.said_until, mine);
+        let said = p.said_pass.as_ref().map(|g| g.until);
+        let until = mine.as_ref().map(|g| g.until);
+        if mine.is_some() {
+            p.said_pass = mine;
+        }
         p.guests = guests;
         let shown = channel_words(&name);
-        match (said, mine) {
+        match (said, until) {
             (was, Some(until)) if was != Some(until) => {
                 self.say(guest_pass_words(&shown, until));
             }
-            (Some(_), None) => self.say(format!(
-                "You are now a member of {shown}: your guest pass no longer ends."
-            )),
+            (Some(_), None) => self.kept_guest_ready(id),
             _ => {}
         }
         self.listener_told(id);
         // The lists say how this account stands in each channel.
         self.lists_changed();
+    }
+
+    /// A pass can disappear before the signed policy and membership
+    /// checks arrive. Announce the promotion once it can be used.
+    pub(super) fn kept_guest_ready(&mut self, id: &str) {
+        let Some(p) = self.passes.get(id) else { return };
+        let Some(pass) = p.said_pass.as_ref() else {
+            return;
+        };
+        if self.guest_until(id, &self.address).is_some()
+            || !self.room_clean(id)
+            || !self.keys.is_ready(id)
+        {
+            return;
+        }
+        let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| &r.conversation) else {
+            return;
+        };
+        let rules = self.channel_rules(id);
+        if !self.is_admin_of(name)
+            && !self.kept.joins.get(id).is_some_and(|joins| {
+                joins.iter().any(|a| {
+                    a.is_guest()
+                        && *a == pass.accept
+                        && same_address(&a.address, &self.address)
+                        && rules
+                            .as_ref()
+                            .is_some_and(|policy| policy.keeps(&a.address, a.at))
+                        && signed_in(a, &self.rooms_back(id), &self.signing_keys(&self.address))
+                })
+            })
+        {
+            return;
+        }
+        let shown = channel_words(name);
+        self.passes.get_mut(id).unwrap().said_pass = None;
+        self.say(format!(
+            "You are now a member of {shown}: your guest pass no longer ends."
+        ));
     }
 
     /// Says so when this account became a Listener in channel `id`, or
@@ -375,7 +427,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         let now = self.listens_only(id);
         let said = self.passes.get(id).is_some_and(|p| p.said_listener);
-        if now == said {
+        if now == said || (!now && (!self.keys.is_ready(id) || !self.room_clean(id))) {
             return;
         }
         self.passes.entry(id.to_string()).or_default().said_listener = now;

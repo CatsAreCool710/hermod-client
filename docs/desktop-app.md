@@ -807,8 +807,8 @@ Every shortcut works from anywhere in the main window. **Help** >
     with an invite can join, and the server does not know its name.
     **Public**: anyone finds it by its name and joins, people on other
     servers too. **Local**: anyone on your server finds it by its name and
-    joins, and it stays on your server. Only the server's staff create
-    public and local channels, unless its Owners let everyone. Each choice
+    joins, and it stays on your server. Only server Admins and Owners
+    create public and local channels. A channel keeps its kind. Each choice
     says the most members such a channel takes as a server starts: 100
     for an invite-only channel and 1,000 for the others. Once the server
     has said, each choice ends with how many channels of that kind you
@@ -899,13 +899,17 @@ Every shortcut works from anywhere in the main window. **Help** >
     it, as nobody is left to let anyone in. It asks "Leave and delete
     Den?" first.
   - You are an Owner and nobody else is in a public or local channel:
-    **Leave it**, which keeps it for others to find, or **Delete
-    channel**.
-  - You are its only Owner and others are in it: **Make someone else the
-    Owner, then leave**, then a list of who is in it, or **Delete
-    channel**. Leaving alone is not offered, so a channel never loses its
-    last Owner. You stay on its staff list until its new Owner takes you
-    off in **Channel settings...**, as nobody can sign themself off it. Removing a contact closes your conversation with them for
+    **Disconnect** to stop listening and keep your membership, or
+    **Delete channel** to close it for everyone. You can reconnect
+    without joining again.
+  - If you are the only Owner and other members remain, you can
+    **Offer ownership and stay until they accept** or **Delete
+    channel**. Only a member on this server with a device in the
+    channel can accept. You can also name a successor for when your
+    account closes or clear that choice. A successor has to accept
+    and remain in the channel.
+
+  Removing a contact closes your conversation with them for
   both of you. Removing Echo takes it off every device until a contact
   named echo is added again.
 - **Verify contact...** (Ctrl+Shift+V): shows the safety words to compare
@@ -1071,7 +1075,7 @@ between, and the tabs have the focus when it opens:
 - **Joining and servers** (Admins): **Who can invite...** and
   **Requests to join...** for an invite-only channel, and the servers
   it takes people from.
-- **Owner** (Owners): making it public or invite-only, opening it to
+- **Owner** (Owners) can open the channel to
   other servers, the public list, and **Delete channel...**.
 
 The dialog can be made larger.
@@ -1158,8 +1162,6 @@ the buttons, each for the level named and those above it:
   list. Admins change Moderators only.
 - **Remove from staff...** (Admins): takes the selected person off the
   staff, after asking; they stay a member.
-- **Make invite-only...** or **Make public...** (Owners): changes who can
-  join. The channel's key changes either way.
 - **Open to other servers...** (Owners): only in a channel that is on
   your server only. Asks first: "Opening General to other servers moves
   it to #General@example.org. Old links stop working." The channel moves
@@ -1582,8 +1584,8 @@ to join it, and its Admins can let you in."
 ##### Putting an invite-only channel on the list
 
 Only an Owner of the channel can, and only on the channel's own server.
-The server allows it for the accounts that may create public channels
-there: only the server's staff, on a server as it starts. Otherwise the
+On a new server only staff can list a private channel they own.
+Owners can change who can list one. Otherwise the
 app says "Only server staff can put a channel on this server's public
 list." or "Nobody can put a channel on this server's public list."
 
@@ -1616,7 +1618,7 @@ the description. **Channel > Channel settings... > Take off the public
 list...** asks "Take General off the public list? Requests to
 join it that wait are dropped." and then says "General is off
 example.org's public list. Requests to join it that waited are
-dropped." A channel also leaves the list when it is made public or
+dropped." A channel also leaves the list when it is
 deleted. It stays on the list when its key changes. The people who run
 the server can take a channel off the list.
 
@@ -1657,13 +1659,9 @@ again.
 
 #### When a channel's key changes
 
-A channel's key changes when an Owner makes it invite-only or public,
-and when an Admin or Owner bans someone from an invite-only channel or
-uses **Kick and change key...** there. The app says "Lobby is
-invite-only now: the channel has a new key, and others need an
-invite.", "Lobby is public now: anyone on the server can find and join
-it by name." or "Lobby changed its key, so anyone shut out cannot
-rejoin with the old one."
+A private channel's key changes when an Admin or Owner bans someone
+or uses **Kick and change key...** there. The app says "Lobby changed
+its key, so anyone shut out cannot rejoin with the old one."
 
 The encryption of the channel then starts again, and the app of each
 person in the channel joins it again by itself. This takes a few
@@ -1759,7 +1757,11 @@ See also [server staff](channels-and-staff.md#server-staff).
   **Suspend...** or **End the suspension**, **Keep out of public
   channels...** or **Let back into public channels**, **Disable...** or
   **Enable...**, **Make local to this server...** or **Let reach other
-  servers again**, and **Remove the bot label...** for a bot. An Owner's
+  servers again**, and **Remove the bot label...** for a bot.
+  **Close account permanently...** shows the account name and asks
+  for confirmation. Private channels pass to an eligible successor
+  who accepted or close. If the account is suspended, they all close.
+  An Owner's
   account, and your own, are not acted on from here. See [acting on an
   account](reporting.md#acting-on-an-account).
 - **Invite someone to this server...** (Admins): creates an invite link
@@ -1848,13 +1850,11 @@ says otherwise.
 - **Days before a device that stayed away is removed from
   conversations** (`idle-days`): 90 to start with, from 30 to 365. A
   device comes back by itself when it is used again.
-- **Who can create public channels** (`public-channels`): **Everyone**,
+- **Who can list private channels in the public directory** (`public-channels`): **Everyone**,
   **The server's staff: Moderators, Admins and Owners** (to start with),
   **The server's Admins and Owners, not its Moderators**, or **Nobody**.
 - **Who can create invite-only channels** (`private-channels`): the same
   choices; **Everyone** to start with.
-- **Most public channels one account can have (0 for no limit; staff
-  have none)** (`channels-per-account`): 0 to start with.
 - **Most invite-only channels one account can have (0 for no limit; staff
   have none)** (`private-channels-per-account`): 25 to start with.
 - **Most members of a public channel (0 for no limit)**
@@ -1969,6 +1969,11 @@ for the server's Admins and Owners.
 
 ### Security
 
+- **Review deleting my account...** lists the channels you still
+  need to hand over, leave to other Owners or delete. Finish those
+  steps, then choose it again. The final question asks whether to
+  delete your account on every device. **Cancel account deletion**
+  ends the review. It leaves completed channel changes in effect.
 - **Change password...**: asks for your current password and the new one
   twice, all hidden. This device stays logged in; your other devices and
   browsers are logged out. The app then says "Password changed. Your

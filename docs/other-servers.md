@@ -352,11 +352,9 @@ allows:
   history, the voice quality and the welcome message;
 - take over from whoever is talking, nudge the whole channel and delete
   someone else's message or voice message for everyone;
-- as an Owner, choose the staff, make the channel invite-only or public,
-  and delete it.
+- for Owners on the channel's own server, choose the staff and delete the channel.
 
-The channel stays on the server that hosts it. When an Owner on another
-server makes it invite-only or public again, it gets its new key there.
+A channel stays on its home server and keeps its kind when its key changes.
 The apps of people on every server then join it again, and a message
 written in those seconds waits for them: see
 [when a channel's key changes](desktop-app.md#when-a-channels-key-changes).
@@ -478,8 +476,10 @@ at a time.
 - The talk time limit is the one of the server that hosts the
   conversation, or the channel's own.
 - Voice between two servers goes over a voice link of its own, which
-  needs QUIC on both servers and UDP between them. Messages do not need
-  it. When your server has no voice link to the server that hosts the
+  needs QUIC on both servers and UDP between them. The live link
+  carries the request to talk and the answer. A background check for
+  a contact acceptance leaves that request alone. Messages do not need
+  the voice link. When your server has no voice link to the server that hosts the
   conversation, pressing the push-to-talk key plays the busy sound and
   the app says "Cannot talk: the voice link to example.org is not open."
   You also hear nothing live from that server until the link is open.
@@ -558,12 +558,7 @@ server. It is encrypted when it goes, not before.
   it, write it again.
 - If a channel changes its key while your message waits, the message
   goes to the channel as it is then, and only to the people still in
-  it. If the channel was invite-only when you wrote and is made public
-  meanwhile, the message is not sent: you wrote it for the people of an
-  invite-only channel. The app plays the busy sound and says "Not sent:
-  #Lobby@example.org was invite-only when you wrote, and is public now.
-  Your message to #Lobby@example.org stayed here." To send it to the
-  public channel, write it again.
+  it.
 - To stop a waiting message from going, delete it from the history:
   **Delete from this computer** in the desktop app, `history delete N`
   in the terminal clients. The desktop app does not offer **Delete for
@@ -573,9 +568,15 @@ server. It is encrypted when it goes, not before.
   app is connected and the conversation is back, if less than one hour
   passed since you wrote it.
 
-There is no setting for this. Messages wait when the server that hosts
-the conversation does not answer, and for a few seconds after a channel
-changed its key: see
+While your device checks a membership change, incoming messages may
+also have to wait. It keeps up to 200 encrypted messages in memory
+across all conversations for up to five minutes. They open after the
+group is verified. Disconnecting clears the wait. Beyond these limits,
+catch-up depends on the conversation’s history settings.
+
+There is no setting for this. Outgoing messages wait during membership
+checks, when the server that hosts the conversation does not answer,
+and for a few seconds after a channel changed its key. See
 [when a channel's key changes](desktop-app.md#when-a-channels-key-changes).
 When your own server cannot be reached, the app is disconnected and
 says so, and nothing can be written.
@@ -952,9 +953,9 @@ A local account:
   or an invite from one;
 - cannot join a channel on another server, or look at another server's
   public list;
-- cannot be in a channel that other servers can reach, on its own
-  server either. That is every channel written with `#`. It cannot
-  create one or open one to other servers;
+- cannot use a channel that other servers can reach, even on its
+  own server. That includes every channel written with `#`. It
+  cannot create one or open one to other servers.
 - has its contacts on its own server and its channels on its own server
   only, written with `&`, as before.
 
@@ -977,13 +978,11 @@ When you make the account local:
   reachable: your account is local to this server". You cannot talk or
   write to them, and they see you as not there. What they send while
   the account is local does not reach you.
-- If you are in channels that other servers can reach, the app names
-  them and asks first, as in "Making this account local to example.org
-  leaves 2 channels: General and Lobby. Other servers can reach them,
-  and a local account cannot be in them. Your contacts on other servers
-  stay in your list and cannot be reached. Leave and make the account
-  local?" On yes it leaves them, says "Left General and Lobby.", and
-  makes the account local. On no, nothing changes.
+- Review the channels that other servers can reach. You keep ownership
+  and membership of channels you own. They stay on your list, out of
+  reach until you turn off the restriction. You leave the other channels
+  in the review and need to join again to return. Channels only on this
+  server stay available. Cancel to leave everything as it is.
 - The app says "This account is local to example.org. Your contacts on
   other servers stay in your list and cannot be reached."
 - In the desktop app, the **Public channels** section of the sidebar is

@@ -2195,6 +2195,9 @@ pub(crate) fn on_event(
                 say(line);
             }
         }
+        // A numbered decision supersedes a pending yes or no question.
+        Event::OwnershipOffered { .. } | Event::StaffClosure { .. }
+        | Event::AccountReview { .. } | Event::EraseCopy { .. } => state.lock().confirm = None,
         // The engine asks before going on: it goes when the next line
         // typed is yes. Run for one command, --yes answers instead.
         Event::Confirm { question, command } => {

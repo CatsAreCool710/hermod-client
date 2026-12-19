@@ -61,6 +61,7 @@ async fn nothing_secret_is_logged_even_at_trace() {
 
     // Over the WebSocket, whose library would print every message.
     let mut server = start_server_logging("example.org", false, false, "", "trace", true).await;
+    server.run(&["user", "make-admin", "Kim"], "");
     assert!(!hermod_core::audio_settings::get().deafened);
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("kim.db");

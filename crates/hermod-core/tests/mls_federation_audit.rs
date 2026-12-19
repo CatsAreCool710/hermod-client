@@ -64,23 +64,20 @@ async fn within(
     }
 }
 
-/// A device on a server that follows a channel joins its group while
-/// someone talks there. The hub sets a joiner's change aside until the
-/// talk ends, in memory. The hub stops before that (a crash, a restart
-/// for an update) and comes back. The device's own server stays up, so
-/// the device keeps its connection: it is told the hub is out of reach,
-/// then that it is back, and opens the channel again.
-///
-/// The device gives up the change it sent when it hears the hub is out
-/// of reach, and comes into the group once the hub is back.
+/// A device on a follower sends a self-join while a member talks.
+/// Its submission is lost just before the host restarts. The follower
+/// stays up, so the device must discard that draft and open again
+/// without waiting forever for a reply to the original submission.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_join_held_by_a_hub_that_restarts_is_not_waited_on_forever() {
+async fn a_join_lost_when_a_hub_restarts_is_not_waited_on_forever() {
     let mut servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let dir = tempfile::tempdir().unwrap();
     let sam_store = dir.path().join("sam.db");
     let kim_store = dir.path().join("kim.db");
     let mut sam = Client::with_keys(&servers[0], "Sam", &sam_store).await;
-    let mut kim = Client::with_keys(&servers[1], "Kim", &kim_store).await;
+    let link = RogueHub::before(&servers[1]).await;
+    let mut kim = Client::with_keys(&link.addr, "Kim", &kim_store).await;
     let here = Target::Channel("Lobby".into());
     let there = Target::Channel(chan("Lobby", ORG));
     sam.send(Command::CreateChannel("#Lobby".into()));
@@ -91,21 +88,29 @@ async fn a_join_held_by_a_hub_that_restarts_is_not_waited_on_forever() {
     sam.wait(|e| matches!(e, Event::Talking { on: true, .. }))
         .await;
 
-    // Kim adds the channel. Her device fetches the group and sends the
-    // change that brings it in, which the hub sets aside.
+    // A live talk is no longer a queue for self-joins. Lose the
+    // actual submission and prove it was made before the outage.
+    link.drops_changes_of(Some("Kim"));
     kim.send(Command::AddChannel(chan("lobby", ORG)));
     kim.wait_say(&format!("Added Lobby on {ORG}")).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while link.dropped() == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no self-join was dropped"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!kim.earlier().iter().any(|e| e.contains("Secured")));
     let (early, _) = within(&mut kim, Duration::from_secs(4), |e| {
         *e == Event::Secured(there.clone())
     })
     .await;
-    assert!(
-        !early,
-        "the hub let Kim in while Sam talked: nothing was held"
-    );
+    assert!(!early, "Kim entered without an accepted self-join");
 
     // The hub stops and starts again. Sam's own app logs in again.
     servers[0].kill();
+    link.drops_changes_of(None);
     tokio::time::sleep(Duration::from_secs(1)).await;
     servers[0].start_again().await;
     sam.send(Command::Quit);
@@ -143,6 +148,7 @@ async fn a_join_held_by_a_hub_that_restarts_is_not_waited_on_forever() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_ban_while_the_banned_accounts_server_is_down_holds_when_it_returns() {
     let mut servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let dir = tempfile::tempdir().unwrap();
     let kim_store = dir.path().join("kim.db");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
@@ -217,13 +223,13 @@ async fn a_ban_while_the_banned_accounts_server_is_down_holds_when_it_returns() 
     );
 }
 
-/// Two members on different servers take the same third member out at
-/// once, as every member's device does when the rules ban someone. The
-/// hub takes the first change for the epoch and turns the other away.
+/// A hub proposes the ban once. Both servers' members write while
+/// the removal is pending and must converge on the accepted epoch.
 /// Nobody is told the group split, and everyone reads everyone.
 #[tokio::test(flavor = "multi_thread")]
-async fn members_on_two_servers_who_take_someone_out_at_once_stay_in_one_group() {
+async fn members_on_two_servers_follow_one_proposed_removal() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[1], "Bo").await;
@@ -279,6 +285,7 @@ async fn members_on_two_servers_who_take_someone_out_at_once_stay_in_one_group()
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_sealed_before_a_change_reached_the_device_is_sealed_again() {
     let server = start_server().await;
+    server.run(&["user", "make-admin", "Kim"], "");
     let hub = RogueHub::before(&server).await;
     let mut kim = Client::logged_in(&hub.addr, "Kim").await;
     let mut sam = Client::logged_in(&hub.addr, "Sam").await;
@@ -327,6 +334,7 @@ async fn a_message_sealed_before_a_change_reached_the_device_is_sealed_again() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_the_server_never_answers_is_given_up_on() {
     let server = start_server().await;
+    server.run(&["user", "make-admin", "Sam"], "");
     let hub = RogueHub::before(&server).await;
     let mut sam = Client::logged_in(&hub.addr, "Sam").await;
     let mut kim = Client::logged_in(&hub.addr, "Kim").await;
@@ -358,9 +366,9 @@ async fn a_change_the_server_never_answers_is_given_up_on() {
         .await;
 }
 
-/// The group changes while Kim talks: Rae bans Bo, and a device that
-/// has the new rules takes him out. Kim's device takes the change in at once and seals what
-/// follows in the new epoch, while the change reaches Sam's device a
+/// Rae bans Bo while Kim talks. The pause ends that grant. After
+/// Bo is removed, Kim presses again. The new grant lets her send
+/// in the new epoch, while the change reaches Sam's device a
 /// second late, as it can over federation, where audio and changes come
 /// different ways. Sam's device keeps those frames and opens them once
 /// the change is in: none is lost as audio it cannot decrypt.
@@ -398,14 +406,34 @@ async fn audio_sealed_in_the_next_epoch_waits_for_the_change() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // Kim's device has taken the change in; what she says now is sealed
-    // in the new epoch, and reaches Sam's device before the change does.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The old permit stops. A delayed answer cannot start another
+    // stream. Only a new press after the verified removal can do so.
+    kim.wait_all(&[
+        &|e| *e == talking(false, &lobby),
+        &|e| matches!(e,Event::Say(t) if t.contains("Bo left Lobby")),
+    ])
+    .await;
+    sam.wait_say(
+        "Kim stopped: Sending is paused until the room's devices finish updating its keys.",
+    )
+    .await;
+    kim.send(Command::TalkStop);
     let before = frames_played(&sam);
+    kim.send(Command::TalkStart(lobby.clone()));
+    kim.wait(|e| *e == talking(true, &lobby)).await;
     kim.say_longer(5);
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    while hub.frames_before_commit() < 5 {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "new audio did not reach the listener"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(frames_played(&sam), before, "played unverified audio");
     hub.lets_commits_go();
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    sam.wait_say("Kim talking in Lobby").await;
+    wait_frames_past(&sam, before + 4).await;
     kim.send(Command::TalkStop);
     sam.wait_say("Kim done").await;
     assert!(

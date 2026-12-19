@@ -13,6 +13,7 @@ hermod-build = { path = "../../protocol/crates/hermod-build" }
 [dependencies]
 hermod-proto = { path = "../../protocol/crates/hermod-proto" }
 hermod-e2ee = { path = "../../protocol/crates/hermod-e2ee" }
+hermod-mls = { path = "../../protocol/crates/hermod-mls" }
 hermod-opaque = { path = "../../protocol/crates/hermod-opaque" }
 crossbeam-queue = "0.3.14"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
@@ -70,6 +71,7 @@ unicode-segmentation = "1.14.0"
 strum = { version = "0.28.0", features = ["derive"] }
 
 [dev-dependencies]
+ed25519-dalek = "2.2.0"
 # A certificate for the QUIC server in transport.rs's tests.
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["form"] }

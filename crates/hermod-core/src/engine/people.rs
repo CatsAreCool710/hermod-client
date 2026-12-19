@@ -166,10 +166,6 @@ pub(super) fn prefs_key(target: &Target, address: impl FnOnce(&str) -> String) -
 pub(super) struct Kept {
     #[serde(default)]
     profiles: BTreeMap<String, KnownProfile>,
-    /// For each invite-only conversation, the accounts in it when this
-    /// account last spoke there (or first joined it).
-    #[serde(default)]
-    spoke: BTreeMap<String, BTreeSet<String>>,
     /// For each invite-only conversation, the members whose keys changed
     /// since this account last spoke there.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -204,7 +200,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default();
         self.profiles = kept.profiles.into_iter().collect();
-        self.spoke = kept.spoke.into_iter().collect();
         self.keys_changed_in = kept.changed.into_iter().collect();
         self.local_pins = kept.pins.into_iter().collect();
         self.local_sort = kept.sort;
@@ -223,11 +218,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 .profiles
                 .iter()
                 .map(|(a, p)| (a.clone(), p.clone()))
-                .collect(),
-            spoke: self
-                .spoke
-                .iter()
-                .map(|(r, s)| (r.clone(), s.clone()))
                 .collect(),
             changed: self
                 .keys_changed_in
@@ -622,13 +612,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if before.as_ref() != Some(&now) {
             self.lists_changed();
         }
-        // Nobody to compare with until spoken there: the first group seen.
-        if !self.spoke.contains_key(id) && matches!(conversation, Target::Channel(_)) {
-            let listeners: BTreeSet<String> =
-                self.listeners(id).into_iter().map(|l| l.address).collect();
-            self.spoke.insert(id.to_string(), listeners);
-            self.people_changed = true;
-        }
         match (&conversation, before) {
             (Target::Channel(name), Some(before)) if !first => {
                 let (joined, left) = audience::changes(&before, &now);
@@ -642,9 +625,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 for a in joined {
                     let who = self.display(&a);
                     self.say(format!("{who} joined {name}."));
-                }
-                if !left.is_empty() {
-                    self.note_removals_why(id);
                 }
                 for a in left {
                     let who = self.display(&a);
@@ -691,53 +671,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
-    /// Before talking in an invite-only conversation: the accounts that
-    /// joined since this account last spoke there and are not verified
-    /// contacts, by address. Telling the user counts as seeing them: the
-    /// next press talks.
-    /// Who joined `id` since this account last spoke there and is not
-    /// verified. With `go_ahead`, the next turn goes on past them: they
-    /// count as there when it last spoke.
-    pub(super) fn unverified_newcomers(&mut self, id: &str, go_ahead: bool) -> Vec<String> {
-        let private = match self.rooms.get(id).map(|r| r.conversation.clone()) {
-            Some(Target::Channel(name)) => self.is_private(&name),
-            _ => false,
-        };
-        if !private {
-            return Vec::new();
-        }
-        let now: BTreeSet<String> = self.listeners(id).into_iter().map(|l| l.address).collect();
-        let Some(before) = self.spoke.get(id) else {
-            return Vec::new();
-        };
-        let new: Vec<String> = now
-            .difference(before)
-            .filter(|a| {
-                !self.member_verified(a)
-                    && !self
-                        .vault
-                        .contacts
-                        .iter()
-                        .any(|c| c.verified && self.contact_address(&c.name) == **a)
-            })
-            .cloned()
-            .collect();
-        if !new.is_empty() && go_ahead {
-            self.spoke.insert(id.to_string(), now);
-            self.people_changed = true;
-        }
-        new
-    }
-
-    /// This account spoke in a room: who is there now is what later
-    /// newcomers are told against.
+    /// Key changes have their own explicit check. Newcomers have
+    /// already passed automatic admission before a floor request.
     pub(super) fn spoke_in(&mut self, id: &str) {
-        let now: BTreeSet<String> = self.listeners(id).into_iter().map(|l| l.address).collect();
         if self.keys_changed_in.remove(id).is_some() {
-            self.people_changed = true;
-        }
-        if self.spoke.get(id) != Some(&now) {
-            self.spoke.insert(id.to_string(), now);
             self.people_changed = true;
         }
     }

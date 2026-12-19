@@ -1557,7 +1557,15 @@ mod tests {
             Some("moderator")
         );
         assert_eq!(
-            admin_request_needs(r#"{"action":"block_name","name":"Help"}"#.into()).as_deref(),
+            admin_request_needs(r#"{"action":"block_name","name":"Help"}"#.into()),
+            None
+        );
+        let request = hermod_proto::AdminRequest::BlockName {
+            deletion: hermod_proto::binding::Id::fresh(),
+            operation: hermod_proto::binding::Id::fresh(),
+        };
+        assert_eq!(
+            admin_request_needs(serde_json::to_string(&request).unwrap()).as_deref(),
             Some("admin")
         );
         assert_eq!(
@@ -1773,13 +1781,15 @@ mod tests {
             members: 3,
             members_most: None,
             online: 1,
-            suspended: false,
+            suspensions: Vec::new(),
+            joins_locked: false,
+            delisted: false,
         }]));
         assert_eq!(
             channels,
             serde_json::json!({"ServerChannels": [{
                 "reference":"AAAAAAAAAAAAAAAAAAAAAA", "revision":2, "name":"Lobby", "created_at": 5, "owners": ["kim@example.org"],
-                "members": 3, "online": 1
+                "members": 3, "online": 1, "suspensions": [], "joins_locked": false, "delisted": false
             }]})
         );
         let staff = json(&Event::ChannelStaff {

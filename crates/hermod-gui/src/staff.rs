@@ -34,38 +34,43 @@ pub(crate) fn level_words(channel: &str, level: Level) -> String {
             "You are a Moderator of {channel}: you can kick people, delete messages and interrupt whoever is talking. Its Admins and Owners do the rest."
         ),
         Level::Admin => format!(
-            "You are an Admin of {channel}: you can also ban people, change its settings and choose its Moderators. Only its Owners choose Admins and Owners, make it invite-only or public, or delete it."
+            "You are an Admin of {channel}: you can also ban people, change its settings and choose its Moderators. Only its Owners choose Admins and Owners or delete it."
         ),
         Level::Owner => format!(
-            "You are an Owner of {channel}: you can do everything, including choosing its Admins and Owners, making it invite-only or public, and deleting it."
+            "You are an Owner of {channel}: you can do everything, including choosing its Admins and Owners and deleting it."
         ),
     }
 }
 
-/// The levels someone at `mine` may give, `None` taking someone off the
-/// staff: an owner any, an admin only moderator.
-pub(crate) fn levels_to_give(mine: Level) -> Vec<Option<Level>> {
+/// Private ownership changes by handover. A public co-owner must be local
+/// and accept the resulting offer. Names still have to resolve to a verified
+/// local member in the engine.
+fn levels_to_give(mine: Level, public_home: Option<&str>, who: &str) -> Vec<Option<Level>> {
+    let local = public_home
+        .is_some_and(|home| hermod_proto::is_own_domain(hermod_proto::split_address(who).1, home));
     match mine {
-        Level::Owner => vec![
+        Level::Owner if local => vec![
             Some(Level::Owner),
             Some(Level::Admin),
             Some(Level::Moderator),
             None,
         ],
+        Level::Owner => vec![Some(Level::Admin), Some(Level::Moderator), None],
         Level::Admin => vec![Some(Level::Moderator), None],
         Level::Moderator => Vec::new(),
     }
 }
 
 /// Whether someone at `mine` may change the level of someone at `theirs`.
-pub(crate) fn may_change(mine: Level, theirs: Level) -> bool {
-    mine == Level::Owner || (mine == Level::Admin && theirs == Level::Moderator)
+pub(crate) fn may_change(mine: Level, theirs: Level, private: bool) -> bool {
+    (mine == Level::Owner && !(private && theirs == Level::Owner))
+        || (mine == Level::Admin && theirs == Level::Moderator)
 }
 
 /// A level as a choice reads.
 fn level_choice(level: Option<Level>) -> &'static str {
     match level {
-        Some(Level::Owner) => "Owner: everything, including deleting the channel",
+        Some(Level::Owner) => "Offer ownership to a member on this server. They have to accept.",
         Some(Level::Admin) => "Admin: bans, settings and Moderators",
         Some(Level::Moderator) => "Moderator: kicks people, deletes messages",
         None => "Not on the staff",
@@ -148,6 +153,7 @@ pub(crate) enum AccountChoice {
     MakeLocal,
     MakeFederated,
     RemoveBot,
+    CloseAccount,
 }
 
 impl AccountChoice {
@@ -160,6 +166,7 @@ impl AccountChoice {
             AccountChoice::Restrict => "Keep out of public channels...",
             AccountChoice::Unrestrict => "Let back into public channels",
             AccountChoice::Disable => "Disable...",
+            AccountChoice::CloseAccount => "Close account permanently...",
             AccountChoice::Enable => "Enable...",
             AccountChoice::MakeLocal => "Make local to this server...",
             AccountChoice::MakeFederated => "Let reach other servers again",
@@ -203,6 +210,7 @@ pub(crate) fn account_choices(
                 if a.bot {
                     choices.push(RemoveBot);
                 }
+                choices.push(CloseAccount);
             }
         }
         None => {
@@ -336,6 +344,7 @@ pub(crate) fn act_on_account(
             }
         }
         AccountChoice::Unrestrict => send(AccountAct::Unrestrict),
+        AccountChoice::CloseAccount => app.borrow().send(Command::ReviewClosure(name)),
         AccountChoice::Disable => {
             if confirm(
                 parent,
@@ -1495,6 +1504,7 @@ pub(crate) fn channel_reports_dialog(app: &Shared) {
 pub(crate) struct ChannelView {
     channel: String,
     mine: Level,
+    private: bool,
     summary: TextCtrl,
     list: ListBox,
     staff: Vec<StaffMember>,
@@ -1512,7 +1522,7 @@ impl ChannelView {
         if let Some((change, remove)) = &self.change {
             let ok = self
                 .selected()
-                .is_some_and(|m| may_change(self.mine, m.level));
+                .is_some_and(|m| may_change(self.mine, m.level, self.private));
             change.enable(ok);
             remove.enable(ok);
         }
@@ -1747,20 +1757,9 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         ));
     }
     if let Some(owner) = owner {
-        let row = row_on(owner);
-        actions.push(if c.private {
-            (
-                button_on(owner, &row, "Make &public..."),
-                crate::ID_CH_PUBLIC,
-            )
-        } else {
-            (
-                button_on(owner, &row, "Make &invite-only..."),
-                crate::ID_CH_PRIVATE,
-            )
-        });
         // One on this server only can be opened to other servers.
         if c.local {
+            let row = row_on(owner);
             actions.push((
                 button_on(owner, &row, "Open to other ser&vers..."),
                 crate::ID_CH_OPEN_SERVERS,
@@ -1796,9 +1795,12 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
     cancel_button(&dialog, &row, "Done");
     finish(&dialog, sizer);
 
+    let private = c.private;
+    let public_home = c.on.clone().filter(|_| !private);
     let view = ChannelView {
         channel: channel.clone(),
         mine,
+        private,
         summary,
         list,
         staff: Vec::new(),
@@ -1828,6 +1830,7 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
     if let Some(add) = add {
         let app = app.clone();
         let channel = channel.clone();
+        let public_home = public_home.clone();
         add.on_click(move |_| {
             let Some(who) = ask(
                 &dialog,
@@ -1836,7 +1839,7 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
             ) else {
                 return;
             };
-            let levels: Vec<Option<Level>> = levels_to_give(mine)
+            let levels: Vec<Option<Level>> = levels_to_give(mine, public_home.as_deref(), &who)
                 .into_iter()
                 .flatten()
                 .map(Some)
@@ -1867,11 +1870,11 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
                     .channel_view
                     .as_ref()
                     .and_then(|v| v.selected().cloned());
-                let Some(member) = member.filter(|m| may_change(mine, m.level)) else {
+                let Some(member) = member.filter(|m| may_change(mine, m.level, private)) else {
                     tell(&app, "Select someone on the staff you can change.", false);
                     return;
                 };
-                let levels = levels_to_give(mine);
+                let levels = levels_to_give(mine, public_home.as_deref(), &member.address);
                 let rows: Vec<String> = levels.iter().map(|l| level_choice(*l).into()).collect();
                 let now = levels
                     .iter()
@@ -1902,7 +1905,7 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
                 .channel_view
                 .as_ref()
                 .and_then(|v| v.selected().cloned());
-            let Some(member) = member.filter(|m| may_change(mine, m.level)) else {
+            let Some(member) = member.filter(|m| may_change(mine, m.level, private)) else {
                 tell(&app, "Select someone on the staff you can change.", false);
                 return;
             };
@@ -2214,7 +2217,7 @@ pub(crate) fn reports_dialog(app: &Shared) {
     ] {
         let (app, reviewed) = (app.clone(), reviewed.clone());
         control.on_click(move |_| {
-            let Some((_,number)) = reviewed().filter(|(d,_)| d.revision.is_some()) else {
+            let Some((detail,number)) = reviewed().filter(|(d,_)| d.revision.is_some()) else {
                 tell(&app,"Read a report with a verified channel first.",false);
                 return;
             };
@@ -2228,9 +2231,10 @@ pub(crate) fn reports_dialog(app: &Shared) {
                     ServerChannelAction::Close
                 }
                 ServerChannelAction::Unsuspend => {
-                    if !confirm(&dialog,&format!("Lift the suspension from report {number}?"),"Lift suspension") {return}
-                    ServerChannelAction::Unsuspend
+                    let Some(action)=suspension_choice(&app,&dialog,&detail.suspensions) else{return};
+                    action
                 }
+                ServerChannelAction::Lift(_) | ServerChannelAction::Delist(_) | ServerChannelAction::LockJoins(_) => return,
             };
             app.borrow().send(Command::StaffReport {number,act:ReportAct::Channel(change)});
         });
@@ -2332,6 +2336,37 @@ pub(crate) fn reports_dialog(app: &Shared) {
     dialog.destroy();
 }
 
+fn suspension_choice(
+    app: &Shared,
+    dialog: &Dialog,
+    holds: &[hermod_proto::Suspension],
+) -> Option<ServerChannelAction> {
+    if holds.is_empty() {
+        tell(app, "There are no active suspensions.", false);
+        return None;
+    }
+    let options = holds
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let source = if h.inherited {
+                " from the Owner’s account"
+            } else {
+                ""
+            };
+            format!("Suspension {}{}", i + 1, source)
+        })
+        .collect::<Vec<_>>();
+    let index = choose(
+        dialog,
+        "Which suspension do you want to lift? Any others will stay in effect.",
+        "Lift suspension",
+        &options,
+        0,
+    )?;
+    Some(ServerChannelAction::Lift(index + 1))
+}
+
 /// Manage public channels on this server.
 pub(crate) fn channels_dialog(app: &Shared) {
     let frame = app.borrow().w.frame;
@@ -2346,7 +2381,9 @@ pub(crate) fn channels_dialog(app: &Shared) {
     let row = button_row(&dialog, &sizer);
     let close = button(&dialog, &row, "&Delete channel...");
     let suspend = button(&dialog, &row, "&Suspend channel...");
-    let lift = button(&dialog, &row, "&Lift suspension");
+    let lift = button(&dialog, &row, "&Lift suspension...");
+    let listing = button(&dialog, &row, "Change &listing...");
+    let joins = button(&dialog, &row, "Change &joins...");
     let refresh = button(&dialog, &row, "R&efresh");
     cancel_button(&dialog, &row, "Done");
     finish(&dialog, sizer);
@@ -2397,10 +2434,6 @@ pub(crate) fn channels_dialog(app: &Shared) {
             let Some(c) = selected(&app) else {
                 return;
             };
-            if c.suspended {
-                tell(&app, format!("{} is already suspended.", shown(&c)), false);
-                return;
-            }
             // Cancel suspends nothing; an empty reason is fine.
             let Some(reason) = ask_with(
                 &dialog,
@@ -2423,12 +2456,44 @@ pub(crate) fn channels_dialog(app: &Shared) {
             let Some(c) = selected(&app) else {
                 return;
             };
-            if !c.suspended {
-                tell(&app, format!("{} is not suspended.", shown(&c)), false);
+            let Some(action) = suspension_choice(&app, &dialog, &c.suspensions) else {
+                return;
+            };
+            app.borrow().send(command(&c, action));
+            ask_channels(&app);
+        });
+    }
+    for (control, directory) in [(listing, true), (joins, false)] {
+        let app = app.clone();
+        control.on_click(move |_| {
+            let Some(c) = selected(&app) else { return };
+            let (change, question) = if directory {
+                (
+                    ServerChannelAction::Delist(!c.delisted),
+                    if c.delisted {
+                        "List this channel again"
+                    } else {
+                        "Hide this channel from the directory"
+                    },
+                )
+            } else {
+                (
+                    ServerChannelAction::LockJoins(!c.joins_locked),
+                    if c.joins_locked {
+                        "Allow new members again"
+                    } else {
+                        "Stop new members from joining"
+                    },
+                )
+            };
+            if !confirm(
+                &dialog,
+                &format!("{question} for {}?", shown(&c)),
+                "Change channel access",
+            ) {
                 return;
             }
-            app.borrow()
-                .send(command(&c, ServerChannelAction::Unsuspend));
+            app.borrow().send(command(&c, change));
             ask_channels(&app);
         });
     }
@@ -2466,8 +2531,10 @@ pub(crate) fn blocked_dialog(app: &Shared) {
         let app = app.clone();
         add.on_click(move |_| {
             if let Some(name) = ask(&dialog, "Channel name to block:", "Block a name") {
-                app.borrow()
-                    .send_msg(ClientMessage::Admin(AdminRequest::BlockName { name }));
+                app.borrow().send(Command::ChannelNameBlock {
+                    name,
+                    blocked: true,
+                });
             }
         });
     }
@@ -2481,9 +2548,10 @@ pub(crate) fn blocked_dialog(app: &Shared) {
                     .and_then(|s| picked(&list, &s.blocked_names).cloned())
             };
             match name {
-                Some(name) => app
-                    .borrow()
-                    .send_msg(ClientMessage::Admin(AdminRequest::UnblockName { name })),
+                Some(name) => app.borrow().send(Command::ChannelNameBlock {
+                    name,
+                    blocked: false,
+                }),
                 None => tell(&app, "Select a name first.", false),
             }
         });
@@ -2561,14 +2629,25 @@ mod tests {
 
     #[test]
     fn each_level_gives_only_what_it_may() {
-        assert_eq!(levels_to_give(Level::Moderator), Vec::new());
-        assert_eq!(levels_to_give(Level::Admin), [Some(Level::Moderator), None]);
-        assert_eq!(levels_to_give(Level::Owner).len(), 4);
-        assert!(may_change(Level::Admin, Level::Moderator));
-        assert!(!may_change(Level::Admin, Level::Admin));
-        assert!(!may_change(Level::Admin, Level::Owner));
-        assert!(!may_change(Level::Moderator, Level::Moderator));
-        assert!(may_change(Level::Owner, Level::Owner));
+        let local = |mine| levels_to_give(mine, Some("example.org"), "kim@example.org");
+        assert_eq!(local(Level::Moderator), Vec::new());
+        assert_eq!(local(Level::Admin), [Some(Level::Moderator), None]);
+        assert_eq!(local(Level::Owner).len(), 4);
+        for (home, who) in [
+            (None, "kim@example.org"),
+            (Some("example.org"), "kim@example.net"),
+        ] {
+            assert_eq!(
+                levels_to_give(Level::Owner, home, who),
+                [Some(Level::Admin), Some(Level::Moderator), None]
+            );
+        }
+        assert!(may_change(Level::Admin, Level::Moderator, true));
+        assert!(!may_change(Level::Admin, Level::Admin, false));
+        assert!(!may_change(Level::Admin, Level::Owner, false));
+        assert!(!may_change(Level::Moderator, Level::Moderator, false));
+        assert!(may_change(Level::Owner, Level::Owner, false));
+        assert!(!may_change(Level::Owner, Level::Owner, true));
         for level in Level::ALL {
             assert!(
                 level_words("Lobby", level)
@@ -2646,15 +2725,15 @@ mod tests {
         );
         assert_eq!(
             account_choices(Some(&kept_out), admin),
-            [Warn, Suspend, Unrestrict, Disable, MakeLocal]
+            [Warn, Suspend, Unrestrict, Disable, MakeLocal, CloseAccount]
         );
         assert_eq!(
             account_choices(Some(&suspended), admin),
-            [Warn, Unsuspend, Restrict, Disable, MakeLocal]
+            [Warn, Unsuspend, Restrict, Disable, MakeLocal, CloseAccount]
         );
         assert_eq!(
             account_choices(Some(&account), admin),
-            [Warn, Suspend, Restrict, Enable, MakeLocal]
+            [Warn, Suspend, Restrict, Enable, MakeLocal, CloseAccount]
         );
         let bot = AccountInfo {
             bot: true,
@@ -2662,17 +2741,40 @@ mod tests {
         };
         assert_eq!(
             account_choices(Some(&bot), Some(ServerRole::Owner)),
-            [Warn, Unsuspend, Restrict, Disable, MakeLocal, RemoveBot]
+            [
+                Warn,
+                Unsuspend,
+                Restrict,
+                Disable,
+                MakeLocal,
+                RemoveBot,
+                CloseAccount
+            ]
         );
         // Local by the person's own choice: the admins can set it or
         // end it. Set by the admins: they can end it.
         assert_eq!(
             account_choices(Some(&local), admin),
-            [Warn, Suspend, Restrict, Disable, MakeLocal, MakeFederated]
+            [
+                Warn,
+                Suspend,
+                Restrict,
+                Disable,
+                MakeLocal,
+                MakeFederated,
+                CloseAccount
+            ]
         );
         assert_eq!(
             account_choices(Some(&locked), admin),
-            [Warn, Suspend, Restrict, Disable, MakeFederated]
+            [
+                Warn,
+                Suspend,
+                Restrict,
+                Disable,
+                MakeFederated,
+                CloseAccount
+            ]
         );
         assert_eq!(account_choices(Some(&locked), moderator), [Warn, Restrict]);
         // Whoever a report is about is not in a list: each way round.
@@ -2685,7 +2787,15 @@ mod tests {
             [Warn, Suspend, Unsuspend, Restrict, Unrestrict]
         );
         for choice in [
-            Warn, Suspend, Unsuspend, Restrict, Unrestrict, Disable, Enable, RemoveBot,
+            Warn,
+            Suspend,
+            Unsuspend,
+            Restrict,
+            Unrestrict,
+            Disable,
+            Enable,
+            RemoveBot,
+            CloseAccount,
         ] {
             assert!(!choice.label().is_empty());
         }

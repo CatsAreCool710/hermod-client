@@ -86,9 +86,7 @@ async fn an_owner_whose_device_is_not_in_the_group_is_not_its_last_member() {
     kim.send(Command::LinkDevice(code));
     phone.wait(|e| *e == Event::Linked).await;
     phone
-        .wait_say(
-            "Could not set up encryption for Den: it has grown too large for anyone new to join.",
-        )
+        .wait_say("Could not set up encryption for Den: waiting for a verified update.")
         .await;
     phone.send(Command::Leaving("Den".into()));
     let Event::Leaving(info) = phone.wait(|e| matches!(e, Event::Leaving(_))).await else {
@@ -170,9 +168,7 @@ async fn a_member_whose_device_is_not_in_the_group_just_leaves() {
     sam.send(Command::LinkDevice(code));
     tablet.wait(|e| *e == Event::Linked).await;
     tablet
-        .wait_say(
-            "Could not set up encryption for Den: it has grown too large for anyone new to join.",
-        )
+        .wait_say("Could not set up encryption for Den: waiting for a verified update.")
         .await;
     tablet.send(Command::Leaving("Den".into()));
     let Event::Leaving(info) = tablet.wait(|e| matches!(e, Event::Leaving(_))).await else {

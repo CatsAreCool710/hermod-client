@@ -20,15 +20,15 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use hermod_e2ee::account::clean_code;
 use hermod_e2ee::{
-    AccountSecret, Applied, Device, Invite, Link, LocalKey, Member, RoomKey, TURN_LEN, Turn,
-    link_code, new_turn, safety_words,
+    AccountSecret, Device, Invite, Link, LocalKey, Member, RoomKey, TURN_LEN, Turn, link_code,
+    new_turn, safety_words,
 };
 use hermod_proto::{
     AccountInfo, AdminRequest, AudioDown, AudioUp, Availability, BlockTarget, ChannelInfo,
     ClientMessage, ContactInfo, DEFAULT_PORT, DeviceCert, DeviceInfo, ECHO, IdentityInfo,
-    InboxItem, InviteInfo, MAX_STATUS_MESSAGE, MAX_TREE, PROTOCOL_VERSION, PendingBot,
-    PendingSignup, Retention, RoomCommit, RoomEvent, RoomRequest, SecurityEvent, ServerMessage,
-    ServerRole, SortOrder, Status, TREE_PART, Target, address_key, is_echo, same_address, user_key,
+    InboxItem, InviteInfo, MAX_STATUS_MESSAGE, PROTOCOL_VERSION, PendingBot, PendingSignup,
+    Retention, RoomEvent, RoomRequest, SecurityEvent, ServerMessage, ServerRole, SortOrder, Status,
+    Target, address_key, is_echo, same_address, user_key,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -41,12 +41,14 @@ use crate::history::{History, HistoryItem, Limits};
 pub use crate::secret::Hidden;
 use crate::transport::{self, Frame, QuicDoc};
 
+mod accounts;
 mod ahead;
 mod channels;
 mod connect;
 mod contact_links;
 mod devices;
 mod dues;
+mod groups;
 mod handoff;
 mod joins;
 mod keylogs;
@@ -71,7 +73,7 @@ pub use ahead::{MOBILE_CAP_MB, VoiceAhead};
 mod reporting;
 mod split;
 pub use handoff::{history_handed_words, newcomer_words};
-pub use leaving::{LeaveInfo, LeaveKind, LeaveMember, leave_question};
+pub use leaving::{LeaveInfo, LeaveKind, LeaveMember, Ownership, leave_question};
 pub use links::{LINK_GUEST, LINK_LASTS, LINK_USES, LinkTerms, link_lines, link_terms_words};
 pub use listing::{
     JoinRequestInfo, join_request_lines, listed_line, listing_notice, public_list_lines,
@@ -559,15 +561,15 @@ pub enum Command {
     /// Make this account local to its server (`on`), or let it reach
     /// other servers again. A local account is not found from another
     /// server and takes nothing from one; it cannot add contacts on
-    /// other servers or be in a channel other servers can reach. If the
-    /// account is in such channels, the engine asks first
-    /// ([`Event::Confirm`]), naming them, and `leave` leaves them
-    /// without asking. Refused, with why, when the server's admins set
+    /// other servers or use a channel other servers can reach. If the
+    /// account is in such channels, the engine asks first, naming the
+    /// owned channels it keeps and the others it leaves. Return the
+    /// exact [`Event::Confirm`] command. Refused when the server's admins set
     /// it. Answered with [`Event::LocalAccount`].
     SetLocalAccount {
         on: bool,
-        #[serde(default)]
-        leave: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review: Option<hermod_proto::binding::Id>,
     },
     /// As one of the server's owners: make a pairing ticket, which lets
     /// one other server pair with this one, so that each is on the
@@ -650,8 +652,11 @@ pub enum Command {
     /// Ask what leaving a channel means, to ask the user the right
     /// question: [`Event::Leaving`].
     Leaving(String),
-    /// As an Owner of `channel`: make the member `to` its Owner in this
-    /// account's place, then leave it.
+    /// Offer to transfer ownership. The recipient must accept.
+    Ownership {
+        channel: String,
+        what: Ownership,
+    },
     HandOver {
         channel: String,
         to: String,
@@ -675,6 +680,12 @@ pub enum Command {
     ChannelStaff(String),
     /// The terminal looks up a public name in the current listing.
     ServerChannel(ServerChannelAction, String),
+    /// Resolve the typed name against a deletion receipt or a current
+    /// name block in this authenticated staff session.
+    ChannelNameBlock {
+        name: String,
+        blocked: bool,
+    },
     /// A form carries the exact public row the user reviewed.
     ListedChannel {
         action: ServerChannelAction,
@@ -937,6 +948,13 @@ pub enum Command {
     /// keys. Other devices then need linking again, and saved lists are
     /// lost.
     StartOver,
+    ReviewDeletion,
+    ConfirmAccount(u32),
+    CancelAccount,
+    EraseCopy(u32),
+    ReviewClosure(String),
+    ConfirmClosure(u32),
+    CancelClosure(u32),
     /// New account keys, kept lists: for a lost or stolen device. Every
     /// other device is logged out and must be linked again.
     ChangeKeys,
@@ -1286,16 +1304,32 @@ pub enum ServerChannelAction {
     Suspend(String),
     /// Lift its suspension.
     Unsuspend,
+    Lift(usize),
+    Delist(bool),
+    LockJoins(bool),
 }
 
 impl ServerChannelAction {
-    fn change(self) -> hermod_proto::ChannelAction {
-        use hermod_proto::ChannelAction;
-        match self {
+    fn change(self, view: hermod_proto::StaffView<'_>) -> Option<hermod_proto::ChannelAction> {
+        use hermod_proto::{ChannelAction, StaffView};
+        let holds = match view {
+            StaffView::Public(h) | StaffView::PrivateCase(h) => h,
+            StaffView::EvidenceOnly => return None,
+        };
+        let action = match self {
             Self::Suspend(reason) => ChannelAction::Suspend { reason },
             Self::Close => ChannelAction::Delete { confirmed: true },
-            Self::Unsuspend => ChannelAction::Lift,
-        }
+            Self::Unsuspend if holds.len() == 1 => ChannelAction::Lift {
+                hold: holds[0].hold,
+            },
+            Self::Unsuspend => return None,
+            Self::Lift(n) => ChannelAction::Lift {
+                hold: holds.get(n.checked_sub(1)?)?.hold,
+            },
+            Self::Delist(suppressed) => ChannelAction::Delist { suppressed },
+            Self::LockJoins(locked) => ChannelAction::LockJoins { locked },
+        };
+        action.permitted_in(view).then_some(action)
     }
 }
 
@@ -1347,10 +1381,15 @@ pub enum Event {
     /// Our own status, as set from this or another of our devices.
     OwnStatus(Status),
     /// Our own display name, as set from this or another of our devices.
-    OwnProfile { display_name: String },
+    OwnProfile {
+        display_name: String,
+    },
     /// Whether the server's admins marked our account as a bot, and
     /// whether it asked and waits ([`Command::AskBot`]).
-    OwnBot { bot: bool, pending: bool },
+    OwnBot {
+        bot: bool,
+        pending: bool,
+    },
     /// Who can hear a conversation, from its encrypted group: each account
     /// with a device in it that checks out, you left out; `online`, how
     /// many others are online there now; `strangers`, in a contact's
@@ -1452,7 +1491,9 @@ pub enum Event {
         domains: Vec<String>,
     },
     /// People who added you as a contact and wait for an answer.
-    ContactRequests { waiting: Vec<ContactRequestInfo> },
+    ContactRequests {
+        waiting: Vec<ContactRequestInfo>,
+    },
     /// Deafened, or not: when logged in, and whenever it changes.
     Deafened(bool),
     /// Hands-free (VOX) on, or not: when logged in, and whenever it
@@ -1488,12 +1529,18 @@ pub enum Event {
     /// A new contact link, to copy or show: whoever holds it can send
     /// this account a contact request. `about` says how long it lasts
     /// and how many people it lets do that.
-    ContactLink { link: String, about: String },
+    ContactLink {
+        link: String,
+        about: String,
+    },
     /// A new pairing ticket of this account's server, to copy or show,
     /// this once: whoever holds it can pair one server with this one
     /// ([`Command::PairTicket`]). `about` says when it ends and what to
     /// do with it.
-    PairTicket { ticket: String, about: String },
+    PairTicket {
+        ticket: String,
+        about: String,
+    },
     /// This account's open contact links, with `lines` to say or show.
     /// Never a link itself.
     ContactLinks {
@@ -1516,7 +1563,9 @@ pub enum Event {
     /// came: `local` says it has a channel of this server only. An app
     /// shows its Local channels section then, though the account is in
     /// none ([`crate::sections::Shown::server_local`]).
-    ServerLists { local: bool },
+    ServerLists {
+        local: bool,
+    },
     /// Whether this account is local to its server, `domain`: other
     /// servers are told nothing of it, and it reaches none. `locked`
     /// says the server's admins set it, so [`Command::SetLocalAccount`]
@@ -1544,6 +1593,24 @@ pub enum Event {
     Confirm {
         question: String,
         command: Box<Command>,
+    },
+    /// Numbered only on this device, bound to the exact signed offer.
+    OwnershipOffered {
+        channel: String,
+        number: usize,
+        text: String,
+    },
+    StaffClosure {
+        number: u32,
+        question: String,
+    },
+    AccountReview {
+        number: u32,
+        question: String,
+    },
+    EraseCopy {
+        number: u32,
+        question: String,
     },
     /// What leaving a channel means, in answer to [`Command::Leaving`],
     /// or to [`Command::Remove`] when this account must first make
@@ -1584,7 +1651,9 @@ pub enum Event {
     },
     /// A report for the staff of `channel` arrived and is kept. The
     /// engine says so, once for those that arrive together.
-    ChannelReportArrived { channel: String },
+    ChannelReportArrived {
+        channel: String,
+    },
     /// How many channels of each kind this account made on its server
     /// and still has, and how many it may have, with a line for each
     /// kind. The engine asks when it logs in and when one of the
@@ -1645,17 +1714,24 @@ pub enum Event {
     /// This device is not linked to the account yet. Show `code`, to be
     /// typed on a device the account has ([`Command::LinkDevice`]), or
     /// offer to start over ([`Command::StartOver`]).
-    NeedsLink { code: String },
+    NeedsLink {
+        code: String,
+    },
     /// This device has the account's keys now.
     Linked,
     /// A new recovery key, to show the user once so they write it down:
     /// its words, with a space between.
-    RecoveryKey { words: Hidden },
+    RecoveryKey {
+        words: Hidden,
+    },
     /// A login link for another device, as asked for with
     /// `Command::Send(ClientMessage::LoginLink)`: to show as a QR code for
     /// a phone to scan. It works once, within `seconds`; anyone who has it
     /// can log in as this account.
-    LoginLink { link: Hidden, seconds: u32 },
+    LoginLink {
+        link: Hidden,
+        seconds: u32,
+    },
     /// A new device of the account waits to be linked: ask for its code.
     LinkRequested,
     /// The words to compare with a contact, by voice or in person: two
@@ -1684,12 +1760,18 @@ pub enum Event {
     /// What that means for a saved login is in the [`Refusal`].
     LoginRefused(Refusal),
     /// Someone nudged us, or a channel we are in.
-    Nudged { conversation: Target, from: String },
+    Nudged {
+        conversation: Target,
+        from: String,
+    },
     /// Worth a desktop or phone notification, for an app not in front: a
     /// message, a reaction to ours, a nudge, a contact request or an
     /// invitation. Never for a muted conversation, nor while busy. What
     /// it says is said or shown as usual too.
-    Notify { title: String, body: String },
+    Notify {
+        title: String,
+        body: String,
+    },
     /// The server's key for push (VAPID, base64url), to give the push
     /// distributor; `None` when the server sends no pushes. After each
     /// login.
@@ -1707,17 +1789,26 @@ pub enum Event {
         items: Vec<HistoryItem>,
     },
     /// A history item is gone, by its id here.
-    ItemRemoved { conversation: Target, id: i64 },
+    ItemRemoved {
+        conversation: Target,
+        id: i64,
+    },
     /// Turns waiting to be played, per conversation.
     Missed(Vec<(Target, u32)>),
     /// Text messages not read yet, per conversation: not read on any of
     /// the account's devices.
     Unread(Vec<(Target, u32)>),
     /// From the server's admins, to everyone.
-    Announcement { text: String, at: i64 },
+    Announcement {
+        text: String,
+        at: i64,
+    },
     /// A warning from the server's admins, to this account alone. It
     /// comes once.
-    AdminWarning { text: String, at: i64 },
+    AdminWarning {
+        text: String,
+        at: i64,
+    },
     /// The server's message of the day, if any.
     Motd(Option<String>),
     /// How long the server keeps this account's history, as it asked
@@ -1740,7 +1831,9 @@ pub enum Event {
     },
     /// The account a sign-up made waits for an admin to approve it; the
     /// session ends (`Closed` follows).
-    SignupPending { address: String },
+    SignupPending {
+        address: String,
+    },
     /// This account's password was changed from here. Other devices are
     /// logged out; a new device token comes as [`Event::DeviceToken`].
     /// Every app says [`PASSWORD_CHANGED`].
@@ -1750,7 +1843,10 @@ pub enum Event {
     /// says an authenticator app is on (else only backup codes work, as
     /// for an account with passkeys alone, which can also log in through
     /// the browser). `problem` says what was wrong with the code before.
-    SecondFactorNeeded { totp: bool, problem: Option<String> },
+    SecondFactorNeeded {
+        totp: bool,
+        problem: Option<String>,
+    },
     /// An answer about the account's second factors, to a
     /// [`ClientMessage::Security`] request sent with [`Command::Send`]. A
     /// new authenticator app's secret and backup codes come here only, so
@@ -2143,16 +2239,13 @@ pub fn target_name(target: &Target) -> &str {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Talk {
     Idle,
-    /// Asked for the floor, waiting for the server. Audio is held meanwhile.
+    /// No microphone input before a grant for this live request.
     Requesting,
     Talking,
-    /// Let go; waiting for the encoder to hand over its last frame.
-    Releasing {
-        granted: bool,
-    },
-    /// Let go before the floor was granted, and the encoder is done: the
-    /// held frames and the end of the turn go out when the grant arrives.
-    Flushed,
+    /// Flush only frames captured after an authorized grant.
+    Releasing,
+    /// The input ended before its reply. Give any grant straight back.
+    Canceled,
 }
 
 /// Where a message goes, or what the connection loop should do.
@@ -2172,42 +2265,6 @@ fn room(request: RoomRequest) -> Out {
     Out::Room(Frame::Text(ClientMessage::Room { request }.to_json()))
 }
 
-/// A sealed ratchet tree in parts ([`RoomRequest::Tree`]), for the
-/// `Create` or `Commit` of room `id` that makes `epoch`: they go just
-/// before it.
-fn tree_parts(id: &str, epoch: u64, tree: &[u8]) -> Vec<Out> {
-    let parts: Vec<&[u8]> = if tree.is_empty() {
-        vec![&[]]
-    } else {
-        tree.chunks(TREE_PART).collect()
-    };
-    let last = parts.len() - 1;
-    parts
-        .into_iter()
-        .enumerate()
-        .map(|(n, part)| {
-            room(RoomRequest::Tree {
-                room: id.to_string(),
-                epoch,
-                data: part.to_vec(),
-                more: n < last,
-            })
-        })
-        .collect()
-}
-
-/// A room's group as the server offers it for joining: its GroupInfo,
-/// and its ratchet tree as the parts come.
-#[derive(Debug)]
-struct Joining {
-    epoch: u64,
-    group_info: Vec<u8>,
-    tree: Vec<u8>,
-}
-
-/// Why a device cannot join a group whose server keeps no tree for it.
-const TOO_LARGE_TO_JOIN: &str = "it has grown too large for anyone new to join";
-
 /// Whose keys seal our turn's audio.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Source {
@@ -2215,6 +2272,15 @@ enum Source {
     Echo,
     /// A room, by id.
     Room(String),
+}
+
+/// Only a response to this request can settle a wait for the floor.
+/// Contact checks and other room operations use the same connection.
+fn floor_refusal(room: Option<String>, request: Option<&str>) -> Option<Source> {
+    match (room, request) {
+        (Some(id), Some("talk_start")) => Some(Source::Room(id)),
+        _ => None,
+    }
 }
 
 /// An incoming talk turn.
@@ -2417,11 +2483,26 @@ pub(crate) fn span_words(span: &jiff::Span) -> String {
         .span_to_string(span)
 }
 
+// The idle integration program advances the test host and its devices
+// together. Authentication and the MLS observation must use the same clock.
+#[cfg(debug_assertions)]
+static TEST_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn move_test_clock(seconds: i64) {
+    hermod_e2ee::move_test_clock(seconds);
+    TEST_AHEAD.store(seconds, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn unix_now() -> u64 {
-    std::time::SystemTime::now()
+    let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .unwrap_or(0);
+    #[cfg(debug_assertions)]
+    let now = now.saturating_add_signed(TEST_AHEAD.load(std::sync::atomic::Ordering::Relaxed));
+    now
 }
 
 /// Said when the account's saved lists open with its key and are not in
@@ -2468,6 +2549,10 @@ struct Vault {
     /// follows from it.
     #[serde(default)]
     channel_rosters: std::collections::BTreeMap<String, moderation::TrustedRoster>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    room_floors: std::collections::BTreeMap<String, groups::Floor>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    group_heads: std::collections::BTreeMap<String, groups::SavedHead>,
     /// The newest version seen of the signed device lists of this account
     /// and of its contacts, by address: an older list is never taken, on
     /// any device or after a restart.
@@ -2482,6 +2567,9 @@ struct Vault {
     /// head of the log accepted ([`keylogs`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     key_logs: std::collections::BTreeMap<String, hermod_proto::keylog::KnownLog>,
+    /// Status floor for each issuer, checked against its signed key log.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    proposers: std::collections::BTreeMap<String, hermod_proto::keylog::Proposer>,
     /// What this account keeps of its own entries in its server's key
     /// log ([`own_log`]).
     #[serde(default)]
@@ -2572,7 +2660,7 @@ struct Vault {
     #[serde(default)]
     declined: Vec<channels::Declined>,
     /// Channels this account's admins must move to a new key, by room,
-    /// with whether the new one is public: kept until the move is made,
+    /// with the expected kind (true for public). Keep it until the move is made,
     /// so a ban is never left half done by a lost connection.
     #[serde(default)]
     pending_moves: std::collections::BTreeMap<String, bool>,
@@ -2676,6 +2764,10 @@ impl Vault {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct SavedContact {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offer: Option<hermod_proto::record::Signed<hermod_proto::contact::Pair>>,
+    #[serde(default)]
+    ended: bool,
     /// As the directory spells it.
     name: String,
     /// The identity key trusted for them, base64: the first one seen, or
@@ -2718,9 +2810,11 @@ type Edit = Box<dyn Fn(&mut Vault) + Send>;
 
 /// A room this device follows.
 struct Room {
+    group: Box<groups::Exchange>,
+    // Keep the last confirmed contact for offline composing only.
+    contact_before_loss: bool,
     key: RoomKey,
     conversation: Target,
-    closable: bool,
     /// The domain of the server that hosts it, where that is not this
     /// account's own.
     hub: Option<String>,
@@ -2745,9 +2839,6 @@ struct Room {
     avail: HashMap<u32, Availability>,
     /// A `Fetch` is out.
     fetching: bool,
-    /// The group to join, from the server's `State`, while its ratchet
-    /// tree comes in parts ([`RoomEvent::Tree`]).
-    joining: Option<Joining>,
     /// Changes turned away in a row; after a few, give up until something
     /// changes.
     failures: u32,
@@ -2844,9 +2935,6 @@ fn renew_due(age: Duration, sent: u32, limit: u32, spread: Duration) -> bool {
     sent >= limit || age >= RENEW_EVERY + spread
 }
 
-/// Turned-away changes to try again before giving up.
-const MAX_GROUP_FAILURES: u32 = 5;
-
 /// How long a change of this device's to a room's group waits for the
 /// server's answer, while nobody talks there, before it is given up on
 /// as turned away: [`Session::changes_due`].
@@ -2869,10 +2957,6 @@ const MAX_TICKET_REMOVALS: u32 = 5;
 /// How long after joining with a ticket that holds. Later, being taken
 /// out is looked at as for any member ([`MAX_REMOVALS`]).
 const TICKET_JOIN_WINDOW: Duration = Duration::from_secs(600);
-
-/// How much of a turn is held while waiting for the floor: two seconds,
-/// in ms. The server lets that much through at once.
-const MAX_HELD_MS: u32 = 2000;
 
 /// Least time between two directory lookups of one account, unless asked.
 const LOOKUP_EVERY: Duration = Duration::from_secs(30);
@@ -2974,6 +3058,12 @@ impl Policy {
     }
 }
 
+struct StaffReview {
+    name: String,
+    operation: hermod_proto::binding::Id,
+    reviewed: Option<(u32, hermod_proto::record::Digest)>,
+}
+
 struct Session<'a, M: Mic, S: Speaker> {
     /// What outlives this connection.
     kept: &'a mut Kept,
@@ -3040,7 +3130,11 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// A device in use went away during a turn: opened again once it is
     /// over.
     reopen_due: bool,
-    held: Vec<Vec<u8>>,
+    /// A held press can carry a removal, never wait through a join.
+    removal_press: Option<groups::Press>,
+    floor_epoch: Option<(Vec<u8>, u64)>,
+    wait_announced: HashSet<String>,
+    restart_edits: Vec<(hermod_proto::binding::Attempt, usize)>,
     seq: u32,
     talk_to: Option<Source>,
     /// The conversation of our turn, and whether a script asked for it,
@@ -3071,7 +3165,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// As server staff: the reports last sent by the server.
     staff_reports: Vec<hermod_proto::CaseSummary>,
     pending_case: Option<(u32, String, Option<u64>)>,
-    reviewed_channel: Option<(String, u64)>,
+    reviewed_channel: Option<(String, u64, Vec<hermod_proto::Suspension>)>,
+    deleted_names: HashMap<String, hermod_proto::binding::Id>,
+    deleting_names: HashMap<String, String>,
+    name_blocks: HashMap<String, hermod_proto::binding::Id>,
     staff_role: Option<ServerRole>,
     /// The servers whose staff keep this account out of public
     /// channels, and when that was last said: it is said once for the
@@ -3196,6 +3293,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     looked_up: HashMap<String, Instant>,
     /// Accounts being added, waiting for the directory.
     adding: HashSet<String>,
+    resolving: HashMap<String, groups::Resolving>,
     /// The people (by address) and the servers this account takes no
     /// notes from, as the server last said.
     blocked_people: Vec<String>,
@@ -3206,6 +3304,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Whether the account is local to its server, and whether the
     /// server's admins set that, once the server said so.
     local_account: Option<(bool, bool)>,
+    local_review: Option<local::Review>,
     /// Channel lookups: query to whether it was to create the channel.
     channel_asks: HashMap<String, bool>,
     /// What the sign typed in front of a channel's name said of it, by
@@ -3243,12 +3342,8 @@ struct Session<'a, M: Mic, S: Speaker> {
     reading_log: own_log::Reading,
     /// Comparing key logs with other members ([`log_views`]).
     log_views: log_views::Views,
-    /// Members taken out of a group by another account, waiting for the
-    /// directory's newest word on them before they are looked into.
-    removals: Vec<hermod_e2ee::Removal>,
-    /// Removals nothing justified that the user was told about: by room
-    /// and who made them, once each.
-    removals_told: HashSet<(String, String)>,
+    /// One warning per unresolved signed head and one per audit gap.
+    removals_told: HashSet<(String, Option<hermod_proto::record::Digest>)>,
     /// When this device last renewed its keys in a room (seconds since
     /// 1970), and what it sent there since.
     renewed: HashMap<String, u64>,
@@ -3269,17 +3364,17 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Channel rule changes this device made that the server has not
     /// taken yet, by room.
     pending_rules: HashMap<String, moderation::PendingRules>,
-    /// Channels to leave once this device's changes to their staff are
-    /// taken, by room: the channel's name.
-    leave_after_rules: HashMap<String, String>,
+    controls: accounts::Controls,
+    staff_closure: Option<StaffReview>,
+    /// Signed offers waiting for the verified group and an explicit reply.
+    owner_inbox: Vec<(
+        hermod_proto::record::Signed<hermod_proto::control::OwnerChange>,
+        Option<String>,
+    )>,
     /// Welcome messages this device set as an admin, by room, as their
     /// JSON. Each goes to the server sealed once it has taken rules that
     /// pin it, as it keeps no other.
     welcome_waiting: HashMap<String, Vec<u8>>,
-    /// People a change to a channel's list of servers shuts out, by room:
-    /// put out once the server has taken the rules that do, so they hear
-    /// why, rather than before.
-    shut_out: HashMap<String, Vec<String>>,
     /// Only this conversation is heard, while set.
     solo: Option<Target>,
     inbox: Vec<InboxItem>,
@@ -3330,6 +3425,8 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// the group has left, to seal again once this device is past it:
     /// see [`Session::message_refused`].
     sent_notes: HashMap<String, VecDeque<messages::SentNote>>,
+    /// Still sealed, awaiting the recipient's verified epoch.
+    incoming_text: messages::IncomingText,
     to_reseal: HashMap<String, Vec<messages::SentNote>>,
     /// The rooms whose server was found with an older group than this
     /// device had, said once each: see [`Session::group_went_back`].
@@ -3337,6 +3434,8 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The rooms where someone talks, by the turn's stream, and since
     /// when: the hub holds a joiner's change while someone talks.
     talks_in: HashMap<String, (u32, Instant)>,
+    // At most one sealed start per room, until its commit arrives.
+    early_starts: HashMap<String, (Came, u32, Vec<u8>)>,
     /// The voices playing from channels and the channel the push-to-talk
     /// key is held on, as the listening settings decide.
     scanner: listen::Scanner,
@@ -3371,19 +3470,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// device of this account may clear the vault's before this one
     /// has seen the account go.
     refused_joins: HashMap<String, HashSet<joins::Refused>>,
-    /// The changes the server asked this device to carry out in each
-    /// room, by their numbers, until it does or refuses
-    /// ([`dues`]).
-    dues: HashMap<String, std::collections::BTreeMap<u64, hermod_proto::due::Due>>,
     /// The keys this server signs with, as `welcome` gave them: what its
     /// closures of its own accounts are checked against.
     server_keys: Vec<hermod_proto::federation::ServerKey>,
-    /// Other servers' keys, as their accounts' directory entries gave
-    /// them, by domain in lower case.
-    domain_keys: HashMap<String, Vec<hermod_proto::federation::ServerKey>>,
-    /// Accounts their own servers closed, by address as addresses are
-    /// compared, with the closure, which checked out.
-    closures: HashMap<String, hermod_proto::due::ServerAccountClosure>,
     /// Why accounts were taken out of rooms' groups, by room id and
     /// account, until it is said that they are gone.
     out_why: HashMap<(String, String), dues::OutWhy>,
@@ -3412,7 +3501,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The server's message of the day, as it last said.
     motd_now: Option<String>,
     /// Audio for turns not announced yet, with when it came.
-    early: Vec<(Came, Vec<u8>)>,
+    early: Vec<EarlyFrame>,
     /// How long this session has spent handling what came and what the
     /// app asked, rather than reading the connection: see [`Came`].
     busy: Duration,
@@ -3442,7 +3531,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     keep: Retention,
     /// Rooms whose group this device is joining: once the server takes
     /// the join, it asks to be handed their history.
-    handoff_wanted: HashSet<String>,
+    handoff_wanted: HashMap<String, hermod_proto::binding::Admission>,
     /// The parts of history bundles that opened, by room and due, with
     /// the epochs they handed.
     handoff_parts: HashMap<(String, u64), handoff::Parts>,
@@ -3532,9 +3621,6 @@ struct Session<'a, M: Mic, S: Speaker> {
     changing: Option<PasswordChange>,
     /// Others' profiles as this device knows them, by address.
     profiles: HashMap<String, people::KnownProfile>,
-    /// For each invite-only conversation, who was in it when this account
-    /// last spoke there.
-    spoke: HashMap<String, std::collections::BTreeSet<String>>,
     /// For each invite-only conversation, the members whose keys changed
     /// since this account last spoke there ([`pins`]).
     keys_changed_in: HashMap<String, std::collections::BTreeSet<String>>,
@@ -3727,6 +3813,10 @@ struct Kept {
     /// server never took, such as dropping an invite link it refused, is
     /// lost, and the old copy comes back.
     edits: Vec<Edit>,
+    /// Retain cleanup tokens across reconnect, until the vault write
+    /// containing their particular removal is acknowledged.
+    contact_edits: HashMap<hermod_proto::binding::Id, (u64, usize)>,
+    retire_edits: HashMap<String, (hermod_proto::binding::Id, usize)>,
     /// The same for the read marks: what was read here reaches the
     /// account's other devices with the next connection.
     read_marks_edits: Vec<read_marks::Edit>,
@@ -3748,6 +3838,10 @@ struct Kept {
     /// pass signed before that is not the last word on the account
     /// ([`passes::pass_is_over`]).
     rejoined: HashMap<String, Vec<(String, u64)>>,
+    /// Verified restart decisions for answering other returning devices.
+    /// A dropped connection loses a pending inquiry, never the checks
+    /// this device has already completed for an active channel.
+    granting: HashMap<String, groups::Service>,
     /// The reports on their way to the server, by id: whom or what each
     /// is about, as said.
     reports_out: HashMap<String, String>,
@@ -3784,10 +3878,13 @@ impl Kept {
             report_numbers: Vec::new(),
             auto_play_owed: false,
             edits: Vec::new(),
+            contact_edits: HashMap::new(),
+            retire_edits: HashMap::new(),
             read_marks_edits: Vec::new(),
             joins: HashMap::new(),
             moved_from: HashMap::new(),
             rejoined: HashMap::new(),
+            granting: HashMap::new(),
             reports_out: HashMap::new(),
             reports_after: HashMap::new(),
             reviewed: None,
@@ -4303,6 +4400,23 @@ struct Came {
     busy: Duration,
 }
 
+/// Datagrams can beat the start on the live link. When the start
+/// has arrived but is sealed in the next epoch, wait for its commit
+/// within the same bound as an ongoing turn. Never reset arrival time.
+struct EarlyFrame {
+    stream: u32,
+    came: Came,
+    bytes: Vec<u8>,
+    ahead: bool,
+}
+
+impl EarlyFrame {
+    fn fresh(&self, now: Instant, busy: Duration) -> bool {
+        let limit = if self.ahead { AHEAD_KEEP } else { EARLY_KEEP };
+        self.came.waited(now, busy) < limit
+    }
+}
+
 impl Came {
     /// How long it has waited at `now`, with the session busy for
     /// `busy` in all.
@@ -4675,7 +4789,10 @@ async fn session<M: Mic, S: Speaker>(
         released_at: None,
         vox_asking: false,
         reopen_due: false,
-        held: Vec::new(),
+        removal_press: None,
+        floor_epoch: None,
+        wait_announced: HashSet::new(),
+        restart_edits: Vec::new(),
         seq: 0,
         talk_to: None,
         talk_target: None,
@@ -4695,6 +4812,9 @@ async fn session<M: Mic, S: Speaker>(
         staff_reports: Vec::new(),
         pending_case: None,
         reviewed_channel: None,
+        deleted_names: HashMap::new(),
+        deleting_names: HashMap::new(),
+        name_blocks: HashMap::new(),
         staff_role: None,
         restricted_said: HashMap::new(),
         suspended_said: HashSet::new(),
@@ -4746,10 +4866,12 @@ async fn session<M: Mic, S: Speaker>(
         directory: HashMap::new(),
         looked_up: HashMap::new(),
         adding: HashSet::new(),
+        resolving: HashMap::new(),
         blocked_people: Vec::new(),
         blocked_domains: Vec::new(),
         down_hubs: HashSet::new(),
         local_account: None,
+        local_review: None,
         channel_asks: HashMap::new(),
         asked_reach: HashMap::new(),
         creating_open: HashSet::new(),
@@ -4764,7 +4886,6 @@ async fn session<M: Mic, S: Speaker>(
         key_logs: keylogs::Asked::default(),
         reading_log: own_log::Reading::default(),
         log_views: log_views::Views::default(),
-        removals: Vec::new(),
         removals_told: HashSet::new(),
         renewed: HashMap::new(),
         renewed_unsaved: HashSet::new(),
@@ -4775,9 +4896,10 @@ async fn session<M: Mic, S: Speaker>(
         renew_spread: Duration::from_secs(rand::random_range(0..24 * 3600)),
         moves: HashMap::new(),
         pending_rules: HashMap::new(),
-        leave_after_rules: HashMap::new(),
+        controls: Default::default(),
+        staff_closure: None,
+        owner_inbox: Vec::new(),
         welcome_waiting: HashMap::new(),
-        shut_out: HashMap::new(),
         solo: None,
         inbox: Vec::new(),
         invites: Vec::new(),
@@ -4800,10 +4922,7 @@ async fn session<M: Mic, S: Speaker>(
         join_accepts: HashMap::new(),
         ticket_joins: HashMap::new(),
         refused_joins: HashMap::new(),
-        dues: HashMap::new(),
         server_keys: Vec::new(),
-        domain_keys: HashMap::new(),
-        closures: HashMap::new(),
         left_sent: HashSet::new(),
         out_why: HashMap::new(),
         own_list: None,
@@ -4820,9 +4939,11 @@ async fn session<M: Mic, S: Speaker>(
         unanswered: HashMap::new(),
         changes_check: None,
         sent_notes: HashMap::new(),
+        incoming_text: messages::IncomingText::default(),
         to_reseal: HashMap::new(),
         groups_went_back: HashSet::new(),
         talks_in: HashMap::new(),
+        early_starts: HashMap::new(),
         wipe: false,
         motd_now: None,
         early: Vec::new(),
@@ -4838,7 +4959,7 @@ async fn session<M: Mic, S: Speaker>(
         history_shown: 500,
         server_retention: Retention::NONE,
         keep: Retention::ANY,
-        handoff_wanted: HashSet::new(),
+        handoff_wanted: HashMap::new(),
         handoff_parts: HashMap::new(),
         held_handoffs: HashMap::new(),
         handoff_checks: HashMap::new(),
@@ -4879,7 +5000,6 @@ async fn session<M: Mic, S: Speaker>(
         own_started: Instant::now(),
         changing: None,
         profiles: HashMap::new(),
-        spoke: HashMap::new(),
         keys_changed_in: HashMap::new(),
         local_pins: HashMap::new(),
         local_sort: None,
@@ -5271,6 +5391,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// the turns being heard end, so nothing is left half on. What was
     /// said so far is kept like any turn.
     fn connection_gone(&mut self) {
+        self.local_review = None;
+        self.incoming_text = messages::IncomingText::default();
+        self.cancel_press();
         if self.talk != Talk::Idle {
             self.mic.end_turn();
             self.emit_talking(false);
@@ -5650,7 +5773,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(id) = c.room_key().map(|k| k.id()) else {
             return false;
         };
-        self.keys.members(&id).iter().any(|m| m.address == address)
+        self.rooms.get(&id).is_some_and(|r| {
+            r.group.accepted_contact()
+                || (r.unreachable.is_some() && r.contact_before_loss && !c.ended)
+        }) && self.keys.members(&id).iter().any(|m| m.address == address)
     }
 
     fn here(&self, id: &str) -> HashSet<String> {
@@ -6030,6 +6156,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             out.extend(self.read_own_log());
         }
         out.extend(self.save_vault());
+        out.extend(self.review_saved_lists().await?);
+        out.extend(self.after_lists());
         out.extend(self.vault_changed());
         if status_changed {
             let status = self.vault.status.clone();
@@ -6057,11 +6185,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     // --- rooms --------------------------------------------------------------
 
-    /// The rooms to follow: every channel, and contacts we added. With
-    /// each, whether it can be closed and the server that hosts it, if
-    /// not this account's own.
-    fn wanted(&self) -> Vec<(RoomKey, Target, bool, Option<String>)> {
-        let mut want: Vec<(RoomKey, Target, bool, Option<String>)> = self
+    /// Channels and contacts, with their remote host if any.
+    fn wanted(&self) -> Vec<(RoomKey, Target, Option<String>)> {
+        let mut want: Vec<(RoomKey, Target, Option<String>)> = self
             .vault
             .channels
             .iter()
@@ -6069,14 +6195,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 (
                     self.channel_room(name),
                     Target::Channel(name.clone()),
-                    false,
                     self.elsewhere(name),
                 )
             })
             .collect();
         for c in self.vault.contacts.iter().filter(|c| c.added) {
             if let Some(key) = c.room_key() {
-                want.push((key, Target::Contact(c.name.clone()), true, c.hub.clone()));
+                want.push((key, Target::Contact(c.name.clone()), c.hub.clone()));
             }
         }
         want
@@ -6087,7 +6212,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let want = self.wanted();
-        let ids: HashSet<String> = want.iter().map(|(k, _, _, _)| k.id()).collect();
+        let ids: HashSet<String> = want.iter().map(|(k, _, _)| k.id()).collect();
         let gone: Vec<String> = self
             .rooms
             .keys()
@@ -6107,9 +6232,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .get(&id)
                     .is_some_and(|r| matches!(r.conversation, Target::Channel(_)))
             {
-                out.push(self.send_leave(&id));
+                out.extend(self.send_leave(&id));
             }
             self.rooms.remove(&id);
+            self.full_said.remove(&id);
+            self.kept.granting.remove(&id);
             self.keys.forget(&id);
             self.room_gone(&id);
             if let Some(watch) = self.watch_id(&id) {
@@ -6121,7 +6248,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             out.push(room(RoomRequest::Leave { room: id }));
         }
-        for (key, conversation, closable, hub) in want {
+        for (key, conversation, hub) in want {
             let id = key.id();
             if let Some(r) = self.rooms.get_mut(&id) {
                 // A channel's spelling, or a contact's name, may change.
@@ -6132,9 +6259,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.rooms.insert(
                 id.clone(),
                 Room {
+                    group: Box::default(),
+                    contact_before_loss: false,
                     key,
                     conversation,
-                    closable,
                     hub,
                     closed: false,
                     opened: false,
@@ -6143,7 +6271,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     subs: HashMap::new(),
                     avail: HashMap::new(),
                     fetching: false,
-                    joining: None,
                     failures: 0,
                     removals: 0,
                     announced: false,
@@ -6164,6 +6291,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     split: None,
                 },
             );
+            out.extend(self.check_end(&id));
             if self.follows(&id) {
                 out.extend(self.open_room(&id));
             } else if let Some(r) = self.rooms.get_mut(&id) {
@@ -6175,7 +6303,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         out
     }
 
-    fn open_room(&self, id: &str) -> Option<Out> {
+    fn open_room(&mut self, id: &str) -> Option<Out> {
+        if self
+            .rooms
+            .get(id)
+            .is_some_and(|r| matches!(r.conversation, Target::Contact(_)))
+        {
+            return self.contact_start(id);
+        }
         let r = self.rooms.get(id).filter(|r| !r.closed)?;
         self.open_request(&r.key, r.hub.as_deref(), self.watch_id(id))
     }
@@ -6205,7 +6340,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             None => (None, key.prove(challenge)),
         };
         // The join ticket this account came with, until it is in.
-        let pending = self.vault.join_tickets.get(&key.id());
+        let pending = self
+            .vault
+            .join_tickets
+            .get(&key.id())
+            .filter(|_| hermod_proto::RoomKind::Private.matches(&key.auth_key(), &key.id()));
         let ticket = pending.and_then(|t| hermod_proto::JoinTicket::from_text(&t.ticket));
         // This device signs that the account joins with this ticket:
         // as a guest for the time the link said, or as a member, and
@@ -6266,6 +6405,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return;
         };
         r.opened = false;
+        r.clean = false;
+        if r.unreachable.is_none() {
+            r.contact_before_loss = r.group.accepted_contact();
+        }
+        *r.group = Default::default();
+        self.incoming_text.forget(id);
         r.unreachable = Some(problem);
         r.subs.clear();
         r.avail.clear();
@@ -6273,13 +6418,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         r.announced = false;
         let name = r.conversation.clone();
         let name = self.said_name(&name);
-        // A change of ours waits for an answer that came, if at all, on
-        // the way that just closed: it is given up on, as if turned
-        // away. Once the room opens again, its group is fetched afresh:
-        // with the change in, if the hub took it, or without.
-        self.keys.rejected(id);
+        // A new connection proves the same signer and asks for this
+        // exact attempt. Losing a reply never rejects a draft.
+        self.keys.hold_output(id);
         self.unanswered.remove(id);
-        self.talks_in.remove(id);
         self.room_gone(id);
         if self.down_hubs.insert(hub.clone()) {
             let there = self
@@ -6460,42 +6602,64 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.changes_check.is_none() {
             self.changes_check = Some(tokio::time::Instant::now() + CHANGES_CHECK);
         }
-        if self.keys.is_waiting(id) {
-            return None;
-        }
-        let from_epoch = self.keys.epoch(id);
         let r = self.rooms.get_mut(id)?;
-        if r.fetching || !r.opened {
+        if r.fetching || !r.opened || r.closed {
             return None;
         }
-        r.fetching = true;
-        Some(room(RoomRequest::Fetch {
-            room: id.to_string(),
-            from_epoch,
-        }))
+        r.clean = false;
+        match r.group.start(&mut self.keys, &r.key, r.hub.clone()) {
+            Ok(out) => {
+                r.fetching = true;
+                self.unanswered.insert(id.into(), Instant::now());
+                Some(out)
+            }
+            Err(_) => {
+                self.group_failed(id, "waiting for a verified membership");
+                None
+            }
+        }
     }
 
-    /// Gives up on a change of this device's to a room's group that has
-    /// had no answer for [`CHANGE_ANSWER_WAIT`] while nobody talked
-    /// there (the hub holds a joiner's change during a talk), as if it
-    /// had been turned away, and fetches the group again. Whatever kept
-    /// the answer (a hub that restarted, a link that closed, a refusal
-    /// that named no room), the device would otherwise wait on it until
-    /// it connects again, reading and sending nothing in the room.
+    /// Reauthenticate after a lost reply. Only the answer naming the
+    /// whole attempt and submission can settle a durable change.
     fn changes_due(&mut self) -> Vec<Out> {
+        self.expire_incoming_text();
         let now = Instant::now();
         let longest = Duration::from_secs(hermod_proto::MOST_TALK_SECONDS + 10);
         self.talks_in.retain(|_, (_, at)| at.elapsed() < longest);
+        self.early_starts
+            .retain(|_, (came, _, _)| came.waited(now, self.busy) < AHEAD_KEEP);
         let open: Vec<String> = self
             .rooms
             .iter()
-            .filter(|(_, r)| r.opened)
+            .filter(|(_, r)| {
+                r.opened
+                    || (r.fetching
+                        && !r.closed
+                        && (r.group.closed_notice || matches!(r.conversation, Target::Contact(_))))
+            })
             .map(|(id, _)| id.clone())
             .collect();
         self.unanswered.retain(|id, _| open.contains(id));
         let mut out = Vec::new();
+        self.kept
+            .granting
+            .retain(|id, s| s.current() && self.rooms.contains_key(id));
         for id in &open {
-            if !self.keys.is_waiting(id) {
+            out.extend(self.poll_grant(id));
+            if let Some(next) = self.rooms[id].group.contact_poll() {
+                out.push(next);
+                continue;
+            }
+            out.extend(self.rooms[id].group.competing_start());
+            if let Some(next) = self.rooms[id].group.waiting_state(id, &mut self.keys) {
+                out.push(next);
+                continue;
+            }
+            if !self.keys.is_waiting(id)
+                && !self.rooms[id].fetching
+                && !self.rooms[id].group.expiring()
+            {
                 self.unanswered.remove(id);
                 continue;
             }
@@ -6505,17 +6669,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 *since = now;
                 continue;
             }
-            if now.duration_since(*since) < CHANGE_ANSWER_WAIT {
+            if !self.rooms[id].group.expiring() && now.duration_since(*since) < CHANGE_ANSWER_WAIT {
                 continue;
             }
             self.unanswered.remove(id);
             let _room = self.room_span(id).entered();
-            tracing::warn!("no answer to a change to the group: fetching it again");
-            self.keys.rejected(id);
+            tracing::debug!("checking the current group after a missed answer");
             if let Some(r) = self.rooms.get_mut(id) {
                 r.fetching = false;
             }
-            out.extend(self.fetch(id));
+            if !self.rooms[id].opened && matches!(self.rooms[id].conversation, Target::Contact(_)) {
+                out.extend(self.contact_start(id))
+            } else {
+                out.extend(self.fetch(id));
+            }
         }
         self.changes_check =
             (!open.is_empty()).then(|| tokio::time::Instant::now() + CHANGES_CHECK);
@@ -6531,24 +6698,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             let name = target_name(&r.conversation).to_string();
             self.say(format!("Could not set up encryption for {name}: {why}."));
         }
-    }
-
-    fn commit_message(id: &str, c: hermod_e2ee::Commit) -> Vec<Out> {
-        Self::commit_carrying(id, c, Vec::new())
-    }
-
-    /// The commit `c` for room `id`, which carries out the server's
-    /// dues `dues`, after the parts of the tree it makes.
-    fn commit_carrying(id: &str, c: hermod_e2ee::Commit, dues: Vec<u64>) -> Vec<Out> {
-        let mut out = tree_parts(id, c.epoch + 1, &c.tree);
-        out.push(room(RoomRequest::Commit {
-            room: id.to_string(),
-            epoch: c.epoch,
-            commit: c.commit,
-            group_info: c.group_info,
-            dues,
-        }));
-        out
     }
 
     fn policy(&self, id: &str) -> Policy {
@@ -6589,28 +6738,51 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
-    /// Takes members out of a room's group who should not be there. Once
-    /// everyone in it checks out, what waited for that goes: telling the
-    /// room we are here, the welcome message sealed again, and a move.
+    /// Release waiting output only after the verified admission gate.
     fn tidy(&mut self, id: &str) -> Vec<Out> {
-        let (mut out, clean) = self.tidy_room(id);
+        if self.rooms.get(id).is_some_and(|r| r.group.conflicting_head) {
+            return self.mark_epoch(id, None, false).into_iter().collect();
+        }
+        let (mut out, clean) = self.review_group(id);
         let Some(r) = self.rooms.get_mut(id) else {
             return out;
         };
         let became = clean && !r.clean;
         let changed = r.clean != clean;
-        let committing = !out.is_empty();
         if changed {
             tracing::debug!(clean, "room membership checked");
             r.clean = clean;
         }
-        let greet = r.secured && !r.announced;
         if changed {
             // Who can hear follows whether talking is allowed.
             self.lists_changed();
         }
         if self.room_clean(id) {
-            if greet {
+            if self.wait_announced.remove(id) {
+                self.say(format!("{} is ready again.", self.room_name(id)));
+            }
+            if became {
+                out.extend(self.in_sync(id));
+                if let Some(joined) = self.handoff_wanted.remove(id)
+                    && self
+                        .keys
+                        .checkpoint(id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|p| p.own() == &joined)
+                {
+                    out.extend(self.ask_for_history(id));
+                }
+            }
+            self.kept_guest_ready(id);
+            self.listener_told(id);
+            // in_sync marks the very first verified epoch as secured.
+            // A returning device may have no more directory work to do.
+            if self
+                .rooms
+                .get(id)
+                .is_some_and(|r| r.secured && !r.announced)
+            {
                 out.extend(self.announce(id, None, true));
             }
             // Which group this device sees, once for each epoch, after a
@@ -6620,82 +6792,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             out.extend(self.flush_outbox(id));
             // So does the word that this account is connected again.
             out.extend(self.pay_connection(id));
-            if became {
-                out.extend(self.check_welcome(id));
-                out.extend(self.try_move(id));
-            }
         }
-        // What the server asked of this device, once no change of its
-        // own waits.
-        if !committing {
-            out.extend(self.carry(id));
+        if !clean && changed {
+            out.extend(self.pause_speech(id));
         }
+        out.extend(self.resume_press(id));
         // History for joiners that were not checked yet.
         out.extend(self.held_handoffs_now(id));
         out
-    }
-
-    /// Takes out who should not be there, on backing every member checks
-    /// ([`dues`]); also says whether everyone left checks out. Someone
-    /// who does not belong and whom nothing backs taking out (a guest
-    /// whose pass ended, before the server's due comes) stays, and the
-    /// room stays quiet meanwhile.
-    fn tidy_room(&mut self, id: &str) -> (Vec<Out>, bool) {
-        // A room this device does not follow is left as it is: nothing
-        // goes to it, and nobody counts as hearing it.
-        if self.rooms.get(id).is_some_and(|r| r.closed) {
-            return (Vec::new(), false);
-        }
-        if !self.keys.is_ready(id) || self.keys.is_waiting(id) {
-            return (Vec::new(), false);
-        }
-        let Some(key) = self.rooms.get(id).map(|r| r.key.clone()) else {
-            return (Vec::new(), false);
-        };
-        // Old places of this device's own, and places whose credentials
-        // do not check out, first: no other account's.
-        match self.keys.tidy(&key, &|_| true) {
-            Ok(Some(c)) => (Self::commit_message(id, c), false),
-            Ok(None) => {
-                if let Some(commit) = self.remove_backed(id, &key) {
-                    return (commit, false);
-                }
-                let policy = self.policy(id);
-                // Whoever's guest pass ended is out of the group now,
-                // and so is whoever joined with no ticket that checks
-                // out.
-                self.ended_settled(id);
-                let out = self.refused_settled(id);
-                let members = self.keys.members(id);
-                let clean = !members.is_empty()
-                    && members.iter().all(|m| policy.known(m) && policy.trusted(m));
-                if !clean {
-                    for m in &members {
-                        let (known, belongs, trusted) =
-                            (policy.known(m), policy.belongs(m), policy.trusted(m));
-                        if !(known && trusted) {
-                            tracing::debug!(
-                                address = %m.address,
-                                known,
-                                belongs,
-                                trusted,
-                                refreshing = policy.refreshing.contains(&m.address),
-                                listed = policy.directory.get(&m.address).map(|(key, devices)| (
-                                    key.as_ref() == Some(&m.identity_key),
-                                    devices.contains(&m.device)
-                                )).map(|(key, device)| format!("key {key}, device {device}")),
-                                "a member who does not check out"
-                            );
-                        }
-                    }
-                }
-                (out, clean)
-            }
-            Err(e) => {
-                self.group_failed(id, e);
-                (Vec::new(), false)
-            }
-        }
     }
 
     /// Whether anything sealed for the room may go to it now (audio,
@@ -6723,9 +6827,58 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         ids.iter().flat_map(|id| self.tidy(id)).collect()
     }
 
-    /// The group is current: the first time, say so and tell the room we
-    /// are here; then take out who does not belong, and look up whoever is
-    /// new.
+    /// The admission gate needs the latest signed device lists. Fetch
+    /// them before asking the gate to release the room, including when
+    /// the address is known but this device or identity key is new.
+    fn lookup_members(&mut self, members: &[hermod_e2ee::Member]) -> Vec<Out> {
+        let mut out = Vec::new();
+        let unknown: HashSet<String> = members
+            .iter()
+            .map(|m| m.address.clone())
+            .filter(|a| *a != self.address && !self.directory.contains_key(a))
+            .collect();
+        for address in unknown {
+            out.extend(self.lookup(&address, false));
+        }
+        // Members whose keys or devices the directory did not list: their
+        // account may have changed since we looked. Ask again, at most
+        // every few seconds, before checking again.
+        let changed: HashSet<String> = members
+            .iter()
+            .filter(|m| m.address != self.address)
+            .filter(|m| {
+                self.directory.get(&m.address).is_some_and(|l| {
+                    l.identity.as_ref().map(|i| &i.identity_key) != Some(&m.identity_key)
+                        || !l.devices.iter().any(|d| d.device == m.device)
+                })
+            })
+            .map(|m| m.address.clone())
+            .collect();
+        for address in changed {
+            let asked = self.looked_up.get(&address).map(|at| at.elapsed());
+            match asked {
+                // Asked a moment ago, perhaps just before their account
+                // changed: nobody is taken out on old news. They are kept,
+                // unheard, and looked up again shortly.
+                Some(age) if age < RECHECK_AFTER => {
+                    tracing::debug!(
+                        "a member's keys or device the directory did not list; looking again shortly"
+                    );
+                    self.refreshing.insert(address.clone());
+                    self.recheck
+                        .insert(address, tokio::time::Instant::now() + (RECHECK_AFTER - age));
+                }
+                _ => {
+                    if self.refreshing.insert(address.clone()) {
+                        out.extend(self.lookup(&address, true));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The group is current and each member passed the admission gate.
     fn in_sync(&mut self, id: &str) -> Vec<Out> {
         self.audio_caught_up(id);
         let resealed = self.reseal(id);
@@ -6734,9 +6887,142 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         out
     }
 
+    fn incoming_turn(&mut self, id: String, stream: u32, note: Vec<u8>) {
+        // Only for a room this device has open, and only with a
+        // note that a member sealed and signed: otherwise it is
+        // nobody we can name, so not played.
+        let Some(conversation) = self
+            .rooms
+            .get(&id)
+            .filter(|r| r.opened)
+            .map(|r| r.conversation.clone())
+        else {
+            tracing::debug!(stream, "voice in a room not open here");
+            return;
+        };
+        let Some((talker, turn, codec)) = self.talker(&id, &note) else {
+            tracing::debug!(stream, "voice whose note does not check out");
+            return;
+        };
+        // A turn's note comes once: the same turn again is the
+        // server playing it a second time.
+        self.seen_turns
+            .retain(|_, at| at.elapsed().as_secs() <= 2 * NOTE_FRESH_SECONDS);
+        if self.seen_turns.insert(turn, Instant::now()).is_some() {
+            tracing::warn!(stream, "voice that was already played");
+            return;
+        }
+        if self.streams.len() >= MAX_INCOMING && !self.streams.contains_key(&stream) {
+            tracing::debug!(stream, "too many voices at once");
+            return;
+        }
+        let from = self.display(&talker.address);
+        let (said_in, said_of) = (id.clone(), talker.address.clone());
+        if self.listener_drops(&id, &talker.address) {
+            // A Listener the server gave the floor all the
+            // same: not heard, not said, and not kept.
+            tracing::warn!("not heard: a listener was given the floor");
+            let talker = Some((talker.address, talker.device));
+            self.ignore_stream(stream, from, Source::Room(id), talker);
+            return;
+        }
+        if self.server_blocked(&talker.address) {
+            // On a server this account blocks: not heard, not
+            // said, and not kept.
+            tracing::debug!("not heard: their server is blocked");
+            let talker = Some((talker.address, talker.device));
+            self.ignore_stream(stream, from, Source::Room(id), talker);
+            return;
+        }
+        if self.voice_muted(&conversation, &talker.address) {
+            // Muted: not heard, not said.
+            tracing::debug!(%from, "not heard: voice muted");
+            let talker = Some((talker.address, talker.device));
+            self.ignore_stream(stream, from, Source::Room(id), talker);
+            return;
+        }
+        if same_address(&talker.address, &self.address)
+            && !crate::audio_settings::get().hear_yourself
+        {
+            // Yourself, from another device: said, not heard.
+            tracing::debug!("not heard: this account's other device");
+            let talker = Some((talker.address, talker.device));
+            self.ignore_stream(stream, from, Source::Room(id), talker);
+            self.say(match conversation {
+                Target::Channel(c) => {
+                    let c = channel_words(&c);
+                    format!("You are talking in {c} from another device.")
+                }
+                Target::Contact(c) => {
+                    format!("You are talking to {c} from another device.")
+                }
+            });
+            return;
+        }
+        let talker = Some((talker.address, talker.device));
+        if self.deafened {
+            // Deafened: said, but not heard.
+            tracing::debug!(%from, "not heard: deafened");
+            self.ignore_stream(stream, from.clone(), Source::Room(id), talker);
+            self.say(match conversation {
+                Target::Channel(c) => {
+                    let c = channel_words(&c);
+                    format!("{from} talking in {c}, not heard: you are deafened.")
+                }
+                Target::Contact(_) => {
+                    format!("{from} talking to you, not heard: you are deafened.")
+                }
+            });
+            return;
+        }
+        if self.solo.as_ref().is_some_and(|solo| *solo != conversation) {
+            // Solo on another conversation: not heard, not said,
+            // and its audio dropped as it comes.
+            tracing::debug!(%from, "not heard: solo");
+            self.ignore_stream(stream, from, Source::Room(id), talker);
+            return;
+        }
+        if !self.voice_starts(&id, stream) {
+            // A channel this device does not play live, or a
+            // voice that starts while another plays as the
+            // account scans: not heard, not said, and kept as
+            // a missed voice message.
+            tracing::debug!(%from, "not heard: not played live");
+            self.ignore_stream(stream, from, Source::Room(id), talker);
+            return;
+        }
+        let held = match &conversation {
+            Target::Contact(name) => self.contact(name).is_some_and(|c| c.new_key.is_some()),
+            Target::Channel(_) => false,
+        };
+        self.incoming_start(
+            stream,
+            from.clone(),
+            Source::Room(id),
+            talker,
+            (turn, codec),
+            held,
+        );
+        // As it is said: with their server the first time.
+        let from = self.said(&said_in, &said_of);
+        self.say(match conversation {
+            _ if held => format!(
+                "{from} is talking, but their audio is held until you accept their new keys."
+            ),
+            Target::Channel(c) => format!("{from} talking in {}.", channel_words(&c)),
+            Target::Contact(_) => format!("{from} talking to you."),
+        });
+    }
+
     /// Opens the audio of turns in room `id` that came sealed in the
     /// epoch after this device's, now that it has taken in a change.
     fn audio_caught_up(&mut self, id: &str) {
+        if let Some((came, stream, note)) = self.early_starts.remove(id)
+            && came.waited(Instant::now(), self.busy) < AHEAD_KEEP
+            && self.talks_in.get(id).is_some_and(|(s, _)| *s == stream)
+        {
+            self.incoming_turn(id.to_owned(), stream, note);
+        }
         let room = Source::Room(id.to_string());
         let (now, busy) = (Instant::now(), self.busy);
         let waiting: Vec<Vec<u8>> = self
@@ -6770,60 +7056,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             self.emit(Event::Secured(conversation));
             self.lists_changed();
+        }
+        if ready {
+            self.text_caught_up(id);
             out.extend(self.catch_up(id));
         }
         // Who joined or left, from the group itself.
         if ready {
             self.audience_changed(id, newly);
         }
-        let members = self.keys.members(id);
-        let unknown: HashSet<String> = members
-            .iter()
-            .map(|m| m.address.clone())
-            .filter(|a| *a != self.address && !self.directory.contains_key(a))
-            .collect();
-        for address in unknown {
-            out.extend(self.lookup(&address, false));
-        }
-        // Members whose keys or devices the directory did not list: their
-        // account may have changed since we looked. Ask again, at most
-        // every few seconds, before deciding.
-        let changed: HashSet<String> = members
-            .iter()
-            .filter(|m| m.address != self.address)
-            .filter(|m| {
-                self.directory.get(&m.address).is_some_and(|l| {
-                    l.identity.as_ref().map(|i| &i.identity_key) != Some(&m.identity_key)
-                        || !l.devices.iter().any(|d| d.device == m.device)
-                })
-            })
-            .map(|m| m.address.clone())
-            .collect();
-        for address in changed {
-            let asked = self.looked_up.get(&address).map(|at| at.elapsed());
-            match asked {
-                // Asked a moment ago, perhaps just before their account
-                // changed: nobody is taken out on old news. They are kept,
-                // unheard, and looked up again shortly.
-                Some(age) if age < RECHECK_AFTER => {
-                    tracing::debug!(%address, "a member's keys or device the directory did not list; looking again shortly");
-                    self.refreshing.insert(address.clone());
-                    self.recheck
-                        .insert(address, tokio::time::Instant::now() + (RECHECK_AFTER - age));
-                }
-                _ => {
-                    if self.refreshing.insert(address.clone()) {
-                        out.extend(self.lookup(&address, true));
-                    }
-                }
-            }
-        }
-        // Who is in the group is checked before anything is sealed for
-        // it: only then are we announced, is the welcome message sealed
-        // again, and does a move waiting for a member to be out go.
-        out.extend(self.tidy(id));
+        // Called on the transition to a verified, writable epoch.
         if self.room_clean(id) {
             out.extend(self.check_welcome(id));
+            out.extend(self.send_waiting_welcome(id));
             out.extend(self.try_move(id));
             out.extend(self.set_up_channel(id));
         }
@@ -6831,84 +7076,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         out.extend(self.check_moved(id));
         out.extend(self.audit_removals());
         out
-    }
-
-    fn room_state(
-        &mut self,
-        id: String,
-        epoch: Option<u64>,
-        commits: Vec<RoomCommit>,
-        group_info: Option<Vec<u8>>,
-    ) -> Vec<Out> {
-        let Some(r) = self.rooms.get_mut(&id) else {
-            return Vec::new();
-        };
-        r.fetching = false;
-        let (key, closable) = (r.key.clone(), r.closable);
-        if self.keys.is_waiting(&id) {
-            return Vec::new();
-        }
-        if let Some(local) = self.keys.epoch(&id)
-            && epoch.is_none_or(|epoch| epoch < local)
-        {
-            self.group_went_back(&id, local, epoch);
-        }
-        let Some(epoch) = epoch else {
-            // Nobody has started this room's group yet.
-            return match self.keys.create(&key) {
-                Ok(started) => {
-                    let mut out = tree_parts(&id, 0, &started.tree);
-                    out.push(room(RoomRequest::Create {
-                        room: id,
-                        group_info: started.group_info,
-                        closable,
-                    }));
-                    out
-                }
-                Err(e) => {
-                    self.group_failed(&id, e);
-                    Vec::new()
-                }
-            };
-        };
-        if group_info.is_none()
-            && let Some(local) = self.keys.epoch(&id)
-            && local <= epoch
-        {
-            let mut caught_up = true;
-            // What remembering whom this device turned down sends.
-            let mut judged = Vec::new();
-            for c in commits {
-                let applied = self.keys.apply(&key, c.epoch, &c.commit);
-                judged.extend(self.joins_judged(&id, c.accept));
-                if !matches!(applied, Ok(Applied::Merged | Applied::Stale)) {
-                    caught_up = false;
-                    break;
-                }
-            }
-            if caught_up && self.keys.epoch(&id) == Some(epoch) {
-                judged.extend(self.in_sync(&id));
-                self.lists_changed();
-                return judged;
-            }
-            // Could not follow along: join afresh.
-            self.keys.forget(&id);
-            judged.extend(self.fetch(&id));
-            return judged;
-        }
-        let Some(info) = group_info else {
-            self.keys.forget(&id);
-            return self.fetch(&id).into_iter().collect();
-        };
-        // The tree comes next, in parts.
-        if let Some(r) = self.rooms.get_mut(&id) {
-            r.joining = Some(Joining {
-                epoch,
-                group_info: info,
-                tree: Vec::new(),
-            });
-        }
-        Vec::new()
     }
 
     /// The server that hosts room `id` has an older group than this
@@ -6930,55 +7097,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.say(group_went_back_text(&name, epoch.is_none()));
     }
 
-    /// A part of the ratchet tree of the group room `id` is joining
-    /// ([`RoomEvent::Tree`]); with the last, it joins.
-    fn tree_part(&mut self, id: String, epoch: u64, data: Vec<u8>, more: bool) -> Vec<Out> {
-        let Some(r) = self.rooms.get_mut(&id) else {
-            return Vec::new();
-        };
-        let Some(joining) = r.joining.as_mut().filter(|j| j.epoch == epoch) else {
-            return Vec::new();
-        };
-        if joining.tree.len() + data.len() > MAX_TREE {
-            r.joining = None;
-            self.group_failed(&id, "the server sent too large a tree");
-            return Vec::new();
-        }
-        joining.tree.extend_from_slice(&data);
-        if more {
-            return Vec::new();
-        }
-        let Some(joining) = r.joining.take() else {
-            return Vec::new();
-        };
-        let key = r.key.clone();
-        if self.keys.is_waiting(&id) {
-            return Vec::new();
-        }
-        if joining.tree.is_empty() {
-            self.group_failed(&id, TOO_LARGE_TO_JOIN);
-            return Vec::new();
-        }
-        // The ticket this account holds for the room goes into the
-        // change that brings this device in, for the members' devices
-        // to check: they keep nobody in an invite-only channel's group
-        // without one.
-        let note = self.join_note(&id).to_bytes();
-        match self
-            .keys
-            .join(&key, epoch, &joining.group_info, &joining.tree, &note)
-        {
-            Ok(c) => {
-                self.handoff_wanted.insert(id.clone());
-                Self::commit_message(&id, c)
-            }
-            Err(e) => {
-                self.group_failed(&id, e);
-                Vec::new()
-            }
-        }
-    }
-
     /// What this device shows the members of room `id` when it comes
     /// into the room's encrypted group: the ticket this account joined
     /// the room with and what it signed for it, as the channel's
@@ -6987,16 +7105,27 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// says which room the server's pair is for: after a move the
     /// server still hands on the ticket for the room the channel left.
     fn join_note(&self, id: &str) -> hermod_proto::JoinNote {
+        if !self.private_room(id) {
+            return hermod_proto::JoinNote::default();
+        }
         let joined = self.join_notes.get(id);
         let accept = self.join_accepts.get(id).filter(|accept| {
-            joined.is_some_and(|ticket| ticket.taken_with(id, accept))
-                && self
-                    .identity
-                    .as_ref()
-                    .is_some_and(|i| accept.holds(id, &i.identity_key))
+            self.rooms_back(id).iter().any(|origin| {
+                joined.is_some_and(|ticket| ticket.taken_with(origin, accept))
+                    && self
+                        .identity
+                        .as_ref()
+                        .is_some_and(|i| accept.holds(origin, &i.identity_key))
+            })
         });
-        match (accept, self.vault.move_passes.get(id), self.keys.secret()) {
-            (None, Some(pass), Some(secret)) => hermod_proto::JoinNote {
+        // A later newcomer knows only this room. Show the ticket
+        // signed for this key when our ordinary admission predates
+        // the move. Never replace a guest or listen-only acceptance.
+        let use_pass = accept.is_none_or(|a| {
+            a.seconds == 0 && !a.listener && joined.is_some_and(|record| !record.taken_with(id, a))
+        });
+        match (use_pass, self.vault.move_passes.get(id), self.keys.secret()) {
+            (true, Some(pass), Some(secret)) => hermod_proto::JoinNote {
                 ticket: Some(pass.record.clone()),
                 accept: Some(secret.sign_join_accept(
                     id,
@@ -7007,8 +7136,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.sign_time(),
                 )),
             },
-            (accept, ..) => hermod_proto::JoinNote {
-                ticket: joined.cloned(),
+            _ => hermod_proto::JoinNote {
+                ticket: accept.and(joined).cloned(),
                 accept: accept.cloned(),
             },
         }
@@ -7040,162 +7169,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             MAX_REMOVALS
         };
         judged && r.removals > most
-    }
-
-    fn room_accepted(&mut self, id: String, epoch: u64) -> Vec<Out> {
-        let _room = self.room_span(&id).entered();
-        if !self.rooms.contains_key(&id) {
-            return Vec::new();
-        }
-        match self.keys.accepted(&id, epoch) {
-            Ok(()) => {
-                // Every commit of ours renews this device's keys.
-                self.renewed.insert(id.clone(), unix_now());
-                self.renewed_unsaved.insert(id.clone());
-                self.sent_since.remove(&id);
-                self.renew_after.remove(&id);
-                let mut out = self.in_sync(&id);
-                if self.handoff_wanted.remove(&id) {
-                    out.extend(self.ask_for_history(&id));
-                }
-                out
-            }
-            Err(_) => {
-                self.keys.forget(&id);
-                self.fetch(&id).into_iter().collect()
-            }
-        }
-    }
-
-    fn room_rejected(&mut self, id: String, reason: String) -> Vec<Out> {
-        let _room = self.room_span(&id).entered();
-        self.keys.rejected(&id);
-        let Some(r) = self.rooms.get_mut(&id) else {
-            return Vec::new();
-        };
-        r.fetching = false;
-        r.failures += 1;
-        if r.failures > MAX_GROUP_FAILURES {
-            self.group_failed(&id, reason);
-            return Vec::new();
-        }
-        // Usually someone else's change came first: catch up and retry.
-        self.fetch(&id).into_iter().collect()
-    }
-
-    fn room_committed(
-        &mut self,
-        id: String,
-        epoch: u64,
-        commit: Vec<u8>,
-        accept: Option<hermod_proto::JoinAccept>,
-    ) -> Vec<Out> {
-        let _room = self.room_span(&id).entered();
-        let Some(key) = self.rooms.get(&id).map(|r| r.key.clone()) else {
-            return Vec::new();
-        };
-        let applied = self.keys.apply(&key, epoch, &commit);
-        // Whoever the change brought in is looked at before the group
-        // is tidied, which takes out whom this turns down.
-        let mut out = self.joins_judged(&id, accept);
-        out.extend(match applied {
-            Ok(Applied::Merged) => self.in_sync(&id),
-            Ok(Applied::Stale) => Vec::new(),
-            // The members' devices keep taking this device out of an
-            // invite-only channel: what it showed them did not check
-            // out, or it had nothing to show.
-            Ok(Applied::Removed) if self.turned_down(&id) => self.join_turned_down(&id),
-            Ok(Applied::Removed)
-                if self
-                    .rooms
-                    .get(&id)
-                    .is_some_and(|r| r.removals > MAX_REMOVALS) =>
-            {
-                self.group_failed(&id, "someone keeps taking this device out of the group");
-                Vec::new()
-            }
-            Ok(Applied::Behind | Applied::NotInGroup | Applied::Removed) => {
-                if let Some(r) = self.rooms.get_mut(&id) {
-                    r.secured = false;
-                }
-                self.fetch(&id).into_iter().collect()
-            }
-            Err(e) => {
-                let name = self.room_name(&id);
-                self.say(format!(
-                    "A change to the encryption of {name} did not check out, so this device joins it afresh: {e}."
-                ));
-                self.keys.forget(&id);
-                self.fetch(&id).into_iter().collect()
-            }
-        });
-        // Someone may have joined or left the group.
-        self.lists_changed();
-        out.extend(self.audit_removals());
-        out
-    }
-
-    /// Looks into members taken out of a group by another account's
-    /// device. This device has followed the commit already, as every
-    /// member does: a group whose members each decided for themselves
-    /// which commits to take would split for good. What it checks is
-    /// whether the removal was called for, by the backing the commit
-    /// itself carries ([`hermod_e2ee::Removal::verdict`], [`dues`]). If
-    /// not, the user hears who did it; the one taken out joins again by
-    /// itself.
-    fn audit_removals(&mut self) -> Vec<Out> {
-        let mut out = Vec::new();
-        self.removals.extend(self.keys.take_removals());
-        let waiting = std::mem::take(&mut self.removals);
-        for removal in waiting {
-            if !self.rooms.contains_key(&removal.room) {
-                continue;
-            }
-            let target = removal.target.address.clone();
-            let called_for = match (&removal.verdict, &removal.backing) {
-                (hermod_e2ee::Verdict::Called, _) => true,
-                (hermod_e2ee::Verdict::Check, Some(backing)) => {
-                    // What this device needs to judge it first: rules as
-                    // new as the backing names, or the keys of the
-                    // account's own server.
-                    if let Some(wait) = self.judge_later(&removal.room, backing) {
-                        out.extend(wait);
-                        self.removals.push(removal);
-                        continue;
-                    }
-                    let checks = self.checks(&removal.room, &[&removal.target]);
-                    checks.holds(&removal.target, backing)
-                }
-                _ => false,
-            };
-            if called_for {
-                continue;
-            }
-            tracing::warn!(
-                by = %removal.by.address,
-                target = %target,
-                "a member was taken out of a group for no reason this device can see"
-            );
-            if self
-                .removals_told
-                .insert((removal.room.clone(), removal.by.address.clone()))
-            {
-                let name = self.room_name(&removal.room);
-                let by = self.display(&removal.by.address);
-                let who = if target == self.address {
-                    "one of your devices".to_string()
-                } else {
-                    self.display(&target)
-                };
-                self.say(format!(
-                    "{by} took {who} out of the encryption of {name}, though nothing says they should be out. They join again by themselves. If it keeps happening, an Admin can ban {by}."
-                ));
-            }
-        }
-        // Not kept for ever if the directory never answers.
-        let over = self.removals.len().saturating_sub(64);
-        self.removals.drain(..over);
-        out
     }
 
     /// Looks up again the accounts whose members were kept, unheard,
@@ -7278,17 +7251,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             let Some(key) = self.rooms.get(&id).map(|r| r.key.clone()) else {
                 continue;
             };
-            match self.keys.update(&key) {
-                Ok(Some(c)) => {
-                    // Counted as renewed once the server takes the commit
-                    // (see `room_accepted`); if another change came first,
-                    // it is tried again at the next check.
-                    tracing::info!("renewing this device's keys");
-                    out.extend(Self::commit_message(&id, c));
-                }
-                Ok(None) => {}
-                Err(e) => tracing::warn!("renewing keys: {e:#}"),
-            }
+            out.extend(self.renew_group(&id, &key));
         }
         Ok(out)
     }
@@ -7429,11 +7392,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             return None;
         }
-        if to.is_none()
-            && let Some(r) = self.rooms.get_mut(id)
-        {
-            r.announced = true;
-        }
         let elsewhere = !self.plays_live(id);
         let note = Note::Presence {
             availability: self.shown_availability(),
@@ -7445,6 +7403,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // What the whole room was told last. A greeting back to one
         // connection tells the others nothing.
         if to.is_none() {
+            if let Some(r) = self.rooms.get_mut(id) {
+                r.announced = true;
+            }
             self.told_elsewhere.insert(id.to_string(), elsewhere);
         }
         Some(room(RoomRequest::Post {
@@ -7622,6 +7583,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .vault
             .contacts
             .iter()
+            .filter(|c| !self.local_blocks_contact(&c.name))
             .map(|c| self.contact_address(&c.name))
             .collect();
         addresses
@@ -7735,6 +7697,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         // A ticket that held got its request this far, and no further.
         self.ticket_passed.remove(&address);
+        out.extend(self.restart_listed(&address));
         out.extend(self.tidy_all());
         out.extend(self.audit_removals());
         out
@@ -8065,6 +8028,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if let Some(c) = self.contact(&address)
             && c.added
+            && !c.ended
         {
             let name = self.full_address(&c.name);
             self.say(format!("{name} is already in your contacts."));
@@ -8098,10 +8062,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // waiting to be accepted, they stay out of it until then.
         if let Some(c) = self.contact(&name).cloned()
             && !c.added
+            && !c.ended
             && (c.keys().contains(&identity.identity_key) || c.new_key.as_ref() == Some(&key))
         {
             let shown = self.full_address(address);
-            self.say(format!("Added {shown}. You can talk to each other now."));
+            self.say(format!("Added {shown}. Waiting for contact confirmation."));
             return self.edit(move |v| {
                 if let Some(c) = v
                     .contacts
@@ -8112,6 +8077,27 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
             });
         }
+        self.resolve_contact(address)
+    }
+
+    fn invite_contact(
+        &mut self,
+        address: &str,
+        inviter: hermod_proto::binding::Account,
+        recipient: hermod_proto::binding::Account,
+    ) -> Vec<Out> {
+        let Some(listing) = self.directory.get(address) else {
+            return Vec::new();
+        };
+        let name = listing.name.clone();
+        let Some(identity) = listing
+            .identity
+            .clone()
+            .filter(|i| i.identity_key.as_slice() == recipient.identity)
+        else {
+            return Vec::new();
+        };
+        let key = hermod_proto::to_b64(&identity.identity_key);
         let Some(secret) = self.keys.secret() else {
             return Vec::new();
         };
@@ -8120,17 +8106,27 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let room_key = RoomKey::random();
         // From a contact link: its ticket goes in the sealed request.
         let ticket = self.contact_link_tickets.remove(address);
-        let invite = match secret.invite(
-            &self.address,
-            address,
+        let pair = hermod_proto::contact::Pair {
+            channel: hermod_proto::binding::Channel {
+                host: self.domain.clone(),
+                creation: hermod_proto::binding::Id::fresh(),
+                origin_hash: hermod_proto::moderation::first_link(&room_key.id()),
+            },
+            room: room_key.id(),
+            generation: 1,
+            inviter,
+            recipient,
+        };
+        let Some(offer) = secret.offer_contact(&pair) else {
+            self.say("Could not verify the two accounts. No invitation was sent.");
+            return Vec::new();
+        };
+        let invite = match secret.contact_invite(
+            &offer,
             &identity,
-            &room_key.to_bytes(),
-            &self.domain,
-            None,
-            None,
+            &room_key,
             self.vault.profile.share.as_ref(),
             ticket.as_ref(),
-            None,
         ) {
             Ok(sealed) => sealed,
             Err(e) => {
@@ -8145,6 +8141,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let (key, verified, new_key) = self.trust_for(&name, &key);
         let member = self.contact_address(&name);
         let saved = SavedContact {
+            ended: false,
+            offer: Some(offer),
             name: name.clone(),
             key,
             verified,
@@ -8273,6 +8271,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(bytes) = invite.room_key() else {
             return out;
         };
+        // Profile refreshes can use the existing room without
+        // proposing another contact. Only a full signed invitation
+        // can create or replace one.
+        let Some(offer) = invite.contact.clone() else {
+            return out;
+        };
         let theirs = RoomKey::from_bytes(bytes);
         let room_b64 = hermod_proto::to_b64(&bytes);
         let key = hermod_proto::to_b64(&invite.identity.identity_key);
@@ -8295,7 +8299,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             tracing::debug!("a contact request this account does not take");
             return out;
         }
-        match known {
+        // Replacing either key ends consent. Even a trusted contact
+        // must explicitly accept a fresh offer. A replay of the old
+        // invitation cannot clear the closure.
+        if known
+            .as_ref()
+            .is_some_and(|c| c.ended && (c.room == room_b64 || invite.time < c.since))
+        {
+            return out;
+        }
+        match known.filter(|c| !c.ended) {
             None => {
                 self.speaker.tone(Tone::ContactRequest);
                 {
@@ -8308,6 +8321,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let (key, verified, new_key) = self.trust_for(&name, &key);
                 let member = self.contact_address(&name);
                 let saved = SavedContact {
+                    ended: false,
+                    offer: Some(offer),
                     name: name.clone(),
                     key,
                     verified,
@@ -8318,6 +8333,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     hub,
                 };
                 out.extend(self.edit(move |v| {
+                    v.contacts
+                        .retain(|c| !c.ended || !hermod_proto::same_address(&c.name, &saved.name));
                     if !v
                         .contacts
                         .iter()
@@ -8366,6 +8383,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         .iter_mut()
                         .find(|c| hermod_proto::same_address(&c.name, &name))
                     {
+                        c.ended = false;
+                        c.offer = Some(offer.clone());
                         c.room = room_b64.clone();
                         c.since = invite.time;
                         c.hub = hub.clone();
@@ -8435,7 +8454,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if std::mem::take(&mut self.hushed) {
             self.speaker.hush(false);
         }
-        self.held.clear();
+        self.floor_epoch = None;
         self.talk_to = None;
         if self.reopen_due {
             self.device_gone();
@@ -8459,15 +8478,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Waiting for the server to give us the floor.
     fn awaiting_floor(&self) -> bool {
-        matches!(
-            self.talk,
-            Talk::Requesting | Talk::Releasing { granted: false } | Talk::Flushed
-        )
+        matches!(self.talk, Talk::Requesting | Talk::Canceled)
     }
 
     /// A room is gone from this device: our turn there ends, and so do
     /// turns we were hearing there.
     fn room_gone(&mut self, id: &str) {
+        if let Some((_, stream, _)) = self.early_starts.remove(id) {
+            self.early.retain(|f| f.stream != stream);
+        }
+        self.talks_in.remove(id);
+        self.welcome_waiting.remove(id);
+        self.incoming_text.forget(id);
+        self.wait_announced.remove(id);
+        self.cancel_press_in(id);
         if self.talk_to == Some(Source::Room(id.to_string())) && self.talk != Talk::Idle {
             self.cut_off(Some("you are no longer in that conversation".into()));
         }
@@ -8510,10 +8534,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // Over QUIC a turn's first frames can beat the message that
             // starts it: keep them a moment.
             let (now, busy) = (Instant::now(), self.busy);
-            self.early
-                .retain(|(came, _)| came.waited(now, busy) < EARLY_KEEP);
+            self.early.retain(|f| f.fresh(now, busy));
             if self.early.len() < MAX_EARLY {
-                self.early.push((self.came(), bytes.to_vec()));
+                let ahead = self
+                    .early_starts
+                    .values()
+                    .any(|(_, s, _)| *s == frame.stream);
+                self.early.push(EarlyFrame {
+                    stream: frame.stream,
+                    came: self.came(),
+                    bytes: bytes.to_vec(),
+                    ahead,
+                });
             }
             return;
         };
@@ -8785,6 +8817,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Stops the turn on, or starts one as [`Command::Talk`] does.
     fn talk_toggle(&mut self, scripted: bool) -> Vec<Out> {
+        if self.removal_press.is_some() {
+            self.cancel_press();
+            return Vec::new();
+        }
         if matches!(self.talk, Talk::Requesting | Talk::Talking) {
             self.release();
             Vec::new()
@@ -8796,7 +8832,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Asks for the floor in `to`; `scripted` when a program connected
     /// through the control socket asked.
     fn talk_start(&mut self, to: Target, scripted: bool) -> Vec<Out> {
-        // A turn of the talk key's; VOX marks its own after.
+        self.cancel_press();
+        // Voice activity marks its own turn after the request.
         self.vox_turn = false;
         // Talking ends a run of contacts' missed voice messages that
         // started by itself: what it did not play to the end stays
@@ -8888,20 +8925,31 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     let name = self.said_name(&to);
                     return refuse(self, format!("Cannot talk in {name}: {why}."));
                 }
-                if !self.keys.is_ready(&id) {
-                    return refuse(
-                        self,
-                        format!(
-                            "Encryption for {name} is still being set up. Try again in a moment."
-                        ),
-                    );
-                }
                 if let Some(held) = self.held_in(&id) {
                     let who = self.display(&held);
                     return refuse(
                         self,
                         format!(
                             "{who}'s keys changed since you verified them. Verify or accept the new keys before talking in {name}."
+                        ),
+                    );
+                }
+                if let Some(out) = self.volunteer(&id, &to, scripted) {
+                    return out;
+                }
+                if !self.keys.is_ready(&id) && self.wait_announced.contains(&id) {
+                    self.emit(Event::Talking {
+                        on: false,
+                        to: Some(to.clone()),
+                        scripted,
+                    });
+                    return Vec::new();
+                }
+                if !self.keys.is_ready(&id) {
+                    return refuse(
+                        self,
+                        format!(
+                            "Encryption for {name} is still being set up. Try again in a moment."
                         ),
                     );
                 }
@@ -8913,26 +8961,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         ),
                     );
                 }
-                let newcomers = self.unverified_newcomers(&id, !self.vox_asking);
+
                 let changed = self.changed_since_spoke(&id, !self.vox_asking);
-                if !newcomers.is_empty() || !changed.is_empty() {
+                if !changed.is_empty() {
                     let names = |list: &[String]| -> Vec<String> {
                         list.iter()
                             .map(|a| format!("{} ({a})", self.display(a)))
                             .collect()
                     };
                     let mut said = Vec::new();
-                    let joined = names(&newcomers);
-                    if !joined.is_empty() {
-                        let (who, have, are) = if joined.len() == 1 {
-                            (joined[0].clone(), "has", "is")
-                        } else {
-                            (joined.join(", "), "have", "are")
-                        };
-                        said.push(format!(
-                            "{who} {have} joined since you last spoke there, and {are} not verified."
-                        ));
-                    }
                     let keys = names(&changed);
                     if !keys.is_empty() {
                         said.push(format!(
@@ -8990,24 +9027,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.own_quality = quality;
         let length = self.turn_packets(&to);
         self.own_packet_ms = quality.packet_ms(length);
-        self.mic.begin_turn(quality, length);
-        self.link_begin = true;
-        let settings = crate::audio_settings::get();
-        if settings.duplex == crate::audio_settings::Duplex::Half {
-            // Nothing else plays until the turn is over.
-            self.speaker.duck(Some(0.0));
-            self.speaker.hush(true);
-            self.hushed = true;
-        } else if settings.while_talking != crate::audio_settings::WhileTalking::Play {
-            self.speaker.duck(Some(settings.while_talking.gain()));
-        }
+        self.floor_epoch = match self.talk_to.as_ref() {
+            Some(Source::Room(id)) => self.keys.group_epoch(id),
+            _ => None,
+        };
         self.talk = Talk::Requesting;
         self.asked_at = Some(tokio::time::Instant::now());
         self.slow_floor_said = false;
         self.seq = 0;
         self.talk_target = Some(to);
         self.talk_scripted = scripted;
-        self.emit_talking(true);
         vec![request]
     }
 
@@ -9214,101 +9243,115 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn release(&mut self) {
         self.vox_turn = false;
         let _turn = self.turn_span.clone().entered();
-        let granted = match self.talk {
-            Talk::Talking => true,
-            Talk::Requesting => false,
+        self.cancel_press();
+        match self.talk {
+            Talk::Talking => {
+                self.mic.end_turn();
+                self.talk = Talk::Releasing;
+                self.released_at = Some(tokio::time::Instant::now());
+                self.speaker.tone(Tone::OwnEnd);
+            }
+            Talk::Requesting => self.talk = Talk::Canceled,
             _ => return,
-        };
-        tracing::debug!(granted, frames = self.seq, "letting go");
-        self.mic.end_turn();
-        self.talk = Talk::Releasing { granted };
-        self.released_at = Some(tokio::time::Instant::now());
-        if granted {
-            self.speaker.tone(Tone::OwnEnd);
         }
         self.emit_talking(false);
     }
 
-    /// A frame from the encoder; returns what to send.
     fn mic_packet(&mut self, packet: Vec<u8>) -> Vec<Out> {
         if packet.is_empty() {
-            // End of our turn: the last frame is out.
-            match self.talk {
-                Talk::Releasing { granted: true } => {
-                    tracing::debug!(frames = self.seq, "talking over");
-                    let end = self.turn_end();
-                    self.turn_over();
-                    return end.into_iter().collect();
-                }
-                // Still waiting for the floor; keep what was said.
-                Talk::Releasing { granted: false } => self.talk = Talk::Flushed,
-                // The end of a turn over already (cut short, or given up
-                // on): what was held came before it, so is not this turn's.
-                Talk::Requesting => self.held.clear(),
-                _ => {}
+            if self.talk == Talk::Releasing {
+                let end = self.turn_end();
+                self.turn_over();
+                return end.into_iter().collect();
             }
             return Vec::new();
         }
-        match self.talk {
-            Talk::Talking | Talk::Releasing { granted: true } => {
-                self.audio(packet).into_iter().collect()
-            }
-            Talk::Requesting | Talk::Releasing { granted: false } => {
-                if self.held.len() < (MAX_HELD_MS / self.own_packet_ms) as usize {
-                    self.held.push(packet);
-                }
-                Vec::new()
-            }
-            Talk::Idle | Talk::Flushed => Vec::new(),
+        if matches!(self.talk, Talk::Talking | Talk::Releasing) {
+            return self.audio(packet).into_iter().collect();
         }
+        Vec::new()
     }
 
     fn granted(&mut self, stream: u32, source: Source) -> Vec<Out> {
-        let _turn = self.turn_span.clone().entered();
-        let mut out = Vec::new();
         if self.stale_answer(&source) {
-            // The answer to a request given up on, already given back.
-            tracing::debug!(stream, "grant for a request given up on");
-            return out;
+            return Vec::new();
         }
-        if self.talk == Talk::Idle || self.talk_to.as_ref() != Some(&source) {
-            // A grant for a turn we gave up on: give that floor back.
-            tracing::debug!(stream, "late grant; letting go");
+        if self.talk_to.as_ref() != Some(&source) {
             return vec![Self::end_for(&source)];
         }
-        self.asked_at = None;
-        self.my_stream = Some(stream);
-        let was = std::mem::replace(&mut self.talk, Talk::Idle);
-        tracing::debug!(stream, held = self.held.len(), state = ?was, "floor granted");
-        self.talk = match was {
-            Talk::Requesting => {
-                self.speaker.tone(Tone::Granted);
-                if let Source::Room(id) = &source {
-                    self.spoke_in(id);
-                    self.say_listeners(id);
+        if matches!(self.talk, Talk::Talking | Talk::Releasing) {
+            return Vec::new();
+        }
+        let live = self.talk == Talk::Requesting
+            && self
+                .asked_at
+                .take()
+                .is_some_and(|at| at.elapsed() < FLOOR_WAIT);
+        let valid = live
+            && match &source {
+                Source::Echo => !self.vault.echo_removed,
+                Source::Room(id) => {
+                    self.room_clean(id)
+                        && self.keys.is_ready(id)
+                        && self.floor_epoch.is_some()
+                        && self.keys.group_epoch(id) == self.floor_epoch
+                        && !self.listens_only(id)
+                        && self.held_in(id).is_none()
+                        && self.unreachable_why(id).is_none()
+                        && self.split_why(id).is_none()
+                        && self.rooms.get(id).is_some_and(|r| {
+                            !r.closed
+                                && r.opened
+                                && !r.fetching
+                                && !r.shut_out
+                                && !r.group.expiring()
+                                && Some(&r.conversation) == self.talk_target.as_ref()
+                        })
                 }
-                self.warn_at = self
-                    .turn_limit(&source)
-                    .map(|limit| tokio::time::Instant::now() + limit.saturating_sub(TIME_WARNING));
-                Talk::Talking
+            };
+        if !valid {
+            if self.talk == Talk::Requesting {
+                self.emit_talking(false);
             }
-            Talk::Releasing { granted: false } => Talk::Releasing { granted: true },
-            Talk::Flushed => Talk::Idle,
-            other => other,
-        };
-        if matches!(
-            was,
-            Talk::Requesting | Talk::Releasing { granted: false } | Talk::Flushed
-        ) {
-            for p in std::mem::take(&mut self.held) {
-                out.extend(self.audio(p));
-            }
-        }
-        if was == Talk::Flushed {
-            out.extend(self.turn_end());
             self.turn_over();
+            return vec![Self::end_for(&source)];
         }
-        out
+        let Some(to) = self.talk_target.clone() else {
+            self.turn_over();
+            return vec![Self::end_for(&source)];
+        };
+        let length = self.turn_packets(&to);
+        if self.own_quality != self.turn_quality(&to)
+            || self.own_quality.packet_ms(length) != self.own_packet_ms
+        {
+            self.emit_talking(false);
+            self.turn_over();
+            return vec![Self::end_for(&source)];
+        }
+        self.own_started = Instant::now();
+        self.own_at = unix_now();
+        self.my_stream = Some(stream);
+        self.talk = Talk::Talking;
+        self.mic.begin_turn(self.own_quality, length);
+        self.link_begin = true;
+        let settings = crate::audio_settings::get();
+        if settings.duplex == crate::audio_settings::Duplex::Half {
+            self.speaker.duck(Some(0.0));
+            self.speaker.hush(true);
+            self.hushed = true;
+        } else if settings.while_talking != crate::audio_settings::WhileTalking::Play {
+            self.speaker.duck(Some(settings.while_talking.gain()));
+        }
+        self.speaker.tone(Tone::Granted);
+        self.emit_talking(true);
+        if let Source::Room(id) = &source {
+            self.spoke_in(id);
+            self.say_listeners(id);
+        }
+        self.warn_at = self
+            .turn_limit(&source)
+            .map(|limit| tokio::time::Instant::now() + limit.saturating_sub(TIME_WARNING));
+        Vec::new()
     }
 
     /// How long a turn may be where `source` is, when it is long enough to
@@ -9325,12 +9368,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// When to say that the floor is taking long, if it is asked of
     /// another server and that was not said for this turn yet.
     fn slow_floor_at(&self) -> Option<tokio::time::Instant> {
-        if self.slow_floor_said
-            || !matches!(
-                self.talk,
-                Talk::Requesting | Talk::Releasing { granted: false }
-            )
-        {
+        if self.slow_floor_said || !matches!(self.talk, Talk::Requesting) {
             return None;
         }
         self.floor_hub()?;
@@ -9358,11 +9396,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// When to give up waiting for the floor, if we are waiting.
     fn floor_deadline(&self) -> Option<tokio::time::Instant> {
         match self.talk {
-            Talk::Requesting | Talk::Releasing { granted: false } | Talk::Flushed => {
-                self.asked_at.map(|at| at + FLOOR_WAIT)
-            }
-            Talk::Releasing { granted: true } => self.released_at.map(|at| at + RELEASE_WAIT),
-            _ => None,
+            Talk::Requesting | Talk::Canceled => self.asked_at.map(|at| at + FLOOR_WAIT),
+            Talk::Releasing => self.released_at.map(|at| at + RELEASE_WAIT),
+            _ => self
+                .removal_press
+                .as_ref()
+                .map(|press| press.started + FLOOR_WAIT),
         }
     }
 
@@ -9391,8 +9430,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// back at once, so the server, which answers in order, ends what it
     /// may have granted before a new request comes.
     fn floor_timeout(&mut self) -> Vec<Out> {
+        if self.removal_press.is_some() {
+            self.cancel_press();
+            self.say("Membership is still being updated. Press again when the room is ready.");
+            return Vec::new();
+        }
         let _turn = self.turn_span.clone().entered();
-        if self.talk == (Talk::Releasing { granted: true }) {
+        if self.talk == Talk::Releasing {
             // The encoder did not hand over its last frame: the turn
             // ends without it.
             tracing::warn!("the microphone did not finish; talking ends anyway");
@@ -9417,13 +9461,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         tracing::debug!(state = ?self.talk, "floor refused: {why}");
         match self.talk {
             Talk::Requesting => {
-                self.mic.end_turn();
                 // Said before the turn is cleared, so it says where.
                 self.emit_talking(false);
                 self.turn_over();
                 self.speaker.tone(Tone::Busy);
             }
-            Talk::Releasing { granted: false } | Talk::Flushed => {
+            Talk::Canceled => {
                 self.turn_over();
                 self.speaker.tone(Tone::Busy);
             }
@@ -9510,12 +9553,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.speaker.tone(Tone::IncomingStart);
         let early = std::mem::take(&mut self.early);
         let (now, busy) = (Instant::now(), self.busy);
-        for (came, bytes) in early {
-            let ours = AudioDown::decode(&bytes).is_ok_and(|f| f.stream == stream);
-            if ours && came.waited(now, busy) < EARLY_KEEP {
-                self.audio_in(&bytes);
-            } else if !ours {
-                self.early.push((came, bytes));
+        for frame in early.into_iter().filter(|f| f.fresh(now, busy)) {
+            if frame.stream == stream {
+                self.audio_in(&frame.bytes);
+            } else {
+                self.early.push(frame);
             }
         }
     }
@@ -9566,8 +9608,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ahead: Vec::new(),
             },
         );
-        self.early
-            .retain(|(_, bytes)| AudioDown::decode(bytes).is_ok_and(|f| f.stream != stream));
+        self.early.retain(|frame| frame.stream != stream);
     }
 
     /// Solo changed: turns under way from other conversations go quiet.
@@ -9668,7 +9709,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             );
         }
         match reason {
-            Some(why) => self.say(format!("{} stopped: {why}.", incoming.from)),
+            Some(why) => self.say(format!(
+                "{} stopped: {}.",
+                incoming.from,
+                why.trim_end_matches('.')
+            )),
             None => self.say(format!("{} done.", incoming.from)),
         }
         // The hold time starts where the account scans or talks back.
@@ -9724,6 +9769,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.me = name;
         self.domain = domain.to_lowercase();
         self.devices = devices;
+        if let Some(query) = self.recover_change(identity.as_ref()).await? {
+            self.identity = identity;
+            return Ok(vec![query]);
+        }
         // The lists come once the vault is in; by then the account's keys
         // are published, so others can add it.
         let mut out = Vec::new();
@@ -9738,7 +9787,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let made = info.clone();
                 out.push(account(ClientMessage::SetIdentity {
                     identity: info,
-                    replace: false,
                     device: None,
                     device_list: None,
                 }));
@@ -9750,6 +9798,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.identity = identity;
                 let devices = std::mem::take(&mut self.devices);
                 out.extend(self.own_devices(devices, device_list));
+                out.extend(self.listed_bindings());
                 out.extend(self.device_ready());
             }
             (Some(_), had) => {
@@ -9851,124 +9900,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Ok(Vec::new())
             }
         }
-    }
-
-    /// For new account keys: this device's certificate and the account's
-    /// device list (this device alone: the others are logged out), signed
-    /// with `secret`, to send with the keys for the server to keep
-    /// together. A contact who looked the account up between the keys and
-    /// the list would otherwise find none of its devices listed, and take
-    /// them out of every group.
-    fn new_keys_devices(
-        &mut self,
-        secret: &AccountSecret,
-    ) -> (Option<DeviceCert>, Option<hermod_proto::SignedDeviceList>) {
-        let Some(cert) = self.keys.cert() else {
-            return (None, None);
-        };
-        // Newer than any list contacts have seen, so none of them takes
-        // it for an old one handed back.
-        let version = self
-            .device_list
-            .as_ref()
-            .map_or(0, |l| l.version)
-            .max(self.own_list_version())
-            + 1;
-        self.list_sent = Some(version);
-        let list = secret.sign_device_list(
-            &self.address,
-            version,
-            vec![hermod_proto::keys::DeviceEntry {
-                device: cert.device.clone(),
-                key: cert.key.clone(),
-            }],
-        );
-        (Some(cert), Some(list))
-    }
-
-    async fn start_over(&mut self) -> anyhow::Result<Vec<Out>> {
-        if self.link.is_none() {
-            self.say("This device is linked already. Starting over is for a device that cannot be linked.");
-            return Ok(Vec::new());
-        }
-        self.link = None;
-        let secret = AccountSecret::generate();
-        self.keys.set_secret(secret.clone()).await?;
-        let info = secret.identity_info();
-        self.identity = Some(info.clone());
-        self.devices.clear();
-        self.say("Started over with new keys. Your other devices need linking again, and your lists start empty.");
-        self.emit(Event::Linked);
-        let (cert, device_list) = self.new_keys_devices(&secret);
-        // What was logged for the account before is not its own any more.
-        let mut out = self.own_log_starts_over();
-        out.extend(self.made_identity(&info));
-        out.extend(
-            device_list
-                .iter()
-                .flat_map(|l| self.made_list(l))
-                .collect::<Vec<_>>(),
-        );
-        out.push(account(ClientMessage::SetIdentity {
-            identity: info,
-            replace: true,
-            device: cert,
-            device_list,
-        }));
-        out.extend(self.device_ready());
-        // The old recovery key opens the old keys only.
-        out.extend(self.set_up_recovery());
-        Ok(out)
-    }
-
-    /// Makes new account keys on this device and keeps the lists, so a
-    /// lost device, which still has the old keys, is shut out: it can no
-    /// longer read the lists, sign as this account, or join its rooms.
-    async fn change_keys(&mut self) -> anyhow::Result<Vec<Out>> {
-        if self.keys.secret().is_none() || !self.vault_loaded {
-            self.say("This device has to be linked and connected before it can change the account's keys.");
-            return Ok(Vec::new());
-        }
-        let secret = AccountSecret::generate();
-        self.keys.set_secret(secret.clone()).await?;
-        let info = secret.identity_info();
-        self.identity = Some(info.clone());
-        self.devices.clear();
-        tracing::info!("changed the account's keys");
-        let (cert, device_list) = self.new_keys_devices(&secret);
-        let mut out = self.made_identity(&info);
-        out.extend(
-            device_list
-                .iter()
-                .flat_map(|l| self.made_list(l))
-                .collect::<Vec<_>>(),
-        );
-        out.push(account(ClientMessage::SetIdentity {
-            identity: info,
-            replace: true,
-            device: cert,
-            device_list,
-        }));
-        // The lists, sealed again with the new keys.
-        self.keys_changed = true;
-        self.edits.push(Box::new(|_| {}));
-        out.extend(self.save_vault());
-        // Our places in the groups carry the old keys: join each again.
-        let ids: Vec<String> = self.rooms.keys().cloned().collect();
-        for id in &ids {
-            self.keys.forget(id);
-            if let Some(r) = self.rooms.get_mut(id) {
-                r.secured = false;
-                r.clean = false;
-                r.fetching = false;
-            }
-            out.extend(self.fetch(id));
-        }
-        self.say("New keys made. Your other devices are logged out and need linking again, and your contacts will hear that your keys changed. Your lists are kept.");
-        // The old recovery key would open the old keys only, and whoever
-        // has the lost device may know it.
-        out.extend(self.set_up_recovery());
-        Ok(out)
     }
 
     // --- handlers -------------------------------------------------------------
@@ -10134,6 +10065,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             },
             Command::ChannelStaff(channel) => Command::ChannelStaff(self.typed_channel(&channel)?),
             Command::Who(channel) => Command::Who(self.typed_channel(&channel)?),
+            Command::Ownership { channel, what } => Command::Ownership {
+                channel: self.typed_channel(&channel)?,
+                what,
+            },
             Command::Leaving(channel) => Command::Leaving(self.typed_channel(&channel)?),
             Command::HandOver { channel, to } => Command::HandOver {
                 channel: self.typed_channel(&channel)?,
@@ -10238,6 +10173,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     if self.selected.is_some() && chosen.is_some() {
                         self.speaker.tone(Tone::ChannelChanged);
                     }
+                    self.cancel_press();
+                    if self.talk == Talk::Requesting {
+                        self.release();
+                    }
                     self.selected = chosen;
                     // The person chose where the key talks: a hold
                     // time on another channel is over.
@@ -10292,7 +10231,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::Block(who) => self.block(who, true),
             Command::Unblock(who) => self.block(who, false),
             Command::SetInvitesFrom(from) => self.set_invites_from(from),
-            Command::SetLocalAccount { on, leave } => self.set_local_account(on, leave),
+            Command::SetLocalAccount { on, review } => self.set_local_account(on, review),
             Command::PairTicket { minutes } => self.pair_ticket(minutes),
             Command::ListBlocked => {
                 let people: Vec<String> = self
@@ -10363,17 +10302,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Command::NewChannel(new) => self.new_channel(new),
             Command::AddContact(name) => self.add_contact(&name),
-            Command::Remove(Target::Channel(name)) => self.remove_channel(&name),
-            Command::Leaving(name) => {
-                if self.has_channel(&name) {
-                    let info = self.leave_info(&name);
-                    self.emit(Event::Leaving(info));
-                } else {
-                    self.say(format!("{name} is not in your channels."));
-                }
-                Vec::new()
-            }
-            Command::HandOver { channel, to } => self.hand_over(&channel, &to),
+            Command::Remove(Target::Channel(name)) => self.list_leaving(&name, true),
+            Command::Leaving(name) => self.list_leaving(&name, false),
+            Command::Ownership { channel, what } => self.ownership(&channel, what),
+            Command::HandOver { channel, to } => self.ownership(&channel, Ownership::HandOver(to)),
             Command::Remove(Target::Contact(name)) => {
                 if is_echo(&name) {
                     if self.vault.echo_removed {
@@ -10560,6 +10492,31 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Command::SetDisplayName(name) => self.set_display_name(name),
             Command::AskBot(about) => self.ask_bot(about),
             Command::ChannelStaff(channel) => self.channel_staff(&channel),
+            Command::ChannelNameBlock { name, blocked } => {
+                let name = hermod_proto::channel_key(name.trim());
+                let operation = hermod_proto::binding::Id::fresh();
+                let ask = if blocked {
+                    self.deleted_names
+                        .get(&name)
+                        .map(|&deletion| AdminRequest::BlockName {
+                            deletion,
+                            operation,
+                        })
+                } else {
+                    self.name_blocks
+                        .get(&name)
+                        .map(|&block| AdminRequest::UnblockName { block, operation })
+                };
+                match ask {
+                    Some(action) if self.staff_role >= Some(ServerRole::Admin) => {
+                        vec![account(ClientMessage::Admin(action))]
+                    }
+                    _ => {
+                        self.say(if blocked{"Delete the public channel first. Its name can then be blocked in this session."}else{"Choose a blocked name from a fresh server list."});
+                        Vec::new()
+                    }
+                }
+            }
             Command::ServerChannel(action, channel) => {
                 let key = hermod_proto::channel_key(channel.trim());
                 let row = self
@@ -10838,8 +10795,54 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.linking = Some(clean_code(&code));
                 vec![account(ClientMessage::LinkFetch)]
             }
-            Command::StartOver => self.start_over().await?,
-            Command::ChangeKeys => self.change_keys().await?,
+            Command::StartOver => self.key_review(hermod_proto::identity::Mode::StartOver),
+            Command::ChangeKeys => self.key_review(hermod_proto::identity::Mode::Linked),
+            Command::ReviewDeletion => self.deletion_review(),
+            Command::CancelAccount => self.cancel_account(),
+            Command::ConfirmAccount(n) => self.confirm_account(n).await?,
+            Command::EraseCopy(n) => self.confirm_erasure(n),
+            Command::ReviewClosure(name) => {
+                let operation = hermod_proto::binding::Id::fresh();
+                self.staff_closure = Some(StaffReview {
+                    name: name.clone(),
+                    operation,
+                    reviewed: None,
+                });
+                vec![account(ClientMessage::Admin(AdminRequest::ReviewClosure {
+                    name,
+                    operation,
+                }))]
+            }
+            Command::CancelClosure(n) => {
+                if self
+                    .staff_closure
+                    .as_ref()
+                    .and_then(|r| r.reviewed)
+                    .is_some_and(|(number, _)| number == n)
+                {
+                    self.staff_closure = None;
+                }
+                Vec::new()
+            }
+            Command::ConfirmClosure(n) => {
+                if let Some(StaffReview {
+                    name,
+                    operation,
+                    reviewed: Some((expected, subject)),
+                }) = self.staff_closure.take()
+                    && n == expected
+                {
+                    vec![account(ClientMessage::Admin(AdminRequest::FinalClosure {
+                        name,
+                        operation,
+                        subject,
+                        confirmed: true,
+                    }))]
+                } else {
+                    self.say("Review that account again before closing it.");
+                    Vec::new()
+                }
+            }
             Command::SetUpRecovery => self.set_up_recovery(),
             Command::Recover(key) => {
                 if self.link.is_none() {
@@ -10957,12 +10960,29 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         action: ServerChannelAction,
         row: Option<(hermod_proto::PublicChannelRef, u64)>,
     ) -> Vec<Out> {
-        self.listed_request(row, |reference, revision, operation| {
+        let Some(c) = self
+            .server_channels
+            .iter()
+            .find(|c| Some((c.reference, c.revision)) == row)
+        else {
+            self.say("Choose a public channel from a fresh list. Type server channels.");
+            return Vec::new();
+        };
+        let Some(change) = action.change(hermod_proto::StaffView::Public(&c.suspensions)) else {
+            self.say("Choose a suspension from the current public channel list.");
+            return Vec::new();
+        };
+        let operation = uuid::Uuid::now_v7().to_string();
+        if matches!(&change, hermod_proto::ChannelAction::Delete { .. }) {
+            self.deleting_names
+                .insert(operation.clone(), hermod_proto::channel_key(&c.name));
+        }
+        self.listed_request(row, move |reference, revision, _| {
             AdminRequest::PublicChannelAction {
                 reference,
                 revision,
                 operation,
-                change: action.change(),
+                change,
             }
         })
     }
@@ -10991,6 +11011,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn clear_staff(&mut self, role: Option<ServerRole>) {
         self.staff_role = role;
         self.server_channels.clear();
+        self.staff_closure = None;
+        self.name_blocks.clear();
+        self.deleted_names.clear();
+        self.deleting_names.clear();
         self.staff_reports.clear();
         self.pending_case = None;
         self.reviewed_channel = None;
@@ -10999,6 +11023,30 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     async fn server_message(&mut self, event: ServerMessage) -> anyhow::Result<Vec<Out>> {
         let mut out = Vec::new();
         match event {
+            ServerMessage::AccountControl { answer } => {
+                out.extend(self.account_answer(*answer).await)
+            }
+            ServerMessage::ClosureReview {
+                name,
+                operation,
+                subject,
+            } => {
+                if let Some(review) = self.staff_closure.as_mut()
+                    && hermod_proto::user_key(&review.name) == hermod_proto::user_key(&name)
+                    && review.operation == operation
+                    && review.reviewed.is_none()
+                {
+                    // The server resolves spelling. Show and confirm its
+                    // exact result, only for the account we asked about.
+                    review.name = name.clone();
+                    let number = u32::from_le_bytes(operation.0[..4].try_into().unwrap());
+                    review.reviewed = Some((number, subject));
+                    let question = format!(
+                        "Close {name} permanently? This may delete their private channels. If the account is suspended, its private channels will close even with an accepted successor."
+                    );
+                    self.emit(Event::StaffClosure { number, question });
+                }
+            }
             ServerMessage::Welcome {
                 name,
                 address,
@@ -11023,8 +11071,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.server_keys = server_keys;
                 // The server says so after this if another device is here.
                 self.set_others_connected(false);
-                // Leaves signed just before the app last stopped.
-                out.extend(self.send_unsent_leaves());
                 let server_name = server_name.map(|n| one_line(&n, MAX_SERVER_TEXT));
                 self.compare_clocks(server_now);
                 if let Some(why) = self.wrong_account(&name, &address, &domain) {
@@ -11101,6 +11147,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.welcome(name, domain, identity, devices, device_list)
                         .await?,
                 );
+                out.extend(self.send_unsent_leaves());
                 self.missed_changed();
                 self.unanswered_drafts();
                 out.extend(self.join_server_channels(auto_join));
@@ -11158,6 +11205,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 device_list,
             } => {
                 out.extend(self.own_devices(devices, device_list));
+                out.extend(self.listed_bindings());
                 if std::mem::take(&mut self.provisional) {
                     out.extend(self.device_ready());
                     // A new account: a recovery key from the start.
@@ -11186,9 +11234,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         .await?;
                 }
                 if let Some(n) = self.saving.take() {
-                    self.edits.drain(..n.min(self.edits.len()));
+                    let saved = n.min(self.edits.len());
+                    self.edits.drain(..saved);
+                    self.retirements_saved(saved);
+                    self.restarts_saved(saved);
+                    out.extend(self.saved_endings(saved));
                 }
                 out.extend(self.save_vault());
+                out.extend(self.review_saved_lists().await?);
             }
             ServerMessage::Marks { version, data }
             | ServerMessage::MarksConflict { version, data } => {
@@ -11266,6 +11319,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 });
                 self.emit(Event::ServerName(name));
             }
+            ServerMessage::PublicDeletion {
+                operation,
+                name,
+                deletion,
+            } => {
+                let canonical = hermod_proto::channel_key(&name);
+                if self.staff_role >= Some(ServerRole::Admin)
+                    && self.deleting_names.remove(&operation).as_ref() == Some(&canonical)
+                {
+                    self.deleted_names.insert(canonical, deletion);
+                    let name = one_line(&name, MAX_SERVER_TEXT);
+                    self.say(format!(
+                        "Deleted the public channel {name}. You can now block its name."
+                    ));
+                }
+            }
             ServerMessage::AdminState {
                 pending,
                 accounts,
@@ -11279,9 +11348,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     return Ok(out);
                 }
                 let (reports, report_numbers) = self.staff_reports(reports);
+                self.name_blocks = blocked_names
+                    .iter()
+                    .map(|b| (hermod_proto::channel_key(&b.name), b.block))
+                    .collect();
                 let blocked_names = blocked_names
                     .into_iter()
-                    .map(|n| one_line(&n, MAX_SERVER_TEXT))
+                    .map(|n| one_line(&n.name, MAX_SERVER_TEXT))
                     .collect();
                 settings.name = settings.name.map(|n| one_line(&n, MAX_SERVER_TEXT));
                 let bots = bots
@@ -11496,7 +11569,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.challenge = Some(challenge);
                 out.extend(self.visibility());
                 let ids: Vec<String> = self.rooms.keys().cloned().collect();
-                out.extend(ids.iter().filter_map(|id| self.open_room(id)));
+                for id in ids {
+                    out.extend(self.check_end(&id));
+                    out.extend(self.open_room(&id));
+                }
                 out.extend(self.process_inbox());
                 out.extend(self.lookup_contacts());
                 out.extend(self.read_own_log());
@@ -11513,7 +11589,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 device_list,
                 profile,
                 bot,
-                closed,
                 server_keys,
                 log,
                 problem: None,
@@ -11531,7 +11606,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     );
                     out.extend(more);
                     match checked {
-                        keylogs::Checked::Used => {}
+                        keylogs::Checked::Used => out.extend(self.hosts_available()),
                         keylogs::Checked::Again => return out,
                         keylogs::Checked::Failed => {
                             out.extend(
@@ -11540,9 +11615,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                             return out;
                         }
                     }
-                }
-                if let Some(closure) = closed.filter(|_| identity.is_none()) {
-                    self.closure_listed(&address, closure, server_keys);
                 }
                 let changed = if bot {
                     self.bots.insert(address)
@@ -11739,7 +11811,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 // group. Held as the server gave it; the members'
                 // devices check it, and this device's change carries at
                 // most what a note may hold.
-                match ticket {
+                let private = self.private_room(&id);
+                match ticket.filter(|_| private) {
                     Some(record) => {
                         self.join_notes.insert(id.clone(), record);
                     }
@@ -11747,7 +11820,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         self.join_notes.remove(&id);
                     }
                 }
-                match accept {
+                match accept.filter(|_| private) {
                     Some(accept) => {
                         self.join_accepts.insert(id.clone(), *accept);
                     }
@@ -11795,8 +11868,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     });
                 }
                 out.extend(self.channel_state(&id, channel, talk_limit));
-                out.extend(self.fetch(&id));
-                out.extend(self.catch_up(&id));
+                if let Some(r) = self
+                    .rooms
+                    .get(&id)
+                    .filter(|r| matches!(r.conversation, Target::Contact(_)) && r.fetching)
+                {
+                    out.extend(r.group.opened_contact(&id, &mut self.keys).ok());
+                } else if let Some(wait) = self.need_host(&id) {
+                    out.extend(wait);
+                } else {
+                    out.extend(self.fetch(&id));
+                }
             }
             RoomEvent::Nudged { room: id, data, .. } => self.nudged(id, data),
             RoomEvent::Seen { room: id, item, .. } => self.got_seen(id, item),
@@ -11925,19 +12007,27 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.presence_changed();
                 out.extend(self.check_contact_of(&id));
             }
+            RoomEvent::Closed { room: id }
+                if self
+                    .rooms
+                    .get(&id)
+                    .is_some_and(|r| matches!(r.conversation, Target::Channel(_))) =>
+            {
+                self.keys.hold_output(&id);
+                if let Some(r) = self.rooms.get_mut(&id) {
+                    r.clean = false;
+                    r.opened = false;
+                    r.group.closed_notice = true;
+                }
+                out.extend(self.pause_speech(&id));
+                out.extend(self.check_end(&id));
+            }
             RoomEvent::Closed { room: id } => {
                 let Some(r) = self.rooms.remove(&id) else {
                     return out;
                 };
                 self.keys.forget(&id);
                 self.room_gone(&id);
-                if let Target::Channel(name) = &r.conversation {
-                    // One of this account's own, perhaps: its slot is free.
-                    out.push(account(ClientMessage::ChannelLimits));
-                    self.say(format!("{name} was deleted."));
-                    let (name, room) = (name.clone(), id.clone());
-                    out.extend(self.edit(move |v| channels::forget_channel(v, &name, &room)));
-                }
                 if let Target::Contact(name) = r.conversation {
                     self.say(format!("{name} removed you as a contact."));
                     // On the server's word alone: the keys trusted for them
@@ -11948,31 +12038,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     out.extend(self.rotate_profile_key(&gone));
                 }
             }
-            RoomEvent::State {
-                room: id,
-                epoch,
-                commits,
-                group_info,
-            } => {
-                // A room the channel moved away from, and this device was
-                // never in its group: no joining it; the move is unreadable.
-                // Nothing is deleted for it, signed or not.
-                if self.rooms.get(&id).is_some_and(|r| r.moved.is_some())
-                    && self.keys.epoch(&id).is_none()
-                {
-                    if let Some(r) = self.rooms.get_mut(&id) {
-                        r.fetching = false;
-                    }
-                    out.extend(self.move_unreadable(&id));
-                } else {
-                    // The server keeps watches only for rooms it has.
-                    if epoch.is_some() {
-                        out.extend(self.watch_room(&id));
-                    }
-                    out.extend(self.room_state(id.clone(), epoch, commits, group_info));
-                    out.extend(self.check_moved(&id));
-                }
-            }
+            RoomEvent::Group { hub, answer } => out.extend(self.group_event(hub, *answer)),
             RoomEvent::Moved {
                 room: id,
                 new_room,
@@ -11992,24 +12058,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     told: false,
                 },
             )),
-            RoomEvent::Accepted { room: id, epoch } => {
-                // Made just now, perhaps: watched once it is.
-                out.extend(self.watch_room(&id));
-                out.extend(self.room_accepted(id, epoch));
-            }
-            RoomEvent::Tree {
-                room: id,
-                epoch,
-                data,
-                more,
-            } => out.extend(self.tree_part(id, epoch, data, more)),
-            RoomEvent::Rejected { room: id, reason } => out.extend(self.room_rejected(id, reason)),
-            RoomEvent::Committed {
-                room: id,
-                epoch,
-                commit,
-                accept,
-            } => out.extend(self.room_committed(id, epoch, commit, accept)),
             RoomEvent::Posted {
                 room: id,
                 from,
@@ -12045,133 +12093,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 note,
                 ..
             } => {
-                // Heard even by a device not in the group yet, whose
-                // join the hub holds meanwhile.
                 self.talks_in.insert(id.clone(), (stream, Instant::now()));
-                // Only for a room this device has open, and only with a
-                // note that a member sealed and signed: otherwise it is
-                // nobody we can name, so not played.
-                let Some(conversation) = self
-                    .rooms
-                    .get(&id)
-                    .filter(|r| r.opened)
-                    .map(|r| r.conversation.clone())
-                else {
-                    tracing::debug!(stream, "voice in a room not open here");
-                    return out;
-                };
-                let Some((talker, turn, codec)) = self.talker(&id, &note) else {
-                    tracing::debug!(stream, "voice whose note does not check out");
-                    return out;
-                };
-                // A turn's note comes once: the same turn again is the
-                // server playing it a second time.
-                self.seen_turns
-                    .retain(|_, at| at.elapsed().as_secs() <= 2 * NOTE_FRESH_SECONDS);
-                if self.seen_turns.insert(turn, Instant::now()).is_some() {
-                    tracing::warn!(stream, "voice that was already played");
-                    return out;
-                }
-                if self.streams.len() >= MAX_INCOMING && !self.streams.contains_key(&stream) {
-                    tracing::debug!(stream, "too many voices at once");
-                    return out;
-                }
-                let from = self.display(&talker.address);
-                let (said_in, said_of) = (id.clone(), talker.address.clone());
-                if self.listener_drops(&id, &talker.address) {
-                    // A Listener the server gave the floor all the
-                    // same: not heard, not said, and not kept.
-                    tracing::warn!("not heard: a listener was given the floor");
-                    let talker = Some((talker.address, talker.device));
-                    self.ignore_stream(stream, from, Source::Room(id), talker);
-                    return out;
-                }
-                if self.server_blocked(&talker.address) {
-                    // On a server this account blocks: not heard, not
-                    // said, and not kept.
-                    tracing::debug!("not heard: their server is blocked");
-                    let talker = Some((talker.address, talker.device));
-                    self.ignore_stream(stream, from, Source::Room(id), talker);
-                    return out;
-                }
-                if self.voice_muted(&conversation, &talker.address) {
-                    // Muted: not heard, not said.
-                    tracing::debug!(%from, "not heard: voice muted");
-                    let talker = Some((talker.address, talker.device));
-                    self.ignore_stream(stream, from, Source::Room(id), talker);
-                    return out;
-                }
-                if same_address(&talker.address, &self.address)
-                    && !crate::audio_settings::get().hear_yourself
+                self.early_starts.remove(&id);
+                // Notes and audio use the same epoch marker. This is
+                // only a hint to buffer sealed bytes. Verify the note,
+                // speaker and membership after the missing change.
+                if self.rooms.get(&id).is_some_and(|r| r.opened)
+                    && self.early_starts.len() < MAX_INCOMING
+                    && self.keys.audio_ahead(&id, &note)
                 {
-                    // Yourself, from another device: said, not heard.
-                    tracing::debug!("not heard: this account's other device");
-                    let talker = Some((talker.address, talker.device));
-                    self.ignore_stream(stream, from, Source::Room(id), talker);
-                    self.say(match conversation {
-                        Target::Channel(c) => {
-                            let c = channel_words(&c);
-                            format!("You are talking in {c} from another device.")
-                        }
-                        Target::Contact(c) => {
-                            format!("You are talking to {c} from another device.")
-                        }
-                    });
-                    return out;
-                }
-                let talker = Some((talker.address, talker.device));
-                if self.deafened {
-                    // Deafened: said, but not heard.
-                    tracing::debug!(%from, "not heard: deafened");
-                    self.ignore_stream(stream, from.clone(), Source::Room(id), talker);
-                    self.say(match conversation {
-                        Target::Channel(c) => {
-                            let c = channel_words(&c);
-                            format!("{from} talking in {c}, not heard: you are deafened.")
-                        }
-                        Target::Contact(_) => {
-                            format!("{from} talking to you, not heard: you are deafened.")
-                        }
-                    });
-                    return out;
-                }
-                if self.solo.as_ref().is_some_and(|solo| *solo != conversation) {
-                    // Solo on another conversation: not heard, not said,
-                    // and its audio dropped as it comes.
-                    tracing::debug!(%from, "not heard: solo");
-                    self.ignore_stream(stream, from, Source::Room(id), talker);
-                    return out;
-                }
-                if !self.voice_starts(&id, stream) {
-                    // A channel this device does not play live, or a
-                    // voice that starts while another plays as the
-                    // account scans: not heard, not said, and kept as
-                    // a missed voice message.
-                    tracing::debug!(%from, "not heard: not played live");
-                    self.ignore_stream(stream, from, Source::Room(id), talker);
-                    return out;
-                }
-                let held = match &conversation {
-                    Target::Contact(name) => {
-                        self.contact(name).is_some_and(|c| c.new_key.is_some())
+                    let (now, busy) = (Instant::now(), self.busy);
+                    self.early.retain(|f| f.fresh(now, busy));
+                    for frame in self.early.iter_mut().filter(|f| f.stream == stream) {
+                        frame.ahead = true;
                     }
-                    Target::Channel(_) => false,
-                };
-                self.incoming_start(
-                    stream,
-                    from.clone(),
-                    Source::Room(id),
-                    talker,
-                    (turn, codec),
-                    held,
-                );
-                // As it is said: with their server the first time.
-                let from = self.said(&said_in, &said_of);
-                self.say(match conversation {
-                    _ if held => format!("{from} is talking, but their audio is held until you accept their new keys."),
-                    Target::Channel(c) => format!("{from} talking in {}.", channel_words(&c)),
-                    Target::Contact(_) => format!("{from} talking to you."),
-                });
+                    self.early_starts.insert(id, (self.came(), stream, note));
+                } else {
+                    self.incoming_turn(id, stream, note);
+                }
             }
             RoomEvent::TalkEnded {
                 room: id,
@@ -12180,6 +12119,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             } => {
                 if self.talks_in.get(&id).is_some_and(|(s, _)| *s == stream) {
                     self.talks_in.remove(&id);
+                    self.early_starts.remove(&id);
+                    self.early.retain(|f| f.stream != stream);
                 }
                 if self.my_stream == Some(stream)
                     && matches!(self.talk_to, Some(Source::Room(_)))
@@ -12221,21 +12162,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     out.extend(handled);
                     return out;
                 }
-                // Why a request for the floor that this device gave up
-                // on got no floor. The person was told that no answer
-                // came, and the answer to what they asked since is
-                // still to come.
-                if let Some(id) = &id
-                    && request.as_deref().is_none_or(|r| r == "talk_start")
-                    && self.stale_answer(&Source::Room(id.clone()))
-                {
-                    return out;
+                if let Some(source) = floor_refusal(id, request.as_deref()) {
+                    if self.stale_answer(&source) {
+                        return out;
+                    }
+                    if self.talk_to.as_ref() == Some(&source) && self.awaiting_floor() {
+                        self.refused(message);
+                        return out;
+                    }
                 }
-                if matches!(self.talk_to, Some(Source::Room(_))) && self.awaiting_floor() {
-                    self.refused(message)
-                } else {
-                    self.say(message)
-                }
+                self.say(message);
             }
         }
         out
@@ -12654,6 +12590,44 @@ mod tests {
     }
 
     #[test]
+    fn background_errors_do_not_answer_a_floor_request() {
+        use super::{Source, floor_refusal};
+        let room = Some("one".to_string());
+        let pending = Some(Source::Room("one".into()));
+        assert_eq!(floor_refusal(None, None), None);
+        assert_eq!(floor_refusal(None, Some("talk_start")), None);
+        for request in [None, Some("group"), Some("message")] {
+            assert_eq!(floor_refusal(room.clone(), request), None);
+        }
+        assert_ne!(
+            floor_refusal(Some("two".into()), Some("talk_start")),
+            pending
+        );
+        assert_eq!(floor_refusal(room, Some("talk_start")), pending);
+    }
+
+    #[test]
+    fn a_sealed_start_waits_for_the_commit_from_the_original_arrival_time() {
+        use super::{Came, EarlyFrame};
+        use std::time::{Duration, Instant};
+        let at = Instant::now();
+        let busy = Duration::ZERO;
+        let mut frame = EarlyFrame {
+            stream: 1,
+            came: Came { at, busy },
+            bytes: Vec::new(),
+            ahead: false,
+        };
+        assert!(frame.fresh(at + Duration::from_millis(999), busy));
+        assert!(!frame.fresh(at + Duration::from_secs(1), busy));
+        // The start arrived within that second and needs a commit.
+        frame.ahead = true;
+        assert!(frame.fresh(at + Duration::from_millis(1_008), busy));
+        assert!(frame.fresh(at + Duration::from_millis(1_999), busy));
+        assert!(!frame.fresh(at + Duration::from_secs(2), busy));
+    }
+
+    #[test]
     fn only_a_broken_or_silent_link_counts_against_quic() {
         use super::{End, LinkLost, SERVER_CLOSED, quic_lost};
         let lost = |e: anyhow::Result<End>| quic_lost(&e);
@@ -12674,6 +12648,8 @@ mod tests {
     fn a_contact_is_found_by_any_case_of_their_name() {
         use super::{SavedContact, Vault};
         let contact = |name: &str| SavedContact {
+            offer: None,
+            ended: false,
             name: name.into(),
             key: "a2V5".into(),
             verified: true,

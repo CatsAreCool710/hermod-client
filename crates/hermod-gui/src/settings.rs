@@ -404,6 +404,18 @@ pub(crate) fn account_dialog_at(app: &Shared, start: usize) {
         );
     }
 
+    paged.command(
+        account_page::SECURITY,
+        "Review &deleting my account...",
+        app,
+        crate::ID_REVIEW_DELETION,
+    );
+    paged.command(
+        account_page::SECURITY,
+        "&Cancel account deletion",
+        app,
+        crate::ID_CANCEL_DELETION,
+    );
     paged.command(account_page::DEVICES, "De&vices...", app, crate::ID_DEVICES);
     paged.command(
         account_page::DEVICES,
@@ -546,7 +558,7 @@ pub(crate) fn account_dialog_at(app: &Shared, start: usize) {
         if !locked && local_check.get_value() != local {
             a.send(Command::SetLocalAccount {
                 on: local_check.get_value(),
-                leave: false,
+                review: None,
             });
         }
         if receipts.get_value() != a.read_receipts {

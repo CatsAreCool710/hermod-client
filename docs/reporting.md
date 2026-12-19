@@ -614,10 +614,9 @@ channel. A complaint alone gives no control over a channel.
 - When you lift the suspension, people's apps open the channel again
   the next time they connect.
 - Lifting the suspension gives the channel back to its own Owners. Server
-  staff can suspend, lift and delete a channel, but never take it over
-  or give it to another account: a channel's Owners are on a staff list
-  that only an Owner signs. Only an Owner hands a channel on, by making
-  a member an Owner.
+  staff can suspend the channel, lift individual suspensions or confirm
+  deletion. The channel Owner can offer ownership to a member on the
+  same server who has a device in the channel. They have to accept.
 
 Suspending a channel does not let anyone read it. Your server cannot
 read what is said in a channel, suspended or not.

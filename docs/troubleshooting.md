@@ -218,10 +218,9 @@ a member for an invite link.
 
 ### "Only server staff can put a channel on this server's public list."
 
-The server lets only its staff create public channels, and the same
-accounts put invite-only channels on its public list. A new server
-starts that way. Ask one of the server's staff, or share invite links
-instead.
+On a new server only staff can list a private channel they own. You can
+share invite links instead. Only server Admins and Owners create public
+channels, whatever the listing rule.
 
 ### "General is full: it has 100 members, the most this server allows."
 
@@ -270,9 +269,9 @@ channel on another server, it is that server's staff, not your own.
 
 ### "That name looks too much like Help, which already exists."
 
-You created a public channel, put an invite-only channel on the public
-list, or made a channel public, and its name looks like the name of a
-public or listed channel on the same server. Letters that look the same
+You created a public channel or put an invite-only channel on the public
+list. Its name looks like the name of a public or listed channel on the
+same server. Letters that look the same
 count as the same: capital and small letters, letters of another
 alphabet, and a capital I, a small l and the digit 1. Choose another
 name. Some names that read differently count as looking alike, such as

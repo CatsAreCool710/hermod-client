@@ -92,6 +92,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .cloned()
     }
 
+    /// Resolve public invitations with the same label as directory lookups.
+    fn invitation_key(&self, name: &str, hub: Option<&str>, bytes: [u8; 32]) -> RoomKey {
+        match self.named_reach(name, hub, &bytes) {
+            Some(reach) => RoomKey::for_channel(name, hub.unwrap_or(&self.domain), reach),
+            None => RoomKey::from_bytes(bytes),
+        }
+    }
+
     /// The public channel of this account's own server whose name `name`
     /// is, or looks like, by the public list this app last got: its
     /// name as the list has it. Nothing is asked of the server.
@@ -158,7 +166,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     pub(super) fn private_room(&self, id: &str) -> bool {
         matches!(
             self.rooms.get(id).map(|r| &r.conversation),
-            Some(Target::Channel(name)) if self.is_private(name)
+            Some(Target::Channel(name)) if self.is_private(name) && self.rooms.get(id).is_some_and(|r| hermod_proto::RoomKind::Private.matches(&r.key.auth_key(), id))
         )
     }
 
@@ -181,7 +189,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.creating.insert(name.clone(), trusted);
         vec![room(RoomRequest::ChannelCreate {
             name,
-            roster: Some(roster),
+            roster,
             rules,
             federated: reach == Reach::Federated,
         })]
@@ -391,12 +399,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         };
         let rules = self.first_rules(&id, true, rules, reach);
+        let auth_key = key.auth_key();
         self.creating_private
             .insert(id.clone(), (name, key, trusted));
         if reach == Reach::Federated {
             self.creating_open.insert(id.clone());
         }
         vec![room(RoomRequest::PrivateChannelCreate {
+            auth_key,
             room: id,
             roster,
             rules,
@@ -661,8 +671,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if channel.is_empty() {
             return Vec::new();
         }
-        let key = RoomKey::from_bytes(bytes);
+        let hub = self.elsewhere(&format!("@{}", invite.hub));
+        let key = self.invitation_key(&channel, hub.as_deref(), bytes);
         let id = key.id();
+        if invite.ticket.is_some() && hermod_proto::RoomKind::Public.matches(&key.auth_key(), &id) {
+            return Vec::new();
+        }
         if self
             .vault
             .channels
@@ -699,8 +713,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         } else {
             Vec::new()
         };
-        // The server the channel is on, if not this account's own.
-        let hub = self.elsewhere(&format!("@{}", invite.hub));
         if self.vault.auto_join && contact && trust == Trust::Verified {
             self.speaker.tone(Tone::Invitation);
             let ticket = super::links::PendingTicket::new(invite.ticket.as_ref(), true);
@@ -819,19 +831,23 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             return Vec::new();
         }
-        let Some(json) = self.welcome_waiting.remove(id) else {
+        // A policy receipt can arrive before the group's matching revision.
+        // Keep the pinned bytes until this device can seal them itself.
+        if !self.room_clean(id) || self.pending_rules.get(id).is_some_and(|p| p.is_busy()) {
             return Vec::new();
-        };
-        if let Err(e) = self.history.set_welcome(id, Some(&json)) {
-            tracing::warn!("keeping a welcome message: {e:#}");
         }
         let (Ok((epoch, data)), Some(admin)) = (
-            self.keys.seal_welcome(id, &json),
+            self.keys.seal_welcome(id, json),
             self.admin_signature(id, "welcome"),
         ) else {
             return Vec::new();
         };
-        // Not a background copy: if the server refuses it, the admin hears.
+        if let Some(json) = self.welcome_waiting.remove(id)
+            && let Err(e) = self.history.set_welcome(id, Some(&json))
+        {
+            tracing::warn!("keeping a welcome message: {e:#}");
+        }
+        // A refusal of the admin's own change needs to be heard.
         if let Some(r) = self.rooms.get_mut(id) {
             r.resealed = None;
         }
@@ -1079,7 +1095,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !self.rooms.contains_key(id) {
             return Vec::new();
         }
-        vec![self.send_leave(id)]
+        self.send_leave(id)
     }
 }
 
@@ -1099,6 +1115,8 @@ pub(super) fn forget_channel(v: &mut super::Vault, name: &str, room: &str) {
     v.channels.retain(|c| hermod_proto::channel_key(c) != k);
     v.private_channels.remove(&k);
     v.channel_rosters.remove(&k);
+    v.room_floors.remove(room);
+    v.group_heads.remove(room);
     v.rules_versions.remove(&k);
     v.pending_moves.remove(room);
     v.pending_opens.remove(room);
@@ -1151,11 +1169,9 @@ const MOST_WELCOME_COPIES: usize = 8;
 const MOVE_TRIES: u32 = 3;
 
 /// A move of a channel to a new room that this device, as an admin, is
-/// making: to shut out someone banned who holds the old key, or to make the
-/// channel invite-only or public.
+/// making to retire an old key or open the channel to other servers.
 pub(super) struct PendingMove {
     key: RoomKey,
-    public: bool,
     /// The move opens the channel to other servers.
     open: bool,
     sent: bool,
@@ -1249,45 +1265,42 @@ const MOST_INVITATIONS: usize = 50;
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
     // --- moving a channel to a new key -------------------------------------
 
-    /// Starts moving channel `id` to a new room: with a new random key, or
-    /// for `public` the key its name gives. Made as soon as the group no
-    /// longer holds anyone the rules shut out and the rules are settled;
-    /// until then it is kept in the vault, so it is made even after a
-    /// lost connection, by whichever of the account's devices is on.
-    pub(super) fn start_move(&mut self, id: &str, channel: &str, public: bool) -> Vec<Out> {
-        self.start_move_as(id, channel, public, false)
+    /// Rotate a private channel's key after removing someone.
+    pub(super) fn start_move(&mut self, id: &str, channel: &str) -> Vec<Out> {
+        self.start_move_as(id, channel, false)
     }
 
-    /// Starts opening channel `id`, which lives on this account's own
-    /// server only, to other servers: it moves to a new room, and stays
-    /// public or invite-only as it is. A public channel's new room is
-    /// the one its name gives a channel that other servers can reach.
     pub(super) fn open_to_servers(&mut self, id: &str, channel: &str) -> Vec<Out> {
-        self.start_move_as(id, channel, !self.is_private(channel), true)
+        self.start_move_as(id, channel, true)
     }
 
-    /// The key of the room a move takes a channel to.
-    fn move_key(&self, channel: &str, public: bool, open: bool) -> RoomKey {
-        if !public {
-            RoomKey::random()
-        } else if open {
-            RoomKey::for_channel(
+    fn move_key(&self, id: &str, channel: &str, open: bool) -> Option<RoomKey> {
+        let old = &self.rooms.get(id)?.key;
+        if self.private_room(id) {
+            Some(RoomKey::random())
+        } else if open
+            && self.reach_of(channel) == Reach::Local
+            && self.public_room(channel) == *old
+        {
+            Some(RoomKey::for_channel(
                 super::channel_parts(channel).0,
                 &self.domain,
                 Reach::Federated,
-            )
+            ))
         } else {
-            self.public_room(channel)
+            None
         }
     }
 
-    fn start_move_as(&mut self, id: &str, channel: &str, public: bool, open: bool) -> Vec<Out> {
-        let key = self.move_key(channel, public, open);
+    fn start_move_as(&mut self, id: &str, channel: &str, open: bool) -> Vec<Out> {
+        let Some(key) = self.move_key(id, channel, open) else {
+            return Vec::new();
+        };
+        let public = !self.private_room(id);
         self.moves.insert(
             id.to_string(),
             PendingMove {
                 key,
-                public,
                 open,
                 sent: false,
                 tries: 0,
@@ -1320,12 +1333,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return Vec::new();
             };
             let open = self.vault.pending_opens.contains(id);
-            let key = self.move_key(&name, public, open);
+            let Some(key) = self
+                .move_key(id, &name, open)
+                .filter(|_| public != self.private_room(id))
+            else {
+                let room = id.to_string();
+                return self.edit(move |v| {
+                    v.pending_moves.remove(&room);
+                    v.pending_opens.remove(&room);
+                    v.move_without.remove(&room);
+                });
+            };
             self.moves.insert(
                 id.to_string(),
                 PendingMove {
                     key,
-                    public,
                     open,
                     sent: false,
                     tries: 0,
@@ -1382,10 +1404,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // everyone left in it must check out, as for audio and text: the
         // new key is sealed for the group as it is.
         let policy = self.policy(id);
-        // So must whoever was kicked with this change of key. Their
-        // devices are taken out here if they are still in, as when the
-        // connection was lost before the kick's own change went, or
-        // when another of this account's devices makes the move.
+        // Wait until the hub's backed removals have settled before
+        // sealing a new room key. A pending move never authorizes a kick.
         let without = self.vault.move_without.get(id).cloned().unwrap_or_default();
         if self
             .keys
@@ -1393,36 +1413,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .iter()
             .any(|m| without.contains(&m.address))
         {
-            if !self.keys.is_ready(id) || self.keys.is_waiting(id) {
-                return Vec::new();
-            }
-            let Some(key) = self.rooms.get(id).map(|r| r.key.clone()) else {
-                return Vec::new();
-            };
-            let taken = self.keys.tidy(&key, &|m| {
-                !without.contains(&m.address) && policy.belongs(m)
-            });
-            return match taken {
-                Ok(Some(c)) => {
-                    // The move goes once the server has taken the change.
-                    if let Some(r) = self.rooms.get_mut(id) {
-                        r.clean = false;
-                    }
-                    Self::commit_message(id, c)
-                }
-                Ok(None) => Vec::new(),
-                Err(e) => {
-                    self.group_failed(id, e);
-                    Vec::new()
-                }
-            };
+            return Vec::new();
         }
         if !self.room_clean(id) || self.keys.members(id).iter().any(|m| !policy.trusted(m)) {
             return Vec::new();
         }
         let (key, public, open) = {
             let m = &self.moves[id];
-            (m.key.clone(), m.public, m.open)
+            (m.key.clone(), !self.private_room(id), m.open)
         };
         let new_room = key.id();
         // The members' devices take nobody into an invite-only room's
@@ -1446,6 +1444,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             key: key.to_bytes().to_vec(),
             pass: pass.clone(),
         };
+        if self.rooms[id].key.moved_key(&note, &new_room).is_none() {
+            return Vec::new();
+        }
         let Ok(json) = serde_json::to_vec(&note) else {
             return Vec::new();
         };
@@ -1529,7 +1530,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !same {
             r.moved = Some(moved);
         }
-        self.check_moved(id)
+        let mut out = self.check_moved(id);
+        // The last removal can be accepted just before retirement.
+        // An in-flight snapshot then has no live group to answer it.
+        // Ask for the bounded move replay against our verified notice.
+        if let Some(r) = self.rooms.get(id)
+            && let Some(m) = r.moved.as_ref().filter(|m| m.checked)
+            && self.keys.epoch(id).is_some_and(|epoch| epoch < m.epoch)
+        {
+            out.extend(r.group.fetch_move(id));
+        }
+        // An old invitation can still find the move notice. There is
+        // no active group to bind in the retired room, so no later
+        // snapshot will tell a new device it cannot follow the move.
+        if self
+            .rooms
+            .get(id)
+            .is_some_and(|r| r.opened && r.moved.is_some())
+            && self.keys.epoch(id).is_none()
+        {
+            out.extend(self.move_unreadable(id));
+        }
+        out
     }
 
     /// Checks that a move the server announced is the staff's: signed by
@@ -1626,10 +1648,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .open_move(id, epoch, &data)
             .and_then(|json| serde_json::from_slice::<MoveNote>(&json).ok())
             .and_then(|note| {
-                let key = <[u8; 32]>::try_from(note.key.as_slice()).ok()?;
-                Some((key, note.pass))
-            })
-            .filter(|(k, _)| RoomKey::from_bytes(*k).id() == new_room);
+                let key = self.rooms.get(id)?.key.moved_key(&note, &new_room)?;
+                Some((key.to_bytes(), note.pass))
+            });
         match note {
             Some((key, pass)) => self.follow_move(id, &name, &new_room, key, pass),
             None => self.move_unreadable(id),
@@ -1682,6 +1703,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         key: [u8; 32],
         pass: Option<hermod_proto::MovePass>,
     ) -> Vec<Out> {
+        let (local_name, hub) = super::channel_parts(name);
+        let reach = self.named_reach(local_name, hub, &key);
+        let public = reach.is_some();
+        let destination = self.invitation_key(local_name, hub, key);
+        if public == self.is_private(name)
+            || destination.id() != new_room
+            || id == new_room
+            || (public && pass.is_some())
+            || self.channel_room(name).id() != id
+        {
+            return self.move_unreadable(id);
+        }
         // Whoever was kicked with a change of key, when the move was
         // not this device's own, sealed after they were out: another
         // admin moved the channel first, for a reason of their own.
@@ -1710,10 +1743,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .filter(|a| *a != self.address && present.contains(a))
             .collect();
         self.settle(new_room, who);
-        let was_private = self.is_private(name);
-        let (local_name, hub) = super::channel_parts(name);
-        let reach = self.named_reach(local_name, hub, &key);
-        let public = reach.is_some();
         // On this account's own server, and other servers can reach it
         // from now on: by our own move, or because its new room is the
         // one its name gives such a channel.
@@ -1724,34 +1753,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             tracing::warn!("moving a channel's history: {e:#}");
         }
         // What waited to be sent to the channel came along too.
-        self.moved_outbox(new_room, name, was_private && public);
+        self.arm_outbox();
         // The keys kept to read the old room's stored history: its items
         // came along, and the server keeps nothing more there.
         self.keys.drop_history_keys(id);
-        // Those who were there when this account last spoke are not
-        // newcomers in the new room.
-        if let Some(spoke) = self.spoke.remove(id) {
-            self.spoke.insert(new_room.to_string(), spoke);
-            self.people_changed = true;
-        }
         // What guests and Listeners signed for the room the channel
         // left holds them in the new one.
         self.joins_moved(id, new_room);
-        self.say(match (was_private, public) {
-            _ if opened => format!(
-                "{name} is open to other servers now, as {}. Links to it that were made before no longer work.",
-                hermod_proto::channel_address(name, &self.domain)
-            ),
-            (false, true) => format!("{name} moved to a new room."),
-            (_, true) => {
-                format!("{name} is public now: anyone on the server can find and join it by name.")
-            }
-            (false, false) => format!(
-                "{name} is invite-only now: the channel has a new key, and others need an invite."
-            ),
-            (true, false) => format!(
-                "{name} changed its key, so anyone shut out cannot rejoin with the old one."
-            ),
+        self.say(if opened {
+            format!("{name} is open to other servers now, as {}. Links to it that were made before no longer work.",hermod_proto::channel_address(name, &self.domain))
+        } else if public {
+            format!("{name} moved to a new room.")
+        } else {
+            format!("{name} changed its key, so anyone shut out cannot rejoin with the old one.")
         });
         let k = hermod_proto::channel_key(name);
         let room_key = to_b64(&key);
@@ -1759,6 +1773,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let new = new_room.to_string();
         self.edit(move |v| {
             v.pending_moves.remove(&old);
+            v.group_heads.remove(&old);
             v.pending_opens.remove(&old);
             v.move_without.remove(&old);
             if let Some(owed) = owed.clone().filter(|_| !public) {
@@ -1781,9 +1796,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             if opened {
                 v.open_channels.insert(k.clone());
             }
-            if public {
-                v.private_channels.remove(&k);
-            } else {
+            if !public {
                 v.private_channels.insert(k.clone(), room_key.clone());
             }
         })
@@ -1812,7 +1825,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Some(hub) => hermod_proto::channel_address(name, hub),
             None => name.to_string(),
         };
-        let id = RoomKey::from_bytes(key).id();
+        let id = self.invitation_key(&channel, hub, key).id();
+        let ticket = ticket.filter(|_| self.named_reach(&channel, hub, &key).is_none());
         let k64 = to_b64(&key);
         let joined = id.clone();
         let drop_invites = move |v: &mut super::Vault| {
@@ -1986,7 +2000,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         if !join {
             self.say(format!("Declined the invite to {}.", invite.channel));
-            let room = RoomKey::from_bytes(key).id();
+            let room = self
+                .invitation_key(&invite.channel, invite.hub.as_deref(), key)
+                .id();
             return self.edit(move |v| {
                 v.invitations.retain(|i| i.key != invite.key);
                 decline(v, &room);

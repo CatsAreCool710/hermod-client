@@ -87,7 +87,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: "local-account",
-        about: "Make this account local to your server. Other servers are told nothing about it, not even that it exists. It cannot add contacts on other servers or be in a channel that other servers can reach; contacts on other servers stay in your list and cannot be reached. Your server's Admins can set this for you, and then only they can change it.",
+        about: "Make this account local to your server. Other servers are told nothing about it, not even that it exists. It cannot add contacts on other servers or use a channel that other servers can reach. You keep channels you own and leave the other affected channels after review. Contacts on other servers stay in your list and cannot be reached. Your server's Admins can set this for you, and then only they can change it.",
         values: "on or off",
         account: true,
     },
@@ -604,7 +604,7 @@ impl Values {
             // is shown changes when the server says it did.
             "local-account" => Change::Engine(Command::SetLocalAccount {
                 on: on_off(value).ok_or_else(bad)?,
-                leave: false,
+                review: None,
             }),
             "sort" => {
                 self.sort = SortOrder::named(value).ok_or_else(bad)?;
@@ -1011,7 +1011,7 @@ mod tests {
             v.set("local-account", "ON"),
             Ok(Change::Engine(Command::SetLocalAccount {
                 on: true,
-                leave: false
+                review: None
             }))
         );
         assert_eq!(v.get("local-account").unwrap(), "off");

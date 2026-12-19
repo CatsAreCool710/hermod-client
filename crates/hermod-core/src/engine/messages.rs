@@ -169,6 +169,48 @@ pub(super) struct SentNote {
     note: Note,
 }
 
+/// A relay may deliver a new epoch's live text before this device
+/// finishes checking the corresponding commit. Keep only ciphertext,
+/// at most one history batch across the whole session.
+#[derive(Default)]
+pub(super) struct IncomingText(VecDeque<Envelope>);
+
+struct Envelope {
+    room: String,
+    arrived: Instant,
+    seq: u64,
+    data: Vec<u8>,
+    kept: Option<Vec<u8>>,
+}
+
+impl IncomingText {
+    pub(super) fn forget(&mut self, room: &str) {
+        self.0.retain(|m| m.room != room);
+    }
+
+    fn pop_expired(&mut self) -> Option<Envelope> {
+        if self.0.front()?.arrived.elapsed() >= Duration::from_secs(NOTE_FRESH_SECONDS) {
+            self.0.pop_front()
+        } else {
+            None
+        }
+    }
+
+    fn push(&mut self, message: Envelope) -> Option<Envelope> {
+        if message.data.len() > hermod_proto::MAX_MESSAGE
+            || message
+                .kept
+                .as_ref()
+                .is_some_and(|k| k.len() > hermod_proto::MAX_HISTORY_ITEM)
+            || self.0.len() >= MAX_HISTORY_BATCH as usize
+        {
+            return Some(message);
+        }
+        self.0.push_back(message);
+        None
+    }
+}
+
 fn seconds(millis: u32) -> String {
     super::span_words(&jiff::Span::new().seconds(millis.div_ceil(1000)))
 }
@@ -914,10 +956,51 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         new
     }
 
+    // Do not move the history cursor past an envelope we could not
+    // keep. The room's existing retention rules still govern catch-up.
+    fn recover_envelope(&mut self, m: Envelope) {
+        if m.seq > 0
+            && let Some(r) = self.rooms.get_mut(&m.room)
+        {
+            r.caught_up = false;
+            r.last = r.last.max(m.seq);
+        }
+    }
+
+    pub(super) fn expire_incoming_text(&mut self) {
+        while let Some(m) = self.incoming_text.pop_expired() {
+            self.recover_envelope(m);
+        }
+    }
+
+    pub(super) fn text_caught_up(&mut self, id: &str) {
+        self.expire_incoming_text();
+        for m in std::mem::take(&mut self.incoming_text.0) {
+            if m.room == id {
+                self.message(m.room, m.seq, m.data, m.kept);
+            } else {
+                self.incoming_text.0.push_back(m);
+            }
+        }
+    }
+
     /// A message relayed live, ours included (with its number). `kept`
     /// is the hash of the history item the server stored for it.
     pub(super) fn message(&mut self, id: String, seq: u64, data: Vec<u8>, kept: Option<Vec<u8>>) {
         if !self.rooms.get(&id).is_some_and(|r| r.opened) {
+            return;
+        }
+        if !self.room_clean(&id) {
+            self.expire_incoming_text();
+            if let Some(m) = self.incoming_text.push(Envelope {
+                room: id,
+                arrived: Instant::now(),
+                seq,
+                data,
+                kept,
+            }) {
+                self.recover_envelope(m);
+            }
             return;
         }
         let item = match self.open_live(&id, &data) {
@@ -2276,6 +2359,33 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_ciphertext_is_bounded_and_cleared_by_room_and_age() {
+        let mut waiting = IncomingText::default();
+        let make = |name: &str| Envelope {
+            room: name.to_owned(),
+            arrived: Instant::now(),
+            seq: 7,
+            data: vec![0; 8],
+            kept: None,
+        };
+        let mut old = make("first");
+        old.arrived -= Duration::from_secs(NOTE_FRESH_SECONDS);
+        assert!(waiting.push(old).is_none());
+        for _ in 1..MAX_HISTORY_BATCH {
+            assert!(waiting.push(make("second")).is_none());
+        }
+        assert_eq!(waiting.push(make("third")).unwrap().seq, 7);
+        assert_eq!(waiting.pop_expired().unwrap().room, "first");
+        assert!(waiting.pop_expired().is_none());
+        assert!(waiting.push(make("third")).is_none());
+        waiting.forget("second");
+        assert_eq!(waiting.0.len(), 1);
+        assert_eq!(waiting.0[0].room, "third");
+        waiting.forget("third");
+        assert!(waiting.0.is_empty());
+    }
 
     #[test]
     fn times_and_lengths_read_well() {

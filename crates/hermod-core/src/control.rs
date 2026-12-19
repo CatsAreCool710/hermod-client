@@ -131,6 +131,10 @@ pub fn allowed(command: &Command) -> bool {
             // what `channel leave` and `channel hand-over` send.
             | Command::Leaving(_)
             | Command::HandOver { .. }
+            | Command::Ownership { .. }
+            | Command::EraseCopy(_)
+            | Command::ReviewClosure(_)
+            | Command::ConfirmClosure(_)
             | Command::Who(_)
             | Command::Moderate { .. }
             | Command::Solo(_)
@@ -496,6 +500,8 @@ fn for_socket(event: &Event) -> Option<Event> {
         | Event::LoginLink { .. }
         | Event::Security(_)
         | Event::CaseDetail { .. }
+        // Personal account decisions can be answered only where the engine runs.
+        | Event::AccountReview { .. }
         | Event::InviteCreated { .. } => None,
         Event::NeedsLink { .. } => Some(Event::Say(LINK_WHERE_RUNNING.into())),
         other => Some(other.clone()),
@@ -1310,6 +1316,7 @@ mod tests {
             number: 4,
             reader,
             detail: Box::new(CaseDetail {
+                suspensions: Vec::new(),
                 summary: CaseSummary {
                     id: "019b0f5e-7c3a-7abc-8def-0123456789ab".into(),
                     about: CaseSubject::PrivateChannel {},

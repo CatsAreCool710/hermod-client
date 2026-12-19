@@ -126,7 +126,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     /// The keys `domain` publishes, as this device knows them.
-    fn keys_of(&self, domain: &str) -> Option<&[ServerKey]> {
+    pub(super) fn keys_of(&self, domain: &str) -> Option<&[ServerKey]> {
         if domain.eq_ignore_ascii_case(&self.domain) {
             Some(&self.server_keys)
         } else {

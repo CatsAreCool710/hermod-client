@@ -34,6 +34,8 @@ pub(super) struct TrustedRoster {
 /// its admins are is in the vault ([`TrustedRoster`]).
 #[derive(Debug, Clone, Default)]
 pub(super) struct ChannelInfo {
+    /// Keep the signed chain alongside the checked effective rules.
+    pub signed: ChannelState,
     /// The number of the roster the rules must be signed under; 0 while
     /// the channel has no admins that this device knows of.
     pub roster: u64,
@@ -337,11 +339,6 @@ pub enum Moderate {
     Quality(Option<hermod_proto::moderation::QualityRange>),
     /// What people joining are told; empty for nothing.
     Welcome(String),
-    /// Make the channel invite-only: it moves to a new key, and only those
-    /// its members invite can join.
-    MakePrivate,
-    /// Make an invite-only channel public: anyone can add it by its name.
-    MakePublic,
     /// Open a channel that lives on its own server only to other
     /// servers: it moves to a new room, and its address changes from
     /// `&General` to `#General@example.org`. Owners only. Nothing makes
@@ -406,9 +403,7 @@ impl Moderate {
             | Moderate::Listener(..)
             | Moderate::KeepGuest(_)
             | Moderate::Staff(..) => Level::Admin,
-            Moderate::MakePrivate
-            | Moderate::MakePublic
-            | Moderate::OpenToServers
+            Moderate::OpenToServers
             | Moderate::List { .. }
             | Moderate::Unlist
             | Moderate::Close => Level::Owner,
@@ -623,7 +618,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // accepted before. The first one seen for a channel is trusted
         // from then on, as a contact's key is.
         let trusted = self.vault.channel_rosters.get(&key).cloned();
-        let found = state.admins(trusted.as_ref().map(|t| &t.pin));
+        let host = self
+            .rooms
+            .get(id)
+            .and_then(|r| r.hub.as_deref())
+            .unwrap_or(&self.domain);
+        let found = state.admins_at(
+            trusted.as_ref().map(|t| &t.pin),
+            host,
+            self.private_room(id),
+        );
         // Who made it: the owner who signed its first staff list, where
         // the lists kept still start there and check out.
         if found.is_some()
@@ -713,6 +717,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let first_rules = rules.is_none() && seen.is_none();
         if let Some(r) = self.rooms.get_mut(id) {
             r.channel = Some(super::moderation::ChannelInfo {
+                signed: state.clone(),
                 roster,
                 next,
                 broken,
@@ -721,7 +726,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 missing,
             });
         }
-        // The rules say who only listens: perhaps this account.
+        // A change arrives before the matching group announcement.
+        // Apply restrictions immediately. Announce restored access only
+        // after the group is checked under the new signed rules.
+        if before.signed != state
+            && let Some(room) = self.rooms.get_mut(id)
+            && room.opened
+            && !room.fetching
+            && let Some(refresh) = room.group.refresh_rules(id)
+        {
+            room.clean = false;
+            self.keys.hold_output(id);
+            out.extend(self.pause_speech(id));
+            out.push(refresh);
+        }
         self.listener_told(id);
         // The lists say whether a channel takes reports to its staff.
         let takes_none = |rules: Option<&Policy>| rules.is_some_and(|r| r.no_reports);
@@ -895,27 +913,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.pending_rules.remove(id);
                 // A new channel's invitations wait for its rules.
                 out.extend(self.set_up_channel(id));
-                // A leave waiting for the staff to change goes now.
-                out.extend(self.leave_when_ruled(id));
             } else {
                 out.extend(self.send_rules(id));
             }
         }
-        // A welcome message set here goes once rules that pin it hold, and
-        // people a list of servers shuts out go once it holds.
+        // Only the host applies the accepted policy to occupied devices.
         out.extend(self.send_waiting_welcome(id));
-        if self.shut_out.contains_key(id) {
-            match self.acting_admin(id) {
-                Some(admin) => {
-                    out.extend(self.put_out_shut_out(id, &admin));
-                    out.extend(self.tidy(id));
-                }
-                // No longer an admin: someone else puts them out.
-                None => {
-                    self.shut_out.remove(id);
-                }
-            }
-        }
         // A move waiting for the rules to settle, such as after a ban, can
         // go once they have.
         out.extend(self.try_move(id));
@@ -969,7 +972,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if nothing_left {
             self.pending_rules.remove(id);
-            self.leave_called_off(id);
             out.extend(self.try_move(id));
             return out;
         }
@@ -978,7 +980,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         if pending.retries > MAX_RULE_RETRIES {
             self.pending_rules.remove(id);
-            self.leave_called_off(id);
             if let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone())
             {
                 self.say(format!(
@@ -1201,8 +1202,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return Vec::new();
             }
         }
-        let (Some(admin), Some(challenge)) = (self.acting_admin(&id), self.challenge.clone())
-        else {
+        let (Some(admin), Some(_)) = (self.acting_admin(&id), self.challenge.as_ref()) else {
             self.say("Still connecting for conversations. Try again in a moment.");
             return Vec::new();
         };
@@ -1211,7 +1211,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             && let Some(server) = name.trim().strip_prefix('@')
         {
             let ban = matches!(what, Moderate::Ban(_));
-            return self.ban_server(channel, &id, server, ban, mine, &admin);
+            return self.ban_server(channel, &id, server, ban, mine);
         }
         let me = self.address.clone();
         match what {
@@ -1289,7 +1289,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     "{first} The channel's key changes: every member's device moves to the new key, and {name} cannot come back with the old key or an old invite link. They need a new invite link."
                 ));
                 out.extend(self.tidy(&id));
-                out.extend(self.start_move(&id, channel, false));
+                out.extend(self.start_move(&id, channel));
                 out
             }
             Moderate::Kick(name) => {
@@ -1320,15 +1320,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Moderate::Ban(name) => {
                 let address = self.contact_address(&name);
-                let mut out = self.publish(&id, RuleChange::Ban(address.clone()));
-                out.extend(self.put_out(&id, &address, &admin));
+                // The signed policy already covers every device. A separate
+                // kick would compete with the same ban at the next revision.
+                let mut out = self.publish(&id, RuleChange::Ban(address));
                 out.extend(self.tidy(&id));
                 if self.is_private(channel) {
                     // They may still hold the key: the channel moves on.
                     self.say(format!(
                         "Banned {name} from {channel}. The channel's key changes, so they cannot rejoin with the old key or a link."
                     ));
-                    out.extend(self.start_move(&id, channel, false));
+                    out.extend(self.start_move(&id, channel));
                 } else {
                     self.say(format!("Banned {name} from {channel}."));
                 }
@@ -1360,15 +1361,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Vec::new()
             }
             what @ (Moderate::AllowServer(_) | Moderate::RemoveServer(_) | Moderate::AnyServer) => {
-                self.set_servers(channel, &id, what, mine, &admin)
+                self.set_servers(channel, &id, what, mine)
             }
-            Moderate::Close => {
-                self.say(format!("Deleting {channel} for everyone."));
-                vec![room(RoomRequest::CloseChannel {
-                    room: id.clone(),
-                    signature: self.staff_signature(&admin, &challenge, &id, "close"),
-                })]
-            }
+            Moderate::Close => self.close_everyone(&id),
             Moderate::History(retention) => {
                 self.say(format!(
                     "{channel} now keeps {}.",
@@ -1458,40 +1453,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 });
                 self.publish(&id, RuleChange::JoinRequests(taken))
             }
-            Moderate::MakePrivate if self.is_private(channel) => {
-                self.say(format!("{channel} is invite-only already."));
-                Vec::new()
-            }
-            Moderate::MakePrivate => {
-                self.say(format!(
-                    "Making {channel} invite-only: the channel gets a new key, and the server forgets its name."
-                ));
-                self.start_move(&id, channel, false)
-            }
-            Moderate::MakePublic if !self.is_private(channel) => {
-                self.say(format!("{channel} is public already."));
-                Vec::new()
-            }
-            // A public name is one of the hosting server's names, and
-            // that server takes one only from an account of its own:
-            // it tells no other server which names it has.
-            Moderate::MakePublic if self.rooms.get(&id).is_some_and(|r| r.hub.is_some()) => {
-                let hub = self
-                    .rooms
-                    .get(&id)
-                    .and_then(|r| r.hub.clone())
-                    .unwrap_or_default();
-                self.say(format!(
-                    "Only an Owner whose account is on {hub} can make {channel} public: the channel is on that server."
-                ));
-                Vec::new()
-            }
-            Moderate::MakePublic => {
-                self.say(format!(
-                    "Making {channel} public: the server learns its name, and anyone on the server can find and join it by name."
-                ));
-                self.start_move(&id, channel, true)
-            }
             Moderate::OpenToServers if self.reach_of(channel) == hermod_proto::Reach::Federated => {
                 self.say(format!(
                     "{} is open to other servers already.",
@@ -1518,7 +1479,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         server: &str,
         ban: bool,
         mine: Level,
-        admin: &AccountSecret,
     ) -> Vec<Out> {
         let Ok(domain) = hermod_proto::validate_domain(server) else {
             self.say(format!(
@@ -1554,33 +1514,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
             return Vec::new();
         }
-        // Everyone from there who is in the channel goes.
-        let mut people: Vec<String> = self
-            .keys
-            .members(id)
-            .iter()
-            .map(|m| m.address.clone())
-            .chain(
-                self.rooms
-                    .get(id)
-                    .into_iter()
-                    .flat_map(|r| r.subs.values().flatten().cloned()),
-            )
-            .filter(|address| covers(address))
-            .collect();
-        people.sort();
-        people.dedup();
         let mut out = self.publish(id, RuleChange::Ban(entry));
-        for address in people {
-            out.extend(self.put_out(id, &address, admin));
-        }
         out.extend(self.tidy(id));
         if self.is_private(channel) {
             // They may still hold the key: the channel moves on.
             self.say(format!(
                 "Banned everyone on {domain} from {channel}. The channel's key changes, so they cannot rejoin with the old key or a link."
             ));
-            out.extend(self.start_move(id, channel, false));
+            out.extend(self.start_move(id, channel));
         } else {
             self.say(format!("Banned everyone on {domain} from {channel}."));
         }
@@ -1609,14 +1550,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// The list is worked out on the rules and staff as this device's
     /// changes still on their way leave them: an admin just added keeps
     /// their server on it.
-    fn set_servers(
-        &mut self,
-        channel: &str,
-        id: &str,
-        what: Moderate,
-        mine: Level,
-        admin: &AccountSecret,
-    ) -> Vec<Out> {
+    fn set_servers(&mut self, channel: &str, id: &str, what: Moderate, mine: Level) -> Vec<Out> {
         let (mut rules, mut staff) = self.rules_as_sent(id, channel);
         let listed = rules.servers.clone();
         // The server the channel is on.
@@ -1718,7 +1652,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
             return Vec::new();
         }
-        let mut people: Vec<String> = self
+        let gone = self
             .keys
             .members(id)
             .iter()
@@ -1729,11 +1663,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .into_iter()
                     .flat_map(|r| r.subs.values().flatten().cloned()),
             )
-            .filter(|address| !rules.allows(address))
-            .collect();
-        people.sort();
-        people.dedup();
-        let gone = !people.is_empty();
+            .any(|address| !rules.allows(&address));
         self.say(match &change {
             RuleChange::AllowServer { .. } if listed.is_empty() => format!(
                 "{channel} now takes people only from these servers: {}. The list starts with the channel's own server, yours and its staff's. People on other servers are removed and cannot rejoin.",
@@ -1748,40 +1678,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             _ => String::new(),
         });
         let mut out = self.publish(id, change);
-        self.shut_out
-            .entry(id.to_string())
-            .or_default()
-            .extend(people);
-        out.extend(self.put_out_shut_out(id, admin));
         out.extend(self.tidy(id));
         if gone && self.is_private(channel) {
             // They may still hold the key: the channel moves on.
             self.say(format!(
                 "{channel}'s key changes, so they cannot rejoin with the old key or a link."
             ));
-            out.extend(self.start_move(id, channel, false));
-        }
-        out
-    }
-
-    /// Puts out the people a change to the channel's list of servers
-    /// shuts out, once the rules the server has taken do: until then they
-    /// wait, while this device's changes are on their way. Those the
-    /// rules taken still let in are dropped once none are.
-    fn put_out_shut_out(&mut self, id: &str, admin: &AccountSecret) -> Vec<Out> {
-        let Some(waiting) = self.shut_out.remove(id) else {
-            return Vec::new();
-        };
-        let rules = self.channel_rules(id).unwrap_or_default();
-        let (gone, kept): (Vec<String>, Vec<String>) = waiting
-            .into_iter()
-            .partition(|address| !rules.allows(address));
-        if !kept.is_empty() && self.pending_rules.contains_key(id) {
-            self.shut_out.insert(id.to_string(), kept);
-        }
-        let mut out = Vec::new();
-        for address in gone {
-            out.extend(self.put_out(id, &address, admin));
+            out.extend(self.start_move(id, channel));
         }
         out
     }
@@ -1811,6 +1714,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 "Admins choose Moderators; only Owners of {channel} choose its Admins and Owners."
             ));
             return Vec::new();
+        }
+        if level == Some(Level::Owner) {
+            if self.is_private(channel) {
+                self.say(format!(
+                    "{channel} has one Owner. Offer a handover to transfer it."
+                ));
+                return Vec::new();
+            }
+            return self.ownership(channel, super::Ownership::Promote(address));
         }
         let admins = self.channel_admins(channel);
         let owners_left = admins

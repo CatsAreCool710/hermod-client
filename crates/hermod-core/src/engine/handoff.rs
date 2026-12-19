@@ -79,18 +79,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if same_address(&key.address, self.keys.address()) && key.device == self.keys.id() {
             return refuse(DueRefusal::BadBacking);
         }
-        if !self.keys.is_ready(id) {
-            return refuse(DueRefusal::NotYet);
-        }
-        // Not to a joiner that does not pass every check of a join here:
-        // not even nothing, to one not checked yet.
-        match self.joiner_stands(id, &key.address, &key.device) {
+        // An objective refusal is final even while the room is held.
+        // The newcomer can finish before we replay their join, so
+        // keep anything else under the original review deadline.
+        let standing = self.joiner_stands(id, &key.address, &key.device);
+        match standing {
             Stands::Out => {
                 self.forget_held_handoff(id, n);
                 tracing::debug!(due = n, "no hand-off to a joiner that does not check out");
                 return refuse(DueRefusal::BadBacking);
             }
-            Stands::Waiting => {
+            Stands::In if self.keys.is_ready(id) && self.room_clean(id) => {
+                self.forget_held_handoff(id, n)
+            }
+            Stands::Waiting | Stands::In => {
                 tracing::debug!(due = n, "a hand-off waits for its joiner to check out");
                 self.held_handoffs
                     .entry(id.to_string())
@@ -98,7 +100,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .insert(n, (due, asked));
                 return Vec::new();
             }
-            Stands::In => self.forget_held_handoff(id, n),
         }
         let Some(server) = self.rooms.get(id).map(|r| r.retention) else {
             return Vec::new();

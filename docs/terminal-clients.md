@@ -449,20 +449,23 @@ see, `settings` alone the settings, `audio` alone the devices in use, and
 | Command | What it does |
 |---------|--------------|
 | `channel create NAME` (or `channel new`) | Creates an invite-only channel on your server only: only people with an invite or its link can join, the server does not know its name, and people on other servers cannot find or join it. `channel create private NAME` does the same. If your server's public list has a public channel with that name, or with a name that looks like it, it asks first: "There is already a public channel called test on this server. Use the name anyway? Type yes to go ahead." |
-| `channel create public NAME` | Creates a public channel on your server only, which anyone on the server can find by its name and join. |
+| `channel create public NAME` | For server Admins. Creates a public channel on your server only, which anyone on the server can find by its name and join. |
 | `channel create open NAME`, `channel create public open NAME` | Creates a channel that is open to other servers: an invite-only one, or a public one. The words before the name go in either order. `channel create #NAME` also makes one that is open to other servers, and `channel create &NAME` one on your server only. See [channels on your server only](other-servers.md#channels-on-your-server-only). |
 | `channel limits` | Says how many channels of each kind you have created on your server and still have, and how many you can have, such as "Private channels: 2 of 25 used." and "Public channels: 1 used, with no limit." Private channels are the invite-only ones. Where you cannot create a kind, it says "Public channels: you cannot create them on this server." At the limit it says "Private channels: 25 of 25 used. That is the most this server allows one account. Deleting one frees a slot." Channels you joined, and channels on other servers, are not counted. |
 | `channel join NAME` or `channel join LINK` (or `channel add`) | Joins a channel by name or link. A link is asked about first, with what the channel is and who made it: "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels. Type yes to go ahead." A channel on another server is typed by its address, as in `channel join #Lobby@example.org`. On your own server, `channel join Lobby` finds a channel of either kind, `channel join &Lobby` only one that is on your server only, and `channel join #Lobby` only one that is open to other servers. |
 | `channel browse`, `channel browse DOMAIN` | Lists the channels on your server's public list, or on another server's: its public channels, and the invite-only channels their Owners put there. A line reads "Lobby: public", "General: invite only. For the choir" or "Den: invite only, takes no requests to join". `channel public-list` does the same as `channel browse`. See [the public list](#the-public-list-and-asking-to-join). |
 | `channel ask NAME` | Asks the Admins and Owners of an invite-only channel on the public list to let you in. For one on another server, type its address, as in `channel ask #General@example.net`. They see your address and that you asked. |
-| `channel leave [CHANNEL]` | Leaves it, and tells its server that you are no longer a member, so your place is free for someone else. It asks first, saying what leaving means: rejoining an invite-only channel needs a new invite, and its history on this computer is deleted. The last member of an invite-only channel deletes it by leaving. An Owner who is the last in a public channel is told how to delete it instead, with `channel delete`; yes leaves it for others to find. The only Owner of a channel others are in cannot just leave: it lists who is in it, to make one of them the Owner with `channel hand-over`, or to delete it. See [leaving a channel you made](channels-and-staff.md#leaving-a-channel-you-made). |
-| `channel hand-over NAME [in CHANNEL]` (or `channel handover`) | Makes someone in the channel its Owner, then leaves it. You stay on its staff list until its new Owner takes you off. |
+| `channel leave [CHANNEL]` | Leaves it, and tells its server that you are no longer a member, so your place is free for someone else. It asks first, saying what leaving means: rejoining an invite-only channel needs a new invite, and its history on this computer is deleted. The last member of an invite-only channel deletes it by leaving. For the last Owner alone in a public channel, yes disconnects and keeps membership. Only `channel delete` closes it. The only Owner of a channel others are in cannot just leave: it lists who is in it, to make one of them the Owner with `channel hand-over`, or to delete it. See [leaving a channel you made](channels-and-staff.md#leaving-a-channel-you-made). |
+| `channel hand-over NAME [in CHANNEL]` (or `channel handover`) | Offers ownership to a member on the channel's server who has a device in the channel. Once they accept, you can leave separately. |
+| `channel successor NAME [in CHANNEL]`, `channel successor clear [in CHANNEL]` | Names a successor for a private channel or cancels the choice. The same membership rules apply as for a handover. They must accept. |
+| `channel accept N [in CHANNEL]`, `channel decline N [in CHANNEL]`, `channel withdraw N [in CHANNEL]` | Answers or withdraws the numbered offer. If the proposed Owner's last device leaves, a new offer is needed. |
+| `channel erase-copy N` | Asks before erasing a closed copy and its history. Use the number shown with the copy. |
 | `channel nickname TEXT`, `channel nickname off` (or `channel nick`) | Gives the selected channel a name of your own, or takes it away. The nickname is said and shown before the channel's real name, as in "Friends (test, private, made by Kim, this server only)", and `go` and the other commands take it. It is kept with your account's encrypted settings: your other devices get it, and no server and no other member learns it. A nickname has at most 32 characters on one line, and a longer one is cut there. A channel has no nickname to start with. |
 | `channel who` | Says who is online in it. |
 | `channel hear` | Says who can hear it, from its encryption: each with display name, address, devices and whether you verified them. |
 | `channel words ADDRESS` | Shows the safety words, in two rows, to compare with a member who is not your contact. See [verifying channel members](keys-and-devices.md#verifying-channel-members). |
 | `channel verify ADDRESS`, `channel unverify ADDRESS` | Marks the member verified, or not. |
-| `channel accept ADDRESS` | Accepts a verified member's new keys. |
+| `channel accept ADDRESS` | Accepts a verified member's new keys. Use their full address including the server. A number alone accepts an ownership offer. |
 | `channel info` (or `channel show`, `channel rules`) | Its staff (Owners, Admins and Moderators), its rules and welcome message, and the most history the server lets channels keep. |
 | `channel servers` | The servers it takes people from, with its staff and rules, as `channel info` shows them. |
 | `channel link` (or `channel share`) | Makes a link to it and shows it. For an invite-only channel the link lasts 7 days and lets 25 people in. See [invite links](#invite-links-to-an-invite-only-channel). |
@@ -491,7 +494,7 @@ Where a command takes a channel in your lists, type its name, its number
 in `list`, or its address; the start of the name is enough. End a command
 with `in CHANNEL` for another channel than the selected one, as in
 `channel who in Lobby`. `who`, `hear`, `info`, `show`, `rules`, `share`,
-`link`, `mute`, `unmute`, `connect`, `disconnect`, `private`, `public`,
+`link`, `mute`, `unmute`, `connect`, `disconnect`,
 `open` and `delete` also take the channel's name straight after, as in
 `channel disconnect Lobby`.
 
@@ -540,15 +543,13 @@ these can end with `in CHANNEL`, except `channel welcome`.
 | `channel staff NAME LEVEL` | Admins, Owners | Sets someone's level: `owner`, `admin`, `moderator` or `none`. `off` and `member` work in place of `none`. Admins choose only Moderators. |
 | `channel listed on [DESCRIPTION]` | Owners | Puts an invite-only channel on your server's public list, after asking, with a description of at most 200 characters if you type one. The server and everyone who sees the list learn the channel's name and the description. Typing it again changes the description. |
 | `channel listed off` | Owners | Takes the channel off the public list. Requests to join it that wait are dropped. |
-| `channel private` | Owners | Makes it invite-only, after asking: the channel gets a new key, the server forgets its name, and anyone else then needs an invite to join. |
-| `channel public` | Owners | Makes it public, after asking: the server learns its name, and anyone on the server can find and join it. |
 | `channel open` | Owners | Opens a channel that is on your server only to other servers, after asking: "Opening General to other servers moves it to #General@example.org. Old links stop working." It cannot be put back on one server only. |
 | `channel delete` | Owners | Deletes it for everyone, after asking: its history and settings are deleted on the server, and this cannot be undone. |
 
 Staff can interrupt someone who is talking. See [channels and
 staff](channels-and-staff.md).
 
-After `channel private`, `channel public`, or a ban or a
+After a ban or a
 `channel kick-and-change-key` in an invite-only channel, the channel has
 a new key and everyone's app joins it again. A message you write in those
 seconds waits, for 10 seconds at most, and the program says "Waiting to
@@ -676,7 +677,7 @@ after an answer.
 description to the server and to everyone on its public list. Put it on
 the list?" and lists the channel when you type `yes`. Only an Owner of
 the channel can, on the channel's own server, and only where the server
-lets that account create public channels: on a server as it starts, only
+lets that account list private channels. On a new server that means only
 its staff. The channel stays invite-only and encrypted.
 
 When someone asks, the program says "Kim asks to join Den." to the
@@ -754,6 +755,8 @@ See [messages, nudges and history](#messages-nudges-and-history).
 |---------|--------------|
 | `account devices` | Lists your logged-in devices, numbered. |
 | `account logout-device N` (or `account forget-device N`, `account forget N`) | Logs out device N, after asking. |
+| `account delete` | Reviews your channels. Finish any required handovers or deletions, then ask again for the final question. |
+| `account confirm N`, `account cancel` | Confirms the numbered review for deletion or a key change, or cancels the review. A handover or channel deletion already completed stays in effect. |
 | `account password` (or `account passwd`) | Changes your password, asking for the current one and the new one twice, without showing them. Your other devices are logged out, and it says "Password changed. Your other devices are logged out." |
 | `account paste` | Asks for a Hermod link without showing it, and opens it: a channel link joins the channel; a contact link asks whether to send a contact request; a login link or invite link says what it is for. |
 | `account link CODE` | Links a new device that shows that code. |
@@ -819,6 +822,7 @@ commands."
 | `server restrict NAME [REASON]`, `server unrestrict NAME` | Moderators | Keeps an account out of public channels, after asking, or lets it back in. The reason is for the server's record. A full address on another server keeps that account out of this server's public channels. |
 | `server approve NAME`, `server reject NAME` | Admins | Answers a sign-up request. |
 | `server approve-bot NAME`, `server reject-bot NAME` | Admins | Answers a request for the bot label, after reading what the bot does; `reject-bot` also removes the bot label. |
+| `server close-account NAME`, `server confirm-closure N` | Admins | Reviews the named account and asks before closing it permanently. Check the account name and use the number in the current review. Private channels pass to an eligible, accepted successor or close. If the account is suspended, they all close. |
 | `server disable NAME`, `server enable NAME` | Admins | Disables or enables an account. |
 | `server suspend NAME TIME [REASON]`, `server unsuspend NAME` | Admins | Keeps an account from logging in for a time, after asking, as in `server suspend Sam 7d Spam.`, or ends that early. TIME is from one minute to five years: `30m`, `12h`, `7d`, `2w`. The person is told until when, and the reason. |
 | `server local NAME`, `server federated NAME` | Admins | Makes an account local to this server, after asking, or lets it reach other servers again. Other servers are told nothing about a local account, it reaches no other server, and the person cannot change it back. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server). |
@@ -864,10 +868,11 @@ In place of NAME, `server warn`, `suspend`, `unsuspend`, `restrict` and
 - `idle-days`: days a device may stay away before it is taken out of the
   conversations it is in, 30 to 365; 90 on a new server. It comes back
   by itself when it is used again.
-- `public-channels` and `private-channels`: who may create them:
+- `public-channels` controls private listings. `private-channels` controls
+  private creation. Both take
   `everyone`; `staff`, the server's Moderators, Admins and Owners;
   `admins`, its Admins and Owners only; or `nobody`.
-- `channels-per-account`: the most public channels one account can have.
+- Only server Admins and Owners create public channels. A channel keeps its kind.
 - `private-channels-per-account`: the most invite-only channels one
   account can have, 25 on a new server.
 - `public-members-per-channel`: the most members of a public channel,

@@ -46,6 +46,21 @@ fn and_list(names: &[String]) -> String {
     }
 }
 
+/// One review of the exact memberships shown before a voluntary restriction.
+/// A signed roster change or a new group invalidates the confirmation.
+#[derive(PartialEq, Eq)]
+pub(super) struct ReviewedChannel {
+    name: String,
+    head: hermod_proto::control::Authority,
+    position: hermod_proto::proposed::Position,
+    owned: bool,
+}
+
+pub(super) struct Review {
+    id: hermod_proto::binding::Id,
+    channels: Vec<ReviewedChannel>,
+}
+
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Whether the server said this account is local to it.
     pub(super) fn is_local_account(&self) -> bool {
@@ -192,10 +207,49 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.asked_reach.remove(&hermod_proto::channel_key(name));
     }
 
-    /// Makes the account local to its server, or lets it reach other
-    /// servers again. Before it becomes local, the channels that other
-    /// servers can reach are named and asked about, and then left.
-    pub(super) fn set_local_account(&mut self, on: bool, leave: bool) -> Vec<Out> {
+    fn local_choices(&mut self) -> Option<Vec<ReviewedChannel>> {
+        let names = self.reached_channels();
+        let mut channels = Vec::with_capacity(names.len());
+        for name in names {
+            let id = self.channel_id(&name);
+            let pin = self.keys.checkpoint(&id).ok()??;
+            let base = pin.base();
+            let room = self.rooms.get(&id)?;
+            if !self.room_clean(&id)
+                || !room.opened
+                || room.fetching
+                || !room.group.current_for_review(base.at)
+                || self.pending_rules.get(&id).is_some_and(|p| p.is_busy())
+                || self.keys.secret()?.identity_key() != pin.own().account.identity
+            {
+                return None;
+            }
+            let head = self.authority(&base)?;
+            let owned = self.my_level(&name) == Some(hermod_proto::moderation::Level::Owner);
+            channels.push(ReviewedChannel {
+                name,
+                head,
+                position: base.at.clone(),
+                owned,
+            });
+        }
+        Some(channels)
+    }
+
+    /// Keep owned channels on the list as unreachable. Only the other
+    /// channels named in the confirmed review get a signed departure.
+    pub(super) fn set_local_account(
+        &mut self,
+        on: bool,
+        review: Option<hermod_proto::binding::Id>,
+    ) -> Vec<Out> {
+        if review.is_some_and(|id| self.local_review.as_ref().is_none_or(|p| p.id != id)) {
+            self.say(
+                "That review is no longer current. Review your channels again. Nothing changed.",
+            );
+            return Vec::new();
+        }
+        let previous = self.local_review.take();
         let domain = self.domain.clone();
         let (was, locked) = self.local_account.unwrap_or((false, false));
         if locked {
@@ -215,46 +269,79 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !on {
             return vec![account(ClientMessage::SetLocalAccount { on: false })];
         }
-        let reached = self.reached_channels();
-        if !reached.is_empty() && !leave {
-            let said: Vec<String> = reached.iter().map(|c| super::channel_words(c)).collect();
-            self.emit(Event::Confirm {
-                question: format!(
-                    "Making this account local to {domain} leaves {}: {}. Other servers can reach {}, and a local account cannot be in {}. Your contacts on other servers stay in your list and cannot be reached. Leave and make the account local?",
-                    if said.len() == 1 {
-                        "1 channel".to_string()
+        let Some(channels) = self.local_choices() else {
+            self.say("Connect your channels and wait for their membership to be checked before making this account local. Nothing changed.");
+            return Vec::new();
+        };
+        if let Some(id) = review {
+            if !previous.is_some_and(|p| p.id == id && p.channels == channels) {
+                self.say("That review is no longer current. Review your channels again. Nothing changed.");
+                return Vec::new();
+            }
+        } else if !channels.is_empty() {
+            let mut question = format!("Make this account local to {domain}?");
+            for owned in [true, false] {
+                let names: Vec<_> = channels
+                    .iter()
+                    .filter(|c| c.owned == owned)
+                    .map(|c| super::channel_words(&c.name))
+                    .collect();
+                if !names.is_empty() {
+                    let them = if names.len() == 1 { "it" } else { "them" };
+                    let names = and_list(&names);
+                    if owned {
+                        question.push_str(&format!(" You keep ownership and membership of {names}. You cannot reach {them} while the account is local."));
                     } else {
-                        format!("{} channels", said.len())
-                    },
-                    and_list(&said),
-                    if said.len() == 1 { "it" } else { "them" },
-                    if said.len() == 1 { "it" } else { "them" },
-                ),
+                        question.push_str(&format!(
+                            " You leave {names} and must join again to return."
+                        ));
+                    }
+                }
+            }
+            question
+                .push_str(" Contacts on other servers stay in your list and cannot be reached.");
+            let id = hermod_proto::binding::Id::fresh();
+            self.local_review = Some(Review { id, channels });
+            self.emit(Event::Confirm {
+                question,
                 command: Box::new(Command::SetLocalAccount {
                     on: true,
-                    leave: true,
+                    review: Some(id),
                 }),
             });
             return Vec::new();
         }
         let mut out = Vec::new();
-        if !reached.is_empty() {
-            let said: Vec<String> = reached.iter().map(|c| super::channel_words(c)).collect();
-            self.say(format!("Left {}.", and_list(&said)));
-            let mut left = Vec::new();
-            for name in reached {
-                let id = self.channel_id(&name);
-                self.forget_history(&id);
-                self.forget_away(&id);
-                out.extend(self.leave_for_good(&id));
-                left.push((name, id));
+        let mut left = Vec::new();
+        let mut failed = false;
+        for c in channels.into_iter().filter(|c| !c.owned) {
+            let id = c.position.group.room;
+            let departure = self.leave_for_good(&id);
+            if departure.is_empty() {
+                failed = true;
+                break;
             }
+            out.extend(departure);
+            self.forget_history(&id);
+            self.forget_away(&id);
+            left.push((c.name, id));
+        }
+        if !left.is_empty() {
+            let said: Vec<_> = left
+                .iter()
+                .map(|(name, _)| super::channel_words(name))
+                .collect();
+            self.say(format!("Left {}.", and_list(&said)));
             out.extend(self.edit(move |v| {
                 for (name, id) in &left {
                     channels::decline(v, id);
                     channels::forget_channel(v, name, id);
                 }
             }));
+        }
+        if failed {
+            self.say("Could not save a departure. Your account has not been made local.");
+            return out;
         }
         out.push(account(ClientMessage::SetLocalAccount { on: true }));
         out
@@ -265,6 +352,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// can reach close, or open again.
     pub(super) fn local_account_told(&mut self, on: bool, locked: bool) -> Vec<Out> {
         let before = self.local_account.replace((on, locked));
+        if before != Some((on, locked)) {
+            self.local_review = None;
+        }
         let domain = self.domain.clone();
         self.emit(Event::LocalAccount {
             on,
@@ -301,7 +391,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         {
             self.release();
         }
-        let out = self.follow_connections();
+        let mut out = Vec::new();
+        if !on {
+            // A login while local cannot refresh remote directory
+            // entries. Fetch those lists now, before reopening rooms.
+            for address in self
+                .vault
+                .contacts
+                .iter()
+                .filter(|c| self.elsewhere(&c.name).is_some())
+                .map(|c| self.contact_address(&c.name))
+                .collect::<Vec<_>>()
+            {
+                out.extend(self.lookup(&address, true));
+            }
+        }
+        out.extend(self.follow_connections());
         self.presence_changed();
         self.lists_changed();
         out

@@ -310,6 +310,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             r.secured = false;
             r.warned = false;
             r.clean = false;
+            // The authenticated session ends with the open connection.
+            // Otherwise channel_state can release a stale epoch before
+            // the new binding and consume unread history without its keys.
+            *r.group = Default::default();
+            self.keys.hold_output(&id);
+            self.unanswered.remove(&id);
             r.caught_up = false;
             r.welcome.clear();
             r.resealed = None;

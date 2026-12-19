@@ -325,20 +325,15 @@ async fn start_server_on(
     } else {
         "[push]\nenabled = false\n\n"
     };
-    // Everyone makes public channels, unless `extra` has channel rules
-    // of its own: a server as it starts leaves that to its staff.
-    let channels = if extra.contains("[channels]") {
-        ""
-    } else {
-        "[channels]\npublic = \"everyone\"\n\n"
-    };
+    // Public creation always needs a local server Admin or Owner.
+    // Tests of channel rules supply their own settings.
     // A short restart estimate: the apps wait that long before they come
     // back after the server is stopped on purpose.
     std::fs::write(
         &config,
         format!(
             "[server]\ndomain = \"{domain}\"\nbind = \"{addr}\"\nrestart_seconds = 1\n{websocket}\n\
-             [database]\npath = \"hermod.db\"\n\n{push}{channels}\
+             [database]\npath = \"hermod.db\"\n\n{push}\
              [quic]\n{quic}\n\n\
              [logging]\nlevel = \"{level}\"\n{extra}",
             quic = if quic {
@@ -640,6 +635,20 @@ impl Drop for Client {
 }
 
 impl Client {
+    pub async fn confirm_key_review(&mut self, linked: bool) {
+        let Event::AccountReview { number, question } = self
+            .wait(|e| matches!(e, Event::AccountReview { .. }))
+            .await
+        else {
+            unreachable!()
+        };
+        assert!(question.starts_with(if linked {
+            "Change your keys"
+        } else {
+            "Starting over loses"
+        }));
+        self.send(Command::ConfirmAccount(number));
+    }
     pub fn start(server: &str, username: &str, password: &str) -> Client {
         Client::start_with(Login {
             server: server.into(),
@@ -1216,6 +1225,13 @@ pub struct RogueHub {
     task: tokio::task::JoinHandle<()>,
 }
 
+/// A member's response to the hub's removal batch, seen on the real link.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RemovalResponse {
+    Submitted,
+    Refused(hermod_proto::proposed::Reason),
+}
+
 #[derive(Default)]
 struct Rogue {
     /// The account it gives the floor, in lower case.
@@ -1264,6 +1280,8 @@ struct Rogue {
     /// The accounts whose devices it passed a due to hand history, with
     /// its number, one for each.
     history_dues_to: Vec<(String, u64)>,
+    request_refused_history: bool,
+    history_requests: Vec<String>,
     /// The account whose stored messages it spoils, in lower case, and
     /// whether for good or only until it says a bundle was bad.
     spoils_history_to: Option<(String, bool)>,
@@ -1311,6 +1329,9 @@ struct Rogue {
     /// ([`RogueHub::holds_commits_to`]).
     holds_commits_to: Option<String>,
     held_commits: Vec<tokio_tungstenite::tungstenite::Message>,
+    /// Stream and frames already forwarded while its commit waits.
+    held_turn: Option<(u32, usize)>,
+    observed_rules: Option<hermod_proto::moderation::Policy>,
     /// The account whose devices it tells only later of lists another
     /// of its devices saved, in lower case, and those held
     /// ([`RogueHub::holds_lists_to`]).
@@ -1331,9 +1352,13 @@ struct Rogue {
     /// The dues devices refused, with whose device, as passed on: the
     /// account in lower case, the due's number and why.
     refusals: Vec<(String, u64, hermod_proto::due::DueRefusal)>,
-    /// The dues the commits devices sent through the hub said they
-    /// carried out, with whose device: the account in lower case.
-    carried: Vec<(String, u64)>,
+    removals: std::collections::HashMap<String, UnboundedSender<RemovalResponse>>,
+    signed_state: Vec<(
+        String,
+        hermod_proto::record::Signed<hermod_proto::proposed::State>,
+    )>,
+    places: Vec<hermod_proto::binding::Admission>,
+    host_keys: Vec<hermod_proto::federation::ServerKey>,
 }
 
 impl Drop for RogueHub {
@@ -1368,9 +1393,8 @@ impl RogueHub {
         self.state.lock().unwrap().floor_to = Some(account.to_lowercase());
     }
 
-    /// From here on `account`'s devices get no group's ratchet tree:
-    /// one empty part, as for a group too large for the server to keep
-    /// it.
+    /// Corrupt a public tree part. Its signed manifest still names
+    /// the original length and digest.
     pub fn keeps_trees_from(&self, account: &str) {
         self.state.lock().unwrap().no_trees_to = Some(account.to_lowercase());
     }
@@ -1408,13 +1432,9 @@ impl RogueHub {
         self.state.lock().unwrap().hides_rules_from = Some(account.to_lowercase());
     }
 
-    /// From here on the hub makes the join tickets of `account` its
-    /// own: a ticket the account's device asks the channel's server to
-    /// keep goes on in the account's name, with the same hash, terms
-    /// and time, under a signature by a key of the hub's. This is what
-    /// a server between a member's device and a channel's server can
-    /// do: the channel's server has no key to check a member's
-    /// signature with.
+    /// Substitute a different signature in the invitation returned to
+    /// the joining device. The real host checks the actual issuer before
+    /// admission. Each member must still reject a dishonest delivery.
     pub fn signs_tickets_of(&self, account: &str) {
         self.state.lock().unwrap().signs_for = Some(account.to_lowercase());
     }
@@ -1488,6 +1508,19 @@ impl RogueHub {
     /// say a history bundle was bad, or for good with `always`.
     pub fn spoils_history_to(&self, account: &str, always: bool) {
         self.state.lock().unwrap().spoils_history_to = Some((account.to_lowercase(), always));
+    }
+
+    pub fn request_refused_history(&self) {
+        self.state.lock().unwrap().request_refused_history = true;
+    }
+
+    pub fn asked_for_history(&self, account: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .history_requests
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(account))
     }
 
     /// The numbers of the dues to hand history it passed `account`'s
@@ -1620,17 +1653,17 @@ impl RogueHub {
             .map_or(0, |marks| marks.iter().filter(|(r, _)| r == room).count())
     }
 
-    /// Hands `to`'s devices the last epoch mark `from`'s devices posted
+    /// Hands `to`'s devices the first epoch mark `from`'s devices posted
     /// to room `room`, as if the server passed it on now.
-    pub fn replay_last_mark_in(&self, from: &str, to: &str, room: &str) {
-        let last = self
+    pub fn replay_first_mark_in(&self, from: &str, to: &str, room: &str) {
+        let first = self
             .state
             .lock()
             .unwrap()
             .marks_of
             .get(&from.to_lowercase())
-            .and_then(|m| m.iter().rev().find(|(r, _)| r == room).cloned());
-        if let Some((room, data)) = last {
+            .and_then(|m| m.iter().find(|(r, _)| r == room).cloned());
+        if let Some((room, data)) = first {
             self.tell(
                 to,
                 hermod_proto::RoomEvent::Posted {
@@ -1708,13 +1741,11 @@ impl RogueHub {
         }
     }
 
-    /// From here on the hub holds the changes to groups it passes
-    /// `account`'s devices ([`RoomEvent::Committed`], the room's state,
-    /// [`RoomEvent::State`], which brings them too, and new rules, which
-    /// would have the device make the change itself), until
-    /// [`RogueHub::lets_commits_go`]: as a link that is slow.
+    /// Delay authenticated state and commit delivery on one link.
     pub fn holds_commits_to(&self, account: &str) {
-        self.state.lock().unwrap().holds_commits_to = Some(account.to_lowercase());
+        let mut state = self.state.lock().unwrap();
+        state.holds_commits_to = Some(account.to_lowercase());
+        state.held_turn = None;
     }
 
     /// From here on the hub holds the word that one of `account`'s
@@ -1745,6 +1776,22 @@ impl RogueHub {
                 }
             }
         }
+    }
+
+    /// Count actual deliveries to the listener, never a timer or
+    /// frames of the previous turn.
+    pub fn frames_before_commit(&self) -> usize {
+        self.state.lock().unwrap().held_turn.map_or(0, |(_, n)| n)
+    }
+
+    /// What the last signed rules on the delayed link actually allow.
+    pub fn allows(&self, address: &str) -> Option<bool> {
+        self.state
+            .lock()
+            .unwrap()
+            .observed_rules
+            .as_ref()
+            .map(|p| p.allows(address))
     }
 
     /// How many changes to groups the hub holds.
@@ -1787,18 +1834,36 @@ impl RogueHub {
         self.state.lock().unwrap().dropped
     }
 
-    /// The dues `account`'s devices said they carried out, in the
-    /// commits they sent through the hub, by their numbers.
-    pub fn carried_by(&self, account: &str) -> Vec<u64> {
-        let account = account.to_lowercase();
+    pub fn current_removal_state(
+        &self,
+        account: &str,
+    ) -> (
+        hermod_proto::proposed::State,
+        Vec<hermod_proto::binding::Admission>,
+    ) {
+        let s = self.state.lock().unwrap();
+        let (_, record) = s
+            .signed_state
+            .iter()
+            .rev()
+            .find(|(a, _)| a.eq_ignore_ascii_case(account))
+            .unwrap();
+        let state = s
+            .host_keys
+            .iter()
+            .find_map(|k| record.open(&k.key))
+            .unwrap();
+        (state, s.places.clone())
+    }
+
+    pub fn removals_of(&self, account: &str) -> UnboundedReceiver<RemovalResponse> {
+        let (tx, rx) = unbounded_channel();
         self.state
             .lock()
             .unwrap()
-            .carried
-            .iter()
-            .filter(|(a, _)| *a == account)
-            .map(|(_, n)| *n)
-            .collect()
+            .removals
+            .insert(account.to_lowercase(), tx);
+        rx
     }
 
     /// The dues `account`'s devices refused through the hub, by their
@@ -1866,6 +1931,7 @@ async fn rogue_connection(
     let (mut to_server, mut from_server) = server.split();
     let (inject, mut injected) = unbounded_channel::<Message>();
     let event = |event: RoomEvent| Message::text(ServerMessage::Room { event }.to_json());
+    let mut reviewer_key = Vec::new();
     let mut account = String::new();
     // The room and stream of the talk the hub itself let this device
     // start.
@@ -1958,60 +2024,10 @@ async fn rogue_connection(
                             continue;
                         }
                         Ok(ClientMessage::Room {
-                            request:
-                                RoomRequest::CreateTicket {
-                                    room,
-                                    hash,
-                                    key,
-                                    label,
-                                    expires_in,
-                                    uses,
-                                    guest,
-                                    listener,
-                                    made,
-                                    signature: _,
-                                },
-                        }) if state.lock().unwrap().signs_for.as_deref()
-                            == Some(account.as_str()) =>
-                        {
-                            // The same ticket, in the account's name,
-                            // signed with a key that is not the
-                            // account's.
-                            let terms = hermod_proto::TicketTerms {
-                                label: label.clone(),
-                                expires_in,
-                                uses,
-                                guest,
-                                listener,
-                            };
-                            let forged = hermod_e2ee::AccountSecret::generate().sign_ticket(
-                                &room,
-                                &format!("{account}@example.org"),
-                                (&hash, &key),
-                                &terms,
-                                made,
-                            );
-                            let request = RoomRequest::CreateTicket {
-                                room,
-                                hash,
-                                key,
-                                label,
-                                expires_in,
-                                uses,
-                                guest,
-                                listener,
-                                made,
-                                signature: forged.signature,
-                            };
-                            let forged = Message::text(ClientMessage::Room { request }.to_json());
-                            if to_server.send(forged).await.is_err() {
-                                break;
-                            }
-                            continue;
-                        }
-                        Ok(ClientMessage::Room {
-                            request: RoomRequest::Commit { .. },
-                        }) if state.lock().unwrap().drops_changes_of.as_deref()
+                            request: RoomRequest::Group { action, .. },
+                        }) if matches!(&*action,hermod_proto::wire::Request::Submit{mutation}
+                            if mutation.attempt.operation!=hermod_proto::binding::Operation::Control)
+                            && state.lock().unwrap().drops_changes_of.as_deref()
                             == Some(account.as_str()) =>
                         {
                             state.lock().unwrap().dropped += 1;
@@ -2039,12 +2055,52 @@ async fn rogue_connection(
                             }
                         }
                         Ok(ClientMessage::Room {
-                            request: RoomRequest::Commit { dues, .. },
-                        }) if !dues.is_empty() => {
-                            let mut state = state.lock().unwrap();
-                            for n in dues {
-                                state.carried.push((account.clone(), n));
+                            request: RoomRequest::Group { action,.. },
+                        }) => {
+                            use hermod_proto::wire::Request;
+                            if let Request::Bind{proof}=&*action{
+                                reviewer_key.clone_from(&proof.binding.membership.cert.key);
                             }
+                            if let Request::RemoveWanted{report}=&*action
+                                && state.lock().unwrap().request_refused_history
+                                && let Some(refusal)=report.open(&reviewer_key){
+                                // A refused device cannot generate a history request.
+                                // Make the relay ask anyway, naming exactly the
+                                // refused device. The relay cannot sign for it.
+                                let target=refusal.target;
+                                let address=target.account.address;
+                                let device=target.device;
+                                let room=target.group.room;
+                                let epoch=refusal.position.epoch;
+                                let key=Box::new(hermod_proto::handoff::SignedHandoffKey{
+                                    room:room.clone(),group:target.group.group,epoch,
+                                    address:address.clone(),device:device.clone(),
+                                    at:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
+                                    key:vec![2;32], signature:vec![0;64],
+                                });
+                                let due=hermod_proto::due::Due::History{address,device,epoch,key,keep:Default::default()};
+                                let id=73;
+                                state.lock().unwrap().history_dues_to.push((account.clone(),id));
+                                inject.send(event(RoomEvent::Due{room,id,carry:true,due})).unwrap();
+                            }
+                            if let Some(watch) = state.lock().unwrap().removals.get(&account) {
+                                match &*action {
+                                    Request::Submit { mutation }
+                                        if mutation.attempt.operation == hermod_proto::binding::Operation::Remove => {
+                                            let _ = watch.send(RemovalResponse::Submitted);
+                                        }
+                                    Request::DueRefused { refusal } => {
+                                        let signed = refusal.open(&reviewer_key).expect("device signature on refusal");
+                                        let _ = watch.send(RemovalResponse::Refused(signed.reason));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::HistoryKey{..},
+                        }) => {
+                            state.lock().unwrap().history_requests.push(account.clone());
                         }
                         Ok(ClientMessage::Room {
                             request: RoomRequest::DueRefused { id, reason, .. },
@@ -2091,17 +2147,16 @@ async fn rogue_connection(
                 let Some(Ok(mut message)) = sent else { break };
                 // A device that comes back logs in with its token, not
                 // its name: the server names the account.
-                if account.is_empty()
-                    && let Message::Text(text) = &message
-                    && let Ok(ServerMessage::Welcome { name, .. }) =
+                if let Message::Text(text) = &message
+                    && let Ok(ServerMessage::Welcome { name, server_keys,.. }) =
                         ServerMessage::from_json(text.as_str())
                 {
-                    account = name.to_lowercase();
-                    state
-                        .lock()
-                        .unwrap()
-                        .devices
-                        .push((account.clone(), inject.clone()));
+                    let mut saved=state.lock().unwrap();
+                    saved.host_keys=server_keys;
+                    if account.is_empty(){
+                        account=name.to_lowercase();
+                        saved.devices.push((account.clone(),inject.clone()));
+                    }
                 }
                 if let Message::Text(text) = &message
                     && let Ok(ServerMessage::Room {
@@ -2140,15 +2195,21 @@ async fn rogue_connection(
                         _ => {}
                     }
                 }
+                let substitute = state.lock().unwrap().signs_for.clone();
+                if let (Some(maker), Message::Text(text)) = (substitute, &message)
+                    && let Ok(ServerMessage::Room {event:mut reply})=ServerMessage::from_json(text.as_str())
+                    && let RoomEvent::Opened{room,ticket:Some(t),..}=&mut reply
+                    && t.by.eq_ignore_ascii_case(&format!("{maker}@example.org")){
+                        t.signature=hermod_e2ee::AccountSecret::generate()
+                            .sign_ticket(room,&t.by,(&t.hash,&t.key),&t.terms(),t.made).signature;
+                        message=event(reply);
+                }
                 // The account the hub lets in with nothing to show.
                 let bare = state.lock().unwrap().bare.clone();
                 if let (Some(bare), Message::Text(text)) = (&bare, &message)
                     && let Ok(ServerMessage::Room { event: seen }) =
                         ServerMessage::from_json(text.as_str())
                 {
-                    let of_bare = |accept: &hermod_proto::JoinAccept| {
-                        accept.address.to_lowercase().starts_with(&format!("{bare}@"))
-                    };
                     let changed = match seen {
                         RoomEvent::Opened {
                             room,
@@ -2177,38 +2238,6 @@ async fn rogue_connection(
                                 last,
                                 ticket: None,
                                 accept: None,
-                            })
-                        }
-                        RoomEvent::Committed {
-                            room,
-                            epoch,
-                            commit,
-                            accept: Some(accept),
-                        } if of_bare(&accept) => Some(RoomEvent::Committed {
-                            room,
-                            epoch,
-                            commit,
-                            accept: None,
-                        }),
-                        RoomEvent::State {
-                            room,
-                            epoch,
-                            mut commits,
-                            group_info,
-                        } if commits
-                            .iter()
-                            .any(|c| c.accept.as_ref().is_some_and(&of_bare)) =>
-                        {
-                            for c in &mut commits {
-                                if c.accept.as_ref().is_some_and(&of_bare) {
-                                    c.accept = None;
-                                }
-                            }
-                            Some(RoomEvent::State {
-                                room,
-                                epoch,
-                                commits,
-                                group_info,
                             })
                         }
                         _ => None,
@@ -2413,15 +2442,13 @@ async fn rogue_connection(
                 if let Message::Text(text) = &message
                     && state.lock().unwrap().no_trees_to.as_deref() == Some(account.as_str())
                     && let Ok(ServerMessage::Room {
-                        event: RoomEvent::Tree { room, epoch, .. },
+                        event: RoomEvent::Group {hub,answer},
                     }) = ServerMessage::from_json(text.as_str())
+                    && let hermod_proto::wire::Event::Part{mut part}=*answer
+                    && part.manifest.object==hermod_proto::objects::Object::PublicTree
                 {
-                    message = event(RoomEvent::Tree {
-                        room,
-                        epoch,
-                        data: Vec::new(),
-                        more: false,
-                    });
+                    part.bytes.clear();
+                    message=event(RoomEvent::Group{hub,answer:Box::new(hermod_proto::wire::Event::Part{part})});
                 }
                 if let Message::Text(text) = &message
                     && matches!(
@@ -2511,21 +2538,31 @@ async fn rogue_connection(
                         state.held_log_answers += usize::from(log);
                         continue;
                     }
-                    // A device that learns of a change some other way
-                    // fetches the room's state, which would bring it too.
-                    // New rules would have it make the change itself:
-                    // after a ban each device that reads them takes the
-                    // banned account out, and the change would not reach
-                    // it late.
-                    if matches!(
-                        event,
-                        RoomEvent::Committed { .. }
-                            | RoomEvent::State { .. }
-                            | RoomEvent::Due {
-                                due: hermod_proto::due::Due::Rules,
-                                ..
+                    if let RoomEvent::TalkStarted {stream,..} = &event
+                        && state.holds_commits_to.as_deref() == Some(account.as_str()) {
+                        state.held_turn = Some((*stream,0));
+                    }
+                    if let RoomEvent::ChannelChanged {room, state: roster, ..} = &event
+                        && state.holds_commits_to.as_deref() == Some(account.as_str()) {
+                        state.observed_rules = roster.rules_for(room,None);
+                    }
+                    let delay=match &event{
+                        RoomEvent::Group{answer,..}=>match &**answer {
+                            hermod_proto::wire::Event::State{state:record}=>{
+                                state.signed_state.push((account.clone(),record.clone()));
+                                true
                             }
-                    ) && state.holds_commits_to.as_deref() == Some(account.as_str())
+                            hermod_proto::wire::Event::Admissions{page}=>{
+                                state.places=page.places.clone();
+                                false
+                            }
+                            hermod_proto::wire::Event::Commit{..}=>true,
+                            _=>false,
+                        },
+                        RoomEvent::Due{due:hermod_proto::due::Due::Rules,..}=>true,
+                        _=>false,
+                    };
+                    if delay && state.holds_commits_to.as_deref() == Some(account.as_str())
                     {
                         state.held_commits.push(message);
                         continue;
@@ -2572,8 +2609,21 @@ async fn rogue_connection(
                 {
                     continue;
                 }
+                let audio = match &message {
+                    Message::Binary(bytes) => AudioDown::decode(bytes).ok().map(|a| a.stream),
+                    _ => None,
+                };
                 if to_device.send(message).await.is_err() {
                     break;
+                }
+                if let Some(stream) = audio {
+                    let mut state = state.lock().unwrap();
+                    if state.holds_commits_to.as_deref() == Some(account.as_str())
+                        && let Some((turn, frames)) = &mut state.held_turn
+                        && *turn == stream
+                    {
+                        *frames += 1;
+                    }
                 }
             }
             Some(message) = injected.recv() => {

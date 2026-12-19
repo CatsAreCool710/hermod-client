@@ -63,8 +63,10 @@ async fn people_on_two_servers_add_each_other() {
     wait_requests(&mut kim, &[at("Sam", ORG)]).await;
     // A whole address may have @ in front.
     kim.send(Command::AddContact(format!("@Sam@{ORG}")));
-    kim.wait_say(&format!("Added Sam@{ORG}. You can talk to each other now."))
-        .await;
+    kim.wait_say(&format!(
+        "Added Sam@{ORG}. Waiting for contact confirmation."
+    ))
+    .await;
     wait_requests(&mut kim, &[]).await;
     kim.wait_lists(|_, contacts| contacts.iter().any(|c| c.address == at("Sam", ORG)))
         .await;
@@ -146,6 +148,8 @@ async fn servers_that_do_not_talk_say_which_side_refuses() {
 #[tokio::test(flavor = "multi_thread")]
 async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
+    servers[1].run(&["user", "make-admin", "Sam"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let bo = Client::logged_in(&servers[0], "Bo").await;
     let mut root = Client::logged_in(&servers[0], "Rae").await;
@@ -510,6 +514,7 @@ async fn replies_and_reactions_cross_servers() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_channel_on_another_server() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[1], "Bo").await;
@@ -611,6 +616,7 @@ async fn a_channel_on_another_server() {
 async fn an_account_is_kept_out_of_public_channels_across_servers() {
     use hermod_core::engine::AccountAct;
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut org_staff = Client::logged_in(&servers[0], "Rae").await;
     let mut net_staff = Client::logged_in(&servers[1], "Rae").await;
@@ -853,6 +859,7 @@ async fn people_on_two_servers_talk_to_each_other() {
 #[tokio::test(flavor = "multi_thread")]
 async fn people_on_three_servers_talk_in_a_channel() {
     let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[2], "Bo").await;
@@ -929,6 +936,7 @@ async fn people_on_three_servers_talk_in_a_channel() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_blocked_server_is_not_heard_in_a_channel_hosted_elsewhere() {
     let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[2], "Bo").await;
@@ -1038,10 +1046,16 @@ async fn a_blocked_server_is_not_heard_in_a_channel_hosted_elsewhere() {
     bo.wait_say(&format!("Unblocked everyone at {NET}.")).await;
     bo.wait(|e| matches!(e, Event::Blocked { people, domains } if people.is_empty() && domains.is_empty()))
         .await;
+    let before_unblock = frames_played(&sam);
     kim.send(Command::TalkStart(there.clone()));
+    let grant = kim.wait(|e| matches!(e, Event::Talking { .. })).await;
+    assert_eq!(grant, talking(true, &there));
+    assert!(!kim.saw("That request needs a current device, channel and account."));
     bo.wait_say(&format!("Kim from {NET} talking in Lobby on {ORG}."))
         .await;
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    // The unblocked turn must reach both the local and remote listeners.
+    wait_frames_past(&sam, before_unblock).await;
+    wait_heard_frames(&bo).await;
     kim.send(Command::TalkStop);
     bo.wait_say("done").await;
     wait_heard_frames(&bo).await;
@@ -1123,6 +1137,7 @@ async fn wait_text(client: &mut Client, of: &Target, text: &str, there: bool) {
 async fn a_channels_staff_on_another_server() {
     use hermod_proto::moderation::Level;
     let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[2], "Bo").await;
@@ -1158,19 +1173,37 @@ async fn a_channels_staff_on_another_server() {
     kim.send(from_afar(Moderate::TalkLimit(7)));
     sam.wait_say("is now 7 seconds").await;
     bo.wait_say("is now 7 seconds").await;
+    // A rule notice precedes verification of its new control head.
+    // A delivered message proves that the next sender has caught up.
+    write(&kim, &there, "seven seconds");
+    assert_eq!(
+        next_spoken(&mut sam).await,
+        (
+            Some(format!("Kim from {NET}")),
+            format!("Kim from {NET} in Lobby: seven seconds")
+        )
+    );
     kim.send(from_afar(Moderate::Welcome("Be kind.".into())));
     kim.wait_say("are now told: Be kind.").await;
     sam.wait_say("Be kind.").await;
     bo.wait_say("Be kind.").await;
 
     // She takes the floor from whoever has it.
+    write(&bo, &there, "welcome received");
+    assert_eq!(
+        next_spoken(&mut kim).await,
+        (
+            Some(format!("Bo from {EDU}")),
+            format!("Bo from {EDU} in Lobby: welcome received")
+        )
+    );
+    // The first messages already announced both home servers.
     bo.send(Command::TalkStart(there.clone()));
-    kim.wait_say(&format!("Bo from {EDU} talking in Lobby on {ORG}."))
+    kim.wait_say(&format!("Bo talking in Lobby on {ORG}."))
         .await;
     kim.send(Command::TalkStart(there.clone()));
     bo.wait_say("channel staff interrupted you").await;
-    sam.wait_say(&format!("Kim from {NET} talking in Lobby."))
-        .await;
+    sam.wait_say("Kim talking in Lobby.").await;
     kim.send(Command::TalkStop);
     sam.wait_say("done").await;
 
@@ -1213,49 +1246,33 @@ async fn a_channels_staff_on_another_server() {
     kim.send(from_afar(Moderate::Show));
     kim.wait_say(&format!("Banned: everyone on {EDU}.")).await;
 
-    // Made an owner, she makes the channel invite-only and public
-    // again. It stays on the server that hosts it, and both follow.
-    sam.send(at_home(staff(Level::Owner)));
-    kim.wait_say(&format!("You are now an Owner of #Lobby@{ORG}"))
-        .await;
-    kim.send(from_afar(Moderate::MakePrivate));
-    kim.wait_say(&format!("#Lobby@{ORG} is invite-only now"))
-        .await;
-    // The group starts afresh in the new room, and each device joins
-    // it by itself. What she writes at once waits on her device until
-    // Sam, who was there, has arrived: he could not read it otherwise.
-    write(&kim, &there, "behind the door");
-    kim.wait_say(&format!(
-        "Waiting to send to Lobby on {ORG}: the channel changed its key, and its people are joining again."
-    ))
-    .await;
-    sam.wait_say("Lobby is invite-only now").await;
-    assert_eq!(next_message(&mut sam).await.2, "behind the door");
-    kim.wait_say(&format!("Sent your waiting message to Lobby on {ORG}."))
-        .await;
-    write(&sam, &here, "heard");
-    assert_eq!(next_message(&mut kim).await.2, "heard");
-    // Making it public again is for an Owner on the server that hosts
-    // it: a public name is one of that server's names. Kim's app says
-    // so and asks the server nothing.
-    kim.send(from_afar(Moderate::MakePublic));
-    kim.wait_say(&format!(
-        "Only an Owner whose account is on {ORG} can make #Lobby@{ORG} public: the channel is on that server."
-    ))
-    .await;
-    sam.send(Command::Moderate {
-        channel: "Lobby".into(),
-        what: Moderate::MakePublic,
-    });
-    sam.wait_say("Lobby is public now").await;
-    kim.wait_say(&format!("#Lobby@{ORG} is public now")).await;
-    kim.wait_online(&chan("Lobby", ORG), 1).await;
-    sam.wait_online("Lobby", 1).await;
-    write(&sam, &here, "open again");
-    assert_eq!(next_message(&mut kim).await.2, "open again");
-
-    // And deletes it for everyone.
-    kim.send(from_afar(Moderate::Close));
+    // The ban notification on Kim's server does not acknowledge
+    // either device's MLS change. Require both to see the precise
+    // remaining audience before testing delivery and deletion.
+    for (client, target, remaining) in [
+        (&mut sam, &here, at("Kim", NET)),
+        (&mut kim, &there, at("Sam", ORG)),
+    ] {
+        let audience = settled!(
+            {
+                client.send(Command::WhoCanHear(target.clone()));
+                let Event::Audience { hearers, .. } =
+                    client.wait(|e| matches!(e, Event::Audience { .. })).await
+                else {
+                    unreachable!()
+                };
+                hearers
+            },
+            |people| people.len() == 1
+                && hermod_proto::same_address(&people[0].address, &remaining)
+        );
+        assert_eq!(audience.len(), 1);
+        assert!(hermod_proto::same_address(&audience[0].address, &remaining));
+    }
+    write(&sam, &here, "ban applied");
+    wait_text(&mut kim, &there, "ban applied", true).await;
+    // The local Owner deletes it for everyone.
+    sam.send(at_home(Moderate::Close));
     sam.wait_say("Lobby was deleted.").await;
     sam.wait_lists(|channels, _| channels.is_empty()).await;
     kim.wait_lists(|channels, _| channels.is_empty()).await;
@@ -1281,6 +1298,7 @@ async fn staff_delete_an_item_their_device_cannot_name_and_are_told_what_stays()
     use sqlx::ConnectOptions;
     const TOLD: &str = "Deleted on the devices of everyone in the channel. The servers keep their copy until its time runs out: this device cannot name the item to them.";
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("kim.db");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
@@ -1397,6 +1415,7 @@ async fn staff_delete_an_item_their_device_cannot_name_and_are_told_what_stays()
 async fn a_server_list_started_right_after_a_new_admin_keeps_their_server() {
     use hermod_proto::moderation::Level;
     let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[2], "Bo").await;
@@ -1444,6 +1463,7 @@ async fn a_server_list_started_right_after_a_new_admin_keeps_their_server() {
 async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     use hermod_proto::moderation::Level;
     let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[2], "Bo").await;
@@ -1644,6 +1664,7 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     use hermod_core::commands::{self, Pick, ReportOptions};
     use hermod_proto::{CaseSubject, ReportOutcome, ReportState, ReportedKind};
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Bo"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[0], "Bo").await;
@@ -1986,6 +2007,7 @@ async fn next_spoken(client: &mut Client) -> (Option<String>, String) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_is_said_the_first_time_and_when_names_clash() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     sam.send(Command::CreateChannel("#Lobby".into()));
@@ -2245,6 +2267,7 @@ async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_channel_on_one_server_only_is_out_of_reach_until_its_owner_opens_it() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let mut sam = Client::logged_in(&servers[0], "Sam").await;
     let mut bo = Client::logged_in(&servers[0], "Bo").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
@@ -2431,9 +2454,11 @@ async fn a_channel_on_one_server_only_is_out_of_reach_until_its_owner_opens_it()
 async fn an_account_local_to_its_server_reaches_no_other_server() {
     use hermod_proto::{AdminRequest, ClientMessage};
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("bo.db");
-    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let sam_store = dir.path().join("sam.db");
+    let mut sam = Client::with_keys(&servers[0], "Sam", &sam_store).await;
     let mut bo = Client::with_keys(&servers[0], "Bo", &store).await;
     let mut root = Client::logged_in(&servers[0], "Rae").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
@@ -2460,7 +2485,7 @@ async fn an_account_local_to_its_server_reaches_no_other_server() {
     sam.send(Command::CreateChannel("Den".into()));
     sam.wait_say("Created Den, a public channel on this server only.")
         .await;
-    let local = |on| Command::SetLocalAccount { on, leave: false };
+    let local = |on| Command::SetLocalAccount { on, review: None };
     let told = |on, locked| Event::LocalAccount {
         on,
         locked,
@@ -2469,8 +2494,14 @@ async fn an_account_local_to_its_server_reaches_no_other_server() {
     let cannot_reach =
         |whom: &str| format!("Your account is local to {ORG}, so it cannot reach {whom}.");
 
-    // Sam is in a channel that other servers can reach: the app names
-    // it and asks before it leaves and makes the account local.
+    // Lobby still has only Sam's device. Sam is also an ordinary
+    // member of Workshop, which has to be left for real.
+    let workshop = Target::Channel("Workshop".into());
+    root.send(Command::CreateChannel("#Workshop".into()));
+    root.wait(|e| *e == Event::Secured(workshop.clone())).await;
+    sam.send(Command::AddChannel("#Workshop".into()));
+    sam.wait(|e| *e == Event::Secured(workshop.clone())).await;
+    root.wait_say("Sam joined Workshop").await;
     sam.send(local(true));
     let Event::Confirm { question, command } =
         sam.wait(|e| matches!(e, Event::Confirm { .. })).await
@@ -2480,27 +2511,45 @@ async fn an_account_local_to_its_server_reaches_no_other_server() {
     assert_eq!(
         question,
         format!(
-            "Making this account local to {ORG} leaves 1 channel: Lobby. Other servers can reach it, and a local account cannot be in it. Your contacts on other servers stay in your list and cannot be reached. Leave and make the account local?"
+            "Make this account local to {ORG}? You keep ownership and membership of Lobby. You cannot reach it while the account is local. You leave Workshop and must join again to return. Contacts on other servers stay in your list and cannot be reached."
         )
     );
+    // A second review supersedes the first. An old reply cannot sign
+    // the departure for any of the channels in the new one.
+    sam.send(local(true));
+    let Event::Confirm {
+        command: next,
+        question: same,
+    } = sam.wait(|e| matches!(e, Event::Confirm { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(same, question);
     sam.send(*command);
-    sam.wait_say("Left Lobby.").await;
+    sam.wait_say("That review is no longer current").await;
+    sam.send(*next);
+    sam.wait_say("Left Workshop.").await;
+    root.wait_say("Sam left Workshop.").await;
     sam.wait(|e| *e == told(true, false)).await;
     sam.wait_say(&format!(
         "This account is local to {ORG}. Your contacts on other servers stay in your list and cannot be reached."
     ))
     .await;
-    // Kim stays in the list, as not reachable. The channel on this
-    // server only stays, and the one that was left is gone.
+    // Kim and the owned channel are unreachable. The other channel
+    // is gone, while the server-only channel is still reachable.
     let (channels, contacts) = sam
         .wait_lists(|channels, contacts| {
             contacts
                 .iter()
                 .any(|c| c.name == at("Kim", NET) && c.local_account)
-                && !channels.iter().any(|c| c.name == "Lobby")
+                && channels.iter().any(|c| c.name == "Lobby" && c.unreachable)
+                && !channels.iter().any(|c| c.name == "Workshop")
         })
         .await;
-    assert!(channels.iter().any(|c| c.name == "Den"), "{channels:?}");
+    assert!(
+        channels.iter().any(|c| c.name == "Den" && !c.unreachable),
+        "{channels:?}"
+    );
     let reachable = contacts.iter().find(|c| c.name == "Bo").unwrap();
     assert!(!reachable.local_account, "{reachable:?}");
     // To Kim, Sam is not there.
@@ -2576,8 +2625,18 @@ async fn an_account_local_to_its_server_reaches_no_other_server() {
         bo.earlier()
     );
 
-    // Sam lets the account reach other servers again: Kim can be
-    // reached, and the channel has to be joined again.
+    // Reopen the same key store. No in-memory review or head is
+    // available to reconstruct the membership.
+    close(&mut sam).await;
+    drop(sam);
+    let mut sam = Client::with_keys(&servers[0], "Sam", &sam_store).await;
+    sam.wait_lists(|channels, _| {
+        channels.iter().any(|c| c.name == "Lobby" && c.unreachable)
+            && !channels.iter().any(|c| c.name == "Workshop")
+    })
+    .await;
+    // Sam can reach Kim and the owned channel again without a
+    // second join. Workshop still needs a fresh admission.
     sam.send(local(false));
     sam.wait(|e| *e == told(false, false)).await;
     sam.wait_say(
@@ -2588,7 +2647,8 @@ async fn an_account_local_to_its_server_reaches_no_other_server() {
         contacts
             .iter()
             .any(|c| c.name == at("Kim", NET) && !c.local_account && c.online)
-            && !channels.iter().any(|c| c.name == "Lobby")
+            && channels.iter().any(|c| c.name == "Lobby" && !c.unreachable)
+            && !channels.iter().any(|c| c.name == "Workshop")
     })
     .await;
     write(&sam, &to_kim, "back again");
@@ -2599,8 +2659,12 @@ async fn an_account_local_to_its_server_reaches_no_other_server() {
     sam.send(local(false));
     sam.wait_say("This account can reach other servers already.")
         .await;
-    sam.send(Command::AddChannel("#Lobby".into()));
-    sam.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    write(&sam, &lobby, "same channel");
+    sam.wait(|e| {
+        matches!(e,Event::Item {item,..} if item.own && item.seq>0)
+            && text_of(e).as_deref() == Some("same channel")
+    })
+    .await;
 
     // An admin makes the account local. Sam is told who did, the
     // channel stays in the list as one that cannot be reached, and Sam
@@ -2825,7 +2889,7 @@ async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
     // for people there, and from another server she is not found.
     kim.send(Command::SetLocalAccount {
         on: true,
-        leave: false,
+        review: None,
     });
     kim.wait(|e| matches!(e, Event::LocalAccount { on: true, .. }))
         .await;

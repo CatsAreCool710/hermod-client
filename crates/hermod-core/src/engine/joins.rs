@@ -69,6 +69,8 @@ pub(super) enum Verdict {
     Unjudged,
     /// The ticket checks out.
     Keep,
+    /// A signed pass has ended. Wait for the host’s guest removal.
+    Expired,
     /// The newcomer showed no ticket.
     NoTicket,
     /// The ticket does not check out, and why, in words for the user.
@@ -118,7 +120,7 @@ pub(super) struct Makers<'a> {
 /// once, in words for the user. None for a device missing from the
 /// newest list this device has: it may be one the account just added,
 /// so the account is looked up again before anyone is taken out for
-/// that ([`Session::removals_backed`]).
+/// that before releasing output.
 fn used_words(used: UsedBacking) -> Option<&'static str> {
     match used {
         UsedBacking::GuestEnded => Some("the guest pass they joined with is over"),
@@ -135,22 +137,27 @@ pub(super) fn verdict(room: &str, joined: &Joined, makers: &Makers<'_>) -> Verdi
     // Backing already used counts against anyone: a guest whose pass is
     // over, an account kicked after its link was made.
     let m = &joined.member;
-    if let Some(why) = used_backing(
-        (&m.address, &m.device, &m.device_key),
-        &JoinNote::from_bytes(&joined.note),
-        makers.now,
-        makers.kicks,
-        makers.newest,
-    )
-    .and_then(used_words)
-    {
+    let terms = JoinNote::from_bytes(&joined.note);
+    let used = |at| {
+        used_backing(
+            (&m.address, &m.device, &m.device_key),
+            &terms,
+            at,
+            makers.kicks,
+            makers.newest,
+        )
+    };
+    // A valid pass ending does not make the original join an invalid
+    // admission. A promotion must cover the very same signed acceptance.
+    let expired = matches!(used(makers.now), Some(UsedBacking::GuestEnded));
+    if let Some(why) = used(if expired { 0 } else { makers.now }).and_then(used_words) {
         return Verdict::Refuse(why);
     }
     // An account that changed its keys comes back into its own
     // channels. That its key changed is not passed over: the pins say
     // so in each channel, warn before the next talk, and hold the audio
     // of a member who was verified ([`super::pins`]).
-    if joined.had_place() {
+    if !expired && joined.had_place() {
         return Verdict::Unjudged;
     }
     // The staff are members by the signed staff list, with the key it
@@ -200,6 +207,9 @@ pub(super) fn verdict(room: &str, joined: &Joined, makers: &Makers<'_>) -> Verdi
     if !accept.proved(room, &record.key) {
         return Verdict::Refuse("they did not show that they hold the link");
     }
+    if expired && !makers.rules.is_some_and(|r| r.keeps(&m.address, accept.at)) {
+        return Verdict::Expired;
+    }
     if by_staff {
         return Verdict::Keep;
     }
@@ -227,8 +237,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// sent the change with `accept`. An account that came into an
     /// invite-only channel with no ticket, or with one that does not
     /// check out, no longer belongs ([`super::Policy::belongs`]), so
-    /// the next tidy takes it out, as every member's device does that
-    /// saw the same change. Gives what remembering that sends.
+    /// the device holds output and requests a backed removal from the host.
     pub(super) fn joins_judged(&mut self, id: &str, accept: Option<JoinAccept>) -> Vec<Out> {
         let mut out = Vec::new();
         for joined in self.keys.take_joins() {
@@ -247,8 +256,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             let policy = self.policy(id);
             let kicks = self.kicks_of(id, &joined.member.address);
             let newest = self.newest_list(&joined.member.address);
+            let note = JoinNote::from_bytes(&joined.note);
+            let origin = note.accept.as_ref().and_then(|a| {
+                self.rooms_back(id)
+                    .into_iter()
+                    .find(|room| a.holds(room, &joined.member.identity_key))
+            });
             let verdict = verdict(
-                id,
+                origin.as_deref().unwrap_or(id),
                 &joined,
                 &Makers {
                     staff: &staff,
@@ -300,6 +315,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     out.extend(self.join_taken(id, &who));
                     continue;
                 }
+                Verdict::Expired => continue,
                 Verdict::NoTicket => None,
                 Verdict::Refuse(why) => Some(why),
             };
@@ -314,10 +330,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let shown = channel_words(&name);
                 self.say(match why {
                     None => format!(
-                        "{who} came into {shown} with no invite link to show, and is not on its staff. This device takes them out of the channel's encrypted group."
+                        "{who} came into {shown} with no invite link to show, and is not on its staff. Waiting for the server to request their removal."
                     ),
                     Some(why) => format!(
-                        "{who} joined {shown} with an invite link that did not check out: {why}. This device takes them out of the channel's encrypted group."
+                        "{who} joined {shown} with an invite link that did not check out: {why}. Waiting for the server to request their removal."
                     ),
                 });
             }
@@ -447,7 +463,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             v.move_passes.remove(&gone);
             v.refused_joins.remove(&gone);
         });
-        out.push(self.send_leave(id));
+        out.extend(self.send_leave(id));
         out
     }
 }

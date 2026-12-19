@@ -221,7 +221,7 @@ as the `channel` commands do. WHAT is one of:
 | `{"List":{"description":"TEXT"}}`, `"Unlist"` | Puts an invite-only channel on its server's public list, with a short description, or takes it off. Owners only. |
 | `"OpenToServers"` | Opens a channel that lives on its own server only to other servers. Its address changes from `&General` to `#General@example.org`. Owners only. Nothing makes it local again. |
 | `{"AllowServer":"example.net"}`, `{"RemoveServer":"example.net"}`, `"AnyServer"` | The channel's list of servers. Once it has one, only people on those servers can be in the channel. `"AnyServer"` deletes the list. |
-| `"MakePrivate"`, `"MakePublic"`, `"Close"` | Makes the channel invite-only or public, or deletes it for everyone. These do not ask first here. |
+| `"Close"` | Deletes the channel for everyone without asking first here. |
 
 `{"ServerChannel":[ACTION,"CHANNEL"]}` acts on one of the server's
 channels as server staff, by its name or its ID: ACTION is `"Close"`,
@@ -286,7 +286,7 @@ if you leave `minutes` out. It comes back as a `PairTicket` event.
 | `{"SetInvitesFrom":"server"}` | Whose contact requests and channel invites reach you: `anyone`, `server` or `contacts`. `anyone` to start with. |
 | `{"Block":{"person":"sam@example.net"}}`, `{"Block":{"domain":"example.net"}}` | Takes no more contact requests or channel invites from a person, or from everyone on another server. They are not told. `Unblock` takes the same and lets them through again. |
 | `"ListBlocked"` | Says whom you block. |
-| `{"SetLocalAccount":{"on":true,"leave":false}}` | Makes your account local to its server, or with `false` lets it reach other servers again. A local account is not found from another server. If it is in channels other servers can reach, Hermod asks first with a `Confirm` event, and `"leave":true` leaves them without asking. Refused, with why, when the server's admins set it. A `LocalAccount` event answers. |
+| `{"SetLocalAccount":{"on":true}}` | Makes the account local. Send `false` to allow other servers again. When asked, show the full `Confirm` question and return its command unchanged only on approval. Its review id applies once to the listed channels. Owned channels stay out of reach. The others in the review are left. A new review replaces an earlier one. Only server Admins can undo a restriction they imposed. See `LocalAccount`. |
 | `{"SayServers":true}` | Always says which server someone on another server is on when they talk, write or nudge, or with `false` only the first time in each conversation and when two people there share a name. Off to start with. |
 
 ## What the socket does not take

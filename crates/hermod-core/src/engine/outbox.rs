@@ -99,57 +99,12 @@ pub(super) fn not_sent_text(name: &str, hub: Option<&str>, count: usize) -> Stri
     }
 }
 
-/// What is said when messages that waited for an invite-only channel
-/// are not sent, because the channel was made public meanwhile.
-pub(super) fn not_sent_public_text(name: &str, count: usize) -> String {
-    let what = match count {
-        1 => "Your message".to_string(),
-        n => format!("{n} messages"),
-    };
-    format!(
-        "Not sent: {name} was invite-only when you wrote, and is public now. {what} to {name} stayed here."
-    )
-}
-
 /// The messages among `waiting` that wait for room `id`.
 pub(super) fn waiting_in(waiting: Vec<HistoryItem>, id: &str) -> Vec<HistoryItem> {
     waiting.into_iter().filter(|item| item.room == id).collect()
 }
 
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
-    /// A channel moved to room `new_room`, and the messages that waited
-    /// to be sent to it came along in the history. They go to the
-    /// channel as it is now, once its people have arrived
-    /// ([`Session::settle`]): a new key shuts someone out, and they are
-    /// sealed for those who are left.
-    ///
-    /// Not if the channel was invite-only and is `opened` to everyone
-    /// now. Their writer wrote them for the people of an invite-only
-    /// channel, and they would be sealed for anyone on the server who
-    /// joins. They are marked as not sent, and the user is told.
-    pub(super) fn moved_outbox(&mut self, new_room: &str, name: &str, opened: bool) {
-        if opened {
-            let waiting = waiting_in(self.history.waiting().unwrap_or_default(), new_room);
-            let mut count = 0;
-            for item in waiting {
-                match self.history.set_unsent(item.id, Some(Unsent::NotSent)) {
-                    Ok(Some(changed)) => {
-                        self.item_changed(new_room, changed, false);
-                        count += 1;
-                    }
-                    Ok(None) => {}
-                    Err(e) => tracing::warn!("giving up on a message: {e:#}"),
-                }
-            }
-            if count > 0 {
-                self.speaker.tone(Tone::Busy);
-                self.say(not_sent_public_text(name, count));
-            }
-        }
-        // The rooms that have something waiting changed.
-        self.arm_outbox();
-    }
-
     /// Keeps a message for room `id`, whose server does not answer
     /// (`why`), to be sent when it does.
     pub(super) fn hold_message(
@@ -304,13 +259,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// ([`CHECKING_WHY`]). What waits goes once the room is in step
     /// again. A room not set up yet is no such moment.
     pub(super) fn busy_why(&mut self, id: &str) -> Option<&'static str> {
-        if !self.keys.is_ready(id) || !self.rooms.get(id).is_some_and(|r| r.opened) {
+        let room = self
+            .rooms
+            .get(id)
+            .filter(|r| r.opened && !r.closed && !r.shut_out)?;
+        // Admission deliberately closes the send gate. An established
+        // conversation can queue local text while that gate is shut.
+        // A room that never passed admission still cannot take text.
+        if !room.secured && !self.keys.is_ready(id) {
             return None;
         }
-        if self.keys.is_waiting(id) {
+        if room.group.held() || self.keys.is_waiting(id) {
             return Some(CHANGING_WHY);
         }
-        (!self.room_clean(id)).then_some(CHECKING_WHY)
+        (!self.keys.is_ready(id) || !self.room_clean(id)).then_some(CHECKING_WHY)
     }
 
     /// The time is up in a room a channel moved to: what waited goes.
@@ -492,14 +454,6 @@ mod tests {
         assert_eq!(
             not_sent_text("Kim", Some("example.net"), 2),
             "Not sent: example.net did not answer. 2 messages to Kim stayed here."
-        );
-        assert_eq!(
-            not_sent_public_text("#Lobby@example.org", 1),
-            "Not sent: #Lobby@example.org was invite-only when you wrote, and is public now. Your message to #Lobby@example.org stayed here."
-        );
-        assert_eq!(
-            not_sent_public_text("Lab", 2),
-            "Not sent: Lab was invite-only when you wrote, and is public now. 2 messages to Lab stayed here."
         );
     }
 }

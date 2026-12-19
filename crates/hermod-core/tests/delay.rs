@@ -387,6 +387,7 @@ async fn measure(
             .is_ok();
         if unlinked {
             client.send(Command::StartOver);
+            client.confirm_key_review(false).await;
             client.wait(|e| *e == Event::Linked).await;
             client.wait_logged_in().await;
         }
@@ -474,6 +475,7 @@ async fn left_to_the_app_a_voice_is_heard_soonest_on_a_good_connection() {
     assert_eq!(QualityChoice::default(), QualityChoice::Auto);
     assert_eq!(PacketsChoice::default(), PacketsChoice::Auto);
     let server = start_server().await;
+    server.run(&["user", "make-admin", "Kim"], "");
     let measured = measure(
         &server,
         ("Kim", PASSWORD),
@@ -504,6 +506,7 @@ async fn a_voice_is_heard_soon_after_it_is_said() {
     assert_eq!(PacketLength::default(), PacketLength::Ms10);
     for length in PacketLength::ALL {
         let server = start_server().await;
+        server.run(&["user", "make-admin", "Kim"], "");
         let measured = measure(
             &server,
             ("Kim", PASSWORD),
@@ -541,6 +544,7 @@ async fn the_delay_at_every_quality() {
     for quality in QualityChoice::ALL {
         for packets in lengths(quality) {
             let server = start_server().await;
+            server.run(&["user", "make-admin", "Kim"], "");
             let measured = measure(
                 &server,
                 ("Kim", PASSWORD),

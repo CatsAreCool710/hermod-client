@@ -267,7 +267,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         lookup = true;
                     }
                 }
-                Entry::Start { .. } => {}
+                Entry::Retirement { .. } => lookup = true,
+                Entry::Start { .. } | Entry::Proposer { .. } => {}
             }
         }
         if read.size == head.size && !read.matches(&head) {

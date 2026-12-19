@@ -288,20 +288,42 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// `again`. Not while invisible, and not before the room was told
     /// this device is here.
     pub(super) fn mark_epoch(&mut self, id: &str, to: Option<u32>, again: bool) -> Option<Out> {
-        if self.invisible()
-            || !self.keys.is_ready(id)
-            || self.keys.is_waiting(id)
-            || !self.room_clean(id)
-        {
+        if self.invisible() || self.keys.is_waiting(id) {
             return None;
         }
         let epoch = self.keys.epoch(id)?;
         let r = self.rooms.get(id)?;
-        if !r.announced || (to.is_none() && !again && r.marked == Some(epoch)) {
+        if !r.opened
+            || r.closed
+            || r.shut_out
+            || (to.is_none() && !again && r.marked == Some(epoch))
+        {
             return None;
         }
         let key = r.key.clone();
-        let heads = self.mark_heads(id);
+        let heads = if r.group.conflicting_head {
+            // This control message compares only the already released
+            // epoch. Never attach directory information or open MLS
+            // output when investigating a disagreement.
+            if r.group.held() {
+                return None;
+            }
+            let policy = self.policy(id);
+            if self
+                .keys
+                .members(id)
+                .iter()
+                .any(|m| !policy.known(m) || !policy.trusted(m))
+            {
+                return None;
+            }
+            Vec::new()
+        } else {
+            if !r.announced || !self.keys.is_ready(id) || !self.room_clean(id) {
+                return None;
+            }
+            self.mark_heads(id)
+        };
         let data = self.keys.seal_epoch_mark(&key, unix_now(), &heads)?;
         if to.is_none()
             && let Some(r) = self.rooms.get_mut(id)

@@ -207,7 +207,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Keeps a head of `domain`'s log that checked out, and makes it the
     /// newest kept if it is.
-    fn head_accepted(&mut self, domain: &str, head: KnownLog) -> Vec<Out> {
+    pub(super) fn head_accepted(&mut self, domain: &str, head: KnownLog) -> Vec<Out> {
         let size = head.head.size;
         if self
             .vault

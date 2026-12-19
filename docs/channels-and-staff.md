@@ -27,9 +27,9 @@ take people from other servers. See [channels on your server
 only](other-servers.md#channels-on-your-server-only). Where your server
 does not talk to other servers, every channel is on it only.
 
-A new channel is invite-only unless you choose public, in the desktop
-app and the terminal clients. Make it public when you create it, or
-later in [Channel settings](#channel-settings).
+Each channel stays private or public for its lifetime, including when
+its key changes. Only server Admins and Owners create public channels.
+Ask an Admin for one. You can share a link in a private channel.
 
 What is said in any kind is end-to-end encrypted. The server cannot
 hear or read it.
@@ -88,11 +88,9 @@ In the terminal clients:
   of 25 used." Channels you joined, and channels on other servers, are
   not counted.
 
-The server's Owners decide who may create public and invite-only
-channels, how many each account may have, and how many members a
-channel may have. On a new server, only the server's staff create
-public and local channels, everyone creates invite-only ones, and each
-account can have 25 invite-only channels. Where you cannot create a
+Server Owners set the limits on private channels and the number of
+members a channel can have. On a new server everyone can create
+private channels, up to 25 per account. Where you cannot create a
 kind, its choice in **Kind of channel** ends "you cannot create them on
 this server."
 
@@ -164,23 +162,55 @@ menu, **Leave channel** under a channel section's list, or
 
 ### Leaving a channel you made
 
-A channel is never left without an Owner among its members, and an
-invite-only channel never stays with nobody in it:
+A private channel has one Owner. A public channel can have several.
+An Owner's account must be on the server that hosts the channel.
 
-- The last member of an invite-only channel deletes it by leaving, after
-  being asked: nobody would be left to let anyone in. Its server deletes
-  it too, whoever leaves last.
-- An Owner who is the last in a public or local channel chooses to leave
-  it for others to find, or to delete it.
-- The only Owner of a channel others are in either makes one of them its
-  Owner and then leaves, or deletes the channel for everyone. Leaving
-  alone is not offered. The one leaving stays on the channel's staff list
-  until an Owner takes them off: nobody signs themself off it, as the
-  rules that come with a staff list are signed by someone on it.
-- If a channel's last Owner goes anyway, as when their account is
-  closed, its Admins carry on running it, and the server's staff can
-  delete it. Nobody can make a new Owner: that takes an Owner's
-  signature.
+- To hand over ownership, choose a current member on that server
+  who has a device in the channel. They must accept while they
+  still have a device there. If their last device leaves first,
+  make a new offer after they return.
+- For a private channel you can also name a successor in advance.
+  They must meet the same requirements and accept. If their last
+  device leaves, the choice lapses. You can name them again after
+  they rejoin. If your account closes in good standing, the
+  accepted successor takes over. Without one the channel closes.
+  If your account closes while suspended, the channel closes even
+  if someone accepted.
+- For a handover, until they accept, you remain the Owner. Once they accept, you
+  lose your ownership rights. You can then choose to leave.
+- If you're the last person in a private channel, confirm deletion
+  before leaving. If you own a public channel and are alone in it,
+  disconnect to keep your place or explicitly delete the channel.
+  To give up sole ownership while keeping the channel, complete a
+  handover first.
+- If the membership records disagree, the app waits before offering
+  a handover or deleting a channel based on the member count.
+  A member without ownership can still choose to leave.
+
+### When the app cannot check a removal
+
+The app names the server that proposed the removal and the person
+whose device carried it out. If your device joined too recently to
+have seen the full period of inactivity, it says it lacks the evidence
+to check. A separate warning says when the signed records disagree.
+
+### When all the old devices have to leave
+
+If every device in the encryption group is due for removal, the
+channel pauses. This can happen if your old phone was the only
+device in the channel and you removed it from your account.
+
+An eligible device checks the previous group and each reason for
+removal before starting a new group. A private channel waits for
+its Owner to sign the same rules for the new group. You can still
+read messages your device already kept. The server starts with an
+empty history.
+
+If the app is waiting for proof, leave it connected. It checks the
+signed membership changes it missed. If the evidence is missing
+or disagrees with what your device saved, the channel stays
+paused. Press Talk again when it is ready. A reply that arrives
+later cannot turn on the microphone.
 
 ## Channel staff
 
@@ -203,9 +233,13 @@ servers](other-servers.md#channel-staff-on-other-servers).
   takes people from, revoke anyone's invite links, answer requests to
   join, and choose its Moderators. An Admin can only add, change or
   remove Moderators.
-- **Owners** also choose Admins and Owners, make the channel invite-only
-  or public, open it to other servers, put it on the server's public
+- **Owners** also choose Admins, open the channel to other servers,
+  put it on the server's public
   list, and delete it.
+
+If a ban is lifted before the group has removed your device, the app
+checks that the same account and device still hold that place. It uses
+the saved membership key to rejoin. A separate kick still takes effect.
 
 A channel whose staff you are on says your level in the conversation
 list, as in "Testers, public, this server only: channel, you are a
@@ -232,7 +266,7 @@ between, and the tabs have the focus when it opens:
 - **Joining and servers** (Admins): **Who can invite...** and
   **Requests to join...** for an invite-only channel, and the servers
   it takes people from.
-- **Owner** (Owners): making it public or invite-only, opening it to
+- **Owner** (Owners) can open the channel to
   other servers, the public list, and **Delete channel...**.
 
 The dialog can be made larger.
@@ -311,10 +345,6 @@ Then these buttons, on the tabs above, each only for the levels shown, and **Don
   A channel has no list to start with, and takes people from any server
   its own server talks to. See [which servers a channel takes people
   from](other-servers.md#which-servers-a-channel-takes-people-from).
-- **Make invite-only...** or **Make public...** (Owners): after asking.
-  The channel gets a new key either way. Making it invite-only makes the
-  server forget its name. Making it public lets the server learn its
-  name.
 - **Open to other servers...** (Owners, channels on your server only):
   after asking. The channel moves to `#Name@domain` with a new key, old
   links to it stop working, and it cannot be put back on one server
@@ -453,12 +483,11 @@ new report is waiting for the server's Admins: see Admin, Reports."
   - **Hours between fresh keys in conversations where something was
     said** [24], from 4 to 168, and **Days before a device that stayed
     away is removed from conversations** [90], from 30 to 365.
-  - **Who can create public channels** [the staff] and **Who can create
+  - **Who can list private channels in the public directory** [the staff] and **Who can create
     invite-only channels** [everyone]: **Everyone**, **The server's
     staff: Moderators, Admins and Owners**, **The server's Admins and
     Owners, not its Moderators**, or **Nobody**.
-  - **Most public channels one account can have (0 for no limit; staff
-    have none)** [0] and **Most invite-only channels one account can have
+  - **Most invite-only channels one account can have
     (0 for no limit; staff have none)** [25].
   - **Most members of a public channel (0 for no limit)** [1,000] and
     **Most members of an invite-only channel (0 for no limit)** [100].

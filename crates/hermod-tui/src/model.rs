@@ -1948,6 +1948,13 @@ impl Model {
             | Event::SafetyWords { .. }
             | Event::KeysChanged { .. }
             | Event::Security(_) => {}
+            // Each signed decision has its own number and instructions
+            // in the preceding announcement. A bare yes must not apply
+            // to an unrelated action after this prompt takes focus.
+            Event::OwnershipOffered{..}|Event::StaffClosure{..}|Event::AccountReview{..}|Event::EraseCopy{..}=>{
+                self.pending=None;
+                self.focus=Focus::Command;
+            }
             // The engine has said it; help lists the commands from now on.
             Event::AdminChanged { role } => {
                 self.pending_seen.clear();
@@ -3289,7 +3296,9 @@ mod tests {
             members: 2,
             members_most: None,
             online: 1,
-            suspended: false,
+            suspensions: Vec::new(),
+            joins_locked: false,
+            delisted: false,
         }]));
         assert!(
             m.log

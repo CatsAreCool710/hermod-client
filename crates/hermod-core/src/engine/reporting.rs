@@ -695,6 +695,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
         }
         let report = NewReport {
+            route: None,
             id,
             about,
             category,
@@ -1183,9 +1184,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
         };
         let id = made.report.id.clone();
-        let out = vec![account(ClientMessage::Report {
-            report: made.report,
-        })];
+        let Ok(submit) = self.route_report(made.report) else {
+            self.say("The report could not be routed. Reconnect to the channel and review the report again.");
+            return Vec::new();
+        };
+        let out = vec![submit];
         // What goes besides the report waits until the server
         // says that it has the report: nobody is blocked, and
         // no copy goes to a channel's staff, for a report that
@@ -1450,7 +1453,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .filter(|r| hermod_proto::report::valid_report_id(&r.id))
             .map(clean_summary)
             .collect();
-        if let Some((id, _)) = &self.reviewed_channel
+        if let Some((id, _, _)) = &self.reviewed_channel
             && !reports.iter().any(|r| &r.id == id)
         {
             self.reviewed_channel = None;
@@ -1521,17 +1524,26 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 AdminRequest::CaseDetail { id }
             }
             ReportAct::Channel(action) => {
-                let Some((_, revision)) =
-                    self.reviewed_channel.take().filter(|(case, _)| case == &id)
+                let Some((_, revision, holds)) = self
+                    .reviewed_channel
+                    .take()
+                    .filter(|(case, _, _)| case == &id)
                 else {
                     self.say("Read that report again before acting on its channel.");
+                    return Vec::new();
+                };
+                let Some(change) = action.change(hermod_proto::StaffView::PrivateCase(&holds))
+                else {
+                    self.say(
+                        "Choose an action authorized by this report and its current suspensions.",
+                    );
                     return Vec::new();
                 };
                 AdminRequest::ReportChannelAction {
                     id,
                     revision,
                     operation: uuid::Uuid::now_v7().to_string(),
-                    change: action.change(),
+                    change,
                 }
             }
             ReportAct::Resolve(outcome) => AdminRequest::ResolveReport { id, outcome },
@@ -1550,7 +1562,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let (number, reader) = (*number, *reader);
         self.pending_case = None;
-        self.reviewed_channel = r.revision.map(|revision| (r.summary.id.clone(), revision));
+        self.reviewed_channel = r
+            .revision
+            .map(|revision| (r.summary.id.clone(), revision, r.suspensions.clone()));
         let line = |text: &str| one_line(text, MAX_SERVER_TEXT);
         let detail = Box::new(CaseDetail {
             summary: clean_summary(r.summary),

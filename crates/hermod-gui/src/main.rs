@@ -128,8 +128,6 @@ const ID_H_DELETE: i32 = 1060;
 const ID_H_DELETE_ALL: i32 = 1061;
 const ID_CH_INVITE: i32 = 1062;
 const ID_CH_LINK: i32 = 1063;
-const ID_CH_PRIVATE: i32 = 1064;
-const ID_CH_PUBLIC: i32 = 1065;
 const ID_INVITATIONS: i32 = 1066;
 const ID_CHANGE_PASSWORD: i32 = 1069;
 const ID_DEVICES: i32 = 1070;
@@ -220,6 +218,8 @@ const ID_MARK_READ: i32 = 1173;
 const ID_MARK_UNREAD: i32 = 1174;
 const ID_UNDO_MARK: i32 = 1175;
 const ID_H_UNREAD: i32 = 1176;
+const ID_REVIEW_DELETION: i32 = 1177;
+const ID_CANCEL_DELETION: i32 = 1178;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -2111,6 +2111,49 @@ impl App {
                     }
                 });
             }
+            Event::OwnershipOffered {
+                channel,
+                number,
+                text,
+            } => account::soon(move |app| {
+                use hermod_core::engine::Ownership;
+                let frame = app.borrow().w.frame;
+                let choices = [
+                    "Decide later".to_string(),
+                    "Accept".to_string(),
+                    "Decline".to_string(),
+                ];
+                let what = match choose(&frame, &text, "Channel ownership", &choices, 0) {
+                    Some(1) => Ownership::Accept(number),
+                    Some(2) => Ownership::Decline(number),
+                    _ => return,
+                };
+                app.borrow().send(Command::Ownership { channel, what });
+            }),
+            Event::StaffClosure { number, question } => account::soon(move |app| {
+                let frame = app.borrow().w.frame;
+                let cmd = if confirm(&frame, &question, "Permanently close this account") {
+                    Command::ConfirmClosure(number)
+                } else {
+                    Command::CancelClosure(number)
+                };
+                app.borrow().send(cmd);
+            }),
+            Event::AccountReview { number, question } => account::soon(move |app| {
+                let frame = app.borrow().w.frame;
+                let command = if confirm(&frame, &question, "Review account changes") {
+                    Command::ConfirmAccount(number)
+                } else {
+                    Command::CancelAccount
+                };
+                app.borrow().send(command);
+            }),
+            Event::EraseCopy { number, question } => account::soon(move |app| {
+                let frame = app.borrow().w.frame;
+                if confirm(&frame, &question, "Erase this copy") {
+                    app.borrow().send(Command::EraseCopy(number));
+                }
+            }),
             Event::Leaving(info) => account::soon(move |app| leave_dialog(app, info)),
             Event::JoinRequests { .. } => {}
             Event::Talking { on, to, scripted } => {
@@ -2905,9 +2948,12 @@ fn leave_dialog(app: &Shared, info: LeaveInfo) {
             confirm(&frame, &info.question, "Delete channel").then_some(leave)
         }
         LeaveKind::LastOwner => {
-            let choices = ["Leave it".to_string(), "Delete channel".to_string()];
+            let choices = ["Disconnect".to_string(), "Delete channel".to_string()];
             match choose(&frame, &info.question, "Leave channel", &choices, 0) {
-                Some(0) => Some(leave),
+                Some(0) => Some(Command::SetConnected(
+                    Target::Channel(channel.clone()),
+                    false,
+                )),
                 Some(_) => delete(&frame),
                 None => None,
             }
@@ -2922,11 +2968,13 @@ fn leave_dialog(app: &Shared, info: LeaveInfo) {
         }
         LeaveKind::HandOver => {
             let choices = [
-                "Make someone else the Owner, then leave".to_string(),
+                "Offer ownership and stay until they accept".to_string(),
+                "Name a successor for when my account closes".to_string(),
+                "Clear my choice of successor".to_string(),
                 "Delete channel".to_string(),
             ];
             match choose(&frame, &info.question, "Leave channel", &choices, 0) {
-                Some(0) => {
+                Some(action @ (0 | 1)) => {
                     let names: Vec<String> = info
                         .members
                         .iter()
@@ -2940,17 +2988,41 @@ fn leave_dialog(app: &Shared, info: LeaveInfo) {
                         .collect();
                     choose(
                         &frame,
-                        &format!("Who is to be the Owner of {channel}?"),
-                        "Make someone the Owner",
+                        &format!(
+                            "Choose a member of {channel} on this server. They must accept first."
+                        ),
+                        if action == 0 {
+                            "Offer ownership"
+                        } else {
+                            "Name a successor"
+                        },
                         &names,
                         0,
                     )
                     .and_then(|i| info.members.get(i))
-                    .map(|m| Command::HandOver {
-                        channel: channel.clone(),
-                        to: m.address.clone(),
+                    .map(|m| {
+                        if action == 0 {
+                            Command::HandOver {
+                                channel: channel.clone(),
+                                to: m.address.clone(),
+                            }
+                        } else {
+                            Command::Ownership {
+                                channel: channel.clone(),
+                                what: hermod_core::engine::Ownership::Successor(m.address.clone()),
+                            }
+                        }
                     })
                 }
+                Some(2) => confirm(
+                    &frame,
+                    &format!("Clear your choice of successor for {channel}?"),
+                    "Clear successor",
+                )
+                .then(|| Command::Ownership {
+                    channel: channel.clone(),
+                    what: hermod_core::engine::Ownership::Clear,
+                }),
                 Some(_) => delete(&frame),
                 None => None,
             }
@@ -3629,6 +3701,8 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
         ID_DEVICES => account::devices_dialog(app),
         ID_PHONE_LOGIN => account::phone_login(app),
         ID_SECURITY => account::security_dialog(app),
+        ID_REVIEW_DELETION => app.borrow().send(Command::ReviewDeletion),
+        ID_CANCEL_DELETION => app.borrow().send(Command::CancelAccount),
         ID_SERVER_INVITE => account::invite_dialog(app),
         ID_PASTE_LINK => account::paste_link(app),
         ID_QUIT => {
@@ -4297,22 +4371,6 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             "",
         )
         .map(Moderate::Welcome),
-        ID_CH_PRIVATE => confirm(
-            frame,
-            &format!(
-                "Make {channel} invite-only? The channel gets a new key, the server forgets its name, and others can join only with an invite or link."
-            ),
-            "Make invite-only",
-        )
-        .then_some(Moderate::MakePrivate),
-        ID_CH_PUBLIC => confirm(
-            frame,
-            &format!(
-                "Make {channel} public? The server learns its name, and anyone on it can find and join the channel."
-            ),
-            "Make public",
-        )
-        .then_some(Moderate::MakePublic),
         ID_CH_OPEN_SERVERS => {
             // The server it is on, which its new address names.
             let domain = app.borrow().items.iter().flatten().find_map(|i| match i {

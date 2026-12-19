@@ -18,6 +18,7 @@ static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 async fn muted_voices_and_deafening_are_not_heard() {
     let _turn = ONE_AT_A_TIME.lock().await;
     let server = start_server().await;
+    server.run(&["user", "make-admin", "Kim"], "");
     let mut kim = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
     befriend(&mut kim, &mut sam).await;
@@ -117,6 +118,7 @@ async fn this_computer_s_own_volume_counts_over_the_account_s() {
 async fn your_other_device_says_your_turn_but_does_not_play_it() {
     let _turn = ONE_AT_A_TIME.lock().await;
     let server = start_server().await;
+    server.run(&["user", "make-admin", "Kim"], "");
     let mut laptop = Client::logged_in(&server, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
     befriend(&mut laptop, &mut sam).await;

@@ -255,16 +255,11 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
                 .build()
         })
     };
-    let public = makers("Who can create &public channels", rules.public);
-    let private = makers("Who can create invite-&only channels", rules.private);
-    let per_account = number(
-        &dialog,
-        &sizer,
-        "Most public c&hannels one account can have (0 for no limit; staff have none)",
-        rules.per_account,
-        0,
-        hermod_proto::MOST_CHANNEL_LIMIT,
+    let public = makers(
+        "Who can list private channels in the &public directory",
+        rules.public,
     );
+    let private = makers("Who can create invite-&only channels", rules.private);
     let private_per_account = number(
         &dialog,
         &sizer,
@@ -364,7 +359,6 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
                 .get(at(&private))
                 .map(|(m, _)| *m)
                 .filter(|m| *m != rules.private),
-            channels_per_account: changed(rules.per_account, spun(&per_account)),
             private_channels_per_account: changed(
                 rules.private_per_account,
                 spun(&private_per_account),

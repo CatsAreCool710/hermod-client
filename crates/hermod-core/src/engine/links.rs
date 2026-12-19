@@ -660,6 +660,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return Vec::new();
         };
+        // A bare reopen can still be in flight when the person brings
+        // a fresh invitation. Needed answers only an Open without an
+        // acceptance. It cannot settle the new signed attempt.
+        if why == TicketRefusal::Needed
+            && self.vault.join_tickets.get(id).is_some_and(|t| {
+                t.again && hermod_proto::JoinTicket::from_text(&t.ticket).is_some()
+            })
+            && self.keys.secret().is_some()
+            && self.private_room(id)
+        {
+            return Vec::new();
+        }
         self.pending_rules.remove(id);
         self.room_gone(id);
         if let Some(r) = self.rooms.get_mut(id) {
