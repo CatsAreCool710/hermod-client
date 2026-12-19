@@ -79,7 +79,9 @@ impl Paged {
     /// A line of text on a page.
     fn text(&self, i: usize, label: &str) -> StaticText {
         let (panel, sizer) = self.page(i);
-        let text = StaticText::builder(panel).with_label(label).build();
+        let text = StaticText::builder(panel)
+            .with_label(&crate::keys::text(label))
+            .build();
         text.wrap(panel.from_dip_int(PAGE_WIDTH));
         sizer.add(
             &text,
@@ -145,7 +147,9 @@ impl Paged {
     /// A check box on a page.
     fn check(&self, i: usize, label: &str, on: bool) -> CheckBox {
         let (panel, sizer) = self.page(i);
-        let check = CheckBox::builder(panel).with_label(label).build();
+        let check = CheckBox::builder(panel)
+            .with_label(&crate::keys::text(label))
+            .build();
         check.set_value(on);
         sizer.add(&check, 0, SizerFlag::All, panel.from_dip_int(GAP));
         check
@@ -155,7 +159,9 @@ impl Paged {
     /// its own dialog.
     fn command(&self, i: usize, label: &str, app: &Shared, id: i32) -> Button {
         let (panel, sizer) = self.page(i);
-        let b = Button::builder(panel).with_label(label).build();
+        let b = Button::builder(panel)
+            .with_label(&crate::keys::text(label))
+            .build();
         sizer.add(&b, 0, SizerFlag::All, panel.from_dip_int(GAP));
         let app = app.clone();
         b.on_click(move |_| action(&app, id));
@@ -593,6 +599,21 @@ pub(crate) fn settings_dialog(app: &Shared) {
     settings_dialog_at(app, 0);
 }
 
+/// Starts Hermod at login, or stops it, if that changes anything.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn set_start_at_login(a: &mut App, login: bool) {
+    if login != crate::autostart::is_on() {
+        match crate::autostart::set(login) {
+            Ok(()) => a.say(if login {
+                "Hermod starts when you log in."
+            } else {
+                "Hermod no longer starts when you log in."
+            }),
+            Err(e) => a.say(&format!("Could not change starting at login: {e}")),
+        }
+    }
+}
+
 /// File, Settings, opened on page `start`: 0 is Talking.
 pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
     let say_servers = app.borrow().say_servers;
@@ -623,7 +644,7 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
             "History on this device",
             "Scripting",
             "Diagnostics",
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             "Window",
         ],
     );
@@ -688,6 +709,12 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
         speak,
     );
     let read = paged.check(4, "&Read messages aloud as they arrive", read);
+    #[cfg(target_os = "macos")]
+    let system_voice = paged.check(
+        4,
+        "With VoiceOver off, speak with the s&ystem voice",
+        app.borrow().speech.system_voice,
+    );
     let notify_now = app.borrow().notifications;
     let notify = paged.check(
         5,
@@ -821,7 +848,23 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
             ),
         )
     };
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    let tray_checks = {
+        paged.text(
+            9,
+            "Closing the window keeps Hermod running and logged in. Click Hermod in the Dock, or open Hermod again, to bring the window back; Hermod, Quit Hermod (Command+Q) closes it.",
+        );
+        (
+            paged.check(9, "Show Hermod in the &menu bar", tray.menu_bar),
+            paged.check(
+                9,
+                "&Start with the window hidden when the login is saved",
+                tray.start,
+            ),
+            paged.check(9, "Start Hermod when I &log in", crate::autostart::is_on()),
+        )
+    };
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let _ = tray;
     let app = app.clone();
     paged.run_at(start, move || {
@@ -853,21 +896,24 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
                 close: tray_checks.0.get_value(),
                 minimize: tray_checks.1.get_value(),
                 start: tray_checks.2.get_value(),
+                ..a.tray_settings
             };
             if wanted != a.tray_settings {
                 a.set_tray_settings(wanted);
             }
-            let login = tray_checks.3.get_value();
-            if login != crate::autostart::is_on() {
-                match crate::autostart::set(login) {
-                    Ok(()) => a.say(if login {
-                        "Hermod starts when you log in."
-                    } else {
-                        "Hermod no longer starts when you log in."
-                    }),
-                    Err(e) => a.say(&format!("Could not change starting at login: {e}")),
-                }
+            set_start_at_login(&mut a, tray_checks.3.get_value());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let wanted = crate::TraySettings {
+                menu_bar: tray_checks.0.get_value(),
+                start: tray_checks.1.get_value(),
+                ..a.tray_settings
+            };
+            if wanted != a.tray_settings {
+                a.set_tray_settings(wanted);
             }
+            set_start_at_login(&mut a, tray_checks.2.get_value());
         }
         let wanted_mode = if mode.get_selection() == Some(1) {
             crate::talk_key::Mode::Toggle
@@ -885,6 +931,11 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
         }
         if speak.get_value() != a.speech.enabled {
             a.set_speak(speak.get_value());
+        }
+        #[cfg(target_os = "macos")]
+        if system_voice.get_value() != a.speech.system_voice {
+            a.speech.system_voice = system_voice.get_value();
+            a.keep_bool("system_voice", a.speech.system_voice);
         }
         if read.get_value() != a.read_messages {
             a.set_read_messages(read.get_value());

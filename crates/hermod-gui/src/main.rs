@@ -26,12 +26,15 @@ use hermod_core::logs;
 use hermod_core::sections::{self, Pane, Request, Section, Shown};
 use hermod_core::sounds;
 mod account;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod autostart;
 mod compose;
 mod global_key;
 mod invite_links;
+mod keys;
 mod listening;
+#[cfg(target_os = "macos")]
+mod mac;
 mod new_channel;
 mod newcomers;
 mod notifications;
@@ -44,7 +47,7 @@ mod settings;
 mod speech;
 mod staff;
 mod talk_key;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod tray;
 
 use hermod_proto::moderation::{Level, NewcomerHistory, QualityRange, VoiceQuality};
@@ -66,7 +69,12 @@ const ID_ADD_CONTACT: i32 = 1005;
 const ID_REMOVE: i32 = 1006;
 const ID_WHO: i32 = 1007;
 const ID_LOG_OUT: i32 = 1008;
+// Quit, Settings and About have wxWidgets' standard ids on macOS, which
+// put them in the Hermod menu with Command+Q and Command+comma.
+#[cfg(not(target_os = "macos"))]
 const ID_QUIT: i32 = 1009;
+#[cfg(target_os = "macos")]
+const ID_QUIT: i32 = 5006; // wxID_EXIT
 const ID_SPEAK: i32 = 1010;
 const ID_KEYS: i32 = 1011;
 const ID_CLEAR: i32 = 1012;
@@ -136,7 +144,10 @@ const ID_PASTE_LINK: i32 = 1072;
 const ID_SECURITY: i32 = 1073;
 const ID_LOG_FOLDER: i32 = 1028;
 const ID_ACCOUNT: i32 = 1074;
+#[cfg(not(target_os = "macos"))]
 const ID_SETTINGS: i32 = 1075;
+#[cfg(target_os = "macos")]
+const ID_SETTINGS: i32 = 5022; // wxID_PREFERENCES
 const ID_INVISIBLE: i32 = 1076;
 const ID_WHO_HEARS: i32 = 1077;
 const ID_CONVERSATION_SWITCHES: i32 = 1078;
@@ -144,7 +155,10 @@ const ID_MUTE: i32 = 1079;
 const ID_H_ORIGINAL: i32 = 1080;
 const ID_MOTD: i32 = 1081;
 const ID_REPORT: i32 = 1082;
+#[cfg(not(target_os = "macos"))]
 const ID_ABOUT: i32 = 1083;
+#[cfg(target_os = "macos")]
+const ID_ABOUT: i32 = 5014; // wxID_ABOUT
 const ID_GLOBAL_KEY: i32 = 1084;
 const ID_REPLY: i32 = 1086;
 const ID_REPLY_MODE: i32 = 1087;
@@ -403,6 +417,9 @@ pub(crate) struct TraySettings {
     pub minimize: bool,
     /// Starting with a saved login starts there.
     pub start: bool,
+    /// On macOS: the menu bar item shows. (Closing the window there
+    /// always keeps Hermod running, and it goes to the Dock.)
+    pub menu_bar: bool,
 }
 
 /// The conversation tabs, in order.
@@ -709,7 +726,7 @@ struct App {
     /// What the window does in the notification area (Windows only).
     tray_settings: TraySettings,
     /// The notification area icon, while there is one.
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     tray: Option<TaskBarIcon>,
     /// The window is hidden in the notification area.
     hidden: bool,
@@ -741,10 +758,15 @@ struct App {
 
 type Shared = Rc<RefCell<App>>;
 
+/// macOS is quitting Hermod (Quit in the Dock, or logging out): closing
+/// the window then quits rather than hiding it.
+static SYSTEM_QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl App {
     fn say(&mut self, text: &str) {
+        let text = keys::text(text);
         self.w.activity.append_text(&format!("{text}\n"));
-        self.speech.say(text);
+        self.speech.say(&text);
     }
 
     /// Says `text` in answer to a key press or button in a dialog, even
@@ -1225,6 +1247,11 @@ impl App {
     }
 
     fn talk_to_target(&mut self, target: Target) {
+        #[cfg(target_os = "macos")]
+        if let Some(why) = mac::microphone_blocked() {
+            self.say(&why);
+            return;
+        }
         self.talking = true;
         self.talk_to = Some(engine::target_name(&target).to_string());
         self.send(Command::TalkStart(target));
@@ -1318,9 +1345,15 @@ impl App {
 
     /// Puts the notification area icon there while a setting asks for it
     /// or the window is hidden, and takes it away otherwise.
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn tray_changed(&mut self) {
-        let want = self.hidden || self.tray_settings != TraySettings::default();
+        // On macOS the Dock icon brings the window back: the menu bar
+        // item is only there when asked for.
+        let want = if cfg!(target_os = "macos") {
+            self.tray_settings.menu_bar
+        } else {
+            self.hidden || self.tray_settings != TraySettings::default()
+        };
         if want && self.tray.is_none() {
             self.tray = tray::make();
         } else if !want && let Some(icon) = self.tray.take() {
@@ -1331,6 +1364,14 @@ impl App {
 
     /// Hides the window in the notification area, if there is one here.
     fn hide_to_tray(&mut self) {
+        // On macOS the window hides, and Hermod stays in the Dock.
+        #[cfg(target_os = "macos")]
+        {
+            self.stop_talking_because("the window closed.");
+            self.hidden = true;
+            self.w.frame.show(false);
+            self.say("Hermod keeps running. Click Hermod in the Dock to bring the window back.");
+        }
         #[cfg(any(windows, target_os = "linux"))]
         {
             self.stop_talking_because("Hermod went to the notification area.");
@@ -1353,8 +1394,10 @@ impl App {
         self.config.write_bool("tray_close", settings.close);
         self.config.write_bool("tray_minimize", settings.minimize);
         self.config.write_bool("tray_start", settings.start);
+        #[cfg(target_os = "macos")]
+        self.config.write_bool("tray_menu_bar", settings.menu_bar);
         self.config.flush(false);
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         self.tray_changed();
     }
 
@@ -3903,7 +3946,7 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
                 "Hold {}, to talk to the selected conversation, and let go to stop. File, Settings, Talking changes it, and sets a global push-to-talk key that works from any app.\n{KEYS_HELP}",
                 talk_key_name(app.borrow().talk_key)
             );
-            MessageDialog::builder(&frame, &help, "Keys")
+            MessageDialog::builder(&frame, &keys::text(&help), "Keys")
                 .with_style(MessageDialogStyle::OK)
                 .build()
                 .show_modal();
@@ -4574,7 +4617,7 @@ fn conversation_menu(app: &Shared) {
         .append_item(ID_TALK, "&Talk\tCtrl+T", "Talk to this conversation")
         .append_item(
             ID_MESSAGE,
-            "Write a &message\tCtrl+M",
+            &keys::accel("Write a &message\tCtrl+M"),
             "Send a text message",
         )
         .append_item(
@@ -5147,7 +5190,12 @@ fn choose_global_key(app: &Shared) {
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
     let prompt = StaticText::builder(&dialog)
         .with_label(&format!(
-            "{now} It talks from any app, even with Hermod in the background. Press the key you want to hold, with Control, Alt or both, as in Control+Alt+T; or F13 to F24, Pause or Scroll Lock alone. Escape keeps it as it is."
+            "{now} It talks from any app, even with Hermod in the background. {}",
+            if cfg!(target_os = "macos") {
+                "Press the key you want to hold, with Command and Option, as in Command+Option+T; or F13 to F19 alone. Control+Option is VoiceOver's. Escape keeps it as it is."
+            } else {
+                "Press the key you want to hold, with Control, Alt or both, as in Control+Alt+T; or F13 to F24, Pause or Scroll Lock alone. Escape keeps it as it is."
+            }
         ))
         .build();
     let prompt_width = dialog.from_dip_int(360);
@@ -5188,13 +5236,25 @@ fn choose_global_key(app: &Shared) {
                 event.skip(true);
                 return;
             };
+            #[cfg(not(target_os = "macos"))]
             let mods = global_key::Mods {
                 ctrl: key.control_down(),
                 alt: key.alt_down(),
                 shift: key.shift_down(),
                 win: false,
             };
-            let plain = !mods.ctrl && !mods.alt;
+            // wx calls Command Control on macOS; the real Control key is
+            // only in the system's own flags.
+            #[cfg(target_os = "macos")]
+            let mods = global_key::Mods {
+                ctrl: key
+                    .get_raw_key_flags()
+                    .is_some_and(|f| f & mac::CONTROL_KEY_FLAG != 0),
+                alt: key.alt_down(),
+                shift: key.shift_down(),
+                win: key.control_down(),
+            };
+            let plain = !mods.ctrl && !mods.alt && !mods.win;
             // Keys that work the dialog, and modifiers on their way to a
             // combination, pass.
             if talk_key::is_modifier(code)
@@ -5690,7 +5750,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_separator()
         .append_item(
             ID_MESSAGE,
-            "Write a &message\tCtrl+M",
+            &keys::accel("Write a &message\tCtrl+M"),
             "Go to the message field under the history, to write to the selected conversation; Enter sends",
         )
         .append_item(
@@ -5906,7 +5966,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_separator()
         .append_item(
             ID_WHO,
-            "&Who is online\tCtrl+W",
+            &keys::accel("&Who is online\tCtrl+W"),
             "Who is online in the selected channel",
         )
         .append_item(
@@ -5960,12 +6020,12 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_separator()
         .append_item(
             ID_SECTION_NEXT,
-            "&Next section\tCtrl+Tab",
+            &keys::accel("&Next section\tCtrl+Tab"),
             "Go to the next section of the sidebar",
         )
         .append_item(
             ID_SECTION_PREVIOUS,
-            "&Previous section\tCtrl+Shift+Tab",
+            &keys::accel("&Previous section\tCtrl+Shift+Tab"),
             "Go to the previous section of the sidebar",
         )
         .append_separator()
@@ -5989,22 +6049,22 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
     let status_menu = Menu::builder()
         .append_check_item(
             ID_AVAILABLE,
-            "&Available\tCtrl+Shift+1",
+            &keys::accel("&Available\tCtrl+Shift+1"),
             "Show your contacts you are available",
         )
         .append_check_item(
             ID_AWAY,
-            "A&way\tCtrl+Shift+2",
+            &keys::accel("A&way\tCtrl+Shift+2"),
             "Show your contacts you are away",
         )
         .append_check_item(
             ID_BUSY,
-            "&Busy, do not disturb\tCtrl+Shift+3",
+            &keys::accel("&Busy, do not disturb\tCtrl+Shift+3"),
             "Show your contacts you are busy",
         )
         .append_check_item(
             ID_INVISIBLE,
-            "&Invisible\tCtrl+Shift+4",
+            &keys::accel("&Invisible\tCtrl+Shift+4"),
             settings::INVISIBLE_HIDES,
         )
         .append_separator()
@@ -6351,10 +6411,12 @@ pub(crate) fn show_window(app: &Shared) {
     }
     frame.show(true);
     frame.raise();
+    #[cfg(target_os = "macos")]
+    wxdragon::app::activate_app();
     with_app(app, |a| {
         if a.hidden {
             a.hidden = false;
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             a.tray_changed();
         }
     });
@@ -6451,7 +6513,7 @@ fn main() {
         return;
     }
     SystemOptions::set_option_by_int("msw.no-manifest-check", 1);
-    let _ = wxdragon::main(|_| {
+    let _ = wxdragon::main(|_wx_app| {
         // One copy per user. A second copy (say, opened by a link)
         // hands its link to the first and quits.
         let mut checker = SingleInstanceChecker::new(&links::instance_name(), None);
@@ -6524,6 +6586,7 @@ fn main() {
         // window is up.
         let crashed = hermod_core::crash::unseen();
         let speak = config.read_bool("speak", Speech::screen_reader_running());
+        let system_voice = cfg!(target_os = "macos") && config.read_bool("system_voice", false);
         let sound_problems = sounds::restore();
         let talk_key = talk_key::from_saved(config.read_long("talk_key", talk_key::DEFAULT as i64));
 
@@ -6555,6 +6618,7 @@ fn main() {
             close: config.read_bool("tray_close", false),
             minimize: config.read_bool("tray_minimize", false),
             start: config.read_bool("tray_start", false),
+            menu_bar: cfg!(target_os = "macos") && config.read_bool("tray_menu_bar", false),
         };
         let talk_mode = talk_key::Mode::from_saved(&config.read_string("talk_mode", ""));
         let tap_timer = Timer::new(&frame);
@@ -6876,7 +6940,11 @@ fn main() {
             w,
             page_buttons,
             config,
-            speech: Speech::new(speak),
+            speech: {
+                let mut speech = Speech::new(speak);
+                speech.system_voice = system_voice;
+                speech
+            },
             engine: None,
             session: 0,
             events_tx,
@@ -6975,7 +7043,7 @@ fn main() {
             invites_view: None,
             quitting: false,
             tray_settings,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             tray: None,
             hidden: false,
             global: None,
@@ -6992,7 +7060,7 @@ fn main() {
         }));
         APP.with(|a| *a.borrow_mut() = Rc::downgrade(&app));
         start_global_keys(&app);
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         app.borrow_mut().tray_changed();
         // Minimising goes to the notification area, with that setting on.
         {
@@ -7122,6 +7190,8 @@ fn main() {
         if ipc.create(&service) {
             Box::leak(Box::new(ipc));
         }
+        #[cfg(target_os = "macos")]
+        mac::app_events(&_wx_app, start_link.clone());
 
         // The Channel menu follows the selection: admin commands only for
         // a channel this device administers.
@@ -7409,11 +7479,14 @@ fn main() {
                     // Alt+F4 or the close button, with that setting on:
                     // to the notification area instead. File, Quit, and
                     // Windows shutting down, still quit.
-                    if cfg!(any(windows, target_os = "linux"))
-                        && !a.quitting
-                        && a.tray_settings.close
-                        && veto_close(&event)
-                    {
+                    // On macOS closing the window always keeps Hermod
+                    // running; Quit, and the system logging out, quit.
+                    let keep_running = if cfg!(target_os = "macos") {
+                        !SYSTEM_QUIT.load(std::sync::atomic::Ordering::Relaxed)
+                    } else {
+                        cfg!(any(windows, target_os = "linux")) && a.tray_settings.close
+                    };
+                    if keep_running && !a.quitting && veto_close(&event) {
                         // Vetoed.
                         a.hide_to_tray();
                         return;
@@ -7422,7 +7495,7 @@ fn main() {
                     a.engine = None;
                     a.global = None;
                     // The icon would keep the app running.
-                    #[cfg(any(windows, target_os = "linux"))]
+                    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                     if let Some(icon) = a.tray.take() {
                         icon.remove_icon();
                         icon.destroy();

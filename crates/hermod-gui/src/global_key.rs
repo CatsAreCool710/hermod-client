@@ -5,14 +5,17 @@
 //! so a key that typing or the screen reader needs is refused: Insert and
 //! Caps Lock always, and without Control, Alt or Windows anything but F13
 //! to F24, Pause and Scroll Lock. Shift alone is no help, as Shift with a
-//! letter is just a capital.
+//! letter is just a capital. On macOS the keys are Command, Option and
+//! Control, and Control+Option without Command is refused: VoiceOver
+//! takes it.
 
 use wxdragon::keycode::*;
 
 /// Said when there are no global keys here.
 pub const UNAVAILABLE: &str = "Global keys are not available here.";
 
-/// Modifier keys held with the key.
+/// Modifier keys held with the key. On macOS `alt` is Option and `win`
+/// is Command.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Mods {
     pub ctrl: bool,
@@ -20,6 +23,20 @@ pub struct Mods {
     pub shift: bool,
     pub win: bool,
 }
+
+/// The names of Control, Alt, Shift and Windows, as this system's keyboard
+/// has them.
+const MOD_NAMES: [&str; 4] = if cfg!(target_os = "macos") {
+    ["Control+", "Option+", "Shift+", "Command+"]
+} else {
+    ["Ctrl+", "Alt+", "Shift+", "Windows+"]
+};
+
+const NEEDS_MODS: &str = if cfg!(target_os = "macos") {
+    "On its own that key would stop working in every other app. Hold Command and Option with it, or use F13 to F19."
+} else {
+    "On its own that key would stop working in every other app. Hold Control, Alt or Windows with it, or use F13 to F24, Pause or Scroll Lock."
+};
 
 /// A chosen global talk key: what is registered, and what it is called
 /// out loud.
@@ -92,24 +109,33 @@ pub fn choose(code: i32, mods: Mods) -> Result<Chosen, &'static str> {
         return Err("Insert and Caps Lock are reserved for the screen reader.");
     }
     if crate::talk_key::is_modifier(code) {
-        return Err("Press a key with them, as in Control+Alt+T.");
+        return Err(if cfg!(target_os = "macos") {
+            "Press a key with them, as in Command+Option+T."
+        } else {
+            "Press a key with them, as in Control+Alt+T."
+        });
     }
     let Some((id, name)) = key(code) else {
-        return Err("That key cannot be a global key. Try another, with Control or Alt.");
+        return Err(if cfg!(target_os = "macos") {
+            "That key cannot be a global key. Try another, with Command and Option."
+        } else {
+            "That key cannot be a global key. Try another, with Control or Alt."
+        });
     };
     let plain_ok = (WXK_F13..=WXK_F24).contains(&code) || matches!(code, WXK_PAUSE | WXK_SCROLL);
     if !(mods.ctrl || mods.alt || mods.win || plain_ok) {
-        return Err(
-            "On its own that key would stop working in every other app. Hold Control, Alt or Windows with it, or use F13 to F24, Pause or Scroll Lock.",
-        );
+        return Err(NEEDS_MODS);
+    }
+    if cfg!(target_os = "macos") && mods.ctrl && mods.alt && !mods.win {
+        return Err("VoiceOver uses Control+Option. Hold Command and Option with the key instead.");
     }
     let mut hotkey = String::new();
     let mut spoken = String::new();
     for (on, id, name) in [
-        (mods.ctrl, "control+", "Ctrl+"),
-        (mods.alt, "alt+", "Alt+"),
-        (mods.shift, "shift+", "Shift+"),
-        (mods.win, "super+", "Windows+"),
+        (mods.ctrl, "control+", MOD_NAMES[0]),
+        (mods.alt, "alt+", MOD_NAMES[1]),
+        (mods.shift, "shift+", MOD_NAMES[2]),
+        (mods.win, "super+", MOD_NAMES[3]),
     ] {
         if on {
             hotkey.push_str(id);
@@ -129,10 +155,12 @@ mod tests {
     use super::*;
     use global_hotkey::hotkey::HotKey;
 
+    /// Control+Alt, or on macOS Command+Option.
     fn ctrl_alt() -> Mods {
         Mods {
-            ctrl: true,
+            ctrl: !cfg!(target_os = "macos"),
             alt: true,
+            win: cfg!(target_os = "macos"),
             ..Mods::default()
         }
     }
@@ -140,8 +168,13 @@ mod tests {
     #[test]
     fn combinations_are_named_and_parse() {
         let chosen = choose('T' as i32, ctrl_alt()).unwrap();
-        assert_eq!(chosen.name, "Ctrl+Alt+T");
-        assert_eq!(chosen.hotkey, "control+alt+KeyT");
+        if cfg!(target_os = "macos") {
+            assert_eq!(chosen.name, "Option+Command+T");
+            assert_eq!(chosen.hotkey, "alt+super+KeyT");
+        } else {
+            assert_eq!(chosen.name, "Ctrl+Alt+T");
+            assert_eq!(chosen.hotkey, "control+alt+KeyT");
+        }
         chosen.hotkey.parse::<HotKey>().unwrap();
         for code in [
             WXK_F13,
@@ -181,5 +214,14 @@ mod tests {
         assert!(choose(WXK_NUMPAD5, Mods::default()).is_err());
         assert!(choose(WXK_CONTROL, ctrl_alt()).is_err());
         assert_eq!(choose(WXK_F13, Mods::default()).unwrap().name, "F13");
+        let voiceover = Mods {
+            ctrl: true,
+            alt: true,
+            ..Mods::default()
+        };
+        assert_eq!(
+            choose('T' as i32, voiceover).is_err(),
+            cfg!(target_os = "macos")
+        );
     }
 }

@@ -1,7 +1,8 @@
 //! Desktop notifications: a message, a reaction to yours, a nudge, a
 //! contact request or an invitation, while Hermod's window is not in
 //! front. Windows shows them as toasts, Linux through the desktop's
-//! notification service. They make no sound: Hermod's own sounds play.
+//! notification service, macOS in its Notification Center. They make no
+//! sound: Hermod's own sounds play.
 
 /// Who the notifications come from, as Windows knows the app.
 #[cfg(windows)]
@@ -10,6 +11,12 @@ const APP_ID: &str = "Hermod.PushToTalk";
 /// Tells Windows the app's name for its notifications, under the user's
 /// own settings, so they say Hermod. The uninstaller takes it away.
 pub fn register() {
+    // On macOS, notifications come from the app bundle by its identifier,
+    // so they say Hermod and System Settings > Notifications lists it.
+    #[cfg(target_os = "macos")]
+    if let Err(e) = notify_rust::set_application(crate::mac::BUNDLE_ID) {
+        tracing::debug!("could not name the app for notifications: {e}");
+    }
     #[cfg(windows)]
     {
         use winreg::RegKey;

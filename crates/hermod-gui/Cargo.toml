@@ -32,6 +32,15 @@ auto-launch = "0.6.1"
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56.0"
 
+# macOS: announcements through VoiceOver and whether it is on (AppKit),
+# and the microphone permission (AVFoundation).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.3"
+block2 = "0.6.2"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSDictionary", "NSValue", "NSObject"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSAccessibilityConstants", "NSWorkspace", "NSApplication", "NSResponder"] }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
+
 # The notification area icon on Linux goes through Ayatana AppIndicator,
 # which current desktops show; the older tray most do not.
 [target.'cfg(target_os = "linux")'.dependencies]
