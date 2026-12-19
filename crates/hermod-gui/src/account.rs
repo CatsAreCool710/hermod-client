@@ -507,6 +507,7 @@ pub(crate) fn signup_dialog(
     let row = button_row(&dialog, &sizer);
     let create = button(&dialog, &row, "&Create account");
     create.set_default();
+    let about = button(&dialog, &row, "About this ser&ver...");
     cancel_button(&dialog, &row, "Cancel");
     finish(&dialog, sizer);
 
@@ -605,6 +606,26 @@ pub(crate) fn signup_dialog(
     }
     invite.on_text_changed(move |_| on_paste(invite));
 
+    // What the server says about itself, before signing up there.
+    {
+        let domain = domain.clone();
+        let show_problem = show_problem.clone();
+        about.on_click(move |_| {
+            let typed = address.get_value();
+            let target = if typed.contains('@') {
+                Some(typed)
+            } else {
+                domain.borrow().clone()
+            };
+            match target {
+                Some(target) => about_server_dialog(&dialog, target),
+                None => show_problem(
+                    SignupField::Address,
+                    "Type the address you want first, such as kim@example.org: the server is the part after @.",
+                ),
+            }
+        });
+    }
     let read = {
         move || SignupForm {
             address: address.get_value(),
@@ -1366,6 +1387,59 @@ struct SecurityView {
 
 thread_local! {
     static SECURITY: RefCell<Option<SecurityView>> = const { RefCell::new(None) };
+    /// The About this server dialog's text, while it is open.
+    static ABOUT_SERVER: RefCell<Option<TextCtrl>> = const { RefCell::new(None) };
+}
+
+/// Help > About this server, and About this server in the sign-up
+/// dialog: what the server for `address` says about itself, as one
+/// read-only text with a label, which a screen reader reads as text,
+/// never as a picture. The server's logo is never shown.
+pub(crate) fn about_server_dialog(parent: &dyn WxWidget, address: String) {
+    let dialog = Dialog::builder(parent, "About this server").build();
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    let info = field(
+        &dialog,
+        &sizer,
+        "&Server information",
+        TextCtrlStyle::MultiLine | TextCtrlStyle::ReadOnly,
+    );
+    info.set_min_size(dialog.from_dip(Size::new(TEXT_WIDTH, 220)));
+    info.change_value(&format!(
+        "Reading what the server for {address} says about itself..."
+    ));
+    let row = button_row(&dialog, &sizer);
+    let close = cancel_button(&dialog, &row, "Close");
+    close.set_default();
+    finish(&dialog, sizer);
+    ABOUT_SERVER.with(|a| *a.borrow_mut() = Some(info));
+    std::thread::spawn(move || {
+        let (shown, said) = match hermod_core::about::fetch_blocking(&address) {
+            Ok(doc) => (
+                hermod_core::about::text(&doc),
+                "Read what the server says about itself.".to_string(),
+            ),
+            Err(e) => {
+                let why = format!("{e:#}");
+                (why.clone(), why)
+            }
+        };
+        soon(move |app| {
+            let open = ABOUT_SERVER.with(|a| {
+                a.borrow().as_ref().map(|info| {
+                    info.change_value(&shown);
+                    info.set_insertion_point(0);
+                })
+            });
+            if open.is_some() {
+                tell(app, said, false);
+            }
+        });
+    });
+    info.set_focus();
+    dialog.show_modal();
+    ABOUT_SERVER.with(|a| *a.borrow_mut() = None);
+    dialog.destroy();
 }
 
 /// How the account's second factors read, a line each.

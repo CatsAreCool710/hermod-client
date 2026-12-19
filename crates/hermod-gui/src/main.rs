@@ -159,6 +159,7 @@ const ID_REPORT: i32 = 1082;
 const ID_ABOUT: i32 = 1083;
 #[cfg(target_os = "macos")]
 const ID_ABOUT: i32 = 5014; // wxID_ABOUT
+const ID_ABOUT_SERVER: i32 = 1180;
 const ID_GLOBAL_KEY: i32 = 1084;
 const ID_REPLY: i32 = 1086;
 const ID_REPLY_MODE: i32 = 1087;
@@ -3947,6 +3948,14 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
         ID_H_PLAY | ID_H_COPY | ID_H_HEARD | ID_H_UNREAD | ID_H_REACT | ID_H_DELETE
         | ID_H_DELETE_ALL | ID_H_REPORT => history_command(app, &frame, id),
         ID_TALK_KEY => choose_talk_key(app),
+        ID_ABOUT_SERVER => {
+            let address = app.borrow().address.clone();
+            if address.is_empty() {
+                app.borrow_mut().say("Log in first.");
+            } else {
+                account::about_server_dialog(&frame, address);
+            }
+        }
         ID_ABOUT => {
             MessageDialog::builder(&frame, &about_text(), "About Hermod")
                 .with_style(MessageDialogStyle::OK)
@@ -6111,6 +6120,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "The folder with the diagnostic log and crash reports",
         )
         .append_separator()
+        .append_item(
+            ID_ABOUT_SERVER,
+            "About this &server...",
+            "What your server says about itself: its name, description, sign-ups, languages, contact and pages",
+        )
         .append_item(
             ID_ABOUT,
             "&About Hermod",

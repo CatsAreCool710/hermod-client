@@ -4,6 +4,7 @@
 //! terminal client are front ends on top of it: they send it commands and
 //! show or speak its events.
 
+pub mod about;
 pub(crate) mod adapt;
 pub mod audio;
 pub mod audio_settings;

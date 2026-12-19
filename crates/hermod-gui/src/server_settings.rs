@@ -87,6 +87,27 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
         TextCtrlStyle::empty(),
     );
     name.set_value(now.name.as_deref().unwrap_or_default());
+    let description = field(
+        &dialog,
+        &sizer,
+        "&Description, a sentence or two shown on the web pages and before people sign up (empty for none)",
+        TextCtrlStyle::empty(),
+    );
+    description.set_value(now.description.as_deref().unwrap_or_default());
+    let accent = field(
+        &dialog,
+        &sizer,
+        "Web pages' &accent color, light theme, such as #1d4ed8 (empty for Hermod's)",
+        TextCtrlStyle::empty(),
+    );
+    accent.set_value(now.accent.as_deref().unwrap_or_default());
+    let accent_dark = field(
+        &dialog,
+        &sizer,
+        "Web pages' accent color, dar&k theme, such as #8db4ff (empty for Hermod's)",
+        TextCtrlStyle::empty(),
+    );
+    accent_dark.set_value(now.accent_dark.as_deref().unwrap_or_default());
     let signups = labelled(&dialog, &sizer, "Who can &sign up", |d| {
         Choice::builder(d)
             .with_choices(SIGNUPS.iter().map(|(_, l)| l.to_string()).collect())
@@ -322,8 +343,25 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
                 continue;
             }
         };
+        let described = match hermod_proto::about::description(&description.get_value()) {
+            Ok(d) => d,
+            Err(problem) => {
+                tell(&dialog, &problem);
+                description.set_focus();
+                continue;
+            }
+        };
+        // The server reads any CSS color and checks its contrast; it says
+        // which background a color fails against.
+        let color = |typed: String, was: &Option<String>| {
+            let typed = typed.trim().to_ascii_lowercase();
+            (typed != was.clone().unwrap_or_default()).then_some(typed)
+        };
         let change = SettingsChange {
             name: (named != now.name).then(|| named.unwrap_or_default()),
+            description: (described != now.description).then(|| described.unwrap_or_default()),
+            accent: color(accent.get_value(), &now.accent),
+            accent_dark: color(accent_dark.get_value(), &now.accent_dark),
             signups: SIGNUPS
                 .get(at(&signups))
                 .map(|(m, _)| *m)

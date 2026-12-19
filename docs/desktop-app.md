@@ -42,6 +42,10 @@ these controls, in this order, which is also the Tab order:
   wrong, such as a name that is taken, a password that is too short or an
   invite that is used up, the dialog opens again at the box concerned. If
   the account must wait for an Admin's approval, the app says so.
+  **About this server...** (Alt+V) opens **About this server** for the
+  server in the address typed, or the invite's server: what it says about
+  itself, so you can tell what it is before you sign up. See
+  [Help](#help).
 
 A line of text under the buttons says what is happening, such as
 "Connecting" or why a login was refused, and the status bar says "Not
@@ -699,10 +703,16 @@ Hermod on macOS is the same app, made to fit the Mac.
 **Menus.** **Settings...** (Command+comma), **About Hermod** and **Quit
 Hermod** (Command+Q) are in the **Hermod** menu, the first in the menu
 bar, rather than in **File** and **Help**. The Hermod menu also has
-macOS's own **Hide Hermod** (Command+H).
+macOS's own **Hide Hermod** (Command+H). **Help** keeps **Keys**,
+**About this server...** and the rest.
+
+**Access keys.** macOS has no underlined letters in menus and dialogs, so
+the Alt+letter keys this guide gives for buttons and boxes, such as
+Alt+V for **About this server...** in the sign-up dialog, do nothing
+there. Use Tab, or VoiceOver's rotor.
 
 **Shortcuts.** Every Ctrl shortcut in this guide is Command, and every
-Alt is Option, except these, which macOS keeps for itself:
+Alt in a shortcut is Option, except these, which macOS keeps for itself:
 
 | On Windows and Linux | On macOS | Why |
 |----------------------|----------|-----|
@@ -1902,6 +1912,16 @@ says otherwise.
 
 - **Server name, shown when people log in (empty for none)** (`name`):
   shown when people log in and in the title bar. Empty to start with.
+- **Description, a sentence or two shown on the web pages and before
+  people sign up (empty for none)** (`description`): at most 300
+  characters, on one line. Empty to start with.
+- **Web pages' accent color, light theme** (`accent`) and **Web pages'
+  accent color, dark theme** (`accent-dark`): the color of links and
+  buttons on the server's web pages, in any CSS form, such as `#1d4ed8`
+  or `rgb(29 78 216)`; empty for Hermod's own. The server refuses a color
+  with less than 4.5 to 1 contrast against that theme's background, and
+  says which one it failed against. The logo is set on the web page
+  **Branding** or with `hermod-server brand logo`.
 - **Who can sign up** (`signups`): **Closed: only Admins create accounts
   (invites still work)** (to start with), **By approval: anyone can ask,
   an Admin approves**, or **Open: anyone can sign up**.
@@ -1963,6 +1983,19 @@ anyone.
   [troubleshooting](troubleshooting.md#a-diagnostic-report).
 - **Open the log folder**: opens the folder with the diagnostic logs and
   crash reports.
+- **About this server...**: opens **About this server**, with one
+  read-only text box, **Server information**, that has the focus: what
+  your server says about itself, one line each, such as "Name: Example
+  Talk", "Description:", "Sign-ups:", "Languages: English, German",
+  "Location:", "Contact email:" or "Contact account:", a line on reaching
+  the staff by reporting from the app, the number of accounts and the
+  blocked servers if the server publishes them, the web addresses of its
+  about page, its "What it can and cannot see" page, its terms of service
+  and privacy policy, and the server's version. Lines the server leaves
+  out are not shown. It says "Reading what the server for ... says about
+  itself..." until the answer comes, then speaks "Read what the server
+  says about itself." The server's logo is never shown. **Close** (Enter
+  or Escape) closes it.
 - **About Hermod**: the version, such as 0.1.1-dev.57 for a dev build,
   and the build: the commit it was made from and its date, and the
   protocol commit. A bug report should name the build.

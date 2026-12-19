@@ -1718,6 +1718,20 @@ fn input_loop(
                     Err(_) => break false,
                 }
             }
+            Input::AboutServer(named) => {
+                let address = if named.is_empty() {
+                    state.lock().address.clone()
+                } else {
+                    named
+                };
+                if address.is_empty() {
+                    out!("Name a server, as in server about example.org, or log in first.");
+                } else {
+                    for line in hermod_core::about::terminal_lines(&address) {
+                        out!("{}", printable(&line));
+                    }
+                }
+            }
             Input::AdminShow if !state.lock().connected => {
                 out!("{}", not_connected(&state.lock()));
             }
@@ -2066,6 +2080,10 @@ fn ask_signup(
             Typed::BadLink => out!("That is not a Hermod link this version can read."),
         }
     };
+    // What the server says about itself, before an account is made there.
+    for line in hermod_core::about::terminal_lines(&address) {
+        out!("{}", printable(&line));
+    }
 
     let password = loop {
         let Ok(first) = rpassword::prompt_password(format!(

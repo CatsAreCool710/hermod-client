@@ -445,6 +445,23 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
         Input::Confirm(_, question) => {
             fail(&mut code, &format!("{question} Add --yes to go ahead."))
         }
+        Input::AboutServer(named) => {
+            let address = if named.is_empty() {
+                state.lock().address.clone()
+            } else {
+                named
+            };
+            if address.is_empty() {
+                fail(
+                    &mut code,
+                    "Name a server, as in hermod-cli server about example.org.",
+                );
+            } else {
+                for line in hermod_core::about::terminal_lines(&address) {
+                    out!("{}", printable(&line));
+                }
+            }
+        }
         Input::AdminShow => {
             state.lock().show_admin = true;
             remote.send(Command::Send(ClientMessage::Admin(AdminRequest::State)));
