@@ -2318,3 +2318,9 @@ it comes, the app says the connection was lost and reconnects by itself.
 
 [Troubleshooting](troubleshooting.md) says where the logs are and what to
 do about common problems.
+
+## Email, rules and pending requests
+
+Enter your Hermod address and choose **Forgot password** on the login page. The app asks separately for your email address. During sign-up, review any server rules, check **I agree to the server's rules** and enter your address if asked. The code field takes focus and accepts paste. Choose **Send again** for a new code.
+
+**File > Account > Security** includes **Email and pending requests**, **Change email address** and **Remove email address**. **Stop it** cancels a waiting web deletion or password reset. For a password reset you can also choose **Approve it now**. Owners can open **Server settings > Email and rules** from the staff menu.

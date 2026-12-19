@@ -151,7 +151,7 @@ fn draw_login(frame: &mut Frame, model: &mut Model) {
     let (heading, keys) = match form.mode {
         LoginMode::LogIn => (
             "Hermod: log in",
-            "Enter logs in. Tab moves between the address and the password. A Hermod link may be pasted at the address. F2 signs up for a new account. F3 logs in with your browser instead of the password. F10 quits.",
+            "Enter logs in. Tab moves between the address and the password. A Hermod link may be pasted at the address. F2 signs up for a new account. F3 logs in with your browser instead of the password. F4 opens Forgot password. F10 quits.",
         ),
         LoginMode::SignUp => (
             "Hermod: sign up for a new account",

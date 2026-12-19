@@ -48,6 +48,7 @@ mod connect;
 mod contact_links;
 mod devices;
 mod dues;
+pub mod email;
 mod groups;
 mod handoff;
 mod joins;
@@ -69,6 +70,7 @@ mod people;
 mod pins;
 pub(crate) mod read_marks;
 mod receipts;
+mod tail;
 pub use ahead::{MOBILE_CAP_MB, VoiceAhead};
 mod reporting;
 mod split;
@@ -172,6 +174,8 @@ pub struct Login {
 
 #[derive(Clone)]
 pub enum Secret {
+    /// Recover login only, without opening the device key store.
+    Reset,
     Password(Hidden),
     /// A saved device token, or a one-time login link's token.
     Token(Hidden),
@@ -191,6 +195,7 @@ impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Never print secrets, not even in debug output.
         f.write_str(match self {
+            Secret::Reset => "Reset",
             Secret::Password(_) => "Password(..)",
             Secret::Token(_) => "Token(..)",
             Secret::Signup { .. } => "Signup(..)",
@@ -480,6 +485,8 @@ pub fn report_server(own: &str, who: &str, conversation: Option<&Target>) -> Opt
 /// From the UI to the engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
+    EmailAnswer(Hidden),
+    Email(hermod_proto::email::Request),
     /// Start talking to a conversation (key or button pressed).
     TalkStart(Target),
     /// Stop talking (key or button let go).
@@ -1348,6 +1355,8 @@ pub struct StaffMember {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Event {
+    EmailPrompt(email::EmailPrompt),
+    Email(hermod_proto::email::Event),
     /// Logged in. `server` is the WebSocket URL connected to; `role` is
     /// this account's place on the server's staff, if any: offer what it
     /// may do ([`AdminRequest::needs`]).
@@ -2306,7 +2315,8 @@ struct Incoming {
     recorded: Vec<(u64, Vec<u8>)>,
     /// When it started, by our clock.
     at: u64,
-    started: Instant,
+    started: tokio::time::Instant,
+    tail: tail::Tail,
     /// When a frame of it last came that opened as the talker's: a
     /// turn whose end never comes (the message lost, the server gone
     /// quiet) ends here after [`STREAM_SILENCE`] without one. A frame
@@ -3505,6 +3515,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     motd_now: Option<String>,
     /// Audio for turns not announced yet, with when it came.
     early: Vec<EarlyFrame>,
+    closed_streams: VecDeque<u32>,
     /// How long this session has spent handling what came and what the
     /// app asked, rather than reading the connection: see [`Came`].
     busy: Duration,
@@ -4216,7 +4227,7 @@ async fn run_kept<M: Mic, S: Speaker>(
                 break reason;
             }
         }
-        let Some(attempt) = kept.login(login) else {
+        let Some(mut attempt) = kept.login(login) else {
             break "The connection was lost, and this device has no saved login. Log in again."
                 .to_string();
         };
@@ -4229,6 +4240,24 @@ async fn run_kept<M: Mic, S: Speaker>(
             // Finding and reaching the server can take a while when the
             // network is down: while coming back, commands are answered
             // meanwhile, so a press of the talk key is refused at once.
+            let mut terms = (None, None);
+            if matches!(attempt.secret, Secret::Signup { .. } | Secret::Reset) {
+                attempt.server = find_server(&attempt.server, &attempt.username, events).await?;
+                let mut flow = email::Flow {
+                    url: &attempt.server,
+                    commands,
+                    events,
+                };
+                if matches!(attempt.secret, Secret::Reset) {
+                    return Ok(End::Final(
+                        flow.reset(&attempt.username).await.unwrap_or_else(|s| s),
+                    ));
+                }
+                terms = match flow.signup().await {
+                    Ok(terms) => terms,
+                    Err(reason) => return Ok(End::Final(reason)),
+                };
+            }
             let route = if resumed {
                 let connecting = connect(&attempt, try_quic);
                 tokio::pin!(connecting);
@@ -4247,7 +4276,8 @@ async fn run_kept<M: Mic, S: Speaker>(
             } else {
                 connect(&attempt, try_quic).await
             };
-            let (route, found) = route?;
+            let (mut route, found) = route?;
+            route.terms = terms;
             kept.on_quic = route.link.is_quic();
             if let Some(found) = found.filter(|_| !resumed) {
                 events(Event::Say(found));
@@ -4322,6 +4352,7 @@ async fn run_kept<M: Mic, S: Speaker>(
 
 /// A connection to the server, not logged in yet.
 struct Route {
+    terms: (Option<String>, Option<u64>),
     url: String,
     web: bool,
     link: transport::Link,
@@ -4345,7 +4376,15 @@ async fn connect(login: &Login, try_quic: bool) -> anyhow::Result<(Route, Option
     tracing::info!("connecting to {url}");
     let quic = quic.filter(|_| try_quic);
     let link = transport::connect(&url, quic.as_ref()).await?;
-    Ok((Route { url, web, link }, found))
+    Ok((
+        Route {
+            url,
+            web,
+            link,
+            terms: (None, None),
+        },
+        found,
+    ))
 }
 
 /// How long to wait for the server to give us the floor.
@@ -4440,7 +4479,10 @@ async fn sleep_until(at: Option<tokio::time::Instant>) {
 }
 
 /// What every first message of a login carries besides the secret.
+#[derive(Clone)]
 struct Hello {
+    url: String,
+    terms: (Option<String>, Option<u64>),
     username: String,
     device: Option<String>,
     key_device: Option<String>,
@@ -4511,7 +4553,9 @@ async fn login_steps(
         username,
         device,
         key_device,
-    } = hello;
+        url,
+        terms: (email, rules),
+    } = hello.clone();
     // The next frame, or why the connection ended.
     async fn next(link: &mut transport::Link) -> Result<Frame, End> {
         match link.recv().await {
@@ -4522,6 +4566,7 @@ async fn login_steps(
     }
     let send = |msg: ClientMessage| Frame::Text(msg.to_json());
     match secret {
+        Secret::Reset => Ok(Err(End::Final(LOGIN_CANCELLED.into()))),
         Secret::Token(token) => {
             let first = ClientMessage::TokenLogin {
                 token: token.expose().to_string(),
@@ -4623,8 +4668,11 @@ async fn login_steps(
                 Ok(started) => started,
                 Err(e) => return Ok(Ok(Some(error_frame(&opaque_problem(e))))),
             };
+            let for_login = password.clone();
             let first = ClientMessage::SignupStart {
                 username,
+                email: email.clone(),
+                rules,
                 request,
                 protocol: PROTOCOL_VERSION,
                 invite: invite.filter(|i| !i.trim().is_empty()),
@@ -4652,7 +4700,49 @@ async fn login_steps(
                 Err(e) => return Ok(Ok(Some(error_frame(&opaque_problem(e))))),
             };
             send_on(link, send(ClientMessage::SignupFinish { record })).await?;
-            Ok(Ok(None))
+            let Some(address) = email else {
+                return Ok(Ok(None));
+            };
+            let frame = match next(link).await {
+                Ok(frame) => frame,
+                Err(reason) => return Ok(Err(reason)),
+            };
+            let Frame::Text(t) = &frame else {
+                return Ok(Ok(Some(frame)));
+            };
+            use hermod_proto::email::Event as Reply;
+            let Ok(ServerMessage::Email {
+                event: Reply::SignupCode { username },
+            }) = ServerMessage::from_json(t)
+            else {
+                return Ok(Ok(Some(frame)));
+            };
+            let mut flow = email::Flow {
+                url: &url,
+                commands,
+                events,
+            };
+            match flow.verify(&username, &address, false).await {
+                Ok(Reply::SignupVerified { pending: true }) => Ok(Ok(Some(Frame::Text(
+                    ServerMessage::SignupPending {
+                        address: hello.username,
+                    }
+                    .to_json(),
+                )))),
+                Ok(Reply::SignupVerified { pending: false }) => {
+                    *link = transport::connect(&url, None).await?;
+                    Box::pin(login_steps(
+                        link,
+                        hello,
+                        Secret::Password(for_login),
+                        commands,
+                        events,
+                    ))
+                    .await
+                }
+                Err(reason) => Ok(Err(End::Final(reason))),
+                _ => Ok(Err(End::Final("Check your sign-up and try again.".into()))),
+            }
         }
     }
 }
@@ -4671,7 +4761,12 @@ async fn session<M: Mic, S: Speaker>(
     commands: &mut UnboundedReceiver<Command>,
     events: &mut (dyn FnMut(Event) + Send),
 ) -> anyhow::Result<End> {
-    let Route { url, web, mut link } = route;
+    let Route {
+        url,
+        web,
+        mut link,
+        terms,
+    } = route;
     // For a suspension that is said before the server names itself.
     let login_domain = domain_of(&login.username).unwrap_or_default();
     tracing::debug!(key_store = ?login.key_store, username = %login.username, "opening keys");
@@ -4743,6 +4838,8 @@ async fn session<M: Mic, S: Speaker>(
     let key_device = Some(keys.id().to_string());
     let login_as = login.username.trim().to_string();
     let hello = Hello {
+        url: url.clone(),
+        terms,
         username: login.username,
         device,
         key_device,
@@ -4951,6 +5048,7 @@ async fn session<M: Mic, S: Speaker>(
         wipe: false,
         motd_now: None,
         early: Vec::new(),
+        closed_streams: VecDeque::new(),
         busy: Duration::ZERO,
         turn: new_turn(),
         warn_at: None,
@@ -5054,7 +5152,7 @@ async fn session<M: Mic, S: Speaker>(
         let streams_quiet_at = s
             .streams
             .values()
-            .flat_map(|i| [Some(i.heard + STREAM_SILENCE), i.ends_by])
+            .flat_map(|i| [Some(i.heard + STREAM_SILENCE), i.ends_by, i.tail.deadline()])
             .flatten()
             .min();
         let out = tokio::select! {
@@ -5405,8 +5503,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let streams: Vec<u32> = self.streams.keys().copied().collect();
         for stream in streams {
-            self.incoming_end(stream, Some("the connection was lost".into()));
+            self.finish_incoming(stream, Some("the connection was lost".into()), true);
         }
+        self.talks_in.clear();
+        self.early_starts.clear();
+        self.early.clear();
+        self.closed_streams.clear();
         // No channel is held for the push-to-talk key across a lost
         // connection, and the apps are told so: the next connection
         // starts with none, and would not say what has not changed.
@@ -8512,7 +8614,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn room_gone(&mut self, id: &str) {
         self.controls.forget_room(id);
         if let Some((_, stream, _)) = self.early_starts.remove(id) {
-            self.early.retain(|f| f.stream != stream);
+            self.forget_audio(stream);
         }
         self.talks_in.remove(id);
         self.welcome_waiting.remove(id);
@@ -8530,6 +8632,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .map(|(s, _)| *s)
             .collect();
         for stream in streams {
+            self.forget_audio(stream);
             if let Some(incoming) = self.streams.remove(&stream)
                 && !incoming.ignored
             {
@@ -8538,7 +8641,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     frames = incoming.frames,
                     "talking ended with its room"
                 );
-                self.speaker.voice_ended(stream);
+                self.speaker.voice_cut(stream);
             }
         }
         self.voices_cut();
@@ -8558,6 +8661,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return;
         };
         let Some(incoming) = self.streams.get_mut(&frame.stream) else {
+            if self.closed_streams.contains(&frame.stream) {
+                return;
+            }
             // Over QUIC a turn's first frames can beat the message that
             // starts it: keep them a moment.
             let (now, busy) = (Instant::now(), self.busy);
@@ -8576,6 +8682,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             return;
         };
+        // A ready datagram can win the select against a ready timer.
+        if incoming.tail.expired(tokio::time::Instant::now()) {
+            self.incoming_end(frame.stream, None);
+            return;
+        }
         if incoming.held || incoming.ignored {
             // Dropped unopened, so nothing says whose it is.
             incoming.heard = tokio::time::Instant::now();
@@ -8652,7 +8763,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     let kept = incoming.codec.kept_packet(&voice).to_vec();
                     incoming.recorded.push((u64::from(seq), kept));
                 }
-                self.speaker.voice_frame(stream, seq, &voice)
+                self.speaker.voice_frame(stream, seq, &voice);
+                if incoming.tail.opened(frame.seq) {
+                    self.incoming_end(stream, None);
+                }
             }
             Err(e) if !incoming.warned => {
                 tracing::warn!(stream, "a frame would not open: {e:#}");
@@ -9302,6 +9416,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         if matches!(self.talk, Talk::Talking | Talk::Releasing) {
+            if self.seq == u32::MAX {
+                let end = self.turn_end();
+                self.cut_off(Some("the turn reached its packet limit".into()));
+                return end.into_iter().collect();
+            }
             return self.audio(packet).into_iter().collect();
         }
         Vec::new()
@@ -9362,6 +9481,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.emit_talking(false);
             self.turn_over();
             return vec![Self::end_for(&source)];
+        }
+        if let Source::Room(id) = &source {
+            self.finish_tail(id);
         }
         self.own_started = Instant::now();
         self.own_at = unix_now();
@@ -9551,6 +9673,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.last_heard = heard;
             self.emit_talk_targets();
         }
+        self.closed_streams.retain(|s| *s != stream);
         let ends_by = self.stream_ends_by(&source);
         self.streams.insert(
             stream,
@@ -9565,7 +9688,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ignored: false,
                 recorded: Vec::new(),
                 at: unix_now(),
-                started: Instant::now(),
+                started: tokio::time::Instant::now(),
+                tail: tail::Tail::default(),
                 heard: tokio::time::Instant::now(),
                 ends_by,
                 warned: false,
@@ -9625,6 +9749,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         source: Source,
         talker: Option<(String, String)>,
     ) {
+        self.closed_streams.retain(|s| *s != stream);
         let ends_by = self.stream_ends_by(&source);
         self.streams.insert(
             stream,
@@ -9642,7 +9767,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 span: tracing::Span::none(),
                 recorded: Vec::new(),
                 at: unix_now(),
-                started: Instant::now(),
+                started: tokio::time::Instant::now(),
+                tail: tail::Tail::default(),
                 heard: tokio::time::Instant::now(),
                 warned: false,
                 frames: 0,
@@ -9675,7 +9801,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         for stream in silence {
             if let Some(i) = self.streams.get_mut(&stream) {
                 i.ignored = true;
-                self.speaker.voice_ended(stream);
+                self.speaker.voice_cut(stream);
+                if i.tail.deadline().is_some() {
+                    self.incoming_end(stream, None);
+                }
             }
         }
         self.voices_cut();
@@ -9696,6 +9825,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         for stream in cut {
             tracing::debug!(stream, "cut off while playing");
             self.speaker.voice_cut(stream);
+            if self.streams[&stream].tail.deadline().is_some() {
+                self.incoming_end(stream, None);
+            }
         }
         self.voices_cut();
     }
@@ -9708,20 +9840,29 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .streams
             .iter()
             .filter(|(_, i)| {
-                i.heard + STREAM_SILENCE <= now || i.ends_by.is_some_and(|by| by <= now)
+                i.tail.expired(now)
+                    || i.heard + STREAM_SILENCE <= now
+                    || i.ends_by.is_some_and(|by| by <= now)
             })
             .map(|(stream, _)| *stream)
             .collect();
         for stream in quiet {
-            tracing::warn!(stream, "incoming voice went quiet without ending");
+            if self.streams[&stream].tail.deadline().is_none() {
+                tracing::warn!(stream, "incoming voice went quiet without ending");
+            }
             self.incoming_end(stream, None);
         }
     }
 
     fn incoming_end(&mut self, stream: u32, reason: Option<String>) {
+        self.finish_incoming(stream, reason, false);
+    }
+
+    fn finish_incoming(&mut self, stream: u32, reason: Option<String>, cut: bool) {
         let Some(incoming) = self.streams.remove(&stream) else {
             return;
         };
+        self.forget_audio(stream);
         if incoming.source == Source::Echo {
             // Its recording cannot be played again.
             self.echo_turn = new_turn();
@@ -9730,7 +9871,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.voices_cut();
             return;
         }
-        let speaker_stream = stream;
         let _turn = incoming.span.clone().entered();
         tracing::debug!(
             stream,
@@ -9738,9 +9878,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             failed = incoming.failed,
             "incoming voice over"
         );
-        self.speaker.voice_ended(speaker_stream);
+        if cut {
+            self.speaker.voice_cut(stream);
+        } else {
+            self.speaker.voice_ended(stream);
+        }
         if let (Source::Room(id), Some((address, _))) = (&incoming.source, &incoming.talker) {
-            let millis = u32::try_from(incoming.started.elapsed().as_millis()).unwrap_or(u32::MAX);
+            let millis = incoming
+                .tail
+                .duration_ms(incoming.started, tokio::time::Instant::now());
             self.keep_turn(
                 id,
                 address,
@@ -9759,7 +9905,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             None => self.say(format!("{} done.", incoming.from)),
         }
         // The hold time starts where the account scans or talks back.
-        self.voice_over(stream);
+        if incoming.tail.deadline().is_none() {
+            self.voice_over(stream);
+        }
     }
 
     // --- linking ------------------------------------------------------------
@@ -10916,7 +11064,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.leaving = true;
                 vec![account(ClientMessage::ForgetDevice { device: None })]
             }
-            Command::SecondFactor(_) => {
+            Command::Email(request) => vec![account(ClientMessage::Email {
+                protocol: PROTOCOL_VERSION,
+                request,
+            })],
+            Command::EmailAnswer(_) | Command::SecondFactor(_) => {
                 self.say("Nothing is waiting for a code: you are logged in already.");
                 Vec::new()
             }
@@ -11349,7 +11501,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ServerMessage::EchoEnded { stream, reason } => {
                 if self.my_stream == Some(stream) && self.talk_to == Some(Source::Echo) {
                     self.cut_off(reason);
-                } else {
+                } else if self
+                    .streams
+                    .get(&stream)
+                    .is_some_and(|i| i.source == Source::Echo)
+                {
                     self.incoming_end(stream, reason);
                 }
             }
@@ -11522,6 +11678,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 login,
                 registration,
             } => out.extend(self.finish_password_change(login, registration).await?),
+            ServerMessage::Email { event } => {
+                use hermod_proto::email::Event as Mail;
+                if matches!(
+                    event,
+                    Mail::Policy { .. }
+                        | Mail::Notice { .. }
+                        | Mail::Changed { .. }
+                        | Mail::Rules { .. }
+                        | Mail::Status { .. }
+                        | Mail::ChangeCode
+                        | Mail::Problem { .. }
+                        | Mail::Sent
+                ) {
+                    self.emit(Event::Email(event));
+                }
+            }
             ServerMessage::Security { event } => {
                 if let SecurityEvent::BrowserApproved = &event {
                     self.say("The browser is logged in as you.");
@@ -12135,6 +12307,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 note,
                 ..
             } => {
+                self.finish_tail(&id);
+                if self.streams.contains_key(&stream) {
+                    return out;
+                }
+                self.closed_streams.retain(|s| *s != stream);
                 self.talks_in.insert(id.clone(), (stream, Instant::now()));
                 self.early_starts.remove(&id);
                 // Notes and audio use the same epoch marker. This is
@@ -12157,21 +12334,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             RoomEvent::TalkEnded {
                 room: id,
                 stream,
+                tail,
                 reason,
             } => {
-                if self.talks_in.get(&id).is_some_and(|(s, _)| *s == stream) {
-                    self.talks_in.remove(&id);
-                    self.early_starts.remove(&id);
-                    self.early.retain(|f| f.stream != stream);
-                }
-                if self.my_stream == Some(stream)
-                    && matches!(self.talk_to, Some(Source::Room(_)))
-                    && reason.is_some()
-                {
-                    self.cut_off(reason);
-                } else {
-                    self.incoming_end(stream, reason);
-                }
+                self.room_end(&id, stream, tail, reason);
             }
             RoomEvent::Error {
                 message,

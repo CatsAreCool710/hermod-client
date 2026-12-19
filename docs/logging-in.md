@@ -198,7 +198,14 @@ wrong, such as "Type the address you want, such as kim@example.org.", "A
 password needs 8 to 256 characters. A long phrase works best." or "The
 passwords do not match. Type the password again."
 
-When you choose **Create account**, one of three things happens:
+When you choose **Create account**, read any server rules and check
+**I agree to the server's rules**. If asked, enter your email address.
+An invite skips approval only. Enter or paste the six-digit code within
+15 minutes. Five wrong tries end the code. Use **Send again** after a
+minute. Unverified accounts expire after 24 hours. Updated rules appear
+once at the next login.
+
+After any required verification, one of three things happens:
 
 - You are logged in. The app says "Your account" and your address, "is
   created, and you are logged in."
@@ -452,3 +459,9 @@ account is suspended.
 Once you are logged in, every app keeps the session through a lost
 connection or a server restart, and logs in again by itself. See
 [connection lost](troubleshooting.md#connection-lost-reconnecting).
+
+## Forgot password
+
+Enter the Hermod address and choose **Forgot password**. On a server that offers email reset, enter your verified email address again. Paste the emailed code, enter your authenticator or backup code if asked, and confirm the new password. A logged-in device can stop the reset or approve it early. Otherwise it takes effect after the server's wait, normally one hour, and other sessions end.
+
+The server keeps a keyed hash and verification time. Staff never see the address. A reset recovers the login only. To recover keys, link another device or use the recovery words. Without either, starting over changes the keys and contacts must accept them again. Passkeys and two-step verification stay in place.

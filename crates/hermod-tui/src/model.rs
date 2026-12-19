@@ -309,6 +309,8 @@ const SIGNUP_HELP: &str = "Signing up for a new account. Type the address to cre
 /// Answers typed on the command line that are not shown, one after
 /// another.
 pub enum Hidden {
+    Email(engine::email::EmailPrompt),
+    Mail(commands::MailInput),
     /// account password: the current one, then the new one twice.
     OldPassword,
     NewPassword {
@@ -328,6 +330,7 @@ impl std::fmt::Debug for Hidden {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Never what was typed.
         f.write_str(match self {
+            Hidden::Email(_) | Hidden::Mail(_) => "Email",
             Hidden::OldPassword => "OldPassword",
             Hidden::NewPassword { .. } => "NewPassword",
             Hidden::NewAgain { .. } => "NewAgain",
@@ -387,6 +390,7 @@ pub enum Action {
     },
     /// Log in with a login link pasted.
     LoginLink(LoginLink),
+    Forgot(String),
     /// A quick tap of F1 was let go: call [`Model::tap_over`] after
     /// the double-tap wait, in case a second tap keeps talking on.
     TapWait,
@@ -508,6 +512,7 @@ pub struct Model {
     show_invites: bool,
     /// The account just signed up for waits for an admin's approval.
     signup_pending: bool,
+    mail: Vec<hermod_proto::email::Pending>,
 }
 
 impl Model {
@@ -563,6 +568,7 @@ impl Model {
             show_devices: false,
             show_invites: false,
             signup_pending: false,
+            mail: Vec::new(),
         }
     }
 
@@ -799,6 +805,8 @@ impl Model {
             Some(Pending::Hidden(Hidden::NewPassword { .. })) => "New password, not shown: ",
             Some(Pending::Hidden(Hidden::NewAgain { .. })) => "Confirm new password: ",
             Some(Pending::Hidden(Hidden::Link)) => "Paste the link, not shown: ",
+            Some(Pending::Hidden(Hidden::Email(p))) => p.label(),
+            Some(Pending::Hidden(Hidden::Mail(action))) => action.prompt().unwrap_or("Email"),
             Some(Pending::Hidden(Hidden::SecondFactor)) => "Code, not shown: ",
             Some(_) => "Type yes to go ahead: ",
             None => "Command: ",
@@ -842,6 +850,15 @@ impl Model {
             KeyCode::Down => self.login.step(true),
             KeyCode::Up => self.login.step(false),
             KeyCode::Enter => return self.login_enter(),
+            KeyCode::F(4) if self.login.mode == LoginMode::LogIn => {
+                let address = self.login.address.text().trim().to_string();
+                if !address.contains('@') || links::holds_secret_link(&address) {
+                    self.login.message =
+                        vec!["Type your full Hermod address before Forgot password.".into()];
+                } else {
+                    return vec![Action::Forgot(address)];
+                }
+            }
             KeyCode::F(2) if self.login.mode == LoginMode::SignUp => {
                 self.login.forget_signup();
                 self.login.log_in_mode();
@@ -1216,7 +1233,10 @@ impl Model {
         }
         if let Some(pending) = self.pending.take() {
             self.input.take();
-            if matches!(pending, Pending::Hidden(Hidden::SecondFactor)) {
+            if matches!(
+                pending,
+                Pending::Hidden(Hidden::SecondFactor | Hidden::Email(_))
+            ) {
                 // Giving up the code gives up the login.
                 return vec![Action::Engine(Command::Quit)];
             }
@@ -1567,6 +1587,12 @@ impl Model {
 
     /// A hidden answer typed: on to the next question, or done.
     fn hidden_answer(&mut self, hidden: Hidden, line: &str) -> Vec<Action> {
+        if let Hidden::Email(prompt) = &hidden {
+            if line.is_empty() && !matches!(prompt, engine::email::EmailPrompt::Code(_)) {
+                return vec![Action::Engine(Command::Quit)];
+            }
+            return vec![Action::Engine(Command::EmailAnswer(line.into()))];
+        }
         if matches!(hidden, Hidden::SecondFactor) {
             if line.trim().is_empty() {
                 self.pending = Some(Pending::Hidden(Hidden::SecondFactor));
@@ -1610,7 +1636,14 @@ impl Model {
                 })
             }
             Hidden::Link => self.open_pasted(line),
-            Hidden::SecondFactor => Vec::new(),
+            Hidden::Mail(action) => match action.answer(line.to_string(), &self.mail) {
+                Ok(c) => self.engine_command(c),
+                Err(why) => {
+                    self.say(why);
+                    Vec::new()
+                }
+            },
+            Hidden::Email(_) | Hidden::SecondFactor => Vec::new(),
         }
     }
 
@@ -1779,11 +1812,17 @@ impl Model {
                 return vec![Action::Engine(Command::SecondFactor(code))];
             }
             Input::Engine(command) => return self.engine_command(command),
-            Input::ChangePassword | Input::ForgetDevice(_) if self.attached => {
+            Input::Mail(_)|Input::ChangePassword | Input::ForgetDevice(_) if self.attached => {
                 self.say(ONLY_WHERE_RUNNING)
             }
-            Input::ChangePassword | Input::ForgetDevice(_) if !self.connected => {
+            Input::Mail(_)|Input::ChangePassword | Input::ForgetDevice(_) if !self.connected => {
                 self.say("Not connected. Type account login.")
+            }
+            Input::Mail(action)=>{
+                if let Some(label)=action.prompt(){self.ask_hidden(Hidden::Mail(action),label)}
+                else{match action.answer(String::new(),&self.mail){
+                    Ok(c)=>return self.engine_command(c),Err(why)=>self.say(why),
+                }}
             }
             Input::ChangePassword => self.ask_hidden(
                 Hidden::OldPassword,
@@ -2149,6 +2188,21 @@ impl Model {
             ),
             // event_lines says it, and the program keeps the new login.
             Event::PasswordChanged => {}
+            Event::Email(event)=>{
+                let words=commands::mail_update(&event,&mut self.mail);
+                self.say(words);
+            }
+            Event::EmailPrompt(prompt)=>{
+                use engine::email::EmailPrompt as Prompt;
+                match &prompt{
+                    Prompt::Rules(text)=>{self.say(text);self.say("Type agree to accept the server rules or Escape to cancel.");}
+                    Prompt::Code(detail)=>{self.say(detail);self.say("Paste the code, or press Enter to send again.");}
+                    _=>{}
+                }
+                self.input.take();
+                let label=prompt.label();
+                self.ask_hidden(Hidden::Email(prompt),label);
+            }
             Event::SecondFactorNeeded { totp, problem } => {
                 if let Some(problem) = problem {
                     self.say(problem);
@@ -3590,6 +3644,25 @@ mod tests {
             [Action::BrowserCancel]
         ));
         assert_eq!(m.login.mode, LoginMode::LogIn);
+    }
+
+    #[test]
+    fn email_answers_and_resends_do_not_enter_command_history() {
+        use engine::email::EmailPrompt;
+        let mut m = Model::new(false);
+        m.new_session(false);
+        m.event(Event::EmailPrompt(EmailPrompt::Rules("Be kind.".into())));
+        assert!(m.hides_input());
+        assert!(
+            matches!(&m.submit("agree")[..],[Action::Engine(Command::EmailAnswer(answer))] if answer=="agree")
+        );
+        m.event(Event::EmailPrompt(EmailPrompt::Code(String::new())));
+        assert!(
+            matches!(&m.submit("")[..],[Action::Engine(Command::EmailAnswer(answer))] if answer.is_empty())
+        );
+        assert!(m.typed.is_empty());
+        m.event(Event::EmailPrompt(EmailPrompt::Address));
+        assert!(matches!(&m.escape()[..], [Action::Engine(Command::Quit)]));
     }
 
     #[test]

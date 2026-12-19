@@ -4,6 +4,10 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Verify email and accept server rules during sign-up, reset a password by email and stop pending resets or web deletions on a logged-in device. Upgrade servers and apps together.
+
+- Update the server and apps together. A release now says which voice packet was last. Listeners can finish immediately or wait up to 60 ms for missing audio while the next person answers.
+
 - Talk pressed while a conversation checks a change, such as new rules, now waits for the check instead of being refused with "Encryption is still being set up". The app says "Checking a change in NAME. Keep holding to talk, or release to cancel.", and the turn starts when the check is done. Released first, or still checking after five seconds, the press ends.
 - Stop refusing a server's key log answers when the server's clock is a fraction of a second ahead. This showed as "an encryption update was not verified" every few minutes, and as contacts waiting for a verified update. The log now says why such a check failed.
 
