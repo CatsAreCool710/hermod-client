@@ -15,20 +15,21 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 pub const PASSWORD: &str = "test password";
 
-/// The server program the tests run: `HERMOD_SERVER`, or the debug
-/// build of the hermod-server repository checked out next to this one.
+/// The server program the tests run: `HERMOD_SERVER`, or the
+/// `test-server` build (optimized, with debug assertions) of the
+/// hermod-server repository checked out next to this one.
 pub fn server_binary() -> PathBuf {
     if let Ok(path) = std::env::var("HERMOD_SERVER") {
         return path.into();
     }
     let exe = format!("hermod-server{}", std::env::consts::EXE_SUFFIX);
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../hermod-server/target/debug")
+        .join("../../../hermod-server/target/test-server")
         .join(exe);
     assert!(
         path.exists(),
         "these tests run a real server: build it in the hermod-server repository \
-         (cargo build), or set HERMOD_SERVER to the program. Looked for {}",
+         (cargo build --profile test-server -p hermod-server-bin), or set HERMOD_SERVER to the program. Looked for {}",
         path.display()
     );
     path

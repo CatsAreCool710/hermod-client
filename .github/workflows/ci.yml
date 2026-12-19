@@ -97,10 +97,10 @@ jobs:
           workspaces: |
             .
             hermod-server
-      - run: cargo build --locked --manifest-path hermod-server/Cargo.toml -p hermod-server-bin
+      - run: cargo build --locked --manifest-path hermod-server/Cargo.toml --profile test-server -p hermod-server-bin
       - run: scripts/check.sh
         env:
-          HERMOD_SERVER: ${{ github.workspace }}/hermod-server/target/debug/hermod-server
+          HERMOD_SERVER: ${{ github.workspace }}/hermod-server/target/test-server/hermod-server
 
   windows:
     name: Format, lint and test (Windows)
@@ -124,11 +124,11 @@ jobs:
             hermod-server
       # SQLCipher builds OpenSSL: Strawberry Perl is on the runner; NASM is not.
       - uses: ilammy/setup-nasm@v1
-      - run: cargo build --locked --manifest-path hermod-server/Cargo.toml -p hermod-server-bin
+      - run: cargo build --locked --manifest-path hermod-server/Cargo.toml --profile test-server -p hermod-server-bin
       - run: scripts/check.ps1
         shell: pwsh
         env:
-          HERMOD_SERVER: ${{ github.workspace }}\hermod-server\target\debug\hermod-server.exe
+          HERMOD_SERVER: ${{ github.workspace }}\hermod-server\target\test-server\hermod-server.exe
           # Each engine test starts its own server and clients. All at
           # once on the runner's few cores, a slow day starves some past
           # their waits; four at a time keeps them in time.

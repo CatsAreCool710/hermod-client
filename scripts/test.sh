@@ -10,9 +10,9 @@ if [ -z "${HERMOD_SERVER:-}" ]; then
         echo "Clone hermod-server next to this repository, or set HERMOD_SERVER." >&2
         exit 1
     fi
-    (cd "$server" && cargo build --locked -p hermod-server-bin)
+    (cd "$server" && cargo build --locked --profile test-server -p hermod-server-bin)
     target=${CARGO_TARGET_DIR:-$server/target}
-    HERMOD_SERVER="$(cd "$target/debug" && pwd)/hermod-server"
+    HERMOD_SERVER="$(cd "$target/test-server" && pwd)/hermod-server"
     export HERMOD_SERVER
 fi
 cargo test --locked --workspace "$@"

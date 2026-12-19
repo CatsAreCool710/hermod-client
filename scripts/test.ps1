@@ -10,11 +10,11 @@ if (-not $env:HERMOD_SERVER) {
         throw 'Clone hermod-server next to this repository, or set HERMOD_SERVER.'
     }
     Push-Location $server
-    cargo build --locked -p hermod-server-bin
+    cargo build --locked --profile test-server -p hermod-server-bin
     $code = $LASTEXITCODE
     Pop-Location
     if ($code -ne 0) { exit $code }
-    $env:HERMOD_SERVER = Join-Path $server 'target\debug\hermod-server.exe'
+    $env:HERMOD_SERVER = Join-Path $server 'target\test-server\hermod-server.exe'
 }
 # The tolk-sys crate (screen reader speech) copies files into a folder its
 # build script does not create.
