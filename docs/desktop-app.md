@@ -744,9 +744,17 @@ microphone](install.md#the-microphone).
 in Applications and has been opened once. If it is running, the link
 goes to it.
 
-**Notifications** come from Hermod in Notification Center. To change how
-they show, or allow them again, use **System Settings** >
-**Notifications** > **Hermod**.
+**Notifications** come from Hermod in Notification Center. macOS asks
+once whether Hermod may show them: **"Hermod" would like to send you
+notifications**, with **Allow** and **Don't Allow**. Hermod asks when it
+first has one to show, or when you turn on **Show desktop notifications
+when Hermod is not in front** in **Settings** > **Notifications**, never
+when it starts. If they are not allowed, Hermod says "macOS does not let
+Hermod show notifications. Allow them in System Settings > Notifications
+> Hermod.", once each time it runs, and turning the setting on says how
+it stands. **Settings** > **Notifications** says whether macOS lets
+Hermod show them. To change how they show, or allow them later, use
+**System Settings** > **Notifications** > **Hermod**.
 
 ## The menus
 
@@ -2209,6 +2217,9 @@ page](sounds.md#the-sounds-page-in-the-desktop-app).
   requests and invites; never for conversations with notifications
   muted, or while your status is Busy. See [messages and
   nudges](#messages-and-nudges).
+- On macOS, a line under it says whether macOS lets Hermod show them, or
+  that macOS asks the first time. Turning the setting on asks macOS, if
+  it never asked, and says the answer. See [on macOS](#on-macos).
 
 ### History on this device
 

@@ -2717,6 +2717,9 @@ impl App {
     fn set_notifications(&mut self, on: bool) {
         self.notifications = on;
         self.keep_bool("notifications", on);
+        if on {
+            notifications::turned_on();
+        }
     }
 
     fn set_read_messages(&mut self, on: bool) {

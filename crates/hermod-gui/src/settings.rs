@@ -725,6 +725,9 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
         5,
         "For messages, reactions to your messages, nudges, contact requests and invites. Never for conversations with notifications muted, or while your status is Busy.",
     );
+    if let Some(status) = crate::notifications::status() {
+        paged.text(5, &status);
+    }
     paged.text(
         4,
         "A conversation can have its own: select it, then Conversations, Conversation settings.",

@@ -523,11 +523,28 @@ bring it back, or choose **Show Hermod** in its menu bar item.
 The Finder cannot replace Hermod while it runs. Quit it with **Hermod** >
 **Quit Hermod** (Command+Q), then copy the new one again.
 
+### "macOS does not let Hermod show notifications"
+
+You chose **Don't Allow** when macOS asked, or turned them off later.
+Allow them in **System Settings** > **Notifications** > **Hermod**: turn
+on **Allow notifications**. Hermod's **Settings** > **Notifications**
+says whether they are allowed now.
+
+### "macOS would not say whether Hermod may show notifications"
+
+macOS did not answer Hermod's request, so Hermod shows none. If Hermod
+is in **System Settings** > **Notifications**, allow it there. If it is
+not listed, macOS does not accept notifications from this copy of
+Hermod, which may happen because it is not signed by an Apple developer;
+report it, with a [diagnostic report](#a-diagnostic-report).
+
 ### No notifications
 
-Check **System Settings** > **Notifications** > **Hermod**, and that
-**Show desktop notifications when Hermod is not in front** is on in
-Hermod's **Settings** > **Notifications**.
+Check that **Show desktop notifications when Hermod is not in front** is
+on in Hermod's **Settings** > **Notifications**, and what the line under
+it says. They show only while Hermod is not in front, never for
+conversations with notifications muted, and never while your status is
+Busy or a Focus is on that silences them.
 
 ## Links do not open the app
 

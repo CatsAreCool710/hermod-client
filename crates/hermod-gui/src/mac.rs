@@ -17,9 +17,6 @@ use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAud
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
 use wxdragon::prelude::*;
 
-/// The app bundle's identifier, as in its Info.plist.
-pub const BUNDLE_ID: &str = "fail.terrible.dev.hermod";
-
 /// The Control key in a key event's system flags
 /// (`NSEventModifierFlagControl`): wxWidgets reports Command as Control.
 pub const CONTROL_KEY_FLAG: u32 = 1 << 18;
