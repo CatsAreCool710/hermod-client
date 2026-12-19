@@ -241,6 +241,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
             | Input::Go(_)
             | Input::Login
             | Input::Logout
+            | Input::Mail(_)
             | Input::ChangePassword
             | Input::ForgetDevice(_)
             | Input::Quit
@@ -415,7 +416,7 @@ pub(crate) fn one_shot(args: &Args) -> ExitCode {
             remote.send(command);
             wait = true;
         }
-        Input::ChangePassword | Input::ForgetDevice(_) => fail(
+        Input::Mail(_) | Input::ChangePassword | Input::ForgetDevice(_) => fail(
             &mut code,
             &format!(
                 "Changing the password and logging out other devices are done in the program running Hermod. For Hermod running in the background, stop it ({STOP_BACKGROUND}), then run hermod-cli on its own; account devices lists them here."

@@ -1164,3 +1164,11 @@ unverify`, `contact accept`, `channel verify`, `channel unverify` and
 `channel accept`.
 `server invite create` shows the new invite's link and code only in the
 terminal program that asked for it.
+
+## Email
+
+Use `hermod-cli account forgot-password kim@example.org` or press **F4** on the text login screen after entering your Hermod address. Type the email address and codes at the hidden prompts. During sign-up, type `agree` to accept the displayed rules. On either code prompt press Enter with no digits for **Send again**.
+
+In the interactive terminal running Hermod, use `account email` to check verification and pending requests. Use `account email change`, then `account email verify`, or `account email remove`. To cancel, use `account email stop reset` or `account email stop deletion`. Only a reset can be approved early with `account email approve`.
+
+Owners can inspect `server email`, send a test with `server email test`, and set `server email require on`, `server email reset on`, `server email wait 3600`, `server email limit 1` or `server rules Be kind.`. Use `off` to turn off a switch or clear the rules.

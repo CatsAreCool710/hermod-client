@@ -48,6 +48,7 @@ mod connect;
 mod contact_links;
 mod devices;
 mod dues;
+pub mod email;
 mod groups;
 mod handoff;
 mod joins;
@@ -173,6 +174,8 @@ pub struct Login {
 
 #[derive(Clone)]
 pub enum Secret {
+    /// Recover login only, without opening the device key store.
+    Reset,
     Password(Hidden),
     /// A saved device token, or a one-time login link's token.
     Token(Hidden),
@@ -192,6 +195,7 @@ impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Never print secrets, not even in debug output.
         f.write_str(match self {
+            Secret::Reset => "Reset",
             Secret::Password(_) => "Password(..)",
             Secret::Token(_) => "Token(..)",
             Secret::Signup { .. } => "Signup(..)",
@@ -481,6 +485,8 @@ pub fn report_server(own: &str, who: &str, conversation: Option<&Target>) -> Opt
 /// From the UI to the engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
+    EmailAnswer(Hidden),
+    Email(hermod_proto::email::Request),
     /// Start talking to a conversation (key or button pressed).
     TalkStart(Target),
     /// Stop talking (key or button let go).
@@ -1349,6 +1355,8 @@ pub struct StaffMember {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Event {
+    EmailPrompt(email::EmailPrompt),
+    Email(hermod_proto::email::Event),
     /// Logged in. `server` is the WebSocket URL connected to; `role` is
     /// this account's place on the server's staff, if any: offer what it
     /// may do ([`AdminRequest::needs`]).
@@ -4216,7 +4224,7 @@ async fn run_kept<M: Mic, S: Speaker>(
                 break reason;
             }
         }
-        let Some(attempt) = kept.login(login) else {
+        let Some(mut attempt) = kept.login(login) else {
             break "The connection was lost, and this device has no saved login. Log in again."
                 .to_string();
         };
@@ -4229,6 +4237,24 @@ async fn run_kept<M: Mic, S: Speaker>(
             // Finding and reaching the server can take a while when the
             // network is down: while coming back, commands are answered
             // meanwhile, so a press of the talk key is refused at once.
+            let mut terms = (None, None);
+            if matches!(attempt.secret, Secret::Signup { .. } | Secret::Reset) {
+                attempt.server = find_server(&attempt.server, &attempt.username, events).await?;
+                let mut flow = email::Flow {
+                    url: &attempt.server,
+                    commands,
+                    events,
+                };
+                if matches!(attempt.secret, Secret::Reset) {
+                    return Ok(End::Final(
+                        flow.reset(&attempt.username).await.unwrap_or_else(|s| s),
+                    ));
+                }
+                terms = match flow.signup().await {
+                    Ok(terms) => terms,
+                    Err(reason) => return Ok(End::Final(reason)),
+                };
+            }
             let route = if resumed {
                 let connecting = connect(&attempt, try_quic);
                 tokio::pin!(connecting);
@@ -4247,7 +4273,8 @@ async fn run_kept<M: Mic, S: Speaker>(
             } else {
                 connect(&attempt, try_quic).await
             };
-            let (route, found) = route?;
+            let (mut route, found) = route?;
+            route.terms = terms;
             kept.on_quic = route.link.is_quic();
             if let Some(found) = found.filter(|_| !resumed) {
                 events(Event::Say(found));
@@ -4322,6 +4349,7 @@ async fn run_kept<M: Mic, S: Speaker>(
 
 /// A connection to the server, not logged in yet.
 struct Route {
+    terms: (Option<String>, Option<u64>),
     url: String,
     web: bool,
     link: transport::Link,
@@ -4345,7 +4373,15 @@ async fn connect(login: &Login, try_quic: bool) -> anyhow::Result<(Route, Option
     tracing::info!("connecting to {url}");
     let quic = quic.filter(|_| try_quic);
     let link = transport::connect(&url, quic.as_ref()).await?;
-    Ok((Route { url, web, link }, found))
+    Ok((
+        Route {
+            url,
+            web,
+            link,
+            terms: (None, None),
+        },
+        found,
+    ))
 }
 
 /// How long to wait for the server to give us the floor.
@@ -4440,7 +4476,10 @@ async fn sleep_until(at: Option<tokio::time::Instant>) {
 }
 
 /// What every first message of a login carries besides the secret.
+#[derive(Clone)]
 struct Hello {
+    url: String,
+    terms: (Option<String>, Option<u64>),
     username: String,
     device: Option<String>,
     key_device: Option<String>,
@@ -4511,7 +4550,9 @@ async fn login_steps(
         username,
         device,
         key_device,
-    } = hello;
+        url,
+        terms: (email, rules),
+    } = hello.clone();
     // The next frame, or why the connection ended.
     async fn next(link: &mut transport::Link) -> Result<Frame, End> {
         match link.recv().await {
@@ -4522,6 +4563,7 @@ async fn login_steps(
     }
     let send = |msg: ClientMessage| Frame::Text(msg.to_json());
     match secret {
+        Secret::Reset => Ok(Err(End::Final(LOGIN_CANCELLED.into()))),
         Secret::Token(token) => {
             let first = ClientMessage::TokenLogin {
                 token: token.expose().to_string(),
@@ -4623,8 +4665,11 @@ async fn login_steps(
                 Ok(started) => started,
                 Err(e) => return Ok(Ok(Some(error_frame(&opaque_problem(e))))),
             };
+            let for_login = password.clone();
             let first = ClientMessage::SignupStart {
                 username,
+                email: email.clone(),
+                rules,
                 request,
                 protocol: PROTOCOL_VERSION,
                 invite: invite.filter(|i| !i.trim().is_empty()),
@@ -4652,7 +4697,49 @@ async fn login_steps(
                 Err(e) => return Ok(Ok(Some(error_frame(&opaque_problem(e))))),
             };
             send_on(link, send(ClientMessage::SignupFinish { record })).await?;
-            Ok(Ok(None))
+            let Some(address) = email else {
+                return Ok(Ok(None));
+            };
+            let frame = match next(link).await {
+                Ok(frame) => frame,
+                Err(reason) => return Ok(Err(reason)),
+            };
+            let Frame::Text(t) = &frame else {
+                return Ok(Ok(Some(frame)));
+            };
+            use hermod_proto::email::Event as Reply;
+            let Ok(ServerMessage::Email {
+                event: Reply::SignupCode { username },
+            }) = ServerMessage::from_json(t)
+            else {
+                return Ok(Ok(Some(frame)));
+            };
+            let mut flow = email::Flow {
+                url: &url,
+                commands,
+                events,
+            };
+            match flow.verify(&username, &address, false).await {
+                Ok(Reply::SignupVerified { pending: true }) => Ok(Ok(Some(Frame::Text(
+                    ServerMessage::SignupPending {
+                        address: hello.username,
+                    }
+                    .to_json(),
+                )))),
+                Ok(Reply::SignupVerified { pending: false }) => {
+                    *link = transport::connect(&url, None).await?;
+                    Box::pin(login_steps(
+                        link,
+                        hello,
+                        Secret::Password(for_login),
+                        commands,
+                        events,
+                    ))
+                    .await
+                }
+                Err(reason) => Ok(Err(End::Final(reason))),
+                _ => Ok(Err(End::Final("Check your sign-up and try again.".into()))),
+            }
         }
     }
 }
@@ -4671,7 +4758,12 @@ async fn session<M: Mic, S: Speaker>(
     commands: &mut UnboundedReceiver<Command>,
     events: &mut (dyn FnMut(Event) + Send),
 ) -> anyhow::Result<End> {
-    let Route { url, web, mut link } = route;
+    let Route {
+        url,
+        web,
+        mut link,
+        terms,
+    } = route;
     // For a suspension that is said before the server names itself.
     let login_domain = domain_of(&login.username).unwrap_or_default();
     tracing::debug!(key_store = ?login.key_store, username = %login.username, "opening keys");
@@ -4743,6 +4835,8 @@ async fn session<M: Mic, S: Speaker>(
     let key_device = Some(keys.id().to_string());
     let login_as = login.username.trim().to_string();
     let hello = Hello {
+        url: url.clone(),
+        terms,
         username: login.username,
         device,
         key_device,
@@ -10951,7 +11045,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.leaving = true;
                 vec![account(ClientMessage::ForgetDevice { device: None })]
             }
-            Command::SecondFactor(_) => {
+            Command::Email(request) => vec![account(ClientMessage::Email {
+                protocol: PROTOCOL_VERSION,
+                request,
+            })],
+            Command::EmailAnswer(_) | Command::SecondFactor(_) => {
                 self.say("Nothing is waiting for a code: you are logged in already.");
                 Vec::new()
             }
@@ -11561,6 +11659,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 login,
                 registration,
             } => out.extend(self.finish_password_change(login, registration).await?),
+            ServerMessage::Email { event } => {
+                use hermod_proto::email::Event as Mail;
+                if matches!(
+                    event,
+                    Mail::Policy { .. }
+                        | Mail::Notice { .. }
+                        | Mail::Changed { .. }
+                        | Mail::Rules { .. }
+                        | Mail::Status { .. }
+                        | Mail::ChangeCode
+                        | Mail::Problem { .. }
+                        | Mail::Sent
+                ) {
+                    self.emit(Event::Email(event));
+                }
+            }
             ServerMessage::Security { event } => {
                 if let SecurityEvent::BrowserApproved = &event {
                     self.say("The browser is logged in as you.");

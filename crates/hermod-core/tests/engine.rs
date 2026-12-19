@@ -316,8 +316,28 @@ async fn web_session(server: &str, name: &str) -> String {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    // As the login page's script does: the OPAQUE login, then the form
-    // with its last message and no password.
+    let (login_id, finalization) = web_proof(&http, server, name).await;
+    let res = http
+        .post(format!("http://{server}/login"))
+        .form(&[
+            ("username", name),
+            ("login_id", login_id.as_str()),
+            ("finalization", finalization.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    res.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+async fn web_proof(http: &reqwest::Client, server: &str, name: &str) -> (String, String) {
+    // As the browser does, use a fresh OPAQUE login for each action.
     let (login, request) = hermod_opaque::login_start(PASSWORD).unwrap();
     let body = format!(
         r#"{{"username":"{name}","request":"{}"}}"#,
@@ -336,23 +356,80 @@ async fn web_session(server: &str, name: &str) -> String {
     let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
     let response = hermod_proto::from_b64(answer["response"].as_str().unwrap()).unwrap();
     let finalization = hermod_proto::to_b64(&login.finish(PASSWORD, &response).unwrap());
-    let res = http
-        .post(format!("http://{server}/login"))
+    (answer["id"].as_str().unwrap().to_owned(), finalization)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_device_hears_about_web_closure_and_the_other_device_can_stop_it() {
+    use hermod_proto::email::{Event as Mail, Kind, Request};
+    let server = start_server().await;
+    let mut phone = Client::logged_in(&server, "Kim").await;
+    let mut laptop = Client::start(&server, "Kim", PASSWORD);
+    laptop.wait(|e| matches!(e, Event::Connected { .. })).await;
+    let http = reqwest::Client::new();
+    let cookie = web_session(&server, "Kim").await;
+    let url = format!("http://{server}/account");
+    let account = http
+        .get(&url)
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let csrf = form_value(&account, "csrf");
+    let request = || http.post(format!("{url}/delete")).header("cookie", &cookie);
+    let review = request()
+        .form(&[("action", "review"), ("csrf", csrf.as_str())])
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let (id, proof) = web_proof(&http, &server, "Kim").await;
+    let reply = request()
         .form(&[
-            ("username", name),
-            ("login_id", answer["id"].as_str().unwrap()),
-            ("finalization", finalization.as_str()),
+            ("action", "delete"),
+            ("csrf", csrf.as_str()),
+            ("username", "Kim"),
+            ("review", &form_value(&review, "review")),
+            ("login_id", &id),
+            ("finalization", &proof),
         ])
         .send()
         .await
+        .unwrap()
+        .text()
+        .await
         .unwrap();
-    res.headers()["set-cookie"]
-        .to_str()
+    assert!(reply.contains("Deletion requested"));
+    let notice = |e: &Event| matches!(e,Event::Email(Mail::Notice{pending}) if pending.kind==Kind::Closure && pending.applies_at.is_some());
+    let first = phone.wait(notice).await;
+    let other = laptop.wait(notice).await;
+    assert!(first == other);
+    let Event::Email(Mail::Notice { pending }) = other else {
+        panic!()
+    };
+    laptop.send(Command::Email(Request::Stop {
+        kind: Kind::Closure,
+        id: pending.id,
+    }));
+    let settled =
+        |e: &Event| matches!(e,Event::Email(Mail::Status{status}) if status.pending.is_empty());
+    phone.wait(settled).await;
+    laptop.wait(settled).await;
+    let account = http
+        .get(&url)
+        .header("cookie", &cookie)
+        .send()
+        .await
         .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_string()
+        .text()
+        .await
+        .unwrap();
+    assert!(account.contains("Delete your account") && !account.contains("Stop it"));
 }
 
 /// Pressing talk again while a turn is on leaves the turn on, and says so,
@@ -12302,4 +12379,61 @@ async fn a_retired_lobby_without_a_group_can_be_dropped_from_the_list() {
     assert!(question.contains("from your list"));
     sam.send(Command::EraseCopy(number));
     sam.wait_lists(|channels, _| channels.is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_can_read_security_but_only_an_owner_can_change_email_policy() {
+    use hermod_proto::email::{Change, Event as Mail, Request};
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    kim.send(Command::Email(Request::Status));
+    kim.wait(|e|matches!(e,Event::Email(Mail::Status{status}) if status.verified_at.is_none() && status.pending.is_empty())).await;
+    kim.send(Command::Email(Request::Set {
+        change: Change {
+            wait_seconds: Some(0),
+            ..Default::default()
+        },
+    }));
+    kim.wait(|e| matches!(e, Event::Email(Mail::Problem { .. })))
+        .await;
+    let mut login = signup_login(&server, "Sam", None);
+    login.secret = Secret::Reset;
+    let mut sam = Client::start_with(login);
+    sam.wait(|e| matches!(e,Event::Closed(reason) if reason.contains("off on this server")))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_rules_tick_covers_only_the_version_the_app_displayed() {
+    use hermod_core::engine::email::EmailPrompt;
+    use hermod_proto::email::{Change, Event as Mail, Request};
+    let server = start_server().await;
+    let mut owner = Client::logged_in(&server, "Rae").await;
+    let set = |text: &str| {
+        Command::Email(Request::Set {
+            change: Change {
+                rules: Some(text.to_owned()),
+                ..Default::default()
+            },
+        })
+    };
+    owner.send(set("Be kind."));
+    owner
+        .wait(|e| matches!(e, Event::Email(Mail::Policy { policy }) if policy.rules == "Be kind."))
+        .await;
+    // The rules can change while a person is still reading them.
+    let mut sam = Client::start_with(signup_login(&server, "Sam", None));
+    sam.wait(|e| matches!(e, Event::EmailPrompt(EmailPrompt::Rules(rules)) if rules == "Be kind."))
+        .await;
+    owner.send(set("Give others a turn."));
+    owner.wait(|e| matches!(e, Event::Email(Mail::Policy { policy }) if policy.rules == "Give others a turn.")).await;
+    sam.send(Command::EmailAnswer("agree".into()));
+    sam.wait(|e| matches!(e, Event::Closed(reason) if reason.contains("current server rules")))
+        .await;
+
+    let mut kim = Client::start(&server, "Kim", PASSWORD);
+    kim.wait(
+        |e| matches!(e, Event::Email(Mail::Rules { rules, .. }) if rules == "Give others a turn."),
+    )
+    .await;
 }

@@ -499,6 +499,8 @@ fn for_socket(event: &Event) -> Option<Event> {
         | Event::RecoveryKey { .. }
         | Event::LoginLink { .. }
         | Event::Security(_)
+        | Event::Email(_)
+        | Event::EmailPrompt(_)
         | Event::CaseDetail { .. }
         // Personal account decisions can be answered only where the engine runs.
         | Event::AccountReview { .. }
@@ -1482,6 +1484,13 @@ mod tests {
 
     /// A program that connects late is told this device needs linking,
     /// but not the code, and no more once it is linked.
+    #[test]
+    fn email_prompts_and_notices_stay_with_the_program_running_hermod() {
+        let prompt = crate::engine::email::EmailPrompt::Address;
+        assert!(for_socket(&Event::EmailPrompt(prompt)).is_none());
+        assert!(for_socket(&Event::Email(hermod_proto::email::Event::ChangeCode)).is_none());
+    }
+
     #[test]
     fn the_link_code_stays_with_the_program_running_hermod() {
         let mut state = State::default();

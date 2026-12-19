@@ -829,3 +829,9 @@ these controls for the selected conversation, in groups:
   percent**.
 - **History**: **Keep on the server for**, and **Clear this
   conversation's history on this device...**.
+
+## Email and security
+
+In **File > Account > Security**, check the verification date or pending requests, change your address by verifying the new one, or remove the address. If someone requests a password reset or web account deletion, choose **Stop it** before the deadline. A logged-in device can also **Approve it now** for a waiting password reset. A web deletion reviews the channels again at the deadline and applies succession as on staff closure. App deletion still requires settling ownership and signing with the device.
+
+Owners can open **Server settings > Email and rules** to require verification, enable reset by email, set the account limit and shared wait (0 to 604800 seconds, initially 3600), send a test email or change the rules. An empty rules field removes the agreement step. Mail delivery must be configured on the server.

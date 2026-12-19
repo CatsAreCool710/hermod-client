@@ -256,6 +256,7 @@ pub(crate) struct State {
     pub(crate) show_invites: bool,
     /// The account just signed up for waits for an admin's approval.
     pub(crate) signup_pending: bool,
+    pub(crate) mail: Vec<hermod_proto::email::Pending>,
     /// The history last shown, and whose it is: `history reply N` and
     /// `history original N` count in it. Messages that come for that
     /// conversation afterwards are added at its end.
@@ -715,6 +716,18 @@ pub fn main() -> ExitCode {
         err!("{}", printable(&problem));
     }
     let start = match args.mode.take() {
+        Some(Mode::Command(words)) if matches!(words.as_slice(),[group, sub, ..] if group=="account" && sub=="forgot-password") =>
+        {
+            let [_, _, who] = words.as_slice() else {
+                err!("Use hermod-cli account forgot-password followed by your Hermod address.");
+                return ExitCode::FAILURE;
+            };
+            if !commands::is_address(who) || not_on_command_line(who).is_some() {
+                err!("Use your Hermod account name and server.");
+                return ExitCode::FAILURE;
+            }
+            return recover_login(who.clone(), args.server.unwrap_or_default());
+        }
         Some(Mode::Daemon { who }) => {
             if who.is_some() {
                 args.address = who;
@@ -866,6 +879,7 @@ impl Line<'_> {
 /// needs to know.
 #[derive(Debug, PartialEq)]
 enum Ready {
+    Mail(engine::email::EmailPrompt),
     In,
     Out,
     /// The account asks for a second-factor code.
@@ -1125,6 +1139,7 @@ fn hosted(
                 }
                 hub.publish(&event);
                 let ready = match &event {
+                    Event::EmailPrompt(p) => Some(Ready::Mail(p.clone())),
                     Event::Connected { .. } => Some(Ready::In),
                     Event::Closed(_) => Some(Ready::Out),
                     Event::SecondFactorNeeded { totp, problem } => Some(Ready::Code {
@@ -1168,6 +1183,12 @@ fn hosted(
             let got_in = loop {
                 match ready_rx.recv() {
                     Ok(Ready::In) => break true,
+                    Ok(Ready::Mail(prompt)) => {
+                        let answer = mail_prompt(prompt);
+                        if let Some(s) = sender.lock().as_ref() {
+                            s.send(answer);
+                        }
+                    }
                     Ok(Ready::Code { totp, problem }) => {
                         if let Some(problem) = problem {
                             out!("{}", printable(&problem));
@@ -1614,11 +1635,32 @@ fn input_loop(
                     out!("{}", not_connected(&s));
                 }
             }
-            Input::ChangePassword | Input::ForgetDevice(_) if state.lock().attached => {
+            Input::Mail(_) | Input::ChangePassword | Input::ForgetDevice(_)
+                if state.lock().attached =>
+            {
                 out!("{ONLY_WHERE_RUNNING}");
             }
-            Input::ChangePassword | Input::ForgetDevice(_) if !state.lock().connected => {
+            Input::Mail(_) | Input::ChangePassword | Input::ForgetDevice(_)
+                if !state.lock().connected =>
+            {
                 out!("{}", not_connected(&state.lock()));
+            }
+            Input::Mail(action) => {
+                let typed = if let Some(prompt) = action.prompt() {
+                    let Some(answer) = hidden(&format!("{prompt} (not shown): ")) else {
+                        continue;
+                    };
+                    answer
+                } else {
+                    String::new()
+                };
+                let command = action.answer(typed, &state.lock().mail);
+                match command {
+                    Ok(c) => send(&engine, c),
+                    Err(why) => {
+                        out!("{why}");
+                    }
+                }
             }
             Input::ChangePassword => {
                 let Some(old) = hidden("Your current password (it is not shown): ") else {
@@ -1851,7 +1893,63 @@ enum Next {
     Quit,
 }
 
-/// Reads a password without showing it; None if none was typed.
+/// Account prompts never use the command line's history.
+fn mail_prompt(prompt: engine::email::EmailPrompt) -> Command {
+    use engine::email::EmailPrompt as Prompt;
+    let mut label = prompt.label().to_string();
+    match &prompt {
+        Prompt::Rules(text) => {
+            out!("Server rules\n{}", printable(text));
+            label.push_str(" (type agree to accept)");
+        }
+        Prompt::Code(message) => {
+            out!("{}", printable(message));
+            label.push_str(" (Enter to send again)");
+        }
+        _ => {}
+    }
+    match rpassword::prompt_password(format!("{label} (not shown): ")) {
+        Ok(answer) if !answer.is_empty() || matches!(prompt, Prompt::Code(_)) => {
+            Command::EmailAnswer(answer.into())
+        }
+        _ => Command::Quit,
+    }
+}
+
+fn recover_login(username: String, server: String) -> ExitCode {
+    let (tx, rx) = mpsc::channel();
+    let login = Login {
+        username,
+        server,
+        secret: Secret::Reset,
+        remember_as: None,
+        key_store: None,
+        keep_trying: false,
+    };
+    let handle = engine::start(login, move |event| {
+        let _ = tx.send(event);
+    });
+    for event in rx {
+        match event {
+            Event::EmailPrompt(p) => handle.sender().send(mail_prompt(p)),
+            Event::Say(s) => {
+                out!("{}", printable(&s));
+            }
+            Event::Closed(s) => {
+                out!("{}", printable(&s));
+                return if s.starts_with("Unless stopped,") {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                };
+            }
+            _ => {}
+        }
+    }
+    ExitCode::FAILURE
+}
+
+/// Reads an answer without showing it. None if none was typed.
 fn hidden(prompt: &str) -> Option<String> {
     rpassword::prompt_password(prompt)
         .ok()
@@ -2367,6 +2465,11 @@ pub(crate) fn on_event(
         Event::NeedsLink { .. } => say(
             "Here, type account startover to start over with new keys, or account recover to enter your recovery key.".into(),
         ),
+        Event::EmailPrompt(_) => {}
+        Event::Email(event) => {
+            let words = commands::mail_update(&event, &mut state.lock().mail);
+            say(printable(&words));
+        }
         Event::SignupPending { .. } => state.lock().signup_pending = true,
         Event::SecondFactorNeeded { totp, problem } => {
             // A terminal waiting for this login asks for the code itself.

@@ -220,6 +220,7 @@ const ID_UNDO_MARK: i32 = 1175;
 const ID_H_UNREAD: i32 = 1176;
 const ID_REVIEW_DELETION: i32 = 1177;
 const ID_CANCEL_DELETION: i32 = 1178;
+const ID_ADMIN_EMAIL: i32 = 1179;
 
 /// How often the computer is asked how long it has been idle.
 const IDLE_CHECK_MS: i32 = 15_000;
@@ -2271,6 +2272,10 @@ impl App {
             }
             // The new login came as DeviceToken.
             Event::PasswordChanged => self.say(engine::PASSWORD_CHANGED),
+            Event::EmailPrompt(prompt) => {
+                account::soon(move |app| account::mail_prompt(app, prompt))
+            }
+            Event::Email(event) => account::soon(move |app| account::mail_event(app, event)),
             Event::SecondFactorNeeded { totp, problem } => {
                 // A dialog, so not while this event is handled.
                 account::soon(move |app| account::second_factor_dialog(app, totp, problem));
@@ -3067,11 +3072,15 @@ fn admin_action(app: &Shared, id: i32) {
             let rows: Vec<String> = pending
                 .iter()
                 .map(|p| {
-                    if p.note.is_empty() {
-                        p.name.clone()
-                    } else {
-                        format!("{}: {}", p.name, p.note)
+                    let mut row = p.name.clone();
+                    if p.verified_at.is_some() {
+                        row.push_str(", email verified");
                     }
+                    if !p.note.is_empty() {
+                        row.push_str(": ");
+                        row.push_str(&p.note);
+                    }
+                    row
                 })
                 .collect();
             let Some(i) = choose(
@@ -3977,6 +3986,7 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
             };
             app.borrow().send_msg(ClientMessage::Admin(request));
         }
+        ID_ADMIN_EMAIL => account::request_mail_settings(app),
         ID_ADMIN_MOTD => {
             let question =
                 "Message of the day, shown to everyone as they log in. Leave it empty for none:";
@@ -6123,6 +6133,11 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
                     "Server name, who can sign up, talk time limit, history, invites, announcements and channels",
                 )
                 .append_item(
+                    ID_ADMIN_EMAIL,
+                    "Server settings: &Email and rules...",
+                    "Verification, password reset, deletion wait and server rules",
+                )
+                .append_item(
                     ID_ADMIN_ADMINS,
                     "S&taff...",
                     "Make accounts Moderators or Admins, or remove their role",
@@ -6644,6 +6659,10 @@ fn main() {
             .with_label("Create a ne&w account...")
             .build();
         ls.add(&signup_button, 0, SizerFlag::All, gap);
+        let forgot = Button::builder(&login_page)
+            .with_label("&Forgot password...")
+            .build();
+        ls.add(&forgot, 0, SizerFlag::All, gap);
         let login_status = StaticText::builder(&login_page).with_label("").build();
         ls.add(&login_status, 0, SizerFlag::Expand | SizerFlag::All, gap);
         // Centred across, and a little above the middle down.
@@ -7184,6 +7203,30 @@ fn main() {
         {
             let app = app.clone();
             browser_button.on_click(move |_| account::browser_login(&app));
+        }
+        {
+            let app = app.clone();
+            forgot.on_click(move |_| {
+                let mut a = app.borrow_mut();
+                if a.engine.is_some() {
+                    return;
+                }
+                let username = a.w.username.get_value().trim().to_owned();
+                if !username.contains('@') {
+                    a.status_line("Enter your Hermod address first.");
+                    a.w.username.set_focus();
+                    return;
+                }
+                let server = a.w.server.get_value().trim().to_owned();
+                a.start(Login {
+                    server,
+                    username,
+                    secret: Secret::Reset,
+                    remember_as: None,
+                    key_store: None,
+                    keep_trying: false,
+                });
+            });
         }
         {
             let app = app.clone();
