@@ -12,6 +12,9 @@
 //! What it leaves out is what only a sound device adds: the microphone's
 //! and the speakers' own buffers.
 //!
+//! Key to first sound includes the wait for a grant. Mouth to ear
+//! measures later bursts from their scheduled microphone input.
+//!
 //! The settings are one set for the process, so the tests here run one
 //! at a time.
 
@@ -306,7 +309,7 @@ struct Measured {
     /// device, for each turn.
     arrives: Vec<f64>,
     /// From the talk key to the listener hearing the first sound, for
-    /// each turn: the burst that starts with the key.
+    /// each turn, including the wait for the floor.
     first_heard: Vec<f64>,
     /// From a burst going into the microphone to its coming out of the
     /// speakers, for the bursts after a turn's first.
@@ -333,6 +336,31 @@ fn spread(values: &[f64]) -> (f64, f64, f64) {
 }
 
 impl Measured {
+    fn note_bursts(&mut self, presses: &[Instant], bursts: &[(bool, Instant)], heard: &[Instant]) {
+        for &(first, said) in bursts {
+            // Find the sound after it went in and before the next burst.
+            let Some(&at) = heard
+                .iter()
+                .find(|&&at| at > said && at < said + Duration::from_millis(990))
+            else {
+                self.lost += 1;
+                continue;
+            };
+            if first {
+                // The mic starts only after the grant. Match by time so a
+                // missing burst cannot shift every later turn by one.
+                let &press = presses
+                    .iter()
+                    .rev()
+                    .find(|&&p| p <= said)
+                    .expect("a press before microphone input");
+                self.first_heard.push(ms(press, at));
+            } else {
+                self.later.push(ms(said, at));
+            }
+        }
+    }
+
     fn line(&self, what: &str) -> String {
         let show = |values: &[f64]| {
             let (least, middle, most) = spread(values);
@@ -427,20 +455,27 @@ async fn measure(
     }
     measured.asked = kim.asked.lock().unwrap().clone();
     let bursts = kim.bursts.lock().unwrap().clone();
-    for (first, said) in &bursts {
-        // The first to come out after it went in, and before the next.
-        let out = heard
-            .iter()
-            .find(|at| **at > *said && **at < *said + Duration::from_millis(990));
-        match out {
-            Some(at) if *first => measured.first_heard.push(ms(*said, *at)),
-            Some(at) => measured.later.push(ms(*said, *at)),
-            None => measured.lost += 1,
-        }
-    }
+    measured.note_bursts(&pressed, &bursts, &heard);
     close(&mut kim.client).await;
     close(&mut sam.client).await;
     measured
+}
+
+#[test]
+fn first_sound_includes_the_floor_wait_even_after_a_lost_burst() {
+    let start = Instant::now();
+    let at = |n| start + Duration::from_millis(n);
+    let mut measured = Measured::default();
+    // The first turn was lost. On the next, a 70 ms grant wait is
+    // followed by 50 ms of audio delay. Later bursts need no grant.
+    measured.note_bursts(
+        &[start, at(2000)],
+        &[(true, at(70)), (true, at(2070)), (false, at(3070))],
+        &[at(2120), at(3120)],
+    );
+    assert_eq!(measured.lost, 1);
+    assert_eq!(measured.first_heard, [120.0]);
+    assert_eq!(measured.later, [50.0]);
 }
 
 /// The lengths a quality's packets come in: those no shorter than its
@@ -490,6 +525,7 @@ async fn left_to_the_app_a_voice_is_heard_soonest_on_a_good_connection() {
         measured.line("automatic quality and packets, this machine")
     );
     assert_eq!(measured.lost, 0, "{measured:?}");
+    assert_eq!(measured.first_heard.len(), 4, "{measured:?}");
     assert_eq!(measured.later.len(), 16, "{measured:?}");
     let (_, middle, most) = spread(&measured.later);
     assert!(middle < 160.0 && most < 500.0, "{measured:?}");
@@ -524,6 +560,7 @@ async fn a_voice_is_heard_soon_after_it_is_said() {
             ))
         );
         assert_eq!(measured.lost, 0, "{measured:?}");
+        assert_eq!(measured.first_heard.len(), 3, "{measured:?}");
         assert_eq!(measured.later.len(), 12, "{measured:?}");
         assert_eq!(
             measured.asked,
