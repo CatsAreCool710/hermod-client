@@ -216,6 +216,17 @@ async fn other_voices_are_lowered_or_silent_while_you_talk() {
     hermod_core::audio_settings::update(|s| s.duplex = Duplex::Half).unwrap();
     let before = kim.played().len();
     talk(&mut kim).await;
+    // The engine lets go of both together, as two calls to the speaker:
+    // wait for the second, which can land a moment after "duck off".
+    let start = tokio::time::Instant::now();
+    while !kim.played()[before..].iter().any(|p| p == "hush false") {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            &kim.played()[before..]
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let now: Vec<String> = kim.played()[before..]
         .iter()
         .filter(|p| p.starts_with("duck") || p.starts_with("hush"))
