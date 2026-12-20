@@ -3436,7 +3436,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Welcome messages this device set as an admin, by room, as their
     /// JSON. Each goes to the server sealed once it has taken rules that
     /// pin it, as it keeps no other.
-    welcome_waiting: HashMap<String, Vec<u8>>,
+    welcome_waiting: HashMap<String, PendingWelcome>,
     /// Only this conversation is heard, while set.
     solo: Option<Target>,
     inbox: Vec<InboxItem>,
@@ -3876,6 +3876,8 @@ struct Kept {
     /// server never took, such as dropping an invite link it refused, is
     /// lost, and the old copy comes back.
     edits: Vec<Edit>,
+    pending_rules: HashMap<String, moderation::PendingRules>,
+    pending_welcome: HashMap<String, PendingWelcome>,
     /// Retain cleanup tokens across reconnect, until the vault write
     /// containing their particular removal is acknowledged.
     contact_edits: HashMap<hermod_proto::binding::Id, (u64, usize)>,
@@ -3921,6 +3923,31 @@ struct Kept {
 }
 
 impl Kept {
+    fn rule_deadline(&self) -> Option<tokio::time::Instant> {
+        self.pending_rules
+            .values()
+            .filter_map(|p| p.deadline)
+            .chain(self.pending_welcome.values().map(|w| w.deadline))
+            .min()
+    }
+
+    fn expire_rules(&mut self, events: &mut (dyn FnMut(Event) + Send), final_end: bool) {
+        let now = tokio::time::Instant::now();
+        self.pending_welcome.retain(|_,w|{
+            if final_end||w.deadline<=now{
+                events(Event::Say("The connection ended before the welcome message was confirmed. Check the channel rules.".into()));
+                false
+            }else{true}
+        });
+        self.pending_rules.retain(|id,pending|{
+            if final_end||pending.deadline.is_some_and(|at|at<=now) {
+                self.pending_welcome.remove(id);
+                events(Event::Say("The connection ended before your channel changes were confirmed. Check the rules before trying again.".into()));
+                false
+            } else { true }
+        });
+    }
+
     fn new(login: &Login) -> Kept {
         Kept {
             // A saved device token is still good after a login with it; a
@@ -3941,6 +3968,8 @@ impl Kept {
             report_numbers: Vec::new(),
             auto_play_owed: false,
             edits: Vec::new(),
+            pending_rules: HashMap::new(),
+            pending_welcome: HashMap::new(),
             contact_edits: HashMap::new(),
             retire_edits: HashMap::new(),
             read_marks_edits: Vec::new(),
@@ -4107,6 +4136,7 @@ async fn offline<S: Speaker>(
     let until = tokio::time::Instant::now() + pause;
     loop {
         tokio::select! {
+            _ = sleep_until(kept.rule_deadline()) => kept.expire_rules(events,false),
             _ = tokio::time::sleep_until(until) => return None,
             command = commands.recv() => {
                 if let Some(reason) = offline_command(command, kept, speaker, events) {
@@ -4223,6 +4253,7 @@ pub async fn run<M: Mic, S: Speaker>(
             }
         }
     };
+    kept.expire_rules(events, true);
     tracing::info!("closed: {reason}");
     if kept.wipe
         && let Some(key_store) = &login.key_store
@@ -4312,6 +4343,7 @@ async fn run_kept<M: Mic, S: Speaker>(
                 tokio::pin!(connecting);
                 loop {
                     tokio::select! {
+                        _ = sleep_until(kept.rule_deadline()) => kept.expire_rules(events,false),
                         route = &mut connecting => break route,
                         command = commands.recv() => {
                             if let Some(reason) =
@@ -4512,6 +4544,14 @@ impl Came {
 }
 /// Most incoming turns followed at once; more are not heard.
 const MAX_INCOMING: usize = 16;
+
+/// The signed rule pins the hash first. Only an echo of our exact sealed
+/// copy proves the server took the message as well.
+struct PendingWelcome {
+    json: Vec<u8>,
+    sent: Option<(u64, Vec<u8>)>,
+    deadline: tokio::time::Instant,
+}
 
 /// Sleeps until `at`, or forever without one.
 async fn sleep_until(at: Option<tokio::time::Instant>) {
@@ -4904,6 +4944,8 @@ async fn session<M: Mic, S: Speaker>(
     // What the last connection had not saved yet.
     let edits = std::mem::take(&mut kept.edits);
     let read_marks_edits = std::mem::take(&mut kept.read_marks_edits);
+    let pending_rules = std::mem::take(&mut kept.pending_rules);
+    let welcome_waiting = std::mem::take(&mut kept.pending_welcome);
     let mut s = Session {
         kept,
         resumed,
@@ -5041,11 +5083,11 @@ async fn session<M: Mic, S: Speaker>(
         renew_at: tokio::time::Instant::now() + Duration::from_secs(60),
         renew_spread: Duration::from_secs(rand::random_range(0..24 * 3600)),
         moves: HashMap::new(),
-        pending_rules: HashMap::new(),
+        pending_rules,
         controls: Default::default(),
         staff_closure: None,
         owner_inbox: Vec::new(),
-        welcome_waiting: HashMap::new(),
+        welcome_waiting,
         solo: None,
         inbox: Vec::new(),
         invites: Vec::new(),
@@ -5184,6 +5226,7 @@ async fn session<M: Mic, S: Speaker>(
         s.command(setting).await?;
     }
     loop {
+        let rule_deadline=s.rule_deadline();
         let floor_deadline = s.floor_deadline();
         let slow_floor_at = s.slow_floor_at();
         let warn_at = s.warn_at;
@@ -5227,6 +5270,7 @@ async fn session<M: Mic, S: Speaker>(
 
             _ = sleep_until(receipts_at) => s.send_receipts(),
 
+            _ = sleep_until(rule_deadline) => { s.expire_rules(false);Vec::new() }
             _ = sleep_until(floor_deadline) => {
                 s.floor_timeout()
             }
@@ -5451,6 +5495,15 @@ async fn session<M: Mic, S: Speaker>(
     s.connection_gone();
     // However it ended, the changes to the lists and the read marks it
     // had not saved go to the next connection's.
+    if matches!(&ended, Ok(End::Final(_))) {
+        s.expire_rules(true);
+    } else {
+        for pending in s.pending_rules.values_mut() {
+            pending.connection_lost();
+        }
+        s.kept.pending_rules = std::mem::take(&mut s.pending_rules);
+        s.kept.pending_welcome = std::mem::take(&mut s.welcome_waiting);
+    }
     s.kept.edits = std::mem::take(&mut s.edits);
     s.kept.read_marks_edits = std::mem::take(&mut s.read_marks_edits);
     if let Some((_, at)) = &s.kept.told
@@ -8715,7 +8768,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.forget_audio(stream);
         }
         self.talks_in.remove(id);
-        self.welcome_waiting.remove(id);
+        if self.welcome_waiting.remove(id).is_some() {
+            self.say("The channel closed before the welcome message was confirmed.");
+        }
         self.incoming_text.forget(id);
         self.wait_announced.remove(id);
         self.cancel_press_in(id);
@@ -12277,7 +12332,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         changed: false,
                     });
                 }
-                out.extend(self.channel_state(&id, channel, talk_limit));
+                out.extend(self.opened_rules(&id, channel, talk_limit));
                 if let Some(r) = self
                     .rooms
                     .get(&id)
@@ -12349,15 +12404,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 packet_ms,
             } => self.limits_changed(&id, talk_limit, quality, packet_ms),
             RoomEvent::ChannelChanged {
+                edit,
                 room: id,
                 state,
                 talk_limit,
-            } => out.extend(self.rules_changed(&id, state, talk_limit)),
+            } => out.extend(self.rules_changed(&id, state, talk_limit, edit)),
             RoomEvent::RulesOutdated {
+                edit,
                 room: id,
                 state,
                 talk_limit,
-            } => out.extend(self.rules_outdated(&id, state, talk_limit)),
+            } => out.extend(self.rules_outdated(&id, state, talk_limit, edit)),
             RoomEvent::Passes {
                 room: id,
                 guests,
@@ -12549,6 +12606,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.room_end(&id, stream, tail, reason);
             }
             RoomEvent::Error {
+                edit,
                 press,
                 message,
                 room: id,
@@ -12556,11 +12614,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             } => {
                 let message = one_line(&message, MAX_SERVER_TEXT);
                 tracing::warn!("room request refused");
-                if let (Some(id), Some(edit @ ("set_admins" | "set_policy"))) =
-                    (&id, request.as_deref())
+                if let (
+                    Some(id),
+                    Some(request @ ("set_admins" | "set_policy" | "edit_unknown")),
+                    Some(edit),
+                ) = (&id, request.as_deref(), edit)
                 {
-                    self.say(message);
-                    out.extend(self.rules_refused(id, edit));
+                    let message = if request == "edit_unknown" {
+                        "The server could not confirm that change. Check the channel rules before trying again.".to_string()
+                    } else {
+                        message
+                    };
+                    out.extend(self.rules_refused(id, request, edit, message));
                     return out;
                 }
                 if let (Some(id), Some("create_ticket")) = (&id, request.as_deref()) {

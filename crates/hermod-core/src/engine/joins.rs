@@ -449,7 +449,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return Vec::new();
         };
-        self.pending_rules.remove(id);
+        self.cancel_rules(id);
         self.room_gone(id);
         if let Some(r) = self.rooms.get_mut(id) {
             r.opened = false;

@@ -346,7 +346,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         // Its rules first; then, once they are taken, the invitations, so
         // those invited join a channel with its welcome in place.
-        if self.pending_rules.contains_key(id) {
+        if self.pending_rules.contains_key(id) || self.welcome_waiting.contains_key(id) {
             return Vec::new();
         }
         let Some(mut setup) = self.channel_setup.remove(&key) else {
@@ -800,11 +800,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// server keeps no message its rules do not pin.
     pub(super) fn set_welcome(&mut self, channel: &str, id: &str, text: String) -> Vec<Out> {
         let text = one_line(&text, hermod_proto::MAX_WELCOME_CHARS);
+        if self.welcome_waiting.contains_key(id) {
+            self.say(format!("Still waiting for the previous welcome message in {channel}. Try again once it is confirmed."));
+            return Vec::new();
+        }
         if text.is_empty() {
-            self.say(format!("{channel} has no welcome message now."));
-            let _ = self.history.set_welcome(id, None);
-            self.welcome_waiting.remove(id);
-            return self.publish(id, RuleChange::Welcome(None));
+            let words = format!("{channel} has no welcome message now.");
+
+            return self.publish_edit(id, RuleChange::Welcome(None), Some(words), false);
         }
         let note = WelcomeNote {
             text: text.clone(),
@@ -827,30 +830,42 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let hash = sha2::Sha256::digest(&json).to_vec();
-        self.say(format!("People joining {channel} are now told: {text}"));
-        self.welcome_waiting.insert(id.to_string(), json);
-        self.publish(id, RuleChange::Welcome(Some(hash)))
+        self.say(format!("Welcome message pending for {channel}."));
+        self.welcome_waiting.insert(
+            id.to_string(),
+            super::PendingWelcome {
+                json,
+                sent: None,
+                deadline: tokio::time::Instant::now() + std::time::Duration::from_secs(30),
+            },
+        );
+        self.publish_edit(id, RuleChange::Welcome(Some(hash)), None, false)
     }
 
     /// Sends the welcome message this device set as an admin, sealed, once
     /// the server has taken rules that pin it. Dropped if the rules now
     /// pin another, or none.
     pub(super) fn send_waiting_welcome(&mut self, id: &str) -> Vec<Out> {
-        let Some(json) = self.welcome_waiting.get(id) else {
+        let Some(waiting) = self.welcome_waiting.get(id) else {
             return Vec::new();
         };
+        let json = &waiting.json;
         let hash = sha2::Sha256::digest(json).to_vec();
         let pinned = self.channel_rules(id).and_then(|rules| rules.welcome);
         if pinned != Some(hash) {
             if !self.pending_rules.contains_key(id) {
                 // Rules that pin it are no longer on their way.
                 self.welcome_waiting.remove(id);
+                self.say("The rules no longer match your welcome message. Check the channel and try again.");
             }
             return Vec::new();
         }
         // A policy receipt can arrive before the group's matching revision.
         // Keep the pinned bytes until this device can seal them itself.
-        if !self.room_clean(id) || self.pending_rules.get(id).is_some_and(|p| p.is_busy()) {
+        if waiting.sent.is_some()
+            || !self.room_clean(id)
+            || self.pending_rules.get(id).is_some_and(|p| p.is_busy())
+        {
             return Vec::new();
         }
         let (Ok((epoch, data)), Some(admin)) = (
@@ -859,10 +874,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         ) else {
             return Vec::new();
         };
-        if let Some(json) = self.welcome_waiting.remove(id)
-            && let Err(e) = self.history.set_welcome(id, Some(&json))
-        {
-            tracing::warn!("keeping a welcome message: {e:#}");
+        if let Some(w) = self.welcome_waiting.get_mut(id) {
+            w.sent = Some((epoch, data.clone()));
         }
         // A refusal of the admin's own change needs to be heard.
         if let Some(r) = self.rooms.get_mut(id) {
@@ -880,6 +893,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// The server keeps a few, and sends each: any may be stale, or not
     /// the message the rules pin.
     pub(super) fn welcome_copy(&mut self, id: &str, epoch: u64, data: Vec<u8>) -> Vec<Out> {
+        if let Some(w) = self.welcome_waiting.get(id)
+            && w.sent
+                .as_ref()
+                .is_some_and(|(e, d)| *e == epoch && *d == data)
+            && self.channel_rules(id).and_then(|p| p.welcome).as_deref()
+                == Some(sha2::Sha256::digest(&w.json).as_slice())
+            && let Ok(note) = serde_json::from_slice::<WelcomeNote>(&w.json)
+            && let Some(super::Target::Channel(name)) = self.conversation_of(id)
+        {
+            let _ = self.history.set_welcome(id, Some(&w.json));
+            self.welcome_waiting.remove(id);
+            self.say(format!(
+                "People joining {name} are now told: {}",
+                one_line(&note.text, hermod_proto::MAX_WELCOME_CHARS)
+            ));
+        }
         if let Some(r) = self.rooms.get_mut(id)
             && !r.welcome.iter().any(|(e, d)| *e == epoch && *d == data)
         {
@@ -888,7 +917,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             r.welcome.sort_by_key(|c| std::cmp::Reverse(c.0));
             r.welcome.truncate(MOST_WELCOME_COPIES);
         }
-        self.check_welcome(id)
+        let mut out = self.check_welcome(id);
+        out.extend(self.set_up_channel(id));
+        out
     }
 
     /// The welcome message the rules pin, as kept here, if any.

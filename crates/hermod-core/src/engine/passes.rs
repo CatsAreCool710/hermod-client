@@ -514,7 +514,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return;
         };
-        self.pending_rules.remove(id);
+        self.cancel_rules(id);
         self.room_gone(id);
         if let Some(r) = self.rooms.get_mut(id) {
             r.opened = false;
@@ -585,10 +585,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 ));
                 return Vec::new();
             }
-            self.say(format!(
+            let words = format!(
                 "{name} is now a Listener in {channel}: they hear and read there, and cannot talk, write or react."
-            ));
-            return self.publish(id, RuleChange::Listener(address, true));
+            );
+            return self.publish_edit(id, RuleChange::Listener(address, true), Some(words), false);
         }
         if !listed && !by_ticket {
             self.say(format!("{name} is not a Listener in {channel}."));
@@ -620,15 +620,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 action,
             }));
         }
-        self.say(format!(
+        let mut words = Some(format!(
             "{name} is a full member of {channel} again: they can talk, write and react there."
         ));
         if listed {
-            out.extend(self.publish(id, RuleChange::Listener(address.clone(), false)));
+            out.extend(self.publish_edit(
+                id,
+                RuleChange::Listener(address.clone(), false),
+                if by_ticket { None } else { words.take() },
+                false,
+            ));
         }
         if by_ticket {
             let since = self.sign_time();
-            out.extend(self.publish(id, RuleChange::Kept(address, since)));
+            out.extend(self.publish_edit(id, RuleChange::Kept(address, since), words, false));
         }
         out
     }
@@ -649,9 +654,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say("Still connecting for conversations. Try again in a moment.");
             return Vec::new();
         };
-        self.say(format!(
-            "{name} is now a member of {channel}: their guest pass no longer ends."
-        ));
+        let words =
+            format!("{name} is now a member of {channel}: their guest pass no longer ends.");
         let mut out = vec![room(RoomRequest::KeepGuest {
             room: id.to_string(),
             action,
@@ -660,7 +664,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // signed for the pass takes them out of no device's group
         // afterwards, whatever a server says.
         let since = self.sign_time();
-        out.extend(self.publish(id, RuleChange::Kept(address, since)));
+        out.extend(self.publish_edit(id, RuleChange::Kept(address, since), Some(words), false));
         out
     }
 

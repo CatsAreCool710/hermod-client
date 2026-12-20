@@ -2157,7 +2157,7 @@ async fn rogue_connection(
                                 RoomEvent::ListenOnly { room: room.clone(), press: Some(old) },
                                 RoomEvent::Error {
                                     room: Some(room.clone()),
-                                    press: Some(old),
+                                    edit:None,press: Some(old),
                                     request: Some("talk_start".into()),
                                     message: "old refusal".into()
                                 },

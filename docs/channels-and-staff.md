@@ -237,6 +237,15 @@ later cannot turn on the microphone.
 
 ## Channel staff
 
+A ban, a staff change or an edit to the rules is pending until your
+device sees the matching signed change accepted by the channel's server.
+If the connection drops, Hermod checks the channel when it reopens.
+After 30 seconds without confirmation, or if you log out first, it
+tells you which changes could not be confirmed. Check the staff and rules
+before trying again. A private channel changes its key for a ban only
+after the ban is confirmed. A welcome message waits for both the signed
+rule and the server’s copy of the encrypted message.
+
 A channel's staff have three levels: **Owner**, **Admin** and
 **Moderator**. Each level can do everything the one below it can.
 Nobody kicks or bans someone at their own level or above. An Owner can

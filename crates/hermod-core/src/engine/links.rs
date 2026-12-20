@@ -683,7 +683,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         {
             return Vec::new();
         }
-        self.pending_rules.remove(id);
+        self.cancel_rules(id);
         self.room_gone(id);
         if let Some(r) = self.rooms.get_mut(id) {
             r.opened = false;

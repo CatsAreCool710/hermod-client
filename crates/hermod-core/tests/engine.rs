@@ -1669,21 +1669,38 @@ async fn invite_only_channels_and_their_sealed_welcome() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_welcome_set_right_after_another_rule_reaches_the_members() {
     let server = start_server_for_public_creation().await;
-    let mut kim = Client::logged_in(&server, "Kim").await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
     let mut sam = Client::logged_in(&server, "Sam").await;
-    share_channel(&mut kim, &mut sam, "Lobby").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let held = hub.hold_next("Kim", |e| {
+        matches!(e, hermod_proto::RoomEvent::Welcome { .. })
+    });
     let rule = |what| Command::Moderate {
         channel: "Lobby".into(),
         what,
     };
     kim.send(rule(Moderate::TalkLimit(7)));
     kim.send(rule(Moderate::Welcome("Be kind.".into())));
-    kim.wait_say("People joining Lobby are now told: Be kind.")
-        .await;
+    let accepted = tokio::time::timeout(WAIT, held).await.unwrap().unwrap();
+    let too_soon =
+        |e: &Event| matches!(e,Event::Say(t) if t.contains("People joining Lobby are now told"));
+    kim.wait(|e| {
+        assert!(!too_soon(e));
+        matches!(e,Event::Say(t) if t.contains("Talk time limit in Lobby is now 7 seconds."))
+    })
+    .await;
     sam.wait_say("Talk time limit in Lobby is now 7 seconds.")
         .await;
     sam.wait_say("Welcome to Lobby: Be kind.").await;
-    kim.wait_say("Talk time limit in Lobby is now 7 seconds.")
+    kim.send(Command::History(lobby));
+    kim.wait(|e| {
+        assert!(!too_soon(e));
+        matches!(e, Event::History { .. })
+    })
+    .await;
+    hub.tell("Kim", accepted);
+    kim.wait_say("People joining Lobby are now told: Be kind.")
         .await;
     // Her own app shows the message too, and never said the server
     // refused it.
@@ -2214,8 +2231,52 @@ async fn showing_rules_waits_for_our_own_change_of_staff() {
     assert!(!rules.contains("Admins:"), "{rules}");
 }
 
-/// A refusal ends the wait for that edit, including the local preview
-/// of its policy. An unrelated refusal must not do either.
+/// A lost confirmation is reconciled against the signed state after reconnect.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_edit_waits_for_its_signed_confirmation_across_reconnect() {
+    use hermod_proto::RoomEvent;
+    let mut server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let directory = tempfile::tempdir().unwrap();
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &directory.path().join("kim.db")).await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let held = hub.hold_next("Kim", |e| matches!(e, RoomEvent::ChannelChanged { .. }));
+    kim.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::Reports(false),
+    });
+    let mut changed = tokio::time::timeout(WAIT, held).await.unwrap().unwrap();
+    // The right policy with a different reply ID cannot finish this request.
+    let RoomEvent::ChannelChanged { ref mut edit, .. } = changed else {
+        unreachable!()
+    };
+    *edit = Some(hermod_proto::binding::Id::fresh());
+    hub.tell("Kim", changed);
+    kim.send(Command::History(lobby));
+    let success =
+        |e: &Event| matches!(e,Event::Say(s) if s.contains("Lobby no longer takes reports"));
+    let pending = std::cell::Cell::new(false);
+    kim.wait(|e| {
+        assert!(!success(e), "announced an unconfirmed edit");
+        if matches!(e,Event::Say(s) if s.contains("Change pending for Lobby")) {
+            pending.set(true);
+        }
+        matches!(e, Event::History { .. })
+    })
+    .await;
+    assert!(pending.get());
+    server.kill();
+    kim.wait(|e| {
+        assert!(!success(e));
+        *e == Event::Reconnecting
+    })
+    .await;
+    server.start_again().await;
+    kim.wait(success).await;
+}
+
+/// A refusal ends the wait for that edit. An unrelated refusal must not.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_rule_change_releases_only_its_own_summary() {
     use hermod_proto::RoomEvent;
@@ -2231,30 +2292,40 @@ async fn a_refused_rule_change_releases_only_its_own_summary() {
 
     let changed = hub.hold_next("Kim", |e| matches!(e, RoomEvent::ChannelChanged { .. }));
     kim.send(moderate(Moderate::Reports(false)));
-    let RoomEvent::ChannelChanged { room, .. } =
-        tokio::time::timeout(WAIT, changed).await.unwrap().unwrap()
+    let RoomEvent::ChannelChanged {
+        room,
+        edit: Some(edit),
+        ..
+    } = tokio::time::timeout(WAIT, changed).await.unwrap().unwrap()
     else {
         unreachable!()
     };
     kim.send(moderate(Moderate::Show));
     kim.wait_say("Waiting for the server to confirm your changes to Lobby.")
         .await;
-    let refuse = |action: &str, message: &str| {
+    let refuse = |action: &str, edit, message: &str| {
         hub.tell(
             "Kim",
             RoomEvent::Error {
                 room: Some(room.clone()),
                 request: Some(action.into()),
+                edit: Some(edit),
                 press: None,
                 message: message.into(),
             },
         );
     };
-    refuse("set_admins", "Staff change refused.");
-    refuse("set_policy", "Rule change refused.");
+    refuse("set_admins", edit, "Staff change refused.");
+    refuse(
+        "set_policy",
+        hermod_proto::binding::Id::fresh(),
+        "Another edit was refused.",
+    );
+    refuse("set_policy", edit, "Rule change refused.");
     let summary = |e: &Event| matches!(e, Event::Say(t) if t.starts_with("Lobby: Owners:"));
     kim.wait(|e| {
         assert!(!summary(e), "unrelated refusal answered Show");
+        assert!(!matches!(e,Event::Say(line) if line=="Another edit was refused."));
         matches!(e, Event::Say(t) if t == "Rule change refused.")
     })
     .await;
@@ -10335,6 +10406,7 @@ async fn a_download_finished_during_live_talk_can_be_stopped_before_it_plays() {
     hub.tell(
         "Sam",
         RoomEvent::Error {
+            edit: None,
             room: None,
             request: None,
             press: None,

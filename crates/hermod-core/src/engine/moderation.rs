@@ -377,7 +377,8 @@ const MAX_RULE_RETRIES: u32 = 3;
 /// built on rules another admin has already replaced.
 #[derive(Debug, Default)]
 pub(super) struct PendingRules {
-    pub(super) changes: Vec<RuleChange>,
+    pub(super) deadline: Option<tokio::time::Instant>,
+    changes: Vec<QueuedRule>,
     sent: Option<SentRules>,
     retries: u32,
     /// Say the summary once our edits settle, including any retry.
@@ -385,8 +386,20 @@ pub(super) struct PendingRules {
 }
 
 #[derive(Debug)]
+struct QueuedRule {
+    change: RuleChange,
+    words: Option<String>,
+    rekey: bool,
+}
+
+#[derive(Debug)]
 struct SentRules {
-    policy: Vec<u8>,
+    /// Only a lost connection can substitute an Opened state for the
+    /// original receipt. Ordinary refreshes race replies on this session.
+    previous_connection: bool,
+    edit: hermod_proto::binding::Id,
+    policy: hermod_proto::moderation::SignedPolicy,
+    staff: Option<hermod_proto::moderation::SignedRoster>,
     count: usize,
     request: &'static str,
     /// The checked rules before this edit, for conflicts or refusal.
@@ -394,6 +407,12 @@ struct SentRules {
 }
 
 impl PendingRules {
+    pub(super) fn connection_lost(&mut self) {
+        if let Some(sent) = &mut self.sent {
+            sent.previous_connection = true;
+        }
+    }
+
     /// Changes are waiting or on their way.
     pub(super) fn is_busy(&self) -> bool {
         self.sent.is_some() || !self.changes.is_empty()
@@ -872,7 +891,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         // A channel we made, with no rules yet: its first ones.
         if first_rules && self.acting_admin(id).is_some() {
-            out.extend(self.publish(id, RuleChange::Start));
+            out.extend(self.publish_edit(id, RuleChange::Start, None, false));
         }
         // A channel just made: how it was asked to start.
         out.extend(self.set_up_channel(id));
@@ -890,14 +909,73 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         out
     }
 
+    /// A channel that cannot reopen cannot reconcile our edits.
+    pub(super) fn cancel_rules(&mut self, id: &str) {
+        if self.pending_rules.remove(id).is_some_and(|p| p.is_busy()) {
+            self.welcome_waiting.remove(id);
+            self.say("The channel closed before your changes were confirmed. Check the rules before trying again.");
+        }
+    }
+
+    pub(super) fn rule_deadline(&self) -> Option<tokio::time::Instant> {
+        self.pending_rules
+            .values()
+            .filter_map(|p| p.deadline)
+            .chain(self.welcome_waiting.values().map(|w| w.deadline))
+            .min()
+    }
+
+    pub(super) fn expire_rules(&mut self, all: bool) {
+        let now = tokio::time::Instant::now();
+        let messages: Vec<_> = self
+            .welcome_waiting
+            .iter()
+            .filter(|(_, w)| all || w.deadline <= now)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in messages {
+            self.welcome_waiting.remove(&id);
+            self.say("Could not confirm the welcome message. Check the channel and try again.");
+        }
+        let expired: Vec<_> = self
+            .pending_rules
+            .iter()
+            .filter(|(_, p)| all || p.deadline.is_some_and(|t| t <= now))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in expired {
+            let who = match self.conversation_of(&id) {
+                Some(Target::Channel(n)) => n,
+                _ => "the channel".into(),
+            };
+            self.say(format!("Could not confirm your changes to {who}. Check its rules before trying again. Any changes still queued were canceled."));
+            self.welcome_waiting.remove(&id);
+            self.finish_rules(&id);
+        }
+    }
+
     /// Changes the rules of a channel this device is an admin of: sends
     /// them now, or once the change before it is taken.
-    pub(super) fn publish(&mut self, id: &str, change: RuleChange) -> Vec<Out> {
-        self.pending_rules
-            .entry(id.to_string())
-            .or_default()
-            .changes
-            .push(change);
+    pub(super) fn publish_edit(
+        &mut self,
+        id: &str,
+        change: RuleChange,
+        words: Option<String>,
+        rekey: bool,
+    ) -> Vec<Out> {
+        let pending = self.pending_rules.entry(id.to_string()).or_default();
+        let announce = words.is_some();
+        pending.changes.push(QueuedRule {
+            change,
+            words,
+            rekey,
+        });
+        pending.deadline.get_or_insert_with(|| {
+            tokio::time::Instant::now() + std::time::Duration::from_secs(30)
+        });
+        if announce && let Some(Target::Channel(name)) = self.conversation_of(id) {
+            self.say(format!("Change pending for {name}."));
+        }
         self.send_rules(id)
     }
 
@@ -914,6 +992,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Some(Target::Channel(name)) if self.my_level(&name) >= Some(Level::Admin) => name,
             _ => {
                 // No longer an admin, or no longer in the channel.
+                if self.pending_rules.get(id).is_some_and(|p| p.is_busy()) {
+                    self.say(
+                        "You can no longer change these rules. Check which changes were applied.",
+                    );
+                }
                 self.finish_rules(id);
                 return Vec::new();
             }
@@ -952,20 +1035,29 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         rules.private = private;
         rules.local_to = local_to;
         let mut admins = before.clone();
-        for change in &pending.changes {
+        for QueuedRule { change, .. } in &pending.changes {
             change.apply(&mut rules, &mut admins);
         }
         // A channel is never left without an owner.
         if !admins.iter().any(|a| a.level == Level::Owner)
             || admins.len() > hermod_proto::moderation::MAX_ADMINS
         {
-            admins = before.clone();
+            self.say(format!(
+                "Could not apply these changes to {name}. Check the staff list and try again."
+            ));
+            self.finish_rules(id);
+            return Vec::new();
         }
         let same_staff = admins == before;
         rules.roster = if same_staff { roster } else { next.index };
         let policy = secret.sign_policy(&rules);
+        let edit = hermod_proto::binding::Id::fresh();
+        let staff = (!same_staff).then(|| secret.sign_roster(&next.roster(admins)));
         pending.sent = Some(SentRules {
-            policy: policy.policy.clone(),
+            previous_connection: false,
+            edit,
+            staff: staff.clone(),
+            policy: policy.clone(),
             count: pending.changes.len(),
             request: if same_staff {
                 "set_policy"
@@ -974,23 +1066,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             },
             base,
         });
-        let request = if same_staff {
-            RoomRequest::SetPolicy {
-                room: id.to_string(),
+        let request = match staff {
+            Some(roster) => RoomRequest::SetAdmins {
+                room: id.into(),
+                edit,
+                roster,
                 policy,
-            }
-        } else {
-            RoomRequest::SetAdmins {
-                room: id.to_string(),
-                roster: secret.sign_roster(&next.roster(admins)),
+            },
+            None => RoomRequest::SetPolicy {
+                room: id.into(),
+                edit,
                 policy,
-            }
+            },
         };
-        if let Some(info) = self.rooms.get_mut(id).and_then(|r| r.channel.as_mut())
-            && rules.roster == roster
-        {
-            info.rules = Some(rules);
-        }
         vec![room(request)]
     }
 
@@ -1001,29 +1089,93 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         id: &str,
         state: ChannelState,
         talk_limit: u32,
+        edit: Option<hermod_proto::binding::Id>,
     ) -> Vec<Out> {
-        let taken = state.policy.as_ref().map(|p| p.policy.clone());
-        let mut out = self.channel_state(id, Some(state), talk_limit);
-        if let Some(pending) = self.pending_rules.get_mut(id)
-            && let Some(sent) = &pending.sent
-            && taken.as_ref() == Some(&sent.policy)
+        // An id correlates replies. Only the exact checked state can
+        // confirm a change, including a reconnect that missed the reply.
+        let sent = self.pending_rules.get(id).and_then(|p| p.sent.as_ref());
+        let matching = sent.is_some_and(|s| {
+            Some(s.edit) == edit
+                && state.policy.as_ref() == Some(&s.policy)
+                && s.staff
+                    .as_ref()
+                    .is_none_or(|r| state.rosters.last() == Some(r))
+        });
+        let checked = matching
+            && self.rooms.get(id).is_some_and(|r| {
+                let Target::Channel(name) = &r.conversation else {
+                    return false;
+                };
+                let key = hermod_proto::channel_key(name);
+                self.vault.channel_rosters.get(&key).is_some_and(|t| {
+                    let host = r.hub.as_deref().unwrap_or(&self.domain);
+                    state
+                        .admins_at(Some(&t.pin), host, self.private_room(id))
+                        .is_some()
+                        && state.rules_for(id, Some(&t.pin)).is_some_and(|p| {
+                            self.vault
+                                .rules_versions
+                                .get(&key)
+                                .is_none_or(|v| *v <= p.version)
+                        })
+                })
+            });
+        let mut rekey = false;
+        if checked
+            && let Some(pending) = self.pending_rules.get_mut(id)
+            && let Some(sent) = pending.sent.take()
         {
-            pending.changes.drain(..sent.count);
-            pending.sent = None;
+            let words: Vec<_> = pending
+                .changes
+                .drain(..sent.count)
+                .filter_map(|q| {
+                    rekey |= q.rekey;
+                    q.words
+                })
+                .collect();
             pending.retries = 0;
-            if pending.changes.is_empty() {
-                self.finish_rules(id);
-                // A new channel's invitations wait for its rules.
-                out.extend(self.set_up_channel(id));
-            } else {
-                out.extend(self.send_rules(id));
+            for line in words {
+                self.say(line);
             }
+        }
+        let mut out = self.channel_state(id, Some(state), talk_limit);
+        if rekey
+            && let Some(Target::Channel(name)) = self.conversation_of(id)
+            && self.is_private(&name)
+        {
+            out.extend(self.start_move(id, &name));
+        }
+        if checked && self.pending_rules.get(id).is_some_and(|p| !p.is_busy()) {
+            self.finish_rules(id);
+            out.extend(self.set_up_channel(id));
         }
         // Only the host applies the accepted policy to occupied devices.
         out.extend(self.send_waiting_welcome(id));
         // A move waiting for the rules to settle, such as after a ban, can
         // go once they have.
         out.extend(self.try_move(id));
+        out
+    }
+
+    /// Reconcile a lost reply against the newly opened state. Never
+    /// repeat an unconfirmed edit on top of a different policy.
+    pub(super) fn opened_rules(
+        &mut self,
+        id: &str,
+        state: Option<ChannelState>,
+        limit: u32,
+    ) -> Vec<Out> {
+        let Some(edit) = self
+            .pending_rules
+            .get(id)
+            .and_then(|p| p.sent.as_ref())
+            .filter(|s| s.previous_connection)
+            .map(|s| s.edit)
+        else {
+            return self.channel_state(id, state, limit);
+        };
+        let mut out = self.rules_changed(id, state.unwrap_or_default(), limit, Some(edit));
+        out.extend(self.rules_refused(id,"edit_unknown",edit,"The connection ended before the change was confirmed. Check the channel rules and try again if needed.".into()));
         out
     }
 
@@ -1039,24 +1191,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Only a refusal for the edit in flight ends its wait. Keep any
     /// newer rules received while the edit was on its way.
-    pub(super) fn rules_refused(&mut self, id: &str, request: &str) -> Vec<Out> {
+    pub(super) fn rules_refused(
+        &mut self,
+        id: &str,
+        request: &str,
+        edit: hermod_proto::binding::Id,
+        message: String,
+    ) -> Vec<Out> {
         let Some(pending) = self.pending_rules.get_mut(id) else {
-            return Vec::new();
+            return vec![];
         };
-        let Some(sent) = pending.sent.take_if(|s| s.request == request) else {
-            return Vec::new();
+        let Some(sent) = pending
+            .sent
+            .take_if(|s| s.edit == edit && (s.request == request || request == "edit_unknown"))
+        else {
+            return vec![];
         };
-        // A policy alone is applied locally as soon as it is sent.
-        if request == "set_policy"
-            && let Some(info) = self.rooms.get_mut(id).and_then(|r| r.channel.as_mut())
-            && let Some(rules) = &info.rules
-            && serde_json::to_vec(rules).is_ok_and(|bytes| bytes == sent.policy)
-        {
-            info.rules = sent.base;
-        }
         pending.changes.drain(..sent.count);
         pending.retries = 0;
-        if pending.changes.is_empty() {
+        let done = pending.changes.is_empty();
+        self.say(message);
+        if done {
+            self.welcome_waiting.remove(id);
             self.finish_rules(id);
             Vec::new()
         } else {
@@ -1072,11 +1228,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         id: &str,
         state: ChannelState,
         talk_limit: u32,
+        edit: hermod_proto::binding::Id,
     ) -> Vec<Out> {
-        // What this device sent never happened: forget it, so the
-        // channel's rules are taken even if their version is no higher.
-        if let Some(info) = self.rooms.get_mut(id).and_then(|r| r.channel.as_mut()) {
-            info.rules = None;
+        if self
+            .pending_rules
+            .get(id)
+            .and_then(|p| p.sent.as_ref())
+            .is_none_or(|s| s.edit != edit)
+        {
+            return vec![];
         }
         let mut out = self.channel_state(id, Some(state), talk_limit);
         let newest = self.channel_rules(id);
@@ -1090,11 +1250,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let (Some(sent), Some(newest)) = (pending.sent.take(), &newest) {
             let base = sent.base.unwrap_or_default();
             let changes = std::mem::take(&mut pending.changes);
-            for (i, change) in changes.into_iter().enumerate() {
-                if i < sent.count && change.moved_under(&base, newest) {
-                    lost.push(change);
+            for (i, q) in changes.into_iter().enumerate() {
+                if i < sent.count && q.change.moved_under(&base, newest) {
+                    lost.push(q.change);
                 } else {
-                    pending.changes.push(change);
+                    pending.changes.push(q);
                 }
             }
         }
@@ -1141,7 +1301,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return Vec::new();
         };
-        self.pending_rules.remove(id);
+        self.cancel_rules(id);
         self.room_gone(id);
         if let Some(r) = self.rooms.get_mut(id) {
             r.opened = false;
@@ -1183,7 +1343,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .channel_rules(id)
             .is_some_and(|p| !p.allows(&self.address))
             || state.is_some_and(|state| self.rules_ban_us(id, &name, &state));
-        self.pending_rules.remove(id);
+        self.cancel_rules(id);
         self.room_gone(id);
         if !signed {
             if let Some(r) = self.rooms.get_mut(id) {
@@ -1248,7 +1408,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return;
         };
         r.opened = false;
-        self.pending_rules.remove(id);
+        self.cancel_rules(id);
         self.room_gone(id);
         let server = super::one_line(server, 253).to_lowercase();
         let now = std::time::Instant::now();
@@ -1269,7 +1429,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return;
         };
-        self.pending_rules.remove(id);
+        self.cancel_rules(id);
         self.room_gone(id);
         if let Some(r) = self.rooms.get_mut(id) {
             r.opened = false;
@@ -1293,7 +1453,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return;
         };
-        self.pending_rules.remove(id);
+        self.cancel_rules(id);
         self.room_gone(id);
         if let Some(r) = self.rooms.get_mut(id) {
             r.opened = false;
@@ -1320,7 +1480,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         if what == Moderate::Show {
             if let Some(pending) = self.pending_rules.get_mut(&id)
-                && pending.sent.is_some()
+                && pending.is_busy()
             {
                 pending.show = true;
                 self.say(format!(
@@ -1372,12 +1532,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         match what {
             Moderate::Show => unreachable!(),
             Moderate::TalkLimit(seconds) => {
-                self.say(if seconds == 0 {
+                let words = if seconds == 0 {
                     format!("{channel} now uses the server's talk time limit.")
                 } else {
                     format!("Talk time limit in {channel}: {seconds} seconds.")
-                });
-                self.publish(&id, RuleChange::TalkLimit(seconds))
+                };
+                self.publish_edit(&id, RuleChange::TalkLimit(seconds), Some(words), false)
             }
             Moderate::Kick(name) | Moderate::KickRekey(name) | Moderate::Ban(name)
                 if self.contact_address(&name) == me =>
@@ -1477,27 +1637,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let address = self.contact_address(&name);
                 // The signed policy already covers every device. A separate
                 // kick would compete with the same ban at the next revision.
-                let mut out = self.publish(&id, RuleChange::Ban(address));
-                out.extend(self.tidy(&id));
-                if self.is_private(channel) {
-                    // They may still hold the key: the channel moves on.
-                    self.say(format!(
-                        "Banned {name} from {channel}. The channel's key changes, so they cannot rejoin with the old key or a link."
-                    ));
-                    out.extend(self.start_move(&id, channel));
+                let private = self.is_private(channel);
+                let tail = if private {
+                    " The channel's key changes, so they cannot rejoin with the old key or a link."
                 } else {
-                    self.say(format!("Banned {name} from {channel}."));
-                }
-                out
+                    ""
+                };
+                let words = format!("Banned {name} from {channel}.{tail}");
+
+                self.publish_edit(&id, RuleChange::Ban(address), Some(words), private)
             }
             Moderate::Listener(name, on) => self.set_listener(channel, &id, &name, on),
             Moderate::KeepGuest(name) => self.keep_guest(channel, &id, &name),
             Moderate::Unban(name) => {
                 let address = self.contact_address(&name);
-                self.say(format!(
-                    "Unbanned {name} from {channel}: they can join again."
-                ));
-                self.publish(&id, RuleChange::Unban(address))
+                let words = format!("Unbanned {name} from {channel}: they can join again.");
+                self.publish_edit(&id, RuleChange::Unban(address), Some(words), false)
             }
             // Nobody on another server is on the staff of a channel that
             // is on this server only: they could not open it.
@@ -1520,26 +1675,26 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             Moderate::Close => self.close_everyone(&id),
             Moderate::History(retention) => {
-                self.say(format!(
+                let words = format!(
                     "{channel} now keeps {}.",
                     super::describe_retention(&retention)
-                ));
-                self.publish(&id, RuleChange::History(retention))
+                );
+                self.publish_edit(&id, RuleChange::History(retention), Some(words), false)
             }
             Moderate::NewcomerHistory(n) => {
-                self.say(format!(
+                let words = format!(
                     "People who join {channel} {}.",
                     super::handoff::newcomer_words(n)
-                ));
-                self.publish(&id, RuleChange::NewcomerHistory(n))
+                );
+                self.publish_edit(&id, RuleChange::NewcomerHistory(n), Some(words), false)
             }
             Moderate::GuestHistory(on) => {
-                self.say(if on {
+                let words = if on {
                     format!("Guests in {channel} get the history other newcomers get.")
                 } else {
                     format!("Guests in {channel} get no history from before they joined.")
-                });
-                self.publish(&id, RuleChange::GuestHistory(on))
+                };
+                self.publish_edit(&id, RuleChange::GuestHistory(on), Some(words), false)
             }
             Moderate::Quality(Some(range)) if range.highest > self.most_quality(&id) => {
                 let server = match self.rooms.get(&id).and_then(|r| r.hub.clone()) {
@@ -1553,22 +1708,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Vec::new()
             }
             Moderate::Quality(range) => {
-                self.say(format!(
+                let words = format!(
                     "Setting voice in {channel} to {}.",
                     super::describe_quality_range(range)
-                ));
-                self.publish(&id, RuleChange::Quality(range))
+                );
+                self.publish_edit(&id, RuleChange::Quality(range), Some(words), false)
             }
             Moderate::Welcome(text) => self.set_welcome(channel, &id, text),
             Moderate::Reports(taken) => {
-                self.say(if taken {
+                let words = if taken {
                     format!("Members of {channel} can send reports to its Admins.")
                 } else {
                     format!(
                         "{channel} no longer takes reports to its Admins. Members can still report to their own server."
                     )
-                });
-                self.publish(&id, RuleChange::Reports(taken))
+                };
+                self.publish_edit(&id, RuleChange::Reports(taken), Some(words), false)
             }
             Moderate::MemberInvites(_) if !self.is_private(channel) => {
                 self.say(format!(
@@ -1577,14 +1732,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Vec::new()
             }
             Moderate::MemberInvites(may) => {
-                self.say(if may {
+                let words = if may {
                     format!("Members of {channel} can invite people to it.")
                 } else {
                     format!(
                         "Only the staff of {channel} can invite people to it now. Invite links that members made before keep working until they end or are revoked."
                     )
-                });
-                self.publish(&id, RuleChange::MemberInvites(may))
+                };
+                self.publish_edit(&id, RuleChange::MemberInvites(may), Some(words), false)
             }
             Moderate::List { .. } | Moderate::Unlist | Moderate::JoinRequests(_)
                 if !self.is_private(channel) =>
@@ -1597,16 +1752,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Moderate::List { description } => self.list_channel(channel, &id, description),
             Moderate::Unlist => self.unlist_channel(channel, &id),
             Moderate::JoinRequests(taken) => {
-                self.say(if taken {
-                    format!(
-                        "People who see {channel} on the public list can ask to join it."
-                    )
+                let words = if taken {
+                    format!("People who see {channel} on the public list can ask to join it.")
                 } else {
                     format!(
                         "{channel} takes no requests to join now. Requests that wait stay until an Admin answers them."
                     )
-                });
-                self.publish(&id, RuleChange::JoinRequests(taken))
+                };
+                self.publish_edit(&id, RuleChange::JoinRequests(taken), Some(words), false)
             }
             Moderate::OpenToServers if self.reach_of(channel) == hermod_proto::Reach::Federated => {
                 self.say(format!(
@@ -1643,10 +1796,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         let entry = format!("@{domain}");
         if !ban {
-            self.say(format!(
-                "Unbanned everyone on {domain} from {channel}: they can join again."
-            ));
-            return self.publish(id, RuleChange::Unban(entry));
+            let words =
+                format!("Unbanned everyone on {domain} from {channel}: they can join again.");
+            return self.publish_edit(id, RuleChange::Unban(entry), Some(words), false);
         }
         if domain.eq_ignore_ascii_case(&self.domain) {
             self.say("You cannot ban your own server.");
@@ -1669,18 +1821,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
             return Vec::new();
         }
-        let mut out = self.publish(id, RuleChange::Ban(entry));
-        out.extend(self.tidy(id));
-        if self.is_private(channel) {
-            // They may still hold the key: the channel moves on.
-            self.say(format!(
-                "Banned everyone on {domain} from {channel}. The channel's key changes, so they cannot rejoin with the old key or a link."
-            ));
-            out.extend(self.start_move(id, channel));
+        let private = self.is_private(channel);
+        let tail = if private {
+            " The channel's key changes, so they cannot rejoin with the old key or a link."
         } else {
-            self.say(format!("Banned everyone on {domain} from {channel}."));
-        }
-        out
+            ""
+        };
+        let words = format!("Banned everyone on {domain} from {channel}.{tail}");
+
+        self.publish_edit(id, RuleChange::Ban(entry), Some(words), private)
     }
 
     /// The channel's rules and admins as they will be once the server
@@ -1693,7 +1842,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .pending_rules
             .get(id)
             .into_iter()
-            .flat_map(|p| &p.changes)
+            .flat_map(|p| p.changes.iter().map(|q| &q.change))
         {
             change.apply(&mut rules, &mut staff);
         }
@@ -1726,8 +1875,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     ));
                     return Vec::new();
                 }
-                self.say(format!("{channel} takes people from any server again."));
-                return self.publish(id, RuleChange::AnyServer);
+                let words = format!("{channel} takes people from any server again.");
+                return self.publish_edit(id, RuleChange::AnyServer, Some(words), false);
             }
             Moderate::AllowServer(server) => {
                 let Ok(domain) = domain_of(server) else {
@@ -1819,7 +1968,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     .flat_map(|r| r.subs.values().flatten().cloned()),
             )
             .any(|address| !rules.allows(&address));
-        self.say(match &change {
+        let words = match &change {
             RuleChange::AllowServer { .. } if listed.is_empty() => format!(
                 "{channel} now takes people only from these servers: {}. The list starts with the channel's own server, yours and its staff's. People on other servers are removed and cannot rejoin.",
                 rules.servers.join(", ")
@@ -1831,17 +1980,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 "Took {server} off {channel}'s list of servers. People there are removed and cannot rejoin."
             ),
             _ => String::new(),
-        });
-        let mut out = self.publish(id, change);
-        out.extend(self.tidy(id));
-        if gone && self.is_private(channel) {
-            // They may still hold the key: the channel moves on.
-            self.say(format!(
-                "{channel}'s key changes, so they cannot rejoin with the old key or a link."
-            ));
-            out.extend(self.start_move(id, channel));
-        }
-        out
+        };
+
+        self.publish_edit(id, change, Some(words), gone && self.is_private(channel))
     }
 
     /// Puts `name` on `channel`'s staff at `level`, changes theirs, or
@@ -1895,8 +2036,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(level) = level else {
             // One more roster, without them: what they sign as staff from
             // now on counts for nothing.
-            self.say(format!("{name} is no longer on the staff of {channel}."));
-            return self.publish(id, RuleChange::RemoveAdmin(address));
+            let words = format!("{name} is no longer on the staff of {channel}.");
+            return self.publish_edit(id, RuleChange::RemoveAdmin(address), Some(words), false);
         };
         let key = match admins
             .iter()
@@ -1923,17 +2064,16 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !self.keys.members(id).iter().any(|m| m.address == address) {
             out.extend(self.invite_to_channel(channel, name));
         }
-        self.say(format!(
-            "{name} is now {} of {channel}.",
-            article(Some(level))
-        ));
-        out.extend(self.publish(
+        let words = format!("{name} is now {} of {channel}.", article(Some(level)));
+        out.extend(self.publish_edit(
             id,
             RuleChange::SetStaff(Admin {
                 address,
                 key,
                 level,
             }),
+            Some(words),
+            false,
         ));
         out
     }
