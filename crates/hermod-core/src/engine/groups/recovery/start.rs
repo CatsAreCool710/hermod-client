@@ -571,7 +571,7 @@ impl Upload {
     fn bound(&self) -> Result<&Bound> {
         self.bound
             .as_ref()
-            .filter(|b| b.expires > now())
+            .filter(|b| b.current())
             .context("missing destination")
     }
     fn submit(&self, device: &mut Device) -> Result<Vec<Out>> {
@@ -678,15 +678,14 @@ impl Starting {
                 && ch.account == u.actor.account
                 && ch.room == u.attempt.group.room
                 && ch.account == b.proof.binding.challenge.account
-                && ch.expires > now()
-                && ch.expires <= now() + hermod_proto::binding::CHALLENGE_SECONDS + CLOCK_LEEWAY,
+                && challenge_current(ch.expires, now()),
             "different restart challenge"
         );
         let (proof, _) = Signer::Existing(u.actor.clone()).prove(device, &ch.hub, ch, list)?;
         let out = b.ask(Request::Bind {
             proof: Box::new(proof.clone()),
         });
-        u.bound = Some(Bound { proof, expires: 0 });
+        u.bound = Some(Bound::pending(proof));
         Ok(out)
     }
 
@@ -700,12 +699,8 @@ impl Starting {
         let u = self.upload.as_mut().context("unexpected binding")?;
         let draft = u.draft(device)?;
         let dest = u.bound.as_mut().context("no pending binding")?;
-        let ch = &dest.proof.binding.challenge;
-        ensure!(
-            dest.expires == 0 && ch.session == session && ch.expires == expires && now() < expires,
-            "stale destination"
-        );
-        dest.expires = expires;
+        ensure!(dest.confirms(session, expires), "stale destination");
+        dest.confirmed = true;
         if w.recovery.is_some() {
             return Ok(vec![dest.ask(Request::Status {
                 attempt: u.attempt.clone(),

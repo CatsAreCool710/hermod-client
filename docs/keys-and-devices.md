@@ -116,6 +116,12 @@ To accept a verified contact's new keys:
 
 ## Verifying channel members
 
+Hermod warns you when the server reports a different time. It uses
+your device's clock to judge membership changes, expiring guest passes,
+and how long to keep keys. Correct your device's clock if it is wrong.
+A server time shown during login cannot extend a pass or age a member
+out of a channel.
+
 Hermod remembers the keys of everyone in your channels, as it does for
 contacts, so a server cannot quietly give someone in a channel new keys
 and come in as them. The keys are kept with your saved lists, so every

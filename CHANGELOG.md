@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Judge signed group changes by the device clock and time room bindings with a monotonic clock.
+
 - Verify the signed creation record before joining by name and check invitation and link pins before accepting channel staff. Wait when the chain is missing or inconsistent.
 
 - Remove conversion of pre-v4 groups. Each occupied place now has an exact entry epoch.

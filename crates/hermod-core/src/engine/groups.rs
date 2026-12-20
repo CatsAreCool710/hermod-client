@@ -272,35 +272,27 @@ use hermod_proto::{
 };
 use std::collections::HashMap;
 
-/// Notes the server's clock at login. Group checks compare times the
-/// server issued, such as when a challenge or binding expires, so they
-/// go by its clock: a device clock a minute or two off must not break
-/// encryption setup. The encryption library is told the same
-/// measurement for this device. A difference within two seconds counts as
-/// none, as the clocks are read in whole seconds: each
-/// check of another machine's time allows for the second or two the
-/// measurement can be off.
-pub(super) fn server_clock_at(server_now: i64) {
-    let ahead = server_now.saturating_sub(unix_now() as i64);
-    // Both clocks are read in whole seconds: a second or two apart is
-    // the measurement, not the clocks.
-    let ahead = if ahead.abs() <= 2 { 0 } else { ahead };
-    SERVER_AHEAD.store(ahead, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// How far the server's clock is ahead of this device's, in seconds, as
-/// measured at login. One program runs one engine; the encryption
-/// library keeps its own copy per device.
-static SERVER_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-
-/// The time now by the server's clock.
+/// Server timestamps are evidence checked against the device's own clock.
 pub(super) fn now() -> i64 {
-    (unix_now() as i64).saturating_add(SERVER_AHEAD.load(std::sync::atomic::Ordering::Relaxed))
+    unix_now() as i64
 }
 
-/// Leeway for the login measurement, which is in whole seconds and
-/// includes the network's delay.
-const CLOCK_LEEWAY: i64 = 5;
+fn challenge_current(expires: i64, local: i64) -> bool {
+    let left = expires.saturating_sub(local);
+    let allowance = hermod_proto::CLOCK_SKEW_SECONDS;
+    left > -allowance && left <= hermod_proto::binding::CHALLENGE_SECONDS + allowance
+}
+
+#[test]
+fn a_login_clock_cannot_move_the_challenge_window() {
+    let local = now();
+    let skew = hermod_proto::CLOCK_SKEW_SECONDS;
+    let end = local + hermod_proto::binding::CHALLENGE_SECONDS;
+    assert!(challenge_current(end + skew, local));
+    assert!(!challenge_current(end + skew + 1, local));
+    assert!(!challenge_current(end + 60 * 86400, local));
+    assert!(!challenge_current(local - skew, local));
+}
 
 pub(super) fn send(hub: Option<String>, session: Option<Id>, action: Request) -> Out {
     debug_assert_eq!(session.is_some(), action.needs_session());
@@ -313,10 +305,29 @@ pub(super) fn send(hub: Option<String>, session: Option<Id>, action: Request) ->
 
 struct Bound {
     proof: Proof,
-    expires: i64,
+    confirmed: bool,
+    deadline: std::time::Instant,
 }
 
 impl Bound {
+    fn pending(proof: Proof) -> Self {
+        Self {
+            proof,
+            confirmed: false,
+            deadline: std::time::Instant::now()
+                + std::time::Duration::from_secs(hermod_proto::binding::CHALLENGE_SECONDS as u64),
+        }
+    }
+    fn current(&self) -> bool {
+        self.confirmed && self.deadline > std::time::Instant::now()
+    }
+    fn confirms(&self, session: Id, expires: i64) -> bool {
+        let ch = &self.proof.binding.challenge;
+        !self.confirmed
+            && ch.session == session
+            && ch.expires == expires
+            && self.deadline > std::time::Instant::now()
+    }
     fn session(&self) -> Id {
         self.proof.binding.challenge.session
     }
@@ -442,6 +453,7 @@ impl Lookup {
 struct Download {
     manifest: Manifest,
     assembly: Assembly,
+    started: std::time::Instant,
     index: u8,
 }
 
@@ -459,10 +471,13 @@ impl Download {
                 && manifest.transfer == Transfer::Fetch { snapshot },
             "wrong transfer"
         );
-        let assembly = Assembly::new(manifest.clone(), session, now())?;
+        // Assembly measures its lifetime relative to the supplied start.
+        let started = std::time::Instant::now();
+        let assembly = Assembly::new(manifest.clone(), session, 0)?;
         Ok(Self {
             manifest,
             assembly,
+            started,
             index: 0,
         })
     }
@@ -474,12 +489,13 @@ impl Download {
     }
     fn put(mut self, session: Id, part: Part) -> Result<Result<Vec<u8>, Self>> {
         ensure!(part.index == self.index, "out of order group transfer");
-        self.assembly.put(session, part, now())?;
+        let elapsed = i64::try_from(self.started.elapsed().as_secs())?;
+        self.assembly.put(session, part, elapsed)?;
         self.index += 1;
         if self.index < self.manifest.count {
             Ok(Err(self))
         } else {
-            Ok(Ok(self.assembly.finish(now())?))
+            Ok(Ok(self.assembly.finish(elapsed)?))
         }
     }
 }
@@ -594,7 +610,7 @@ impl Exchange {
     fn bound(&self) -> Result<&Bound> {
         self.bound
             .as_ref()
-            .filter(|b| b.expires > now())
+            .filter(|b| b.current())
             .context("room binding expired")
     }
     fn ask(&self, request: Request) -> Result<Out> {
@@ -657,16 +673,15 @@ impl Exchange {
             ch.account.address == device.address(),
             "group challenge for another account"
         );
-        let left = ch.expires - now();
         ensure!(
-            left > 0 && left <= hermod_proto::binding::CHALLENGE_SECONDS + CLOCK_LEEWAY,
-            "group challenge expiry {left} s away by the server's clock"
+            challenge_current(ch.expires, now()),
+            "group challenge outside the device clock allowance"
         );
         let signer = self.signer.as_ref().context("no pending authentication")?;
         let (proof, enrollment) = signer.prove(device, hub, ch, list)?;
         self.asking = false;
         self.enrollment = enrollment;
-        let pending = Bound { proof, expires: 0 };
+        let pending = Bound::pending(proof);
         let out = pending.ask(Request::Bind {
             proof: Box::new(pending.proof.clone()),
         });
@@ -677,11 +692,8 @@ impl Exchange {
     fn confirmed(&mut self, device: &mut Device, session: Id, expires: i64) -> Result<Vec<Out>> {
         let bound = self.bound.as_mut().context("no pending proof")?;
         let ch = &bound.proof.binding.challenge;
-        ensure!(
-            bound.expires == 0 && ch.session == session && ch.expires == expires && now() < expires,
-            "stale room proof"
-        );
-        bound.expires = expires;
+        ensure!(bound.confirms(session, expires), "stale room proof");
+        bound.confirmed = true;
         if let Some(draft) = device
             .draft(&ch.room)?
             .filter(|d| d.attempt().operation != hermod_proto::binding::Operation::StartOver)
@@ -1105,9 +1117,10 @@ impl Exchange {
     }
 
     pub(super) fn expiring(&self) -> bool {
-        self.bound
-            .as_ref()
-            .is_some_and(|b| b.expires > 0 && b.expires <= now() + 10)
+        self.bound.as_ref().is_some_and(|b| {
+            b.confirmed
+                && b.deadline <= std::time::Instant::now() + std::time::Duration::from_secs(10)
+        })
     }
 
     fn request_snapshot(&self) -> Result<Out> {
@@ -1408,7 +1421,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // head until we can fetch its proofs. Otherwise the same head
         // after confirmation looks like a duplicate and stalls replay.
         // Confirmation asks for the current state or settles our draft.
-        if (work.asking || work.bound.as_ref().is_some_and(|b| b.expires == 0))
+        if (work.asking || work.bound.as_ref().is_some_and(|b| !b.confirmed))
             && matches!(
                 &event,
                 Event::State { .. } | Event::Evidence { .. } | Event::Nominated { .. }
