@@ -822,6 +822,12 @@ struct PhoneMic {
 }
 
 impl Mic for PhoneMic {
+    #[cfg(target_os = "android")]
+    fn prepare(&self, waiting: bool) {
+        if let Some(m) = &self.mic {
+            m.prepare(waiting);
+        }
+    }
     fn begin_turn(
         &self,
         tag: u64,

@@ -333,8 +333,8 @@ try again later.
 You pressed the push-to-talk key in a conversation that another server
 hosts, and that server took longer than one second to give you the
 floor. Keep holding the key: the talk-permit tone plays when you have
-the floor, and what you said while you waited is sent, up to 2 seconds
-of it. When no answer comes within 5 seconds, the app says "The server
+the floor. Wait for that tone before speaking. When no answer comes
+within 5 seconds, the app says "The server
 did not answer. Try again." See [talking across
 servers](other-servers.md#talking-across-servers).
 

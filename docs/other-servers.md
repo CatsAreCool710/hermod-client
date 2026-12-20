@@ -466,8 +466,9 @@ at a time.
   talks. The other hears the busy sound and "Kim (example.net) is
   talking. Wait for them to finish."
 - When that server takes longer than one second to answer, the app says
-  "Waiting for example.org." Keep holding the key. What you say while
-  you wait is kept, up to 2 seconds, and sent when you get the floor.
+  "Waiting for example.org." Keep holding the key. Start speaking when
+  you hear the talk-permit tone. What you say while waiting stays out
+  of the turn.
 - When no answer comes within 5 seconds, the app plays the busy sound
   and says "The server did not answer. Try again."
 - When someone on another server talks, the app says who with their

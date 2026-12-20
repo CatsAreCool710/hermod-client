@@ -139,6 +139,9 @@ pub(super) fn capture(
         ready(Ok(label(mic.specifier(), "OpenAL")));
         let mut pcm: Vec<i16> = Vec::new();
         while !stop.load(Ordering::Relaxed) {
+            // OpenAL provides a queue depth, not hardware timestamps.
+            // Date the oldest sample at the poll, before reading the queue.
+            let at = super::capture_now();
             let waiting = mic.samples_len().max(0) as usize;
             if waiting > 0 {
                 pcm.resize(waiting, 0);
@@ -148,7 +151,10 @@ pub(super) fn capture(
                 {
                     let mono =
                         MicBuf::filled(pcm.iter().map(|&s| f32::from(s) / crate::audio::PCM_SCALE));
-                    let _ = chunks.try_send(Chunk::Samples(turn, mono));
+                    let first = at.saturating_sub(Duration::from_secs_f64(
+                        waiting as f64 / f64::from(SAMPLE_RATE),
+                    ));
+                    let _ = chunks.try_send(Chunk::Samples(turn, first, mono));
                 }
             }
             // What the microphone took waits here until it is read.

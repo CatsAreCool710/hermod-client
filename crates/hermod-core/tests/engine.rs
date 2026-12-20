@@ -77,6 +77,148 @@ async fn login_shows_address_and_echo() {
     assert_eq!(contacts[0].name, "Echo");
 }
 
+/// A callback crossing the grant and one delayed until after release.
+/// Keep both markers from the turn through Opus, the real Echo relay
+/// and decoding. Nothing before the grant or after key-up belongs.
+#[tokio::test(flavor = "multi_thread")]
+async fn echo_keeps_the_first_and_last_markers_of_a_delayed_turn() {
+    use engine::{Mic, Speaker};
+    use hermod_core::audio::{
+        CaptureWindow, Codec, MicEncoder, MicPacket, PacketLength, Quality, StreamDecoder, Tone,
+    };
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+    struct Markers {
+        rate: u32,
+        tx: UnboundedSender<MicPacket>,
+        encoder: Mutex<Option<MicEncoder>>,
+        waiting: AtomicBool,
+    }
+    impl Markers {
+        fn deliver(&self, tag: u64, window: &CaptureWindow, block: usize) {
+            let mut enc = self.encoder.lock().unwrap();
+            let enc = enc.as_mut().unwrap();
+            let rate = self.rate as usize;
+            let signal: Vec<_> = (block * rate / 100..(block + 1) * rate / 100)
+                .map(|n| {
+                    let hz = match n * 1000 / rate {
+                        15..35 => 500.0,
+                        35..95 => return 0.0,
+                        95..115 => 1000.0,
+                        _ => 2000.0,
+                    };
+                    (std::f32::consts::TAU * hz * n as f32 / rate as f32).sin() * 0.5
+                })
+                .collect();
+            let (part, done) =
+                window.samples(Duration::from_millis(block as u64 * 10), self.rate, &signal);
+            for packet in enc.push(part) {
+                self.tx.send((tag, packet)).unwrap();
+            }
+            if done {
+                for packet in enc.flush() {
+                    self.tx.send((tag, packet)).unwrap();
+                }
+                self.tx.send((tag, Vec::new())).unwrap();
+            }
+        }
+    }
+    impl Mic for Markers {
+        fn prepare(&self, waiting: bool) {
+            self.waiting
+                .store(waiting, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn begin_turn(&self, tag: u64, q: Quality, l: PacketLength) {
+            assert!(self.waiting.load(std::sync::atomic::Ordering::SeqCst));
+            *self.encoder.lock().unwrap() = Some(MicEncoder::with_quality(self.rate, q, l));
+            let window = CaptureWindow::granted(Duration::from_millis(15));
+            for block in 0..9 {
+                self.deliver(tag, &window, block);
+            }
+        }
+        fn end_turn(&self, tag: u64, flush: bool) {
+            if !flush {
+                return;
+            }
+            let mut window = CaptureWindow::granted(Duration::from_millis(15));
+            window.release(Duration::from_millis(115));
+            for block in 9..12 {
+                self.deliver(tag, &window, block);
+            }
+        }
+    }
+    struct Listen(Option<StreamDecoder>, Arc<Mutex<Vec<f32>>>);
+    impl Speaker for Listen {
+        fn voice_started(&mut self, _stream: u32, codec: Codec) {
+            self.0 = Some(StreamDecoder::new(48_000, codec));
+        }
+        fn voice_frame(&mut self, _stream: u32, seq: u32, payload: &[u8]) {
+            self.1
+                .lock()
+                .unwrap()
+                .extend(self.0.as_mut().unwrap().decode(seq, payload));
+        }
+        fn voice_ended(&mut self, _stream: u32) {
+            self.1
+                .lock()
+                .unwrap()
+                .extend(self.0.take().unwrap().flush());
+        }
+        fn tone(&mut self, _tone: Tone) {}
+    }
+    let server = start_server().await;
+    for (name, rate) in [("Kim", 16_000), ("Sam", 44_100), ("Bo", 48_000)] {
+        let (tx, rx) = unbounded_channel();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mut client = Client::start_with_sound(
+            Login {
+                server: server.to_string(),
+                username: name.into(),
+                secret: Secret::Password(PASSWORD.into()),
+                remember_as: None,
+                key_store: None,
+                keep_trying: false,
+            },
+            Markers {
+                rate,
+                tx: tx.clone(),
+                encoder: Mutex::new(None),
+                waiting: AtomicBool::new(false),
+            },
+            (tx, rx),
+            Listen(None, heard.clone()),
+        );
+        client.wait_logged_in().await;
+        client.send(Command::TalkStart(echo()));
+        assert_eq!(client.wait(is_talking).await, talking(true, &echo()));
+        client.send(Command::TalkStop);
+        assert_eq!(client.wait(is_talking).await, talking(false, &echo()));
+        client.wait_say("Echo done").await;
+        let samples = heard.lock().unwrap();
+        let peak = |hz: f32| {
+            samples
+                .windows(240)
+                .step_by(24)
+                .map(|piece| {
+                    let mut re = 0.0;
+                    let mut im = 0.0;
+                    for (i, sample) in piece.iter().enumerate() {
+                        let (sin, cos) =
+                            (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin_cos();
+                        re += sample * cos;
+                        im += sample * sin;
+                    }
+                    re.hypot(im) / 120.0
+                })
+                .fold(0.0, f32::max)
+        };
+        assert!(peak(500.0) > 0.15, "first marker missing at {rate}");
+        assert!(peak(1000.0) > 0.15, "last marker missing at {rate}");
+        assert!(peak(2000.0) < 0.10, "sound outside the turn at {rate}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn echo_round_trip() {
     let server = start_server().await;

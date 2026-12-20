@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Use microphone capture times for push-to-talk, including Echo. Wait for the last in-turn samples and finish partial processing frames once. Let Android open input while waiting for a grant.
+
 - Keep the report draft when its retention periods change during review, so a closed dialog does not lose the reporter's selections.
 
 - Restore double-tap to lock the push-to-talk key when the first tap ends before permission arrives. Cancel the first request immediately and announce the lock only after a fresh grant.

@@ -4,6 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc as std_mpsc};
+use std::time::{Duration, Instant};
 
 // No lock poisoning: a panic on the audio thread must not stop the engine.
 use parking_lot::Mutex;
@@ -248,6 +249,7 @@ pub(crate) fn capture_tag() -> u64 {
 /// resampler, fed in 10 ms chunks, the rest kept for the next call.
 pub struct Resampler {
     inner: Option<rubato::Fft<f32>>,
+    fed: bool,
     pending: Vec<f32>,
     chunk: Vec<f32>,
 }
@@ -270,9 +272,41 @@ impl Resampler {
             });
         Resampler {
             inner,
+            fed: false,
             pending: Vec::new(),
             chunk: Vec::new(),
         }
+    }
+
+    fn clear(&mut self) {
+        use rubato::Resampler as _;
+        if let Some(r) = self.inner.as_mut() {
+            r.reset();
+        }
+        self.pending.clear();
+        self.fed = false;
+    }
+
+    /// Finish the partial input block and the FFT overlap. Keep the real
+    /// tail, including the filter delay, but no extra block of padding.
+    fn finish(&mut self, out: &mut Vec<f32>) {
+        use rubato::Resampler as _;
+        let Some(r) = self.inner.as_ref().filter(|_| self.fed) else {
+            return;
+        };
+        let held =
+            (self.pending.len() as f64 * r.resample_ratio()).round() as usize + r.output_delay();
+        let end = out.len() + held;
+        while out.len() < end {
+            let need = self.inner.as_ref().unwrap().input_frames_next() - self.pending.len();
+            let before = out.len();
+            self.process(&vec![0.0; need], out);
+            if out.len() == before {
+                break;
+            }
+        }
+        out.truncate(end);
+        self.clear();
     }
 
     pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
@@ -282,6 +316,7 @@ impl Resampler {
             out.extend_from_slice(input);
             return;
         };
+        self.fed |= !input.is_empty();
         self.pending.extend_from_slice(input);
         loop {
             let need = r.input_frames_next();
@@ -347,12 +382,64 @@ pub fn resample_all(from: u32, to: u32, input: &[f32]) -> Vec<f32> {
 // Capture and encoding
 // ---------------------------------------------------------------------------
 
+/// A manual turn occupies [grant, release) on the device clock. Each
+/// block is dated at its first sample, regardless of callback delay.
+#[derive(Default)]
+pub struct CaptureWindow {
+    grant: Duration,
+    release: Option<Duration>,
+}
+
+impl CaptureWindow {
+    pub fn granted(at: Duration) -> Self {
+        Self {
+            grant: at,
+            release: None,
+        }
+    }
+
+    pub fn release(&mut self, at: Duration) {
+        self.release.get_or_insert(at);
+    }
+
+    /// The samples in the window and whether this block reaches the end.
+    pub fn samples<'a>(&self, at: Duration, rate: u32, block: &'a [f32]) -> (&'a [f32], bool) {
+        let index = |edge: Duration| {
+            (edge
+                .saturating_sub(at)
+                .as_nanos()
+                .saturating_mul(rate as u128))
+            .div_ceil(1_000_000_000)
+        };
+        let start = index(self.grant).min(block.len() as u128) as usize;
+        let Some(release) = self.release else {
+            return (&block[start..], false);
+        };
+        let stop = index(release);
+        let end = stop.min(block.len() as u128) as usize;
+        (&block[start.min(end)..end], stop <= block.len() as u128)
+    }
+}
+
+/// Bound a missing callback. There is no extra recording time: a late
+/// block still has to fall within the original release boundary.
+const MAX_CAPTURE_DRAIN: Duration = Duration::from_millis(250);
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn capture_now() -> Duration {
+    use rustix::time::{ClockId, clock_gettime};
+    let now = clock_gettime(ClockId::Monotonic);
+    Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+}
+
 enum Chunk {
     /// Mono samples at the device rate.
-    Samples(u64, MicBuf),
+    Samples(u64, Duration, MicBuf),
     /// Talk turn n begins, at this quality, in packets this long: drop
     /// anything left over.
-    Reset(u64, Quality, PacketLength),
+    Reset(u64, Duration, Quality, PacketLength),
+    /// Key up. The callback may still owe the encoder the end of the turn.
+    Released(u64, Duration, Instant, Arc<TurnGate>),
     /// Talk turn n goes on in packets this long, from its next packet.
     /// Ignored when another turn has begun since.
     Length(u64, PacketLength),
@@ -371,6 +458,8 @@ enum Chunk {
 struct TurnGate {
     /// The turn being sent, or 0 for none.
     active: AtomicU64,
+    #[cfg(target_os = "android")]
+    preparing: std::sync::atomic::AtomicBool,
 }
 
 impl TurnGate {
@@ -389,7 +478,9 @@ impl TurnGate {
 
     #[cfg(target_os = "android")]
     fn wanted(&self) -> bool {
-        self.current() != 0 || crate::audio_settings::vox_on()
+        self.preparing.load(Ordering::Acquire)
+            || self.current() != 0
+            || crate::audio_settings::vox_on()
     }
 
     /// Ends `turn` if it is still the one being sent.
@@ -667,10 +758,34 @@ impl Capture {
         *self.voice.lock() = Some(Box::new(news));
     }
 
+    /// The microphone can warm up while permission to speak is pending.
+    /// Its samples are still gated on the grant.
+    #[cfg(target_os = "android")]
+    pub fn prepare(&self, on: bool) {
+        self.gate.preparing.store(on, Ordering::Release);
+    }
+
+    fn now(&self) -> Duration {
+        #[cfg(not(target_os = "android"))]
+        if let Running::Cpal(stream) = &self._running {
+            return stream.now().duration_since(cpal::StreamInstant::ZERO);
+        }
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        {
+            capture_now()
+        }
+        #[cfg(not(any(target_os = "android", target_os = "linux")))]
+        {
+            unreachable!("desktop capture always owns a cpal stream")
+        }
+    }
+
     /// Starts a turn, sent at `quality` in packets of `length`.
     pub fn begin_turn(&self, turn: u64, quality: Quality, length: PacketLength) {
         // The encoder hears of the turn before any of its samples.
-        let _ = self.chunks.send(Chunk::Reset(turn, quality, length));
+        let _ = self
+            .chunks
+            .send(Chunk::Reset(turn, self.now(), quality, length));
         self.gate.open(turn);
     }
 
@@ -693,13 +808,21 @@ impl Capture {
     /// Close capture on key-up. Flush only samples captured during the turn.
     pub fn end_turn(&self, flush: bool) {
         let turn = self.gate.current();
-        if !self.gate.close(turn) {
+        if turn == 0 {
             return;
         }
         let end = if flush {
-            Chunk::Flush(turn)
-        } else {
+            // Leave the input running until it has delivered this instant.
+            Chunk::Released(
+                turn,
+                self.now(),
+                Instant::now() + MAX_CAPTURE_DRAIN,
+                self.gate.clone(),
+            )
+        } else if self.gate.close(turn) {
             Chunk::Discard(turn)
+        } else {
+            return;
         };
         if let Err(std_mpsc::TrySendError::Full(end)) = self.chunks.try_send(end) {
             let chunks = self.chunks.clone();
@@ -726,7 +849,7 @@ where
     let chunks = chunks.clone();
     let stream = device.build_input_stream(
         config,
-        move |data: &[T], _: &cpal::InputCallbackInfo| {
+        move |data: &[T], info: &cpal::InputCallbackInfo| {
             let turn = gate.current();
             if turn == 0 && !crate::audio_settings::vox_on() {
                 return;
@@ -734,7 +857,11 @@ where
             let mono = MicBuf::filled(data.chunks(channels).map(|frame| {
                 frame.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / channels as f32
             }));
-            let _ = chunks.try_send(Chunk::Samples(turn, mono));
+            let first = info
+                .timestamp()
+                .capture
+                .duration_since(cpal::StreamInstant::ZERO);
+            let _ = chunks.try_send(Chunk::Samples(turn, first, mono));
         },
         |err| {
             tracing::warn!("microphone error: {err}");
@@ -844,6 +971,7 @@ impl VoiceEncoder {
     /// The end of a turn: Codec2's last part packet, padded with silence.
     fn finish(&mut self, out: &mut Vec<Vec<u8>>) {
         if let VoiceEncoder::Codec2(c) = self {
+            c.down.finish(&mut c.low);
             c.packets(true, out);
         }
     }
@@ -1019,6 +1147,8 @@ impl MicEncoder {
         let wanted = ChainConfig::now(self.chain.config.vox);
         if self.chain.lightened || self.chain.config != wanted {
             self.chain = MicChain::new(self.input_rate, wanted);
+        } else if !wanted.vox {
+            self.chain.discard();
         }
     }
 
@@ -1106,6 +1236,16 @@ impl MicChain {
     fn push(&mut self, samples: &[f32], out: &mut Vec<f32>, speech: &mut Vec<f32>) {
         let mut fresh = Vec::with_capacity(samples.len() * 3);
         self.resampler.process(samples, &mut fresh);
+        self.process(fresh, out, speech, false);
+    }
+
+    fn process(
+        &mut self,
+        mut fresh: Vec<f32>,
+        out: &mut Vec<f32>,
+        speech: &mut Vec<f32>,
+        ending: bool,
+    ) {
         let gain = crate::audio_settings::mic_gain();
         if gain != 1.0 {
             for s in &mut fresh {
@@ -1114,29 +1254,52 @@ impl MicChain {
         }
         if let Some(p) = &mut self.echo {
             fresh = p.run(&fresh);
+            if ending {
+                p.finish(&mut fresh);
+            }
         }
         if let Some(d) = &mut self.denoiser {
             d.raw.extend_from_slice(&fresh);
             fresh.clear();
             d.run(&mut fresh);
+            if ending {
+                d.drain(&mut fresh);
+            }
             speech.append(&mut d.heard);
         }
         match &mut self.gain {
-            Some(p) => out.extend(p.run(&fresh)),
+            Some(p) => {
+                out.extend(p.run(&fresh));
+                if ending {
+                    p.finish(out);
+                }
+            }
             None => out.extend_from_slice(&fresh),
         }
     }
 
-    /// What the denoiser held back, at a turn's end, into `out`.
+    /// Each stage receives the previous stage's last samples before
+    /// finishing its own partial frame.
     fn drain(&mut self, out: &mut Vec<f32>) {
-        if let Some(d) = &mut self.denoiser {
-            let mut held = Vec::new();
-            d.drain(&mut held);
-            d.heard.clear();
-            match &mut self.gain {
-                Some(p) => out.extend(p.run(&held)),
-                None => out.extend(held),
-            }
+        let mut fresh = Vec::new();
+        self.resampler.finish(&mut fresh);
+        self.process(fresh, out, &mut Vec::new(), true);
+    }
+
+    /// Cancel without transmitting or carrying speech into another turn.
+    fn discard(&mut self) {
+        self.resampler.clear();
+        for p in [&mut self.echo, &mut self.gain].into_iter().flatten() {
+            p.raw.clear();
+        }
+        if self.denoiser.is_some() {
+            self.denoiser = if self.config.vox
+                && self.config.noise == crate::audio_settings::NoiseSuppression::Off
+            {
+                Some(Denoiser::measuring())
+            } else {
+                Denoiser::new(self.config.noise)
+            };
         }
     }
 
@@ -1288,6 +1451,16 @@ impl Processor {
             self.raw.drain(..Self::FRAME);
         }
         out
+    }
+
+    /// Both processors need whole 10 ms frames. Pad a final short
+    /// frame only inside the processor and retain the learned echo path.
+    fn finish(&mut self, out: &mut Vec<f32>) {
+        let remaining = self.raw.len();
+        if remaining > 0 {
+            self.raw.resize(Self::FRAME, 0.0);
+            out.extend_from_slice(&self.run(&[])[..remaining]);
+        }
     }
 
     /// Gives the echo canceller what the speakers played since last time.
@@ -1554,9 +1727,33 @@ fn encoder_thread(
     let mut clean = Vec::new();
     let mut speech = Vec::new();
 
-    while let Ok(chunk) = chunks.recv() {
+    let mut window = CaptureWindow::default();
+    let mut drain: Option<(Instant, Arc<TurnGate>)> = None;
+    let mut complete = false;
+    loop {
+        let chunk = if let Some((deadline, _)) = &drain {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if complete || remaining.is_zero() {
+                Chunk::Flush(turn)
+            } else {
+                match chunks.recv_timeout(remaining) {
+                    Ok(c) => c,
+                    Err(_) => Chunk::Flush(turn),
+                }
+            }
+        } else {
+            let Ok(c) = chunks.recv() else {
+                break;
+            };
+            c
+        };
         match chunk {
-            Chunk::Reset(new, quality, length) => {
+            Chunk::Reset(new, start, quality, length) => {
+                if let Some((_, gate)) = drain.take() {
+                    gate.close(turn);
+                }
+                window = CaptureWindow::granted(start);
+                complete = false;
                 // The turn before was not flushed: its end marker goes
                 // out now, so what came of it is not taken as this one's.
                 if sending && packets.send((turn, Vec::new())).is_err() {
@@ -1578,10 +1775,26 @@ fn encoder_thread(
                     }
                 }
             }
-            Chunk::Samples(tag, samples) => {
+            Chunk::Released(tag, at, deadline, gate) => {
+                if sending && tag == turn && drain.is_none() {
+                    window.release(at);
+                    drain = Some((deadline, gate));
+                }
+            }
+            Chunk::Samples(tag, first, block) => {
                 if tag != if sending { turn } else { 0 } {
                     continue;
                 }
+                let samples = if sending {
+                    let (part, last) = window.samples(first, device_rate, &block);
+                    complete = last;
+                    if part.is_empty() {
+                        continue;
+                    }
+                    part
+                } else {
+                    &block[..]
+                };
                 // VOX's settings are looked at about once a second; the
                 // chain's too, between turns.
                 if vox_checked.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
@@ -1607,7 +1820,7 @@ fn encoder_thread(
                 let started = std::time::Instant::now();
                 clean.clear();
                 speech.clear();
-                encoder.chain.push(&samples, &mut clean, &mut speech);
+                encoder.chain.push(samples, &mut clean, &mut speech);
                 if let Some(v) = &mut vox {
                     for &p in &speech {
                         if let Some(heard) = v.frame(p) {
@@ -1663,12 +1876,17 @@ fn encoder_thread(
             Chunk::Loss(percent) => encoder.set_expected_loss(percent),
             Chunk::Discard(id) => {
                 if id == turn {
+                    encoder.chain.discard();
+                    drain = None;
                     sending = false;
                     sending_changed(false);
                 }
             }
-            Chunk::Flush(ended) if ended != turn => {}
+            Chunk::Flush(ended) if ended != turn || !sending => {}
             Chunk::Flush(_) => {
+                if let Some((_, gate)) = drain.take() {
+                    gate.close(turn);
+                }
                 sending = false;
                 sending_changed(false);
                 for frame in encoder.flush() {
@@ -2950,6 +3168,105 @@ mod tests {
     }
 
     #[test]
+    fn a_delayed_block_is_split_at_both_edges_by_sample_time() {
+        let ms = Duration::from_millis;
+        let mut window = CaptureWindow::granted(ms(12));
+        let samples: Vec<_> = (0..10).map(|i| i as f32).collect();
+        assert_eq!(
+            window.samples(ms(0), 1000, &samples),
+            (&samples[0..0], false)
+        );
+        assert_eq!(
+            window.samples(ms(10), 1000, &samples),
+            (&samples[2..], false)
+        );
+        window.release(Duration::from_micros(23_500));
+        assert_eq!(
+            window.samples(ms(20), 1000, &samples),
+            (&samples[..4], true)
+        );
+        assert_eq!(
+            window.samples(ms(30), 1000, &samples),
+            (&samples[..0], true)
+        );
+        let mut next = CaptureWindow::granted(ms(25));
+        next.release(ms(28));
+        assert_eq!(next.samples(ms(20), 1000, &samples), (&samples[5..8], true));
+    }
+
+    #[test]
+    fn a_released_microphone_drains_one_tail_and_a_canceled_one_sends_nothing() {
+        let (sender, rx) = std_mpsc::channel();
+        let (packets, mut out) = tokio::sync::mpsc::unbounded_channel();
+        let gate = Arc::new(TurnGate::default());
+        let ms = Duration::from_millis;
+        let start = |id, t| {
+            sender
+                .send(Chunk::Reset(
+                    id,
+                    ms(t),
+                    Quality::Standard,
+                    PacketLength::Ms10,
+                ))
+                .unwrap()
+        };
+        let deliver = |id, t| {
+            sender
+                .send(Chunk::Samples(id, ms(t), vec![0.25; 480].into()))
+                .unwrap()
+        };
+        let up = |id, t| {
+            sender
+                .send(Chunk::Released(
+                    id,
+                    ms(t),
+                    Instant::now() + MAX_CAPTURE_DRAIN,
+                    gate.clone(),
+                ))
+                .unwrap()
+        };
+        start(1, 12);
+        deliver(1, 10); // eight milliseconds, still short of a packet
+        sender.send(Chunk::Discard(1)).unwrap();
+        deliver(1, 20);
+        start(2, 25);
+        deliver(2, 20);
+        up(2, 42);
+        deliver(2, 30);
+        deliver(2, 40); // just two milliseconds belong
+        deliver(2, 50);
+        sender.send(Chunk::Flush(2)).unwrap(); // no second flush
+        start(3, 45);
+        deliver(2, 40); // the previous callback cannot follow the new grant
+        up(3, 52);
+        deliver(3, 40);
+        deliver(3, 50);
+        start(4, 80);
+        deliver(4, 80);
+        sender
+            .send(Chunk::Released(4, ms(110), Instant::now(), gate))
+            .unwrap();
+        drop(sender);
+        encoder_thread(SAMPLE_RATE, rx, packets, VoiceHook::default());
+        let mut sent = Vec::new();
+        while let Ok((tag, p)) = out.try_recv() {
+            sent.push((tag, p.is_empty()));
+        }
+        assert_eq!(
+            sent,
+            [
+                (2, false),
+                (2, false),
+                (2, true),
+                (3, false),
+                (3, true),
+                (4, false),
+                (4, true)
+            ]
+        );
+    }
+
+    #[test]
     fn a_late_end_never_stops_the_next_turn() {
         let gate = TurnGate::default();
         let first = capture_tag();
@@ -3000,13 +3317,17 @@ mod tests {
         });
         let short = PacketLength::Ms10;
         chunks
-            .send(Chunk::Reset(1, Quality::Standard, short))
+            .send(Chunk::Reset(1, Duration::ZERO, Quality::Standard, short))
             .unwrap();
         chunks
-            .send(Chunk::Reset(2, Quality::Standard, short))
+            .send(Chunk::Reset(2, Duration::ZERO, Quality::Standard, short))
             .unwrap();
         chunks
-            .send(Chunk::Samples(2, vec![0.1; FRAME_SAMPLES].into()))
+            .send(Chunk::Samples(
+                2,
+                Duration::ZERO,
+                vec![0.1; FRAME_SAMPLES].into(),
+            ))
             .unwrap();
         // Turn 1's end, arriving after turn 2 began: no end marker.
         chunks.send(Chunk::Flush(1)).unwrap();
@@ -3564,9 +3885,20 @@ mod tests {
         let encoder = std::thread::spawn(move || {
             encoder_thread(SAMPLE_RATE, rx, packets, VoiceHook::default());
         });
-        let half_second = || Chunk::Samples(1, vec![0.1; SAMPLE_RATE as usize / 2].into());
+        let half_second = || {
+            Chunk::Samples(
+                1,
+                Duration::ZERO,
+                vec![0.1; SAMPLE_RATE as usize / 2].into(),
+            )
+        };
         chunks
-            .send(Chunk::Reset(1, Quality::Standard, PacketLength::Ms10))
+            .send(Chunk::Reset(
+                1,
+                Duration::ZERO,
+                Quality::Standard,
+                PacketLength::Ms10,
+            ))
             .unwrap();
         chunks.send(half_second()).unwrap();
         // The talk before's change, come late: not this talk's.
@@ -4236,6 +4568,71 @@ mod tests {
         speech.clear();
         plain.push(&tone, &mut out, &mut speech);
         assert!(speech.is_empty());
+    }
+
+    #[test]
+    fn a_partial_microphone_block_reaches_its_own_turn_only() {
+        use crate::audio_settings::NoiseSuppression;
+        // 24 ms, with a marker in just the last four. The two whole
+        // device blocks are silent. A later turn must start from silence.
+        for rate in [16_000, 44_100, 48_000] {
+            let frames = (rate * 24 / 1000) as usize;
+            let mut samples = vec![0.0; frames];
+            for (n, s) in samples[rate as usize / 50..].iter_mut().enumerate() {
+                *s = 0.5 * (std::f32::consts::TAU * 1000.0 * n as f32 / rate as f32).sin();
+            }
+            let mut chain = MicChain::new(
+                rate,
+                ChainConfig {
+                    echo: false,
+                    noise: NoiseSuppression::Off,
+                    gain: false,
+                    vox: false,
+                },
+            );
+            let mut out = Vec::new();
+            for block in samples.chunks(37) {
+                chain.push(block, &mut out, &mut Vec::new());
+            }
+            chain.drain(&mut out);
+            let energy = |v: &[f32]| v.iter().map(|s| s * s).sum::<f32>();
+            assert!(energy(&out) > 10.0, "missing final marker at {rate} Hz");
+            out.clear();
+            chain.drain(&mut out);
+            assert!(out.is_empty());
+            chain.push(&vec![0.0; frames], &mut out, &mut Vec::new());
+            chain.drain(&mut out);
+            assert!(energy(&out) < 1e-6, "marker carried over at {rate} Hz");
+        }
+    }
+
+    #[test]
+    fn a_partial_frame_clears_the_echo_and_gain_queues_even_on_cancel() {
+        use crate::audio_settings::NoiseSuppression;
+        for (echo, gain) in [(true, false), (false, true), (true, true)] {
+            let mut enc =
+                MicEncoder::with_quality(SAMPLE_RATE, Quality::Standard, PacketLength::Ms10);
+            enc.chain = MicChain::new(
+                SAMPLE_RATE,
+                ChainConfig {
+                    echo,
+                    noise: NoiseSuppression::Off,
+                    gain,
+                    vox: false,
+                },
+            );
+            for cancel in [false, true] {
+                assert!(enc.push(&[0.1; 317]).is_empty());
+                if cancel {
+                    enc.reset(Quality::Standard, PacketLength::Ms10);
+                } else {
+                    assert_eq!(enc.flush().len(), 1, "echo={echo}, gain={gain}");
+                }
+                assert!(enc.chain.echo.as_ref().is_none_or(|p| p.raw.is_empty()));
+                assert!(enc.chain.gain.as_ref().is_none_or(|p| p.raw.is_empty()));
+                assert!(enc.flush().is_empty());
+            }
+        }
     }
 
     #[test]

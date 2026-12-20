@@ -33,6 +33,9 @@ pub(super) struct CheckPress {
 
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
     pub(super) fn cancel_press(&mut self) {
+        if self.removal_press.is_some() || self.check_press.is_some() {
+            self.mic.prepare(false);
+        }
         if let Some(press) = self.removal_press.take() {
             self.emit(super::Event::Talking {
                 on: false,
@@ -71,6 +74,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         {
             return None;
         }
+        self.mic.prepare(true);
         self.check_press = Some(CheckPress {
             room: id.into(),
             target: target.clone(),
@@ -167,6 +171,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             let out = self.carry_while_held(id, &pin).ok()?;
             (base.occupied.to_vec(), out)
         };
+        self.mic.prepare(true);
         self.removal_press = Some(Press {
             target: target.clone(),
             scripted,

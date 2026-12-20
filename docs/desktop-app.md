@@ -2162,6 +2162,11 @@ Hermod app on this computer, and change at once.
   conversation, the second tap asks for a new turn and locks it when
   permission arrives. The app announces the lock then. A single quick
   tap cannot start talking after you let go.
+  Start speaking at the talk-permit tone. Hermod uses the microphone's
+  capture time to keep what you say from the grant up to release, even
+  when the final sound reaches the app a little later. On Linux, OpenAL
+  estimates that time from how much sound is waiting. Echo uses the
+  same microphone path as any other turn.
 - **Global push-to-talk key...**: none to start with. A line of text
   above it says which is set. It asks for a key with Control, Alt or
   Windows (Shift may be added), or F13 to F24, Pause or Scroll Lock

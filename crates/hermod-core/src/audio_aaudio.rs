@@ -4,8 +4,8 @@
 //! AAudio's own callback, with no Java in between.
 //!
 //! Streams are open only while they are used. The microphone opens for a
-//! talk turn and closes after it, so Android's microphone indicator shows
-//! only while talking. The speakers open when there is something to play
+//! press and closes after release. While waiting, samples taken before
+//! the grant do not go out. The speakers open when there is something to play
 //! and close after a moment of quiet, which saves the battery.
 //!
 //! The app routes the sound and takes audio focus ([`AndroidAudio`]): it
@@ -303,7 +303,7 @@ fn open_output(
     Ok(stream)
 }
 
-/// The microphone, open only during a talk turn, with the phone's echo and
+/// The microphone, open from press through the capture tail, with the phone's echo and
 /// noise reduction for calls.
 pub(super) fn capture(
     gate: Arc<TurnGate>,
@@ -311,6 +311,9 @@ pub(super) fn capture(
 ) -> anyhow::Result<(Worker, String)> {
     let worker = spawn("aaudio-capture", move |stop| {
         let mut stream: Option<AudioStream> = None;
+        // The callback only reads the timeline. AAudio's timestamp query
+        // belongs on this worker, never on the real-time audio thread.
+        let origin = Arc::new(std::sync::atomic::AtomicU64::new(0));
         // Set by AAudio when the microphone went away (a headset
         // unplugged): opened again, on the one there is now.
         let lost = Arc::new(AtomicBool::new(false));
@@ -323,7 +326,8 @@ pub(super) fn capture(
                 if let Some(app) = app() {
                     app.input_active(true);
                 }
-                match open_input(&gate, &chunks, &lost) {
+                origin.store(0, Ordering::Release);
+                match open_input(&gate, &chunks, &lost, origin.clone()) {
                     Ok(s) => {
                         tracing::info!("microphone open: {}", describe(&s));
                         stream = Some(s);
@@ -339,7 +343,20 @@ pub(super) fn capture(
                         }
                     }
                 }
-            } else if !open && let Some(s) = stream.take() {
+            } else if open {
+                if let Some(s) = &stream
+                    && let Ok(time) = s.timestamp(ndk::audio::Clockid::Monotonic)
+                    && time.frame_position >= 0
+                    && time.time_nanoseconds > 0
+                {
+                    let since_start = frame_time(time.frame_position);
+                    origin.store(
+                        (time.time_nanoseconds as u64)
+                            .saturating_sub(since_start.as_nanos() as u64),
+                        Ordering::Release,
+                    );
+                }
+            } else if let Some(s) = stream.take() {
                 let _ = s.request_stop();
                 drop(s);
                 if let Some(app) = app() {
@@ -357,10 +374,15 @@ pub(super) fn capture(
     Ok((worker, "the phone's microphone".into()))
 }
 
+fn frame_time(frames: i64) -> Duration {
+    Duration::from_secs_f64(frames.max(0) as f64 / f64::from(SAMPLE_RATE))
+}
+
 fn open_input(
     gate: &Arc<TurnGate>,
     chunks: &std_mpsc::SyncSender<Chunk>,
     lost: &Arc<AtomicBool>,
+    origin: Arc<std::sync::atomic::AtomicU64>,
 ) -> anyhow::Result<AudioStream> {
     let gate = gate.clone();
     let chunks = chunks.clone();
@@ -378,13 +400,29 @@ fn open_input(
         })
         // An audio session of its own, for the app's effects on it.
         .session_id(None)
-        .data_callback(Box::new(move |_, data: *mut c_void, frames: i32| {
+        .data_callback(Box::new(move |s, data: *mut c_void, frames: i32| {
             // SAFETY: AAudio hands `frames` mono float samples, valid for
             // this call.
             let pcm = unsafe { std::slice::from_raw_parts(data.cast::<f32>(), frames as usize) };
             let turn = gate.current();
             if turn != 0 || crate::audio_settings::vox_on() {
-                let _ = chunks.try_send(Chunk::Samples(turn, MicBuf::filled(pcm.iter().copied())));
+                let zero = origin.load(Ordering::Acquire);
+                let position = s.frames_read();
+                let first = if zero != 0 && position >= 0 {
+                    Duration::from_nanos(zero) + frame_time(position)
+                } else {
+                    // AAudio can take several bursts to publish its first
+                    // timestamp. Account for at least the whole input block.
+                    let now = super::capture_now();
+                    let waiting =
+                        (s.frames_written().saturating_sub(position)).max(i64::from(frames));
+                    now.saturating_sub(frame_time(waiting))
+                };
+                let _ = chunks.try_send(Chunk::Samples(
+                    turn,
+                    first,
+                    MicBuf::filled(pcm.iter().copied()),
+                ));
             }
             AudioCallbackResult::Continue
         }))

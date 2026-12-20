@@ -2053,6 +2053,9 @@ pub fn refusal(message: &str) -> Refusal {
 
 /// The microphone side.
 pub trait Mic {
+    /// A phone starts its input stream as soon as a press starts waiting.
+    /// Starting input is separate from sending any sound.
+    fn prepare(&self, _waiting: bool) {}
     /// Start sending encoded frames to the packet channel, at `quality`,
     /// in packets of `length` where the quality has a choice of them.
     fn begin_turn(
@@ -8794,6 +8797,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Our turn is over: nothing of it is left but what the history keeps.
     fn turn_over(&mut self) {
+        self.mic.prepare(false);
         let _turn = self.turn_span.clone().entered();
         let frames = std::mem::take(&mut self.own_frames);
         if let Some(Source::Room(id)) = self.talk_to.clone() {
@@ -9224,6 +9228,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.end_auto_play();
         // Not talking after all: says so, for the press that asked.
         let refuse = |s: &mut Self, why: String| {
+            s.mic.prepare(false);
             s.speaker.tone(Tone::Busy);
             s.emit(Event::Talking {
                 on: false,
@@ -9423,6 +9428,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             _ => None,
         };
         self.press = press;
+        self.mic.prepare(true);
         self.talk = Talk::Requesting;
         self.asked_at = Some(tokio::time::Instant::now());
         self.slow_floor_said = false;
@@ -9643,7 +9649,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.released_at = Some(tokio::time::Instant::now());
                 self.speaker.tone(Tone::OwnEnd);
             }
-            Talk::Requesting => self.talk = Talk::Canceled,
+            Talk::Requesting => {
+                self.mic.prepare(false);
+                self.talk = Talk::Canceled;
+            }
             _ => return,
         }
         self.emit_talking(false);
@@ -9740,6 +9749,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.talk = Talk::Talking;
         self.capture = crate::audio::capture_tag();
         self.mic.begin_turn(self.capture, self.own_quality, length);
+        self.mic.prepare(false);
         self.link_begin = true;
         let settings = crate::audio_settings::get();
         if settings.duplex == crate::audio_settings::Duplex::Half {
@@ -9832,6 +9842,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             // ends without it.
             tracing::warn!("the microphone did not finish; talking ends anyway");
             self.released_at = None;
+            self.mic.end_turn(self.capture, false);
             return self.mic_packet(Vec::new());
         }
         tracing::warn!(state = ?self.talk, "no answer to the request to talk");
