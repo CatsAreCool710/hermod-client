@@ -5338,6 +5338,14 @@ async fn session<M: Mic, S: Speaker>(
             }
 
             command = commands.recv(), if quit_by.is_none() => {
+                // A phone forgetting its saved login needs the same bounded
+                // server close as a temporary login. Quit alone keeps it.
+                let command = if matches!(command, Some(Command::Send(ClientMessage::EndLogin))) {
+                    s.kept.session_only = true;
+                    Some(Command::Quit)
+                } else {
+                    command
+                };
                 match command {
                     None | Some(Command::Quit)
                         if (s.edits.is_empty() || !s.vault_loaded || s.vault_unread)
@@ -6684,7 +6692,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Watches open room `id` for push, unless done in the last day.
     fn watch_room(&mut self, id: &str) -> Option<Out> {
         let watch = self.watch_id(id)?;
-        let push = self.push.as_ref()?;
         if self
             .watched
             .get(id)
@@ -6695,9 +6702,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let out = room(RoomRequest::Watch {
             room: id.to_string(),
             watch,
-            endpoint: push.endpoint.clone(),
-            p256dh: push.p256dh.clone(),
-            auth: push.auth.clone(),
         });
         self.watched
             .insert(id.to_string(), std::time::Instant::now());
@@ -6738,7 +6742,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     fn push_unsubscribe(&mut self) -> Vec<Out> {
         let mut out = Vec::new();
-        if self.kept.in_now && self.push_on && self.push.is_some() {
+        if self.kept.in_now && self.push_on {
             out.push(account(ClientMessage::PushUnsubscribe));
             let open: Vec<String> = self
                 .rooms

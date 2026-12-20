@@ -5819,6 +5819,38 @@ async fn a_login_ended_meanwhile_is_not_tried_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ending_a_saved_login_waits_for_the_server_and_keeps_the_device_keys() {
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let saved = |name: &str| {
+        Client::start_with(Login {
+            server: server.to_string(),
+            username: "Kim".into(),
+            secret: Secret::Password(PASSWORD.into()),
+            remember_as: Some(name.into()),
+            key_store: Some(dir.path().join(format!("{name}.db"))),
+            keep_trying: false,
+        })
+    };
+    let mut phone = saved("Phone");
+    phone.wait_logged_in().await;
+    let mut laptop = saved("Laptop");
+    laptop.wait_logged_in().await;
+    laptop.send(Command::Send(ClientMessage::ListDevices));
+    laptop
+        .wait(|e| matches!(e, Event::Devices(d) if d.len() == 2))
+        .await;
+    phone.send(Command::Send(ClientMessage::EndLogin));
+    phone.send(Command::Quit);
+    phone.wait(|e| matches!(e, Event::Closed(_))).await;
+    assert!(dir.path().join("Phone.db").exists());
+    laptop.send(Command::Send(ClientMessage::ListDevices));
+    laptop
+        .wait(|e| matches!(e, Event::Devices(d) if d.len() == 1 && d[0].name == "Laptop"))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_login_kept_for_the_session_only_ends_with_it() {
     let server = start_server().await;
     let dir = tempfile::tempdir().unwrap();

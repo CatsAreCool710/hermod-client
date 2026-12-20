@@ -427,7 +427,10 @@ for programs, so people know when they are talking to one.
 A phone or another device woken by push (UnifiedPush or Web Push) sends
 `PushSubscribe` each time it starts, before or after logging in, with
 what its push distributor gave it; the login must be saved on the device.
-Hermod then watches every conversation on the device, so talking there
+Only the home server receives the subscription. It can link each watch
+to the saved login. Removing the login or sending `PushUnsubscribe`
+clears the subscription and all its watches, including remote rooms.
+While subscribed, Hermod watches open conversations, so talking there
 wakes it while it is not connected, and the server also pushes when a
 contact request or invite arrives. The push names no one and nothing
 that was said. `PushKey` comes after each login with the server's key for
