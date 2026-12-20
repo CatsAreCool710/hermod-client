@@ -818,17 +818,18 @@ impl hermod_core::audio::AndroidAudio for RoutingBridge {
 /// The phone's microphone, or none: then a turn sends nothing.
 struct PhoneMic {
     mic: Option<Capture>,
-    packets: UnboundedSender<Vec<u8>>,
+    packets: UnboundedSender<hermod_core::audio::MicPacket>,
 }
 
 impl Mic for PhoneMic {
     fn begin_turn(
         &self,
+        tag: u64,
         quality: hermod_core::audio::Quality,
         length: hermod_core::audio::PacketLength,
     ) {
         if let Some(m) = &self.mic {
-            m.begin_turn(quality, length);
+            m.begin_turn(tag, quality, length);
         }
     }
     fn packet_length(&self, length: hermod_core::audio::PacketLength) {
@@ -841,12 +842,12 @@ impl Mic for PhoneMic {
             m.expected_loss(percent);
         }
     }
-    fn end_turn(&self) {
+    fn end_turn(&self, tag: u64, flush: bool) {
         match &self.mic {
-            Some(m) => m.end_turn(),
+            Some(m) => m.end_turn(flush),
             // Nothing to send: the turn ends at once.
             None => {
-                let _ = self.packets.send(Vec::new());
+                let _ = self.packets.send((tag, Vec::new()));
             }
         }
     }

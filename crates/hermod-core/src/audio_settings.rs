@@ -143,9 +143,9 @@ pub use hermod_proto::moderation::PacketLength;
 pub fn packet_words(length: PacketLength) -> &'static str {
     match length {
         PacketLength::Ms10 => "10 ms: least delay",
-        PacketLength::Ms20 => "20 ms: less data, about 43 kbit/s less",
+        PacketLength::Ms20 => "20 ms: less data, about 44 kbit/s less",
         PacketLength::Ms40 => {
-            "40 ms: least data, about 64 kbit/s less at standard quality. High quality goes in 20 ms"
+            "40 ms: least data, about 67 kbit/s less at standard quality. High quality goes in 20 ms"
         }
     }
 }
@@ -291,12 +291,12 @@ pub fn quality_words(quality: Quality) -> &'static str {
         Quality::Minimal => {
             "Minimal: about 6 kbit/s, robotic and a quarter of a second later, the least data"
         }
-        Quality::UltraLow => "Ultra low: about 10 kbit/s, robotic, for the worst connections",
-        Quality::VeryLow => "Very low: about 30 kbit/s, telephone sound",
-        Quality::Low => "Low: about 38 kbit/s, a little less clear",
-        Quality::Medium => "Medium: about 53 kbit/s, holds up when packets are lost",
-        Quality::Standard => "Standard: about 110 kbit/s, 67 in 20 ms packets, 45 in 40 ms packets",
-        Quality::High => "High: about 134 kbit/s, 91 in 20 ms packets, clearest",
+        Quality::UltraLow => "Ultra low: about 11 kbit/s, robotic, for the worst connections",
+        Quality::VeryLow => "Very low: about 31 kbit/s, telephone sound",
+        Quality::Low => "Low: about 39 kbit/s, a little less clear",
+        Quality::Medium => "Medium: about 54 kbit/s, holds up when packets are lost",
+        Quality::Standard => "Standard: about 113 kbit/s, 68 in 20 ms packets, 46 in 40 ms packets",
+        Quality::High => "High: about 137 kbit/s, 92 in 20 ms packets, clearest",
     }
 }
 

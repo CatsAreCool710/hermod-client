@@ -397,27 +397,32 @@ pub type Talks = Arc<
         Vec<(
             hermod_core::audio::Quality,
             hermod_core::audio::PacketLength,
+            u64,
         )>,
     >,
 >;
 
 /// Sends three frames when a turn starts and the end marker when it stops,
 /// like the real encoder, and keeps what each turn was started at.
-pub struct FakeMic(pub UnboundedSender<Vec<u8>>, pub Talks);
+pub struct FakeMic(
+    pub UnboundedSender<hermod_core::audio::MicPacket>,
+    pub Talks,
+);
 
 impl Mic for FakeMic {
     fn begin_turn(
         &self,
+        tag: u64,
         quality: hermod_core::audio::Quality,
         length: hermod_core::audio::PacketLength,
     ) {
-        self.1.lock().unwrap().push((quality, length));
+        self.1.lock().unwrap().push((quality, length, tag));
         for i in 1..=3u8 {
-            let _ = self.0.send(vec![i; 10]);
+            let _ = self.0.send((tag, vec![i; 10]));
         }
     }
-    fn end_turn(&self) {
-        let _ = self.0.send(Vec::new());
+    fn end_turn(&self, tag: u64, _flush: bool) {
+        let _ = self.0.send((tag, Vec::new()));
     }
 }
 
@@ -431,16 +436,17 @@ pub struct FaultyMic {
 impl Mic for FaultyMic {
     fn begin_turn(
         &self,
+        tag: u64,
         quality: hermod_core::audio::Quality,
         length: hermod_core::audio::PacketLength,
     ) {
         if !self.faulted.swap(true, std::sync::atomic::Ordering::SeqCst) {
             panic!("a deliberate fault in the engine, for the test");
         }
-        self.mic.begin_turn(quality, length);
+        self.mic.begin_turn(tag, quality, length);
     }
-    fn end_turn(&self) {
-        self.mic.end_turn();
+    fn end_turn(&self, tag: u64, flush: bool) {
+        self.mic.end_turn(tag, flush);
     }
 }
 
@@ -623,7 +629,7 @@ pub struct Client {
     /// of a wait that fails: what led up to it is often the reason.
     earlier: Vec<String>,
     /// What the microphone hands the engine.
-    mic: UnboundedSender<Vec<u8>>,
+    mic: UnboundedSender<hermod_core::audio::MicPacket>,
     /// What the engine started each talk of ours at.
     talks: Talks,
     /// Whether the app has said anything yet.
@@ -676,7 +682,10 @@ impl Client {
     pub fn start_with_sound(
         login: Login,
         mic: impl Mic + Send + Sync + 'static,
-        packets: (UnboundedSender<Vec<u8>>, UnboundedReceiver<Vec<u8>>),
+        packets: (
+            UnboundedSender<hermod_core::audio::MicPacket>,
+            UnboundedReceiver<hermod_core::audio::MicPacket>,
+        ),
         mut speaker: impl Speaker + Send + 'static,
     ) -> Client {
         let (commands, commands_rx) = unbounded_channel();
@@ -757,14 +766,24 @@ impl Client {
         }
     }
 
+    pub fn encoder_turns(&self) -> usize {
+        self.talks.lock().unwrap().len()
+    }
+    pub fn late_mic_output(&self) {
+        let tag = self.talks.lock().unwrap()[0].2;
+        self.mic.send((tag, vec![99; 10])).unwrap();
+        self.mic.send((tag, Vec::new())).unwrap();
+    }
+
     /// Hands the engine `frames` more packets from the microphone,
     /// while this account talks. Each is as long as a packet gets, 120
     /// milliseconds by its first byte, so that what is said takes a
     /// while to play.
     pub fn say_longer(&self, frames: usize) {
+        let tag = self.talks.lock().unwrap().last().expect("a granted turn").2;
         for _ in 0..frames {
             // Opus: 60 millisecond frames, two in the packet.
-            let _ = self.mic.send(vec![25; 10]);
+            let _ = self.mic.send((tag, vec![25; 10]));
         }
     }
 
@@ -928,7 +947,11 @@ impl Client {
         hermod_core::audio::Quality,
         hermod_core::audio::PacketLength,
     )> {
-        self.talks.lock().unwrap().last().copied()
+        self.talks
+            .lock()
+            .unwrap()
+            .last()
+            .map(|&(quality, length, _)| (quality, length))
     }
 }
 
@@ -1265,6 +1288,10 @@ struct Rogue {
     /// The account whose next request for the floor it drops, in
     /// lower case.
     drops_floor_request_of: Option<String>,
+    cross_press: Option<String>,
+    held_press: Option<(String, u32)>,
+    canceled: bool,
+    returned: bool,
     /// The account it never tells that a talk ended, in lower case.
     /// It sends that account's devices the first voice packet of each
     /// connection again, once a second.
@@ -1486,6 +1513,16 @@ impl RogueHub {
         let mut state = self.state.lock().unwrap();
         state.late_packet_for = Some(account.to_lowercase());
         state.cut_before_late_packet = cut;
+    }
+
+    pub fn cross_next_press(&self, account: &str) {
+        self.state.lock().unwrap().cross_press = Some(account.to_lowercase());
+    }
+    pub fn held_press(&self) -> bool {
+        self.state.lock().unwrap().held_press.is_some()
+    }
+    pub fn returned_crossed_grant(&self) -> bool {
+        self.state.lock().unwrap().returned
     }
 
     /// The hub drops the next request for the floor that one of
@@ -2038,7 +2075,52 @@ async fn rogue_connection(
                                 .push((account.clone(), inject.clone()));
                         }
                         Ok(ClientMessage::Room {
-                            request: RoomRequest::TalkStart { room, note, .. },
+                            request: RoomRequest::TalkStart { room, press, .. }
+                        }) if state.lock().unwrap().cross_press.as_deref() == Some(account.as_str()) => {
+                            let old = {
+                                let mut s = state.lock().unwrap();
+                                if let Some(old) = s.held_press.take() {
+                                    assert!(s.canceled);
+                                    s.cross_press = None;
+                                    Some(old)
+                                } else {
+                                    s.held_press = Some((room, press));
+                                    None
+                                }
+                            };
+                            let Some((room, old)) = old else { continue };
+                            assert!(old < press);
+                            for reply in [
+                                RoomEvent::Busy { room: room.clone(), press: old, note: vec![] },
+                                RoomEvent::ListenOnly { room: room.clone(), press: Some(old) },
+                                RoomEvent::Error {
+                                    room: Some(room.clone()),
+                                    press: Some(old),
+                                    request: Some("talk_start".into()),
+                                    message: "old refusal".into()
+                                },
+                                RoomEvent::TalkGranted { room, press: old, stream: 777 },
+                            ] {
+                                to_device.send(event(reply)).await.unwrap();
+                            }
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::TalkCancel { press }
+                        }) if state.lock().unwrap().held_press.as_ref().is_some_and(|p| p.1 == press) => {
+                            state.lock().unwrap().canceled = true;
+                            continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::TalkEnd {
+                                stream: 777,
+                                tail: hermod_proto::voice::TalkTail::Empty
+                            }
+                        }) if state.lock().unwrap().canceled => {
+                            state.lock().unwrap().returned = true;
+                            continue;
+                        }
+                        Ok(ClientMessage::Room {
+                            request: RoomRequest::TalkStart { room, note, press, .. },
                         }) if favored => {
                             let stream = {
                                 let mut state = state.lock().unwrap();
@@ -2052,6 +2134,7 @@ async fn rogue_connection(
                                 note,
                             }));
                             let granted = event(RoomEvent::TalkGranted {
+                                press,
                                 room: room.clone(),
                                 stream,
                             });
@@ -2150,11 +2233,16 @@ async fn rogue_connection(
                                 .push((account.clone(), id, reason));
                         }
                         Ok(ClientMessage::Room {
-                            request: RoomRequest::TalkEnd,
-                        }) if talk.is_some() => {
+                            request: RoomRequest::TalkEnd { stream: id, tail },
+                        }) if talk.as_ref().is_some_and(|(_, stream)| *stream == id) => {
                             if let Some((room, stream)) = talk.take() {
                                 others(event(RoomEvent::TalkEnded {
-                                    tail: std::mem::take(&mut packets).release(),
+                                    tail: if tail == hermod_proto::voice::TalkTail::Cut {
+                                        packets = Default::default();
+                                        tail
+                                    } else {
+                                        std::mem::take(&mut packets).release()
+                                    },
                                     room,
                                     stream,
                                     reason: None,
@@ -2165,7 +2253,9 @@ async fn rogue_connection(
                         _ => {}
                     },
                     Message::Binary(bytes) => {
-                        if let (Some((_, stream)), Ok(up)) = (&talk, AudioUp::decode(bytes)) {
+                        if let (Some((_, stream)), Ok(up)) = (&talk, AudioUp::decode(bytes))
+                            && *stream == up.stream
+                        {
                             packets.record(up.seq);
                             let frame = AudioDown {
                                 stream: *stream,

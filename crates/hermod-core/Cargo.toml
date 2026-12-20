@@ -7,6 +7,9 @@ publish.workspace = true
 license.workspace = true
 description = "The Hermod client engine, shared by the desktop app and the terminal client"
 
+[features]
+voice-timing = []
+
 [build-dependencies]
 hermod-build = { path = "../../protocol/crates/hermod-build" }
 

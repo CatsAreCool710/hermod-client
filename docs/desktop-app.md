@@ -2204,8 +2204,8 @@ Hermod app on this computer, and change at once.
   **Very low**, **Low**, **Medium**, **Standard** or **High**, each with
   about how much data it uses.
 - **Voice packets**: **Automatic: 10 ms, or longer on a poor connection**
-  (to start with), **10 ms: least delay**, **20 ms: less data, about 43
-  kbit/s less**, or **40 ms: least data, about 64 kbit/s less at standard
+  (to start with), **10 ms: least delay**, **20 ms: less data, about 44
+  kbit/s less**, or **40 ms: least data, about 67 kbit/s less at standard
   quality. High quality goes in 20 ms**.
 
 [Audio on this computer](settings.md#audio-on-this-computer) and [voice

@@ -866,7 +866,7 @@ In place of NAME, `server warn`, `suspend`, `unsuspend`, `restrict` and
 - `voice-packets` (or `packets`): the shortest voice packets anyone sends
   on the server: `10`, which is the default, `20` or `40`. Longer packets
   are heard later and take less data, for the talker and for each person
-  listening: with `20`, 10 ms later and about 43 kbit/s less at standard
+  listening: with `20`, 10 ms later and about 44 kbit/s less at standard
   and high quality. With `40`, standard quality goes in 40 ms packets and
   high quality in 20 ms ones. Everyone in a conversation there hears "The
   shortest voice packets on example.org are now 20 ms."
