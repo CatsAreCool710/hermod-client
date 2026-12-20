@@ -192,8 +192,8 @@ const LEAST_MARGIN_MS: usize = 20;
 const MOST_MARGIN_MS: usize = 800;
 /// Kept waiting on top of what the unevenness asks for.
 const SAFETY_MS: usize = 5;
-/// A voice that ran dry was waiting too little: the unevenness counts as
-/// at least this from then on.
+/// When audio resumes after running dry, allow at least this much
+/// unevenness. The last packet can play out before the end signal.
 const DRY_MS: usize = 20;
 /// How far the measured unevenness moves toward a piece that came later
 /// than it allows for: one late piece alone does not make every voice
@@ -2189,6 +2189,15 @@ impl Playout {
         let a = &mut v.arrival;
         let first = *a.first.get_or_insert(now);
         let begun = a.media > 0;
+        // A turn may play out before its end signal arrives. Only more
+        // sound on this same turn confirms a gap. Raise the wait before
+        // playback resumes, without penalizing the next talker for a
+        // clean finish. Initial buffering already holds the first piece.
+        if begun && v.buffering && v.samples.is_empty() && !v.ended {
+            self.spread = (self.spread * 1.5)
+                .max((per_ms * DRY_MS) as f32)
+                .min((per_ms * MOST_MARGIN_MS) as f32);
+        }
         a.media += samples.len();
         a.piece = a.piece.max(samples.len());
         // When its last sample came, against when it was said.
@@ -2247,7 +2256,6 @@ impl Playout {
     /// Next output sample: tones plus every playing voice.
     fn next_sample(&mut self) -> f32 {
         let mut voices = 0.0;
-        let mut starved = false;
         let margin = self.margin();
         self.asked += 1;
         for v in self.voices.values_mut() {
@@ -2266,19 +2274,11 @@ impl Playout {
             if !v.buffering {
                 match v.samples.pop_front() {
                     Some(s) => voices += s,
-                    // Ran dry mid-turn: wait for more, and longer from now.
-                    None if !v.ended => {
-                        v.buffering = true;
-                        starved = true;
-                    }
+                    // Wait for the next piece or the end signal.
+                    None if !v.ended => v.buffering = true,
                     None => {}
                 }
             }
-        }
-        if starved {
-            self.spread = (self.spread * 1.5)
-                .max((self.per_ms * DRY_MS) as f32)
-                .min((self.per_ms * MOST_MARGIN_MS) as f32);
         }
         let sample = (self.tones.pop_front().unwrap_or(0.0) + voices * self.ducked.unwrap_or(1.0))
             * (1.0 - self.output_cut);
@@ -2551,15 +2551,58 @@ fn stretched(stretch: &mut wsola::TimeStretch) -> Vec<f32> {
 #[derive(Clone)]
 pub struct Pull(Arc<Mutex<Playout>>);
 
+/// One simulated speaker callback with a single incoming voice. Counts
+/// are mono samples at the output rate. No sound or identity is returned.
+#[derive(Clone, Copy, Debug)]
+pub struct PlayoutTiming {
+    /// When the decoder first supplied samples for this voice.
+    pub decoded: std::time::Instant,
+    /// Samples waiting before the callback, and the target at that time.
+    pub queued: usize,
+    pub margin: usize,
+    /// The callback took some of the voice, including any leading silence.
+    pub played: bool,
+    /// Playback ran out before the end and had to buffer again.
+    pub ran_dry: bool,
+}
+
 impl Pull {
     /// Fills `out` with the next samples, mono, as one callback of a
     /// sound device does: silence where nothing plays.
     pub fn fill(&self, out: &mut [f32]) {
+        self.fill_measured(out);
+    }
+
+    /// Same callback for the delay fixture, observing the queue under
+    /// the same lock as the pull. Real audio devices do no timing work.
+    pub fn fill_measured(&self, out: &mut [f32]) -> Option<PlayoutTiming> {
         let mut p = self.0.lock();
+        let before = p
+            .voices
+            .values()
+            .next()
+            .filter(|_| p.voices.len() == 1)
+            .and_then(|v| Some((v.arrival.first?, v.samples.len(), v.buffering, p.margin())));
         for sample in out.iter_mut() {
             *sample = p.next_sample().clamp(-1.0, 1.0);
         }
+        let timing = before.map(|(decoded, queued, buffering, margin)| {
+            let v = p
+                .voices
+                .values()
+                .next()
+                .expect("voices removed only after the callback");
+            let played = v.samples.len() < queued;
+            PlayoutTiming {
+                decoded,
+                queued,
+                margin,
+                played,
+                ran_dry: v.buffering && (!buffering || played),
+            }
+        });
         p.drop_finished();
+        timing
     }
 }
 
@@ -3906,6 +3949,27 @@ mod tests {
     }
 
     #[test]
+    fn a_measured_pull_separates_initial_buffering_from_an_underrun() {
+        let (mut p, start) = playout();
+        p.push(1, &[0.5; 10], start);
+        let pull = Pull(Arc::new(Mutex::new(p)));
+        let mut block = [0.0; 10];
+        for _ in 0..LEAST_MARGIN_MS / block.len() {
+            let t = pull.fill_measured(&mut block).unwrap();
+            assert_eq!(t.decoded, start);
+            assert_eq!((t.queued, t.margin), (10, LEAST_MARGIN_MS));
+            assert!(!t.played && !t.ran_dry);
+            assert_eq!(block, [0.0; 10]);
+        }
+        let t = pull.fill_measured(&mut block).unwrap();
+        assert!(t.played && !t.ran_dry);
+        assert_eq!(block, [0.5; 10]);
+        let dry = pull.fill_measured(&mut block).unwrap();
+        assert!(dry.ran_dry && !dry.played);
+        assert!(!pull.fill_measured(&mut block).unwrap().ran_dry);
+    }
+
+    #[test]
     fn a_voice_plays_once_a_little_more_than_one_piece_of_it_waits() {
         let (mut p, start) = playout();
         assert_eq!(p.margin(), LEAST_MARGIN_MS);
@@ -3947,6 +4011,36 @@ mod tests {
     }
 
     #[test]
+    fn a_final_packet_played_before_the_end_does_not_delay_another_voice() {
+        for end in ["signal", "cut", "still waiting"] {
+            let (device, pull) = Playback::pulled(1000);
+            device.voice_started(1);
+            let start = std::time::Instant::now();
+            device.shared.lock().push(1, &[0.5; 10], start);
+            let mut block = [0.0; 10];
+            for _ in 0..LEAST_MARGIN_MS / block.len() {
+                assert!(!pull.fill_measured(&mut block).unwrap().played);
+            }
+            assert!(pull.fill_measured(&mut block).unwrap().played);
+            assert!(pull.fill_measured(&mut block).unwrap().ran_dry);
+            match end {
+                "signal" => device.voice_ended(1),
+                "cut" => device.voice_cut(1),
+                _ => {}
+            }
+
+            device.voice_started(2);
+            let mut p = device.shared.lock();
+            for _ in 0..3 {
+                p.push(2, &[0.5; 10], start + ms(40));
+            }
+            assert_eq!(p.margin(), LEAST_MARGIN_MS, "{end}");
+            p.next_sample();
+            assert_eq!(p.voices[&2].samples.len(), 29, "{end}");
+        }
+    }
+
+    #[test]
     fn a_voice_that_runs_dry_waits_again_and_for_more() {
         let (mut p, start) = playout();
         p.push(1, &[0.5; 20], start);
@@ -3957,10 +4051,17 @@ mod tests {
         // Nothing more came in time.
         assert_eq!(p.next_sample(), 0.0);
         assert!(p.voices[&1].buffering, "waits again");
+        // More audio on this same turn confirms the gap. The first
+        // returning piece already gets the longer wait.
+        p.push(1, &[0.5; 20], start + ms(40));
         let after = p.margin();
         assert!(after > LEAST_MARGIN_MS, "{after}");
+        for _ in 0..=LEAST_MARGIN_MS {
+            assert_eq!(p.next_sample(), 0.0);
+        }
+        assert!(p.voices[&1].buffering);
         // Sound that comes evenly brings the wait back down, over time.
-        for n in 1..=3000 {
+        for n in 2..=3000 {
             p.push(1, &[0.5; 20], start + ms(20 + 20 * n));
             for _ in 0..20 {
                 p.next_sample();

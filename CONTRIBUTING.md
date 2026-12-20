@@ -81,6 +81,31 @@ three places:
 
 `git push --no-verify` skips the hook, for emergencies only: CI still runs.
 
+## Measuring first sound
+
+Use a release build of the server in `HERMOD_SERVER`. Run the test
+alone on an otherwise quiet machine.
+
+```sh
+cargo test --locked --release -p hermod-core --test delay left_to_the_app -- --nocapture
+```
+
+The two test devices use a single monotonic clock. Each turn shows
+the time from the press to the grant and the synthetic microphone,
+the first packet's journey to the listener, and the time from the
+first decoded samples to the callback that took them. The queue and
+its target are in milliseconds of sound at that callback. The first
+audible burst can come later because a decoded frame can start with
+silence. A dash means that no matching observation was available.
+
+Compare like routes and packet lengths. Check lost bursts and times
+playback ran dry alongside first sound. A mid-turn underrun precedes
+another frame. A queue that drained after the final frame and before
+the end signal needs no extra buffering on the next turn.
+The test uses the real encoder, relay, decoder and playback queue.
+It never opens a microphone. Physical device and driver delays are
+excluded.
+
 ## Versions
 
 Versions follow [Semantic Versioning](https://semver.org). The repository

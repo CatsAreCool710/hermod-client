@@ -25,7 +25,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use hermod_core::audio::{Codec, MicEncoder, PacketLength, Pull, Quality, Speakers, Tone};
+use hermod_core::audio::{
+    Codec, MicEncoder, PacketLength, PlayoutTiming, Pull, Quality, Speakers, Tone,
+};
 use hermod_core::audio_settings::{PacketsChoice, QualityChoice};
 use hermod_core::engine::{Command, Event, Login, Mic, Secret, Speaker};
 use hermod_proto::Target;
@@ -172,6 +174,9 @@ struct Times {
     /// The first sound of someone's turn arrived.
     first_frame: Vec<Instant>,
     waiting_for_first: bool,
+    last_frame: Option<Instant>,
+    /// Last frame and the end event for each complete turn.
+    ends: Vec<(Instant, Instant)>,
 }
 
 /// The apps' speakers, with no device, noting when things happen. The
@@ -183,19 +188,31 @@ struct Heard {
 
 impl Speaker for Heard {
     fn voice_started(&mut self, stream: u32, codec: Codec) {
-        self.times.lock().unwrap().waiting_for_first = true;
+        {
+            let mut times = self.times.lock().unwrap();
+            times.waiting_for_first = true;
+            times.last_frame = None;
+        }
         self.speakers.voice_started(stream, codec);
     }
     fn voice_frame(&mut self, stream: u32, seq: u32, payload: &[u8]) {
         {
             let mut times = self.times.lock().unwrap();
+            let now = Instant::now();
+            times.last_frame = Some(now);
             if std::mem::take(&mut times.waiting_for_first) {
-                times.first_frame.push(Instant::now());
+                times.first_frame.push(now);
             }
         }
         self.speakers.voice_frame(stream, seq, payload);
     }
     fn voice_ended(&mut self, stream: u32) {
+        {
+            let mut times = self.times.lock().unwrap();
+            if let Some(last) = times.last_frame.take() {
+                times.ends.push((last, Instant::now()));
+            }
+        }
         self.speakers.voice_ended(stream);
     }
     fn voice_cut(&mut self, stream: u32) {
@@ -217,12 +234,47 @@ impl Speaker for Heard {
     }
 }
 
+#[derive(Default)]
+struct Playback {
+    heard: Vec<Instant>,
+    starts: Vec<Start>,
+    dry: Vec<Instant>,
+}
+
+struct Start {
+    decoded: Instant,
+    callback: Instant,
+    margin: usize,
+    queued: usize,
+}
+
+impl Playback {
+    fn observe(&mut self, timing: PlayoutTiming, callback: Instant) {
+        if timing.ran_dry {
+            self.dry.push(callback);
+        }
+        if timing.played
+            && self
+                .starts
+                .last()
+                .is_none_or(|s| s.decoded != timing.decoded)
+        {
+            self.starts.push(Start {
+                decoded: timing.decoded,
+                callback,
+                margin: timing.margin,
+                queued: timing.queued,
+            });
+        }
+    }
+}
+
 /// Takes the speakers' sound 10 ms at a time, as a device does, until
 /// told to stop, and gives when each burst came out.
-fn listen(pull: Pull, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<Vec<Instant>> {
+fn listen(pull: Pull, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<Playback> {
     std::thread::spawn(move || {
         let start = Instant::now();
-        let mut heard = Vec::new();
+        let mut playback = Playback::default();
         let mut block = [0.0f32; BLOCK];
         let mut quiet = QUIET;
         let mut blocks = 0;
@@ -231,19 +283,22 @@ fn listen(pull: Pull, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<Vec<Inst
             let at = after(start, blocks * BLOCK);
             blocks += 1;
             wait_until(at);
-            pull.fill(&mut block);
+            let callback = Instant::now();
+            if let Some(timing) = pull.fill_measured(&mut block) {
+                playback.observe(timing, callback);
+            }
             for (i, sample) in block.iter().enumerate() {
                 if sample.abs() < HEARD {
                     quiet += 1;
                     continue;
                 }
                 if quiet >= QUIET {
-                    heard.push(after(at, i));
+                    playback.heard.push(after(at, i));
                 }
                 quiet = 0;
             }
         }
-        heard
+        playback
     })
 }
 
@@ -314,6 +369,9 @@ struct Measured {
     /// From a burst going into the microphone to its coming out of the
     /// speakers, for the bursts after a turn's first.
     later: Vec<f64>,
+    /// Playback ran dry before more audio or after the final packet.
+    underruns: usize,
+    drained_before_end: usize,
     /// Bursts that never came out.
     lost: usize,
     /// The quality and the packet length, in ms, the talker's app
@@ -333,6 +391,22 @@ fn spread(values: &[f64]) -> (f64, f64, f64) {
         [] => (f64::NAN, f64::NAN, f64::NAN),
         all => (all[0], all[all.len() / 2], all[all.len() - 1]),
     }
+}
+
+fn within(times: &[Instant], from: Instant, until: Option<Instant>) -> Option<Instant> {
+    times
+        .iter()
+        .copied()
+        .find(|&t| t >= from && until.is_none_or(|end| t < end))
+}
+
+#[test]
+fn a_missing_first_packet_does_not_shift_the_other_turns() {
+    let first = Instant::now();
+    let second = first + Duration::from_secs(2);
+    let frames = [second + Duration::from_millis(15)];
+    assert_eq!(within(&frames, first, Some(second)), None);
+    assert_eq!(within(&frames, second, None), Some(frames[0]));
 }
 
 impl Measured {
@@ -367,7 +441,7 @@ impl Measured {
             format!("{middle:.0} ms (from {least:.0} to {most:.0})")
         };
         format!(
-            "{what}: mouth to ear {}; key to floor {}; key to first packet ready {}; key to first sound arriving {}; key to first sound heard {}; {} of {} bursts lost",
+            "{what}: mouth to ear {}; key to floor {}; key to first packet ready {}; key to first sound arriving {}; key to first sound heard {}; {} of {} bursts lost, {} mid-turn underruns, {} drained before end",
             show(&self.later),
             show(&self.floor),
             show(&self.packed),
@@ -375,6 +449,8 @@ impl Measured {
             show(&self.first_heard),
             self.lost,
             self.lost + self.later.len() + self.first_heard.len(),
+            self.underruns,
+            self.drained_before_end,
         )
     }
 }
@@ -437,25 +513,71 @@ async fn measure(
         tokio::time::sleep(Duration::from_millis(2000)).await;
     }
     stop.store(true, Ordering::SeqCst);
-    let heard = ear.join().unwrap();
+    let playback = ear.join().unwrap();
+    let ends = sam.times.lock().unwrap().ends.clone();
+    measured.drained_before_end = playback
+        .dry
+        .iter()
+        .filter(|&&at| ends.iter().any(|&(last, end)| last <= at && at < end))
+        .count();
+    measured.underruns = playback.dry.len() - measured.drained_before_end;
 
     let floor = kim.times.lock().unwrap().granted.clone();
     let arrives = sam.times.lock().unwrap().first_frame.clone();
     let packed = kim.packed.lock().unwrap().clone();
-    for (n, pressed) in pressed.iter().enumerate() {
-        if let Some(at) = floor.get(n) {
-            measured.floor.push(ms(*pressed, *at));
-        }
-        if let Some(at) = packed.get(n) {
-            measured.packed.push(ms(*pressed, *at));
-        }
-        if let Some(at) = arrives.get(n) {
-            measured.arrives.push(ms(*pressed, *at));
-        }
+    let bursts = kim.bursts.lock().unwrap().clone();
+    for (n, &press) in pressed.iter().enumerate() {
+        // Never pair a missing stage with the next turn's observation.
+        let until = pressed.get(n + 1).copied();
+        let during = |at: Instant| at >= press && until.is_none_or(|end| at < end);
+        let grant = within(&floor, press, until);
+        let ready = within(&packed, press, until);
+        let frame = within(&arrives, press, until);
+        measured.floor.extend(grant.map(|at| ms(press, at)));
+        measured.packed.extend(ready.map(|at| ms(press, at)));
+        measured.arrives.extend(frame.map(|at| ms(press, at)));
+        let mic = bursts
+            .iter()
+            .find_map(|&(first, at)| (first && during(at)).then_some(at));
+        let start = playback.starts.iter().find(|s| during(s.decoded));
+        let decoded = start.map(|s| s.decoded);
+        let callback = start.map(|s| s.callback);
+        let audible =
+            mic.and_then(|at| within(&playback.heard, at, Some(at + Duration::from_millis(990))));
+        let delta = |from: Option<Instant>, to: Option<Instant>| match (from, to) {
+            (Some(a), Some(b)) if b >= a => format!("{:.2}", ms(a, b)),
+            _ => "-".into(),
+        };
+        let tail = ends.iter().find(|&&(last, _)| during(last));
+        let dry = playback
+            .dry
+            .iter()
+            .copied()
+            .filter(|&at| during(at))
+            .map(|at| ms(press, at).round() as u64)
+            .collect::<Vec<_>>();
+        let samples = |n| n as f64 * 1000.0 / RATE as f64;
+        let queue = start.map_or_else(
+            || "-".into(),
+            |s| format!("{:.1}/{:.1}", samples(s.queued), samples(s.margin)),
+        );
+        println!(
+            "turn {} (ms) press to grant {}, press to mic {}, mic to packet {}, packet to frame {}, frame to decoded {}, decoded to first pull {}, queued/target {}, press to audible {}, press to last frame {}, last frame to end {}, dry at {dry:?}",
+            n + 1,
+            delta(Some(press), grant),
+            delta(Some(press), mic),
+            delta(mic, ready),
+            delta(ready, frame),
+            delta(frame, decoded),
+            delta(decoded, callback),
+            queue,
+            delta(Some(press), audible),
+            delta(Some(press), tail.map(|&(last, _)| last)),
+            delta(tail.map(|&(last, _)| last), tail.map(|&(_, end)| end))
+        );
     }
     measured.asked = kim.asked.lock().unwrap().clone();
-    let bursts = kim.bursts.lock().unwrap().clone();
-    measured.note_bursts(&pressed, &bursts, &heard);
+    measured.note_bursts(&pressed, &bursts, &playback.heard);
     close(&mut kim.client).await;
     close(&mut sam.client).await;
     measured
