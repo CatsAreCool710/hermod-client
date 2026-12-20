@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Remove conversion of pre-v4 groups. Each occupied place now has an exact entry epoch.
+
 - Use one push subscription per saved login on the home server. Removing the login clears all its room watches.
 
 - Channel info waits for your own changes to the rules and staff to settle before reading them back.

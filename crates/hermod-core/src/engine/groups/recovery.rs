@@ -598,7 +598,7 @@ mod tests {
         let actor = Admission {
             group: old.clone(),
             leaf: 0,
-            admitted: Some(0),
+            admitted: 0,
             account: Account {
                 address: "ana@example.org".into(),
                 incarnation: Id::fresh(),

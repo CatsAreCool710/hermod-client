@@ -15,6 +15,22 @@ use hermod_e2ee::RoomKey;
 use hermod_proto::moderation::{QualityRange, VoiceQuality};
 use hermod_proto::{AdminRequest, Availability, ClientMessage, Retention, Status, Target};
 
+#[test]
+fn preparation_accepts_an_empty_generation_without_a_conversion_snapshot() {
+    for hub in [None, Some("example.net")] {
+        let mut message = serde_json::json!({
+            "type":"room",
+            "event":{"type":"group","hub":hub,"answer":{
+                "event":"preparation","room":"r","channel":null,
+                "generation":1,"revision":0,"control_revision":0
+            }}
+        });
+        assert!(hermod_proto::ServerMessage::from_json(&message.to_string()).is_ok());
+        message["event"]["answer"]["frozen"] = serde_json::Value::Null;
+        assert!(hermod_proto::ServerMessage::from_json(&message.to_string()).is_err());
+    }
+}
+
 /// Only tests where Kim creates public channels grant her this
 /// server role. Refusal and ordinary-account fixtures stay unchanged.
 async fn start_server_for_public_creation() -> Server {

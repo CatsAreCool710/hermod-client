@@ -268,7 +268,7 @@ use hermod_proto::{
     proposed::{Outcome, Position, State, Status},
     record::Signed,
     restart::{AdmissionProof, Head},
-    wire::{Adoption, Event, Request},
+    wire::{Event, Request},
 };
 use std::collections::HashMap;
 
@@ -353,7 +353,6 @@ impl Bound {
 enum Signer {
     Existing(Admission),
     Fresh(Group),
-    Prior(Adoption),
 }
 
 impl Signer {
@@ -365,7 +364,6 @@ impl Signer {
         list: &SignedDeviceList,
     ) -> Result<(Proof, Option<Enrollment>)> {
         match self {
-            Self::Prior(frozen) => Ok((device.adoption_proof(frozen, hub, challenge, list)?, None)),
             Self::Existing(place) => {
                 let enrollment = device.retained(place)?;
                 Ok((
@@ -491,7 +489,6 @@ struct Preparation {
     generation: u64,
     revision: u64,
     control_revision: u64,
-    frozen: Option<Adoption>,
 }
 
 struct Current {
@@ -579,8 +576,6 @@ pub(super) struct Exchange {
     proofs: HashMap<u32, AdmissionProof>,
     reported: HashMap<u32, std::time::Instant>,
     rules_pending: bool,
-    cutover: Vec<hermod_proto::binding::CutoverMember>,
-    resolved: Vec<Account>,
     rosters: Vec<hermod_proto::moderation::SignedRoster>,
     nomination: Option<Nominated>,
     // The pre-commit audience, only until this attempt settles or the
@@ -754,73 +749,22 @@ impl Exchange {
         if let Some(channel) = &p.channel {
             device.check_creation(channel, p.generation)?;
         }
-        let signer = if let Some(frozen) = &p.frozen {
+        if let Some(previous) = device.checkpoint(&id)? {
             ensure!(
-                frozen.room == id && frozen.generation == p.generation,
-                "different frozen group"
+                previous.base().at.group.generation < p.generation,
+                "host forgot an accepted group"
             );
-            if bound.proof.binding.opening.is_none() {
-                return Ok(Some(self.bind(
-                    bound.hub(),
-                    &id,
-                    Signer::Prior(frozen.clone()),
-                )));
-            }
-            ensure!(
-                bound
-                    .proof
-                    .binding
-                    .opening
-                    .as_ref()
-                    .is_some_and(|o| o.matches(frozen))
-                    && frozen.opened.is_some(),
-                "unverified opening"
-            );
-            self.cutover = device.adoption_members(frozen)?;
-            self.resolved.clear();
-            None
-        } else {
-            if let Some(previous) = device.checkpoint(&id)? {
-                ensure!(
-                    previous.base().at.group.generation < p.generation,
-                    "host forgot an accepted group"
-                );
-            }
-            match &self.signer {
-                Some(Signer::Fresh(g)) if g.generation == p.generation => None,
-                _ => Some(Signer::Fresh(device.fresh_group(key, p.generation)?)),
-            }
+        }
+        let signer = match &self.signer {
+            Some(Signer::Fresh(g)) if g.generation == p.generation => None,
+            _ => Some(Signer::Fresh(device.fresh_group(key, p.generation)?)),
         };
         if let Some(signer) = signer {
             return Ok(Some(self.bind(self.bound()?.hub(), &id, signer)));
         }
         self.live = None;
         self.preparation = Some(p);
-        self.next_cutover()
-    }
-    fn next_cutover(&self) -> Result<Option<Out>> {
-        self.cutover
-            .last()
-            .map(|member| {
-                self.ask(Request::CutoverMember {
-                    member: Box::new(member.clone()),
-                })
-            })
-            .transpose()
-    }
-    fn resolved(
-        &mut self,
-        request: hermod_proto::record::Digest,
-        account: Account,
-    ) -> Result<Option<Out>> {
-        let prior = self.cutover.last().context("unsolicited credential")?;
-        ensure!(
-            prior.reference() == request && prior.matches(&account),
-            "wrong prior account"
-        );
-        self.cutover.pop();
-        self.resolved.push(account);
-        self.next_cutover()
+        Ok(None)
     }
 }
 
@@ -832,58 +776,29 @@ impl Exchange {
             .as_ref()
             .and_then(VerifiedProposer::active)
             .context("no current proposer")?;
-        let draft = match &p.frozen {
-            Some(frozen) => {
-                let old = device.candidate(frozen, |member| {
-                    self.resolved
-                        .iter()
-                        .find(|a| {
-                            a.address == member.address
-                                && a.identity.as_slice() == member.identity_key
-                        })
-                        .cloned()
-                })?;
-                let at = Position {
-                    group: old.actor.group.clone(),
-                    epoch: old.epoch,
-                    revision: p.revision,
-                    control_revision: p.control_revision,
-                };
-                let base = Base {
-                    channel,
-                    at: &at,
-                    occupied: &old.occupied,
-                    installed: None,
-                    previous: None,
-                };
-                device.adopt(key, frozen, &base, &old.actor, proposer)?
-            }
-            None => {
-                let Some(Signer::Fresh(group)) = self.signer.as_ref() else {
-                    anyhow::bail!("missing creation signer")
-                };
-                ensure!(
-                    group.generation == p.generation && group.room == key.id(),
-                    "different creation"
-                );
-                let enrollment = self.enrollment.as_ref().context("missing enrollment")?;
-                let at = Position {
-                    group: group.clone(),
-                    epoch: 0,
-                    revision: p.revision,
-                    control_revision: p.control_revision,
-                };
-                let own = [enrollment.admission(0, Some(0))?];
-                let base = Base {
-                    channel,
-                    at: &at,
-                    occupied: &own,
-                    installed: Some(proposer),
-                    previous: None,
-                };
-                device.start_group(key, &base, enrollment)?
-            }
+        let Some(Signer::Fresh(group)) = self.signer.as_ref() else {
+            anyhow::bail!("missing creation signer")
         };
+        ensure!(
+            group.generation == p.generation && group.room == key.id(),
+            "different creation"
+        );
+        let enrollment = self.enrollment.as_ref().context("missing enrollment")?;
+        let at = Position {
+            group: group.clone(),
+            epoch: 0,
+            revision: p.revision,
+            control_revision: p.control_revision,
+        };
+        let own = [enrollment.admission(0, 0)?];
+        let base = Base {
+            channel,
+            at: &at,
+            occupied: &own,
+            installed: Some(proposer),
+            previous: None,
+        };
+        let draft = device.start_group(key, &base, enrollment)?;
         self.bound()?.submit(device, &draft)
     }
 
@@ -1078,7 +993,7 @@ impl Exchange {
         );
         base.occupied
             .iter()
-            .find(|p| p.admitted.is_some_and(|a| a > 0) && !self.proofs.contains_key(&p.leaf))
+            .find(|p| p.admitted > 0 && !self.proofs.contains_key(&p.leaf))
             .map(|p| {
                 self.ask(Request::AdmissionProof {
                     position: position.clone(),
@@ -1101,7 +1016,7 @@ impl Exchange {
         let leaf = base
             .occupied
             .iter()
-            .find(|p| p.admitted.is_some_and(|a| a > 0) && !self.proofs.contains_key(&p.leaf))
+            .find(|p| p.admitted > 0 && !self.proofs.contains_key(&p.leaf))
             .context("unexpected admission")?;
         let note = hermod_proto::JoinNote::from_bytes(&key.admission_note(&base, leaf, &proof)?);
         ensure!(
@@ -1238,9 +1153,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return find(&|w| w.bound.as_ref().is_some_and(|b| b.session() == *session));
             }
             Event::Preparation { room, .. } => room.clone(),
-            Event::CutoverAccount { request, .. } => {
-                return find(&|w| w.cutover.last().is_some_and(|c| c.reference() == *request));
-            }
             Event::State { state } => {
                 self.keys_of(host)?
                     .iter()
@@ -1570,7 +1482,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 revision,
                 control_revision,
                 channel,
-                frozen,
             } => {
                 if channel.is_none()
                     && matches!(self.rooms[&id].conversation, Target::Channel(_))
@@ -1583,11 +1494,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     matches!(self.rooms[&id].conversation, Target::Channel(_)) == channel.is_some(),
                     "wrong room kind"
                 );
-                if let (Target::Channel(name), Some(expected), None) = (
-                    &self.rooms[&id].conversation,
-                    channel.as_ref(),
-                    frozen.as_ref(),
-                ) && !self.private_room(&id)
+                if let (Target::Channel(name), Some(expected)) =
+                    (&self.rooms[&id].conversation, channel.as_ref())
+                    && !self.private_room(&id)
                     && self.my_level(name) != Some(hermod_proto::moderation::Level::Owner)
                     && !self
                         .keys
@@ -1616,7 +1525,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     generation,
                     revision,
                     control_revision,
-                    frozen,
                 };
                 match work.prepare(&mut self.keys, key, p)? {
                     Some(next) => out.push(next),
@@ -1626,13 +1534,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     )?),
                 }
             }
-            Event::CutoverAccount { request, account } => match work.resolved(request, account)? {
-                Some(next) => out.push(next),
-                None => out.push(work.discover(
-                    self.vault.key_logs.get(host),
-                    self.vault.proposers.get(host),
-                )?),
-            },
             Event::MoveReplay { window } => {
                 let notice = self.rooms[&id]
                     .moved
@@ -2046,7 +1947,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !base
             .occupied
             .iter()
-            .any(|a| a.admitted.is_some_and(|n| n > 0) && !w.proofs.contains_key(&a.leaf))
+            .any(|a| a.admitted > 0 && !w.proofs.contains_key(&a.leaf))
         {
             return Ok(());
         }
@@ -2489,11 +2390,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Target::Channel(name) = &room.conversation else {
             return None;
         };
-        let epoch = place.admitted?;
+        let epoch = place.admitted;
         let before = base
             .occupied
             .iter()
-            .filter(|p| p.admitted.is_none_or(|n| n < epoch) && p.account != place.account)
+            .filter(|p| p.admitted < epoch && p.account != place.account)
             .map(credential)
             .collect();
         let joined = hermod_e2ee::Joined {
@@ -2585,7 +2486,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             if list.address != member.address || !list.has(&member.device, &member.device_key) {
                 continue;
             }
-            if place.admitted.is_some_and(|a| a > 0) {
+            if place.admitted > 0 {
                 let Some(proof) = work.proofs.get(&place.leaf) else {
                     continue;
                 };
@@ -3074,11 +2975,7 @@ impl<'a> Checks<'a> {
                     _ => {
                         cause.authorized_action(authority, roster, room, &p.account.address)
                             && match cause {
-                                Cause::Kick { .. } => cause.covers_kick(
-                                    p,
-                                    base.at,
-                                    observed.and_then(|o| o.admitted.map(|at| (p, at))),
-                                ),
+                                Cause::Kick { .. } => cause.covers_kick(p, base.at),
                                 Cause::Ban { .. } => state
                                     .rules_for(room, None)
                                     .is_some_and(|policy| !policy.allows(&p.account.address)),

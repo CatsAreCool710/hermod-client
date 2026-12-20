@@ -207,6 +207,10 @@ to check. A separate warning says when the signed records disagree.
 
 ### When all the old devices have to leave
 
+Each device joins at a specific point in the encrypted group's history.
+A device waits for the first group if none exists yet. When a group
+closes, joining again requires a new admission.
+
 If every device in the encryption group is due for removal, the
 channel pauses. This can happen if your old phone was the only
 device in the channel and you removed it from your account.
