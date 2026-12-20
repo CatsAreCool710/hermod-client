@@ -128,6 +128,10 @@ Change the protocol there first, then move the pin here
 (`git -C protocol pull`, commit `protocol` as `build(protocol): ...`).
 Pushing refuses a pin to a protocol commit that is not pushed yet.
 
+For the order of proof lookups, follow the
+[private restart state machine](protocol/docs/encryption.md#private-restart-state-machine).
+Its reviewer table covers the approvals checked by the host and returning devices.
+
 ## Changelog and releases
 
 Two channels, from two branches: `main` holds only

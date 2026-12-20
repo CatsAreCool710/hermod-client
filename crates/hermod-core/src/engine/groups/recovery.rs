@@ -96,6 +96,14 @@ impl Prior {
     }
 }
 
+/// One outstanding proof lookup. A retired handshake completes
+/// before succession can start. A verified restart proof supersedes
+/// the succession lookup before any new-group handshake can begin.
+enum PendingProof {
+    Handshake(handshake::Pending),
+    Succession(succession::Pending),
+}
+
 pub(super) struct Recovery {
     receipt: Signed<Restarted>,
     accepted: Restarted,
@@ -103,19 +111,16 @@ pub(super) struct Recovery {
     pin: Option<RosterPin>,
     // Keep only ordinary sealed admission evidence in the old tree.
     admissions: HashMap<u32, AdmissionProof>,
-    pending: Option<(Digest, handshake::Pending)>,
-    succession: Option<(Digest, succession::Pending)>,
+    pending: Option<(Digest, PendingProof)>,
     continued: Option<ChannelState>,
     delivery: Option<Box<grants::Delivery>>,
 }
 
 impl Recovery {
     pub(super) fn answers(&self, request: Digest, changes: bool) -> bool {
-        if changes {
-            self.succession.as_ref().is_some_and(|(q, _)| *q == request)
-        } else {
-            self.pending.as_ref().is_some_and(|(q, _)| *q == request)
-        }
+        self.pending.as_ref().is_some_and(|(q, kind)| {
+            *q == request && matches!(kind, PendingProof::Succession(_)) == changes
+        })
     }
 
     pub(super) fn covers(&self, headers: &RestartHeaders) -> bool {
@@ -150,7 +155,7 @@ impl Recovery {
             else {
                 unreachable!()
             };
-            self.pending = Some((signed.digest(), pending));
+            self.pending = Some((signed.digest(), PendingProof::Handshake(pending)));
             return Ok(vec![bound.ask(request)]);
         }
         let mut out = Vec::new();
@@ -176,7 +181,7 @@ impl Recovery {
             else {
                 unreachable!()
             };
-            self.succession = Some((signed.digest(), pending));
+            self.pending = Some((signed.digest(), PendingProof::Succession(pending)));
             out.push(bound.ask(request));
         }
         out.push(bound.ask(Request::RestartProof {
@@ -279,7 +284,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             pin,
             admissions: w.proofs.clone(),
             pending: None,
-            succession: None,
             continued: None,
             delivery: None,
         };
@@ -321,7 +325,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return self.new_handshake(key, w, answer, keys);
         }
         let mut r = w.recovery.take().context("unexpected retired handshake")?;
-        let (_, pending) = r.pending.take().context("unsolicited page")?;
+        let Some((_, PendingProof::Handshake(pending))) = r.pending.take() else {
+            anyhow::bail!("unsolicited page");
+        };
         let b = w.bound()?;
         let id = key.id();
         let old = r.prior.base();
@@ -493,10 +499,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         keys: &[ServerKey],
     ) -> Result<Vec<Out>> {
         let mut r = w.recovery.take().context("unexpected succession")?;
-        let (_, pending) = r
-            .succession
-            .take()
-            .context("unexpected succession response")?;
+        let Some((_, PendingProof::Succession(pending))) = r.pending.take() else {
+            anyhow::bail!("unexpected succession response");
+        };
         let b = w.bound()?;
         let previous = self
             .keys
@@ -565,7 +570,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         .is_some()))),
             "contradictory continuation"
         );
-        r.succession = None;
+        ensure!(
+            !matches!(r.pending, Some((_, PendingProof::Handshake(_)))),
+            "unfinished replay"
+        );
+        r.pending = None;
         let mut pages = grants::Delivery::new(headers, recipient, state)?;
         let request = pages.fetch(w)?;
         r.delivery = Some(Box::new(pages));

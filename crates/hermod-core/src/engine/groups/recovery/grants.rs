@@ -583,7 +583,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         keys: &[ServerKey],
     ) -> Result<Vec<Out>> {
         let mut r = w.recovery.take().context("unexpected handshake")?;
-        let (_, pending) = r.pending.take().context("no pending lookup")?;
+        let Some((_, super::PendingProof::Handshake(pending))) = r.pending.take() else {
+            anyhow::bail!("no pending lookup");
+        };
         let mut d = r.delivery.take().context("no active recovery")?;
         let isolated = d.isolated.take().context("no candidate")?;
         let prior = isolated.base();
@@ -673,7 +675,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             else {
                 unreachable!()
             };
-            r.pending = Some((signed.digest(), pending));
+            r.pending = Some((signed.digest(), super::PendingProof::Handshake(pending)));
             d.isolated = Some(review);
             r.delivery = Some(d);
             let out = b.ask(ask);

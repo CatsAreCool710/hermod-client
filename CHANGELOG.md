@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Represent a pending handshake or succession lookup as one step in private restart review.
+
 - Show the report recipients, selected attachments and the home server's actual retention periods before Send. Request a new review if those periods change.
 
 - Stop waiting for list saves, read positions and missed voice pages after 30 seconds. Explain a reconnect and retry from saved progress. Refuse oversized encrypted lists before transmission.
