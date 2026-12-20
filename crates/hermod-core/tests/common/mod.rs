@@ -1251,6 +1251,11 @@ struct Rogue {
     /// The account it tells of the server's limits in one room only,
     /// in lower case, and whether it has.
     limits_once_to: Option<(String, bool)>,
+    /// Return this device's next grant to the test for ordered delivery.
+    hold_grant: Option<(
+        String,
+        tokio::sync::oneshot::Sender<hermod_proto::RoomEvent>,
+    )>,
     /// The account it never hands a channel's rules, in lower case.
     hides_rules_from: Option<String>,
     /// The account whose join tickets it signs itself, in lower case.
@@ -1399,6 +1404,16 @@ impl RogueHub {
             }
         });
         RogueHub { addr, state, task }
+    }
+
+    /// Intercept the real server's next grant. Deliver it later with `tell`.
+    pub fn hold_grant_for(
+        &self,
+        account: &str,
+    ) -> tokio::sync::oneshot::Receiver<hermod_proto::RoomEvent> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.state.lock().unwrap().hold_grant = Some((account.to_lowercase(), send));
+        receive
     }
 
     /// From here on the hub itself gives `account` the floor.
@@ -2612,6 +2627,12 @@ async fn rogue_connection(
                     if holds.as_deref() == Some(account.as_str()) {
                         state.held_lookups.push(message);
                         state.held_log_answers += usize::from(log);
+                        continue;
+                    }
+                    if matches!(event, RoomEvent::TalkGranted { .. })
+                        && let Some((_, send)) = state.hold_grant.take_if(|(name, _)| *name == account)
+                    {
+                        send.send(event).unwrap();
                         continue;
                     }
                     if let RoomEvent::TalkStarted {stream,..} = &event

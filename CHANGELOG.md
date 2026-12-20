@@ -6,6 +6,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 - When a turn's last sound plays before its end signal arrives, the next voice no longer waits extra for that gap. A gap followed by more speech on the same turn still increases the buffer.
 
+- A change in voice packet length while you wait for the floor no longer cancels your turn. Letting go before the grant still keeps the microphone off.
+
 - The voice delay test now shows each turn's first decoded samples, playback queue, first sound and underruns.
 
 - A new channel's talk time limit offers only what the server allows, and **The server's limit** says how long that is. The server now says its limit at login.

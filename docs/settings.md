@@ -478,6 +478,10 @@ with, 20 or 40 ms. Your app sends packets no shorter than that there,
 whatever you chose, and says so once: "The shortest voice packets on
 example.org are now 20 ms."
 
+If the packet length changes while you hold the talk key and wait for the
+floor, your microphone starts with the new length. If you let go first, it
+stays off. A change to the quality of the requested turn still cancels it.
+
 ### What Automatic does
 
 Both **Voice quality I send** and **Voice packets** are automatic to

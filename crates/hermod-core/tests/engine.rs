@@ -726,6 +726,15 @@ async fn nobody_talks_above_the_servers_highest_voice_quality() {
         .await;
 }
 
+/// A listener can be told about the turn before the speaker gets the
+/// grant. A test that needs actual audio must also see the microphone
+/// start, and finish this press before checking another one.
+async fn release_after_grant(talker: &mut Client, to: &Target) {
+    assert_eq!(talker.wait(is_talking).await, talking(true, to));
+    talker.send(Command::TalkStop);
+    assert_eq!(talker.wait(is_talking).await, talking(false, to));
+}
+
 /// Voice at standard quality goes in 10 ms packets unless the person
 /// chose 20 ms ones. A server's Owner may allow only 20 ms: every
 /// device in a conversation there hears, once, and its next talk is in
@@ -750,7 +759,7 @@ async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
     let talk = async |kim: &mut Client, sam: &mut Client| {
         kim.send(Command::TalkStart(den.clone()));
         sam.wait_say("Kim talking in Den").await;
-        kim.send(Command::TalkStop);
+        release_after_grant(kim, &den).await;
         sam.wait_say("Kim done").await;
         kim.last_talk().unwrap()
     };
@@ -776,7 +785,7 @@ async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
     // A conversation opened now is held to it too.
     kim.send(Command::TalkStart(lobby.clone()));
     sam.wait_say("Kim talking in Lobby").await;
-    kim.send(Command::TalkStop);
+    release_after_grant(&mut kim, &lobby).await;
     sam.wait_say("Kim done").await;
     assert_eq!(kim.last_talk().unwrap().1, PacketLength::Ms20);
 
@@ -784,6 +793,92 @@ async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
     kim.wait_say("The shortest voice packets on example.org are now 10 ms.")
         .await;
     assert_eq!(talk(&mut kim, &mut sam).await.1, PacketLength::Ms10);
+}
+
+/// The grant travels to the speaker independently of the announcement
+/// to listeners. Let a server limit change overtake the real grant.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_packet_length_change_before_the_grant_uses_the_new_length() {
+    use hermod_core::audio::PacketLength;
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let root = Client::logged_in(&server, "Rae").await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let grant = hub.hold_grant_for("Kim");
+    kim.send(Command::TalkStart(den.clone()));
+    let grant = tokio::time::timeout(WAIT, grant).await.unwrap().unwrap();
+    sam.wait_say("Kim talking in Den").await;
+    root.send(Command::Send(ClientMessage::Admin(
+        AdminRequest::SetSettings {
+            change: hermod_proto::SettingsChange {
+                voice_packet_ms: Some(PacketLength::Ms20),
+                ..Default::default()
+            },
+        },
+    )));
+    kim.wait_say("The shortest voice packets on example.org are now 20 ms.")
+        .await;
+    assert_eq!(kim.last_talk(), None);
+    hub.tell("Kim", grant);
+    assert_eq!(kim.wait(is_talking).await, talking(true, &den));
+    assert_eq!(
+        kim.last_talk(),
+        Some((VoiceQuality::Standard, PacketLength::Ms20))
+    );
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    assert!(sam.played().iter().any(|p| p == "frame 3"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quality_change_before_the_grant_still_returns_the_floor() {
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let root = Client::logged_in(&server, "Rae").await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let grant = hub.hold_grant_for("Kim");
+    kim.send(Command::TalkStart(den.clone()));
+    let grant = tokio::time::timeout(WAIT, grant).await.unwrap().unwrap();
+    sam.wait_say("Kim talking in Den").await;
+    root.send(Command::Send(ClientMessage::Admin(
+        AdminRequest::SetSettings {
+            change: hermod_proto::SettingsChange {
+                voice_quality: Some(VoiceQuality::UltraLow),
+                ..Default::default()
+            },
+        },
+    )));
+    kim.wait_say("The highest voice quality on example.org is now ultra low.")
+        .await;
+    hub.tell("Kim", grant);
+    assert_eq!(kim.wait(is_talking).await, talking(false, &den));
+    sam.wait_say("Kim done").await;
+    assert_eq!(kim.last_talk(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn releasing_after_an_announcement_but_before_the_grant_sends_no_sound() {
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let grant = hub.hold_grant_for("Kim");
+    kim.send(Command::TalkStart(den.clone()));
+    sam.wait_say("Kim talking in Den").await;
+    kim.send(Command::TalkStop);
+    assert_eq!(kim.wait(is_talking).await, talking(false, &den));
+    hub.tell(
+        "Kim",
+        tokio::time::timeout(WAIT, grant).await.unwrap().unwrap(),
+    );
+    sam.wait_say("Kim done").await;
+    assert_eq!(kim.last_talk(), None);
+    assert!(!sam.played().iter().any(|p| p.starts_with("frame ")));
 }
 
 /// The shortest voice packets are the server's, for all its rooms: once
@@ -815,7 +910,7 @@ async fn a_change_of_voice_packets_holds_in_every_room_at_once() {
     for (to, name) in [(&den, "Den"), (&lobby, "Lobby")] {
         kim.send(Command::TalkStart(to.clone()));
         sam.wait_say(&format!("Kim talking in {name}")).await;
-        kim.send(Command::TalkStop);
+        release_after_grant(&mut kim, to).await;
         sam.wait_say("Kim done").await;
         assert_eq!(kim.last_talk().unwrap().1, PacketLength::Ms20, "{name}");
     }
@@ -2343,7 +2438,7 @@ async fn a_verified_last_packet_after_release_plays_and_is_kept_once() {
     sam.send(Command::Background(true));
     kim.send(Command::TalkStart(lobby.clone()));
     sam.wait_say("Kim talking in Lobby").await;
-    kim.send(Command::TalkStop);
+    release_after_grant(&mut kim, &lobby).await;
     sam.wait_say("Kim done").await;
     sam.send(Command::Background(false));
     // The voice message is saved just after "done" is said, so under load
@@ -2395,7 +2490,7 @@ async fn a_verified_last_packet_after_release_plays_and_is_kept_once() {
     hub.delay_last_packet_for("Sam", true);
     kim.send(Command::TalkStart(lobby.clone()));
     sam.wait_say("Kim talking in Lobby").await;
-    kim.send(Command::TalkStop);
+    release_after_grant(&mut kim, &lobby).await;
     sam.wait_say("Kim done").await;
     sam.send(Command::TalkStart(lobby));
     kim.wait_say("Sam talking in Lobby").await;

@@ -9182,8 +9182,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.turn = turn;
         self.own_codec = crate::audio::codec_of(quality);
         self.own_quality = quality;
-        let length = self.turn_packets(&to);
-        self.own_packet_ms = quality.packet_ms(length);
         self.floor_epoch = match self.talk_to.as_ref() {
             Some(Source::Room(id)) => self.keys.group_epoch(id),
             _ => None,
@@ -9482,10 +9480,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.turn_over();
             return vec![Self::end_for(&source)];
         };
-        let length = self.turn_packets(&to);
-        if self.own_quality != self.turn_quality(&to)
-            || self.own_quality.packet_ms(length) != self.own_packet_ms
-        {
+        // The request fixes the quality and its signed note fixes the codec.
+        // Packet length can still change while we wait for the grant.
+        if self.own_quality != self.turn_quality(&to) {
             self.emit_talking(false);
             self.turn_over();
             return vec![Self::end_for(&source)];
@@ -9493,6 +9490,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let Source::Room(id) = &source {
             self.finish_tail(id);
         }
+        let length = self.turn_packets(&to);
+        self.own_packet_ms = self.own_quality.packet_ms(length);
         self.own_started = Instant::now();
         self.own_at = unix_now();
         self.my_stream = Some(stream);
