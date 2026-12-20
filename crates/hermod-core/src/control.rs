@@ -389,12 +389,20 @@ async fn listen() -> io::Result<(Listener, Claim)> {
         }
         // Whatever is left there is from a program that stopped: with the
         // lock held, nobody else is making it now.
-        use interprocess::os::unix::local_socket::ListenerOptionsExt;
-        let listener = ListenerOptions::new()
-            .name(name()?)
-            .mode(0o600)
-            .try_overwrite(true)
-            .create_tokio()?;
+        let options = ListenerOptions::new().name(name()?).try_overwrite(true);
+        // macOS has no fchmod on sockets, so there the mode is set on the
+        // socket's path once it is made. Its folder is private already.
+        #[cfg(not(target_os = "macos"))]
+        let options = {
+            use interprocess::os::unix::local_socket::ListenerOptionsExt;
+            options.mode(0o600)
+        };
+        let listener = options.create_tokio()?;
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
         Ok((listener, Some(claim)))
     }
     #[cfg(windows)]
