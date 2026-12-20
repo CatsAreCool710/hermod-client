@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Keep device settings through the login code prompt. Renew push and room watches on reconnect and honor a request to turn push off while offline.
+
 - Use microphone capture times for push-to-talk, including Echo. Wait for the last in-turn samples and finish partial processing frames once. Let Android open input while waiting for a grant.
 
 - Keep the report draft when its retention periods change during review, so a closed dialog does not lose the reporter's selections.

@@ -4019,6 +4019,8 @@ impl Kept {
                 | Command::SetTalkMode(_)
                 | Command::SetVoiceAhead { .. }
                 | Command::SetMetered(_)
+                | Command::PushSubscribe(_)
+                | Command::PushUnsubscribe
         )
     }
 
@@ -4027,8 +4029,13 @@ impl Kept {
         if !Kept::is_setting(command) {
             return;
         }
-        self.settings
-            .retain(|kept| std::mem::discriminant(kept) != std::mem::discriminant(command));
+        // These are the two values of one switch. Turning it off must
+        // also release the subscription held only in this engine's memory.
+        let push = |c: &Command| matches!(c, Command::PushSubscribe(_) | Command::PushUnsubscribe);
+        self.settings.retain(|kept| {
+            std::mem::discriminant(kept) != std::mem::discriminant(command)
+                && !(push(kept) && push(command))
+        });
         self.settings.push(command.clone());
     }
 
@@ -4684,6 +4691,7 @@ async fn login_steps(
     link: &mut transport::Link,
     hello: Hello,
     secret: Secret,
+    kept: &mut Kept,
     commands: &mut UnboundedReceiver<Command>,
     events: &mut (dyn FnMut(Event) + Send),
 ) -> anyhow::Result<Result<Option<Frame>, End>> {
@@ -4772,6 +4780,7 @@ async fn login_steps(
                                 return Ok(Err(End::Final(LOGIN_CANCELLED.into())));
                             }
                             Some(Command::SecondFactor(code)) => break code,
+                            Some(setting) if Kept::is_setting(&setting)=>kept.keep_setting(&setting),
                             Some(other) => {
                                 tracing::info!(
                                     command = %kind(&other),
@@ -4873,6 +4882,7 @@ async fn login_steps(
                         link,
                         hello,
                         Secret::Password(for_login),
+                        kept,
                         commands,
                         events,
                     ))
@@ -4984,17 +4994,18 @@ async fn session<M: Mic, S: Speaker>(
         key_device,
     };
     // The server's answer after the login's own steps, handled first.
-    let mut pending = match login_steps(&mut link, hello, login.secret, commands, events).await {
-        Ok(Ok(answer)) => answer,
-        Ok(Err(end)) => {
-            close_stores(keys, Some(history)).await;
-            return Ok(end);
-        }
-        Err(e) => {
-            close_stores(keys, Some(history)).await;
-            return Err(e);
-        }
-    };
+    let mut pending =
+        match login_steps(&mut link, hello, login.secret, kept, commands, events).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(end)) => {
+                close_stores(keys, Some(history)).await;
+                return Ok(end);
+            }
+            Err(e) => {
+                close_stores(keys, Some(history)).await;
+                return Err(e);
+            }
+        };
 
     // What the last connection had not saved yet.
     let edits = std::mem::take(&mut kept.edits);
@@ -6884,6 +6895,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn push_unsubscribe(&mut self) -> Vec<Out> {
         let mut out = Vec::new();
         if self.kept.in_now && self.push_on {
+            self.kept
+                .settings
+                .retain(|c| !matches!(c, Command::PushUnsubscribe));
             out.push(account(ClientMessage::PushUnsubscribe));
             let open: Vec<String> = self
                 .rooms
@@ -11584,6 +11598,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.kept.address = address.clone();
                 self.kept.got_in = true;
                 self.kept.in_now = true;
+                if self
+                    .kept
+                    .settings
+                    .iter()
+                    .any(|c| matches!(c, Command::PushUnsubscribe))
+                {
+                    out.extend(self.push_unsubscribe());
+                }
                 self.kept.told = None;
                 self.speaker.tone(if self.resumed {
                     Tone::Reconnected

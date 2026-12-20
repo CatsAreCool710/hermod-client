@@ -5359,6 +5359,7 @@ async fn a_second_factor_is_asked_for_at_login() {
             problem: None
         }
     );
+    again.send(Command::SetTalkMode(engine::TalkMode::LastHeard));
     again.send(Command::SecondFactor(
         app.generate(t + 600).to_string().into(),
     ));
@@ -5377,7 +5378,25 @@ async fn a_second_factor_is_asked_for_at_login() {
     again.send(Command::SecondFactor(
         app.generate(t + 30).to_string().into(),
     ));
-    again.wait(|e| matches!(e, Event::Connected { .. })).await;
+    let restored = std::cell::Cell::new(false);
+    again
+        .wait(|e| {
+            if matches!(
+                e,
+                Event::TalkTargets {
+                    mode: engine::TalkMode::LastHeard,
+                    ..
+                }
+            ) {
+                restored.set(true);
+            }
+            matches!(e, Event::Connected { .. })
+        })
+        .await;
+    assert!(
+        restored.get(),
+        "the setting sent during the code prompt was dropped"
+    );
 
     // A backup code works once.
     let mut third = Client::start(&server, "Kim", PASSWORD);
@@ -6536,6 +6555,85 @@ async fn an_idle_device_shows_away_unless_another_is_in_use() {
     sam_is(&mut kim, Available).await;
 }
 
+fn request_phone_push(kim: &Client) {
+    // Before logging in, as a phone does on starting. The key is P-256's
+    // generator point: any valid public key does.
+    let p256dh = hex::decode(
+        "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+    )
+    .unwrap();
+    kim.send(Command::PushSubscribe(engine::PushTarget {
+        endpoint: "https://push.example.net/up/kim".into(),
+        p256dh: hermod_proto::to_b64(&p256dh),
+        auth: hermod_proto::to_b64(&[9; 16]),
+    }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_renews_watches_and_removes_them_after_reconnect() {
+    let server =
+        start_server_configured("example.org", false, false, "[push]\nenabled = true\n").await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut kim = Client::start_with(Login {
+        server: hub.addr.clone(),
+        username: "Kim".into(),
+        secret: Secret::Password(PASSWORD.into()),
+        remember_as: Some("Phone".into()),
+        key_store: Some(dir.path().join("kim.db")),
+        keep_trying: false,
+    });
+    request_phone_push(&kim);
+    kim.wait_logged_in().await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    befriend(&mut kim, &mut sam).await;
+    let first = hub.push_counts();
+    assert_eq!(first[0], 1);
+    assert!(first[2] >= 1);
+    hub.ends_links_of("Kim");
+    kim.wait(is_resumed).await;
+    let contact = Target::Contact("Sam".into());
+    // wait_lists also accepts a cached list from before the reconnect.
+    kim.wait(|e|matches!(e,Event::Lists{contacts,..} if contacts.iter().any(|c|c.name=="Sam" && c.mutual && c.online))).await;
+    let after = hub.push_counts();
+    assert_eq!(after[0], 2, "the phone did not renew the subscription");
+    assert!(after[1] > first[1], "the reopened room lacked its watch");
+    kim.send(Command::Remove(contact));
+    hub_reaches("unwatch after a reconnect", || {
+        hub.push_counts()[3] > after[3]
+    })
+    .await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    let before = hub.push_counts()[2];
+    kim.send(Command::AddContact("Bo".into()));
+    bo.wait_say("kim@example.org wants to add you as a contact")
+        .await;
+    bo.send(Command::AddContact("Kim".into()));
+    kim.wait_lists(|_, contacts| {
+        contacts
+            .iter()
+            .any(|c| c.name == "Bo" && c.online && c.mutual)
+    })
+    .await;
+    assert!(
+        hub.push_counts()[2] > before,
+        "a new room needs its own watch"
+    );
+    kim.send(Command::PushUnsubscribe);
+    kim.wait_say("Push notifications are off on this device.")
+        .await;
+    hub.ends_links_of("Kim");
+    kim.wait(is_resumed).await;
+    // wait_lists also accepts a cached list from before the reconnect.
+    kim.wait(|e|matches!(e,Event::Lists{contacts,..} if contacts.iter().any(|c|c.name=="Bo" && c.mutual && c.online))).await;
+    assert_eq!(
+        hub.push_counts()[0],
+        2,
+        "turning off must survive reconnect"
+    );
+    assert_eq!(hub.push_counts()[4], 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_asks_for_pushes_and_watches_its_rooms_without_a_word() {
     let server =
@@ -6548,17 +6646,7 @@ async fn a_phone_asks_for_pushes_and_watches_its_rooms_without_a_word() {
         key_store: None,
         keep_trying: false,
     });
-    // Before logging in, as a phone does on starting. The key is P-256's
-    // generator point: any valid public key does.
-    let p256dh = hex::decode(
-        "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
-    )
-    .unwrap();
-    kim.send(Command::PushSubscribe(engine::PushTarget {
-        endpoint: "https://push.example.net/up/kim".into(),
-        p256dh: hermod_proto::to_b64(&p256dh),
-        auth: hermod_proto::to_b64(&[9; 16]),
-    }));
+    request_phone_push(&kim);
     let Event::PushKey(key) = kim.wait(|e| matches!(e, Event::PushKey(_))).await else {
         unreachable!()
     };

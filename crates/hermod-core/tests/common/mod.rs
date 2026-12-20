@@ -1344,6 +1344,8 @@ struct Rogue {
     /// The accounts it passed a part of a history bundle to, in lower
     /// case, once for each part, with the number of the connection.
     bundles_to: Vec<(String, usize)>,
+    /// Counts only, never the subscription or the watch identifier.
+    push: [usize; 5],
     /// How many connections it took.
     connections: usize,
     /// The first directory entry with a device list it passed on for
@@ -1675,6 +1677,10 @@ impl RogueHub {
             .iter()
             .filter(|(a, _)| *a == account)
             .count()
+    }
+
+    pub fn push_counts(&self) -> [usize; 5] {
+        self.state.lock().unwrap().push
     }
 
     /// How many connections the hub took so far.
@@ -2128,6 +2134,11 @@ async fn rogue_connection(
                                 .or_default()
                                 .push((room, data));
                         }
+                        Ok(ClientMessage::PushSubscribe{..})=>state.lock().unwrap().push[0]+=1,
+                        Ok(ClientMessage::Room{request:RoomRequest::Open{watch:Some(_),..}})=>state.lock().unwrap().push[1]+=1,
+                        Ok(ClientMessage::Room{request:RoomRequest::Watch{..}})=>state.lock().unwrap().push[2]+=1,
+                        Ok(ClientMessage::Room{request:RoomRequest::Unwatch{..}})=>state.lock().unwrap().push[3]+=1,
+                        Ok(ClientMessage::PushUnsubscribe)=>state.lock().unwrap().push[4]+=1,
                         Ok(ClientMessage::LoginStart { username, .. }) => {
                             account = username.to_lowercase();
                             state

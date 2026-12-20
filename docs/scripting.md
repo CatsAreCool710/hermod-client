@@ -427,6 +427,10 @@ for programs, so people know when they are talking to one.
 A phone or another device woken by push (UnifiedPush or Web Push) sends
 `PushSubscribe` each time it starts, before or after logging in, with
 what its push distributor gave it; the login must be saved on the device.
+The engine remembers the latest push setting in memory until you
+close it, including while it waits for a login code. Reconnecting renews
+the subscription and the watches on your rooms. If you turn push off
+while disconnected, the engine tells the server when it reconnects.
 Only the home server receives the subscription. It can link each watch
 to the saved login. Removing the login or sending `PushUnsubscribe`
 clears the subscription and all its watches, including remote rooms.
