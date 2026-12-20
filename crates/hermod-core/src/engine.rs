@@ -3553,6 +3553,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     refused_joins: HashMap<String, HashSet<joins::Refused>>,
     /// The keys this server signs with, as `welcome` gave them: what its
     /// closures of its own accounts are checked against.
+    report_times: Option<hermod_proto::report::ReportTimes>,
     server_keys: Vec<hermod_proto::federation::ServerKey>,
     /// Why accounts were taken out of rooms' groups, by room id and
     /// account, until it is said that they are gone.
@@ -5161,6 +5162,7 @@ async fn session<M: Mic, S: Speaker>(
         join_accepts: HashMap::new(),
         ticket_joins: HashMap::new(),
         refused_joins: HashMap::new(),
+        report_times: None,
         server_keys: Vec::new(),
         left_sent: HashSet::new(),
         out_why: HashMap::new(),
@@ -11491,6 +11493,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
             }
             ServerMessage::Welcome {
+                report_times,
                 name,
                 address,
                 domain,
@@ -11511,6 +11514,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 server_keys,
                 ..
             } => {
+                self.report_times = Some(report_times);
+                if self
+                    .kept
+                    .reviewed
+                    .as_ref()
+                    .is_some_and(|(_, made)| made.times != report_times)
+                {
+                    self.say("The server changed how long it keeps reports. Review your report again before sending.");
+                }
                 self.clear_staff(role);
                 self.server_keys = server_keys;
                 // The server says so after this if another device is here.

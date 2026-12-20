@@ -7,9 +7,13 @@ each app, how to take one back, and what the server's staff do with it.
 
 ## What a report is
 
-Messages and voice are end-to-end encrypted. Your server cannot read or
-hear them, and neither can its staff. A report is the only way they see
-any of it, and they see only what you put in.
+Staff can't read or hear your conversations. If someone reports a message, staff see what that person chose to send them.
+
+Channel reports start with the welcome message selected if available.
+Clear its checkbox or include `no-welcome` in the channel report command
+to omit it. Check the review before Send. It names recipients, lists exactly what
+will go with the report, and gives this server's retention periods.
+Other servers and channel staff control their own copies.
 
 A report goes to your own server. The apps call the people who read it
 there the server's Admins. They are the server's staff: its Owners, its
@@ -29,8 +33,7 @@ A report holds:
 - The items you chose, up to 50: each one's sender, time, and words. A
   message goes with its first 2,000 characters. A voice message goes
   with its length, and with its recording if you include it.
-- The channel's welcome message, when you report a channel and this
-  device has it.
+- The channel's welcome message if you include it and this device has it.
 - Your note, up to 1,000 characters. It is optional.
 - Which conversation the items come from.
 - Whether the Admins may pass it on to another server, as below.
@@ -136,7 +139,7 @@ example.org's Admins may pass this on to example.net's Admins, without your name
 | `history report N` | Whoever sent item N of the history last shown, with that item and up to 4 earlier ones of theirs from the day before it. `last` in place of N is the newest message from someone else. |
 | `history report N N N` | The same person, with exactly the items you number. |
 | `contact report [NAME]` | A contact, or anyone by `name@server`. Without a name, the selected contact. No item goes with it. |
-| `channel report [in CHANNEL]` | A channel: the selected one, or the one you name. Its welcome message goes with it if this device has it. |
+| `channel report [in CHANNEL]` | A channel: the selected one, or the one you name. Use `no-welcome` to leave out the welcome message. |
 
 After what each command names, you can add these words:
 
@@ -646,4 +649,4 @@ or its time runs out. By default, what a resolved report held is
 deleted 90 days after it was resolved, and an open report that nobody
 resolved ends after 180 days. A summary without the items, the note and
 the recordings stays for 365 days after that. Your server's operators
-can change these times.
+can change these times. The review gives the current settings before you send.

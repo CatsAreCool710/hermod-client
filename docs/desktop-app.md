@@ -1142,8 +1142,9 @@ These act on the selected channel.
   sent, and read the report before it goes. See
   [reporting](reporting.md).
 - **Report this channel...**: opens the **Report** dialog about the
-  selected channel. Its welcome message goes with the report if this
-  computer has it.
+  selected channel. Clear **Include the channel's welcome message if
+  available** to leave it out. Check who will receive the report, its
+  attachments and how long the server keeps it before choosing **Send**.
 - **Channel settings...**: only for the channel's staff. See [channel
   settings](#channel-settings).
 - **Reports about this channel...**: only for the channel's staff. The

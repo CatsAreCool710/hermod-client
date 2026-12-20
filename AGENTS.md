@@ -49,8 +49,9 @@ line or kept in shell history.
 - **Privacy.** The server must never be able to hear or read what people
   say, or see their lists or keys. It knows who talks to whom and when;
   content stays end-to-end encrypted (MLS for groups, SFrame for audio).
-  Admins cannot snoop, by design. Never log conversation content, keys,
-  passwords, tokens or login links.
+  Staff can't read or hear your conversations. If someone reports a message,
+  staff see what that person chose to send them. Never log conversation
+  content, keys, passwords, tokens or login links.
 - **Deniability.** Voice is deniable; text and notes are signed. Add
   nothing that proves who said what to a third party, and never put
   signatures in abuse reports.

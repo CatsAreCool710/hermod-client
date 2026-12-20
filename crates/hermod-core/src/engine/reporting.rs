@@ -431,9 +431,49 @@ pub fn listed_for(shown: &[HistoryItem], chosen: i64, before: usize) -> Vec<(His
 /// person reads first.
 pub(super) struct Made {
     pub report: NewReport,
-    pub review: String,
+    pub times: hermod_proto::report::ReportTimes,
+    heading: String,
+    details: String,
     /// The copy for the channel's staff, if one was asked for.
     pub staff: Option<StaffCopy>,
+}
+
+impl Made {
+    fn text(&self) -> String {
+        // Keep the reviewed items and recipients intact even if the
+        // server changes its terms before lists and history reload.
+        format!(
+            "{}\n{}\n{}",
+            self.heading,
+            retention_words(self.times),
+            self.details
+        )
+    }
+}
+
+fn retention_words(times: hermod_proto::report::ReportTimes) -> String {
+    let days = |n| {
+        if n == 1 {
+            "1 day".to_string()
+        } else {
+            format!("{n} days")
+        }
+    };
+    let resolved = if times.keep_days == 0 {
+        "The server deletes the note, items and recordings when staff resolve the report."
+            .to_string()
+    } else {
+        format!(
+            "If staff resolve it first, the server keeps the note, items and recordings for up to {} after resolution.",
+            days(times.keep_days)
+        )
+    };
+    format!(
+        "Your server automatically closes an open report after {} and deletes its contents then. {resolved} Withdrawal removes the contents. The summary stays for {} after resolution or withdrawal. Staff actions stay on record for {}.",
+        days(times.open_days),
+        days(times.summary_days),
+        days(times.audit_days)
+    )
 }
 
 /// How a recording stands in a report's review.
@@ -713,7 +753,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             false => None,
         };
 
-        let mut review = vec![
+        let times = self
+            .report_times
+            .ok_or("Wait for the server's report retention settings before reviewing.")?;
+        let heading = [
             format!("To: the Admins of {own}"),
             format!("From: you, {}", self.address),
             format!(
@@ -724,7 +767,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 }
             ),
             format!("What happened: {}", category.label()),
+            "Staff can't read or hear your conversations. If someone reports a message, staff see what that person chose to send them.".into(),
+            "The server's staff include its Owners, Admins and Moderators.".into(),
         ];
+        let mut review = Vec::new();
         match &request.conversation {
             Some(Target::Contact(name)) => {
                 review.push(format!("In: your conversation with {name}"));
@@ -748,7 +794,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             forward,
             report.forward_note,
         ));
+        if report.forward {
+            review.push("A receiving server sets its own retention period. Taking this report back cannot erase a copy already passed on.".into());
+        }
         if let Some(copy) = &staff {
+            review.push("Channel staff keep their copies on their own devices. The server's deletion deadline does not apply to those copies.".into());
             // Each of them by address: the staff list comes from the
             // channel's server, and the person sees whom it names.
             let to: Vec<String> = copy
@@ -769,8 +819,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             review.push(block_words(&self.full_address(address)));
         }
         Ok(Made {
+            times,
             report,
-            review: review.join("\n"),
+            heading: heading.join("\n"),
+            details: review.join("\n"),
             staff,
         })
     }
@@ -1140,7 +1192,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let id = self.report_id(&request);
         match self.make_report(&request, id) {
             Ok(made) => {
-                let text = made.review.clone();
+                let text = made.text();
                 self.kept.reviewed = Some((request.clone(), made));
                 self.emit(Event::ReportReview { request, text });
             }
@@ -1165,6 +1217,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// [`Command::Report`]: sends the report. It is kept as a draft
     /// until the server says that it has it.
     pub(super) fn send_report(&mut self, request: ReportRequest) -> Vec<Out> {
+        let Some(times) = self.report_times else {
+            self.say("Wait for the server's report retention settings before sending.");
+            return Vec::new();
+        };
+        if let Some((reviewed, made)) = &mut self.kept.reviewed
+            && *reviewed == request
+            && made.times != times
+        {
+            made.times = times;
+            let text = made.text();
+            self.emit(Event::ReportReview { request, text });
+            return Vec::new();
+        }
         // What it is about, to keep one draft for each. A request that
         // names nobody is not kept.
         let (subject, about) = match self.report_about(&request) {
@@ -1806,6 +1871,24 @@ mod tests {
         // Only as many as are listed.
         assert_eq!(ticked(9, 2), [(7, true), (8, true), (9, true)]);
         assert!(ticked(42, 10).is_empty());
+    }
+
+    #[test]
+    fn report_review_uses_the_servers_own_periods() {
+        let words = retention_words(hermod_proto::report::ReportTimes {
+            open_days: 13,
+            keep_days: 1,
+            summary_days: 77,
+            audit_days: 99,
+        });
+        for phrase in [
+            "after 13 days",
+            "1 day after resolution",
+            "77 days after resolution or withdrawal",
+            "99 days",
+        ] {
+            assert!(words.contains(phrase));
+        }
     }
 
     #[test]

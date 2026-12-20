@@ -1428,6 +1428,9 @@ async fn a_report_about_someone_in_a_channel_also_goes_to_its_staff() {
     else {
         unreachable!()
     };
+    assert!(text.contains("Staff can't read or hear your conversations. If someone reports a message, staff see what that person chose to send them."));
+    assert!(text.contains("180 days") && text.contains("90 days"));
+    assert!(text.contains("Channel staff keep their copies on their own devices."));
     // Each of them is named, so that he sees whom the channel's staff
     // list sends it to.
     let last = text.lines().last().unwrap_or_default();
@@ -1611,6 +1614,58 @@ async fn a_report_goes_only_as_it_was_read_also_after_a_reconnect() {
     sam.wait(|e| *e == Event::Reconnecting).await;
     server.start_again().await;
     sam.wait_up_to(Duration::from_secs(30), is_resumed).await;
+    sam.send(Command::Report(request));
+    sam.wait_say("Report sent to").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changed_report_retention_requires_another_review_before_sending() {
+    use hermod_core::engine::{ReportRequest, ReportWho};
+    use std::io::Write;
+    let mut server = start_server_with("example.org", false, false).await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let directory = tempfile::tempdir().unwrap();
+    let mut sam = Client::with_keys(&server, "Sam", &directory.path().join("sam.db")).await;
+    befriend(&mut kim, &mut sam).await;
+    let request = ReportRequest {
+        note: "spam".into(),
+        ..ReportRequest::about(
+            ReportWho::Person("Kim".into()),
+            Some(Target::Contact("Kim".into())),
+        )
+    };
+    sam.send(Command::ReportReview(request.clone()));
+    let Event::ReportReview { text: first, .. } = sam
+        .wait(|e| matches!(e,Event::ReportReview{text,..} if text.contains("180 days")))
+        .await
+    else {
+        unreachable!()
+    };
+    server.kill();
+    sam.wait(|e| *e == Event::Reconnecting).await;
+    writeln!(
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&server.config)
+            .unwrap(),
+        "\n[reports]\nopen_days = 13\nkeep_days = 0"
+    )
+    .unwrap();
+    server.start_again().await;
+    sam.wait(is_resumed).await;
+    sam.send(Command::Report(request.clone()));
+    let Event::ReportReview{text:second,..}=sam.wait(|e|{
+        assert!(!matches!(e,Event::Say(t) if t.contains("Report sent to")));
+        matches!(e,Event::ReportReview{text,..} if text.contains("13 days")&&text.contains("when staff resolve the report"))
+    }).await else{unreachable!()};
+    let other_lines = |s: &str| {
+        s.lines()
+            .filter(|l| !l.starts_with("Your server automatically closes"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(other_lines(&first), other_lines(&second));
+    assert!(!second.contains("180 days"));
     sam.send(Command::Report(request));
     sam.wait_say("Report sent to").await;
 }

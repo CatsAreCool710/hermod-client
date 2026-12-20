@@ -1165,6 +1165,8 @@ pub fn emoji_lines(words: &str) -> String {
 /// `note` with the reporter's own words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportOptions {
+    /// Leave out the channel welcome message.
+    pub omit_welcome: bool,
     /// What happened, if it was said.
     pub category: Option<hermod_proto::ReportCategory>,
     /// Whether the admins may pass the report on to another
@@ -1188,6 +1190,7 @@ pub struct ReportOptions {
 impl Default for ReportOptions {
     fn default() -> Self {
         ReportOptions {
+            omit_welcome: false,
             category: None,
             forward: ReportForward::default(),
             forward_note: false,
@@ -1201,7 +1204,7 @@ impl Default for ReportOptions {
 }
 
 /// How the report commands read, after what each names.
-pub const REPORT_OPTIONS: &str = "Add as and what happened: spam, harassment, hate, sexual, impersonation, illegal or other. Add note and your own words, last. When the person, the channel or the conversation is on another server, the report stays on your server unless you say otherwise: add pass-on to let your server's Admins pass it on to that server's, without your name and without your note, named to let them pass it on with your name, and with-note to let them pass it on with your note. Add no-recordings to leave the recordings of voice messages out. For someone in a channel, add admins to send the words, without recordings and without your name, to the channel's Admins too, or admins-named to send them with your name. Add block to block the person too, once the report is sent. You read the report before anything is sent.";
+pub const REPORT_OPTIONS: &str = "Add as and what happened: spam, harassment, hate, sexual, impersonation, illegal or other. Add note and your own words, last. When the person, the channel or the conversation is on another server, the report stays on your server unless you say otherwise: add pass-on to let your server's Admins pass it on to that server's, without your name and without your note, named to let them pass it on with your name, and with-note to let them pass it on with your note. Add no-recordings to leave the recordings of voice messages out. Channel reports include the welcome message if available. Add no-welcome to omit it. For someone in a channel, add admins to send the words, without recordings and without your name, to the channel's Admins too, or admins-named to send them with your name. Add block to block the person too, once the report is sent. You read the report before anything is sent.";
 
 /// What a terminal says before a report is sent, after showing it.
 pub const REPORT_ASK: &str = "Type yes to send it. Anything else cancels, and nothing is sent.";
@@ -1277,10 +1280,19 @@ pub fn report_draft_lines(drafts: &[crate::engine::ReportDraftShown]) -> Vec<Str
     lines
 }
 
+#[test]
+fn a_channel_report_can_exclude_its_welcome() {
+    let (name, options) = report_options("Den no-welcome").unwrap();
+    assert_eq!(name, "Den");
+    assert!(options.omit_welcome);
+    assert!(!report_options("Den").unwrap().1.omit_welcome);
+}
+
 /// Splits what follows a report command into what it names (the words
 /// before the first option) and its options.
 fn report_options(args: &str) -> Result<(String, ReportOptions), String> {
-    const WORDS: [&str; 9] = [
+    const WORDS: [&str; 10] = [
+        "no-welcome",
         "as",
         "pass-on",
         "named",
@@ -1321,6 +1333,7 @@ fn report_options(args: &str) -> Result<(String, ReportOptions), String> {
             }
             "named" => options.forward = ReportForward::WithName,
             "with-note" => options.forward_note = true,
+            "no-welcome" => options.omit_welcome = true,
             "no-recordings" => options.audio = false,
             "admins" => options.channel_staff = true,
             "admins-named" => {
@@ -3325,12 +3338,13 @@ fn report_channel(args: &str, ctx: &Context) -> Input {
         Ok(name) => name,
         Err(e) => return Input::Say(e),
     };
+    let welcome = !options.omit_welcome;
     let mut request = review(
         ReportWho::Channel(name.clone()),
         Some(Target::Channel(name)),
         options,
     );
-    request.welcome = true;
+    request.welcome = welcome;
     Input::Engine(Command::ReportReview(request))
 }
 

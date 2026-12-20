@@ -1758,31 +1758,47 @@ async fn a_report_is_passed_on_to_another_server_as_its_reporter_allows() {
     );
     // Kim is a contact of his.
     assert_eq!(lines[3], "What happened: Harassment or threats");
+    assert_eq!(
+        lines[4],
+        "Staff can't read or hear your conversations. If someone reports a message, staff see what that person chose to send them."
+    );
+    assert_eq!(
+        lines[5],
+        "The server's staff include its Owners, Admins and Moderators."
+    );
+    assert_eq!(
+        lines[6],
+        "Your server automatically closes an open report after 180 days and deletes its contents then. If staff resolve it first, the server keeps the note, items and recordings for up to 90 days after resolution. Withdrawal removes the contents. The summary stays for 365 days after resolution or withdrawal. Staff actions stay on record for 730 days."
+    );
     assert!(
-        lines[4].starts_with("In: your conversation with "),
+        lines[7].starts_with("In: your conversation with "),
         "{text}"
     );
-    assert_eq!(lines[5], "4 items:");
-    assert!(lines[6].ends_with(": buy now"), "{text}");
+    assert_eq!(lines[8], "4 items:");
+    assert!(lines[9].ends_with(": buy now"), "{text}");
     assert!(
-        lines[7].starts_with("You, ") && lines[7].ends_with(": stop it"),
+        lines[10].starts_with("You, ") && lines[10].ends_with(": stop it"),
         "{text}"
     );
-    assert!(lines[8].ends_with(": last chance"), "{text}");
+    assert!(lines[11].ends_with(": last chance"), "{text}");
     // What she said goes as a plain recording, made from what his
     // device played.
     assert!(
-        lines[9].contains(", voice, ") && lines[9].ends_with(", recording included"),
+        lines[12].contains(", voice, ") && lines[12].ends_with(", recording included"),
         "{text}"
     );
-    assert_eq!(lines[10], "Your note: Every day.");
+    assert_eq!(lines[13], "Your note: Every day.");
     assert_eq!(
-        lines[11],
+        lines[14],
         format!(
             "{ORG}'s Admins may pass this on to {NET}'s Admins, without your name and without your note."
         )
     );
-    assert_eq!(lines.len(), 12, "{text}");
+    assert_eq!(
+        lines[15],
+        "A receiving server sets its own retention period. Taking this report back cannot erase a copy already passed on."
+    );
+    assert_eq!(lines.len(), 16, "{text}");
     assert!(!text.contains("not in the report"), "{text}");
     assert!(reports_of(&mut root, 0).await.is_empty());
     // Without the recording, the report says only that she talked.

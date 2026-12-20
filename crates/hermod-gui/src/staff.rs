@@ -558,6 +558,7 @@ pub(crate) struct ReportDraft {
     note: String,
     /// Recordings of the ticked voice messages go too.
     recordings: bool,
+    welcome: bool,
     /// The other server it concerns, if any: only then is passing it on
     /// asked about.
     other: Option<String>,
@@ -620,6 +621,7 @@ impl ReportDraft {
             _ => ReportCategory::Harassment,
         };
         ReportDraft {
+            welcome: matches!(about, ReportWho::Channel(_)),
             about,
             name,
             conversation,
@@ -659,6 +661,7 @@ impl ReportDraft {
         }
         self.pass = was.forward != ReportForward::No;
         self.named = was.forward == ReportForward::WithName;
+        self.welcome = was.welcome;
         self.pass_note = was.forward_note;
         self.to_staff = was.channel_staff;
         self.staff_named = was.channel_staff_named;
@@ -704,6 +707,7 @@ impl ReportDraft {
                 self.name
             ));
         }
+        said.push_str(" Staff can't read or hear your conversations. If someone reports a message, staff see what that person chose to send them.");
         said.push_str(" What is sent is a copy in plain words and plain recordings: it is not proof of what was said.");
         said
     }
@@ -735,7 +739,7 @@ impl ReportDraft {
                     audio: self.recordings,
                 })
                 .collect(),
-            welcome: matches!(self.about, ReportWho::Channel(_)),
+            welcome: self.welcome && matches!(self.about, ReportWho::Channel(_)),
             forward,
             forward_note: forward != ReportForward::No && self.pass_note,
             channel_staff: self.to_staff && self.staff_channel().is_some(),
@@ -902,7 +906,7 @@ pub(crate) fn report_from_selection(app: &Shared) {
 }
 
 /// Opens the Report dialog about the selected channel, with its latest
-/// items listed, none ticked. Its welcome message goes with the report
+/// items listed, none ticked. The reporter can include the welcome message
 /// if this computer has it.
 pub(crate) fn report_channel(app: &Shared) {
     let draft = {
@@ -1071,6 +1075,14 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
         }
         _ => false,
     };
+    let welcome = matches!(draft.about, ReportWho::Channel(_)).then(|| {
+        let b = CheckBox::builder(&dialog)
+            .with_label("Include the channel's &welcome message if available")
+            .build();
+        b.set_value(draft.welcome);
+        sizer.add(&b, 0, SizerFlag::All, gap);
+        b
+    });
     let recordings = draft.has_voice().then(|| {
         let b = CheckBox::builder(&dialog)
             .with_label("Include the &recordings of voice messages you tick")
@@ -1150,6 +1162,9 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
             for (n, (_, ticked)) in draft.listed.iter_mut().enumerate() {
                 *ticked = list.is_checked(n as u32);
             }
+        }
+        if let Some(b) = &welcome {
+            draft.welcome = b.get_value();
         }
         if let Some(b) = &recordings {
             draft.recordings = b.get_value();
@@ -3168,7 +3183,7 @@ mod tests {
         in_channel.to_staff = true;
         assert!(in_channel.request().channel_staff && in_channel.request().channel_staff_named);
         // A channel: its welcome message goes with it.
-        let channel = ReportDraft::new(
+        let mut channel = ReportDraft::new(
             ReportWho::Channel("Lobby".into()),
             "the channel Lobby".into(),
             Some(Target::Channel("Lobby".into())),
@@ -3181,6 +3196,9 @@ mod tests {
             "Report the channel Lobby to example.org's Admins"
         );
         assert!(channel.request().welcome);
+        channel.welcome = false;
+        assert!(!channel.request().welcome);
+        assert!(channel.intro().contains("Staff can't read or hear your conversations. If someone reports a message, staff see what that person chose to send them."));
         assert!(
             channel
                 .intro()
