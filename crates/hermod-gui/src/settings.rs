@@ -937,8 +937,9 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
         }
         #[cfg(target_os = "macos")]
         if system_voice.get_value() != a.speech.system_voice {
-            a.speech.system_voice = system_voice.get_value();
-            a.keep_bool("system_voice", a.speech.system_voice);
+            let on = system_voice.get_value();
+            a.speech.system_voice = on;
+            a.keep_bool("system_voice", on);
         }
         if read.get_value() != a.read_messages {
             a.set_read_messages(read.get_value());
