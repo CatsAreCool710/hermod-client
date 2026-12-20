@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Channel info waits for your own changes to the rules and staff to settle before reading them back.
+
 - Releases and dev pre-releases carry the macOS disk image, and wait for the macOS tests.
 
 - Reconnecting while a recording finishes now counts it once in the catch-up announcement. A channel's messages no longer get stuck when a membership update arrives during reconnection.

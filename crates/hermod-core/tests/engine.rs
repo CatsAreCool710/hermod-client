@@ -2154,6 +2154,100 @@ async fn wait_say_and_admin(
     }
 }
 
+/// A staff change can already have reached the other member when the
+/// device that made it is still waiting for its own signed roster.
+#[tokio::test(flavor = "multi_thread")]
+async fn showing_rules_waits_for_our_own_change_of_staff() {
+    use hermod_proto::{RoomEvent, moderation::Level};
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let moderate = |what| Command::Moderate {
+        channel: "Lobby".into(),
+        what,
+    };
+    ask_until_looked_up(
+        &mut kim,
+        || moderate(Moderate::Staff("Sam".into(), Some(Level::Admin))),
+        "Sam is now an Admin",
+    )
+    .await;
+    sam.wait_say("You are now an Admin of Lobby").await;
+    kim.wait(|e| matches!(e, Event::ChannelStaff { staff, .. } if staff.len() == 2))
+        .await;
+
+    let changed = hub.hold_next("Kim", |e| matches!(e, RoomEvent::ChannelChanged { .. }));
+    kim.send(moderate(Moderate::Staff("Sam".into(), None)));
+    let changed = tokio::time::timeout(WAIT, changed).await.unwrap().unwrap();
+    sam.wait_say("You no longer have a role in Lobby").await;
+    kim.send(moderate(Moderate::Show));
+    // A later local command proves Show has run with the answer held.
+    kim.send(Command::History(lobby));
+    let summary = |e: &Event| matches!(e, Event::Say(t) if t.starts_with("Lobby: Owners:"));
+    kim.wait(|e| {
+        assert!(!summary(e), "answered before the roster arrived: {e:?}");
+        matches!(e, Event::History { .. })
+    })
+    .await;
+    hub.tell("Kim", changed);
+    let Event::Say(rules) = kim.wait(summary).await else {
+        unreachable!()
+    };
+    assert!(!rules.contains("Admins:"), "{rules}");
+}
+
+/// A refusal ends the wait for that edit, including the local preview
+/// of its policy. An unrelated refusal must not do either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_rule_change_releases_only_its_own_summary() {
+    use hermod_proto::RoomEvent;
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    share_channel(&mut kim, &mut sam, "Lobby").await;
+    let moderate = |what| Command::Moderate {
+        channel: "Lobby".into(),
+        what,
+    };
+
+    let changed = hub.hold_next("Kim", |e| matches!(e, RoomEvent::ChannelChanged { .. }));
+    kim.send(moderate(Moderate::Reports(false)));
+    let RoomEvent::ChannelChanged { room, .. } =
+        tokio::time::timeout(WAIT, changed).await.unwrap().unwrap()
+    else {
+        unreachable!()
+    };
+    kim.send(moderate(Moderate::Show));
+    kim.wait_say("Waiting for the server to confirm your changes to Lobby.")
+        .await;
+    let refuse = |action: &str, message: &str| {
+        hub.tell(
+            "Kim",
+            RoomEvent::Error {
+                room: Some(room.clone()),
+                request: Some(action.into()),
+                press: None,
+                message: message.into(),
+            },
+        );
+    };
+    refuse("set_admins", "Staff change refused.");
+    refuse("set_policy", "Rule change refused.");
+    let summary = |e: &Event| matches!(e, Event::Say(t) if t.starts_with("Lobby: Owners:"));
+    kim.wait(|e| {
+        assert!(!summary(e), "unrelated refusal answered Show");
+        matches!(e, Event::Say(t) if t == "Rule change refused.")
+    })
+    .await;
+    let Event::Say(rules) = kim.wait(summary).await else {
+        unreachable!()
+    };
+    assert!(!rules.contains("Takes no reports"), "{rules}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn channel_admin_rights_are_handed_on_and_taken() {
     let server = start_server_for_public_creation().await;

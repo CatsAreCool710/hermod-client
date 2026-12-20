@@ -154,7 +154,9 @@ channel](desktop-app.md#invite-links-to-an-invite-only-channel).
 
 **Channel** > **Channel info** (Ctrl+I) says the channel's staff, rules,
 welcome message and bans, and the most history the server lets channels
-keep.
+keep. If you just changed the rules or staff, Hermod says it is waiting
+for the server. It reads back the rules and staff together once the
+server confirms or refuses the change.
 
 To leave, choose **Leave channel...** (Ctrl+D) in the channel's context
 menu, **Leave channel** under a channel section's list, or

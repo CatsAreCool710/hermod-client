@@ -288,13 +288,19 @@ const MAX_RULE_RETRIES: u32 = 3;
 #[derive(Debug, Default)]
 pub(super) struct PendingRules {
     pub(super) changes: Vec<RuleChange>,
-    /// The rules sent, and how many of `changes` they carry.
-    sent: Option<(Vec<u8>, usize)>,
-    /// The channel's rules the ones sent were made on, before this
-    /// device's changes: to see, if another admin's come first, which
-    /// settings they changed under it.
-    base: Option<Policy>,
+    sent: Option<SentRules>,
     retries: u32,
+    /// Say the summary once our edits settle, including any retry.
+    show: bool,
+}
+
+#[derive(Debug)]
+struct SentRules {
+    policy: Vec<u8>,
+    count: usize,
+    request: &'static str,
+    /// The checked rules before this edit, for conflicts or refusal.
+    base: Option<Policy>,
 }
 
 impl PendingRules {
@@ -818,7 +824,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Some(Target::Channel(name)) if self.my_level(&name) >= Some(Level::Admin) => name,
             _ => {
                 // No longer an admin, or no longer in the channel.
-                self.pending_rules.remove(id);
+                self.finish_rules(id);
                 return Vec::new();
             }
         };
@@ -834,7 +840,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         else {
             return Vec::new();
         };
-        let mut rules = self.channel_rules(id).unwrap_or_else(|| Policy {
+        let base = self.channel_rules(id);
+        let mut rules = base.clone().unwrap_or_else(|| Policy {
             room: id.to_string(),
             ..Policy::default()
         });
@@ -851,7 +858,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if pending.sent.is_some() || pending.changes.is_empty() {
             return Vec::new();
         }
-        pending.base = Some(rules.clone());
         rules.version += 1;
         rules.private = private;
         rules.local_to = local_to;
@@ -865,18 +871,25 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         {
             admins = before.clone();
         }
-        let request = if admins == before {
-            rules.roster = roster;
-            let policy = secret.sign_policy(&rules);
-            pending.sent = Some((policy.policy.clone(), pending.changes.len()));
+        let same_staff = admins == before;
+        rules.roster = if same_staff { roster } else { next.index };
+        let policy = secret.sign_policy(&rules);
+        pending.sent = Some(SentRules {
+            policy: policy.policy.clone(),
+            count: pending.changes.len(),
+            request: if same_staff {
+                "set_policy"
+            } else {
+                "set_admins"
+            },
+            base,
+        });
+        let request = if same_staff {
             RoomRequest::SetPolicy {
                 room: id.to_string(),
                 policy,
             }
         } else {
-            rules.roster = next.index;
-            let policy = secret.sign_policy(&rules);
-            pending.sent = Some((policy.policy.clone(), pending.changes.len()));
             RoomRequest::SetAdmins {
                 room: id.to_string(),
                 roster: secret.sign_roster(&next.roster(admins)),
@@ -902,15 +915,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let taken = state.policy.as_ref().map(|p| p.policy.clone());
         let mut out = self.channel_state(id, Some(state), talk_limit);
         if let Some(pending) = self.pending_rules.get_mut(id)
-            && let Some((sent, count)) = &pending.sent
-            && taken.as_ref() == Some(sent)
+            && let Some(sent) = &pending.sent
+            && taken.as_ref() == Some(&sent.policy)
         {
-            let count = *count;
-            pending.changes.drain(..count);
+            pending.changes.drain(..sent.count);
             pending.sent = None;
             pending.retries = 0;
             if pending.changes.is_empty() {
-                self.pending_rules.remove(id);
+                self.finish_rules(id);
                 // A new channel's invitations wait for its rules.
                 out.extend(self.set_up_channel(id));
             } else {
@@ -923,6 +935,43 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // go once they have.
         out.extend(self.try_move(id));
         out
+    }
+
+    /// The summary reads the checked roster and rules together. A
+    /// change that removes an admin can reach that admin before us.
+    fn finish_rules(&mut self, id: &str) {
+        if self.pending_rules.remove(id).is_some_and(|p| p.show)
+            && let Some(Target::Channel(name)) = self.conversation_of(id)
+        {
+            self.show_rules(&name, id);
+        }
+    }
+
+    /// Only a refusal for the edit in flight ends its wait. Keep any
+    /// newer rules received while the edit was on its way.
+    pub(super) fn rules_refused(&mut self, id: &str, request: &str) -> Vec<Out> {
+        let Some(pending) = self.pending_rules.get_mut(id) else {
+            return Vec::new();
+        };
+        let Some(sent) = pending.sent.take_if(|s| s.request == request) else {
+            return Vec::new();
+        };
+        // A policy alone is applied locally as soon as it is sent.
+        if request == "set_policy"
+            && let Some(info) = self.rooms.get_mut(id).and_then(|r| r.channel.as_mut())
+            && let Some(rules) = &info.rules
+            && serde_json::to_vec(rules).is_ok_and(|bytes| bytes == sent.policy)
+        {
+            info.rules = sent.base;
+        }
+        pending.changes.drain(..sent.count);
+        pending.retries = 0;
+        if pending.changes.is_empty() {
+            self.finish_rules(id);
+            Vec::new()
+        } else {
+            self.send_rules(id)
+        }
     }
 
     /// The rules this device sent were not newer than the channel's:
@@ -947,12 +996,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // A setting another admin changed under one of this device's is
         // theirs: this device's change of it is dropped, and the person
         // told. Other changes are made again on top of their rules.
-        let sent = pending.sent.take().map_or(0, |(_, count)| count);
         let mut lost = Vec::new();
-        if let (Some(base), Some(newest)) = (pending.base.take(), &newest) {
+        if let (Some(sent), Some(newest)) = (pending.sent.take(), &newest) {
+            let base = sent.base.unwrap_or_default();
             let changes = std::mem::take(&mut pending.changes);
             for (i, change) in changes.into_iter().enumerate() {
-                if i < sent && change.moved_under(&base, newest) {
+                if i < sent.count && change.moved_under(&base, newest) {
                     lost.push(change);
                 } else {
                     pending.changes.push(change);
@@ -971,7 +1020,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
         }
         if nothing_left {
-            self.pending_rules.remove(id);
+            self.finish_rules(id);
             out.extend(self.try_move(id));
             return out;
         }
@@ -979,7 +1028,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return out;
         };
         if pending.retries > MAX_RULE_RETRIES {
-            self.pending_rules.remove(id);
+            self.finish_rules(id);
             if let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone())
             {
                 self.say(format!(
@@ -1177,7 +1226,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         if what == Moderate::Show {
-            return self.show_rules(channel, &id);
+            if let Some(pending) = self.pending_rules.get_mut(&id)
+                && pending.sent.is_some()
+            {
+                pending.show = true;
+                self.say(format!(
+                    "Waiting for the server to confirm your changes to {channel}."
+                ));
+            } else {
+                self.show_rules(channel, &id);
+            }
+            return Vec::new();
         }
         let Some(mine) = self.my_level(channel) else {
             self.say(format!(
@@ -1819,10 +1878,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         })]
     }
 
-    fn show_rules(&mut self, channel: &str, id: &str) -> Vec<Out> {
+    fn show_rules(&mut self, channel: &str, id: &str) {
         let (_, summary) = self.rules_summary(channel, id);
         self.say(summary);
-        Vec::new()
     }
 
     /// The staff of `channel`, as [`super::Event::ChannelStaff`], without saying

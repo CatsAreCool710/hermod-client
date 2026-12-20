@@ -12431,6 +12431,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             } => {
                 let message = one_line(&message, MAX_SERVER_TEXT);
                 tracing::warn!("room request refused");
+                if let (Some(id), Some(edit @ ("set_admins" | "set_policy"))) =
+                    (&id, request.as_deref())
+                {
+                    self.say(message);
+                    out.extend(self.rules_refused(id, edit));
+                    return out;
+                }
                 if let (Some(id), Some("create_ticket")) = (&id, request.as_deref()) {
                     self.ticket_not_created(id);
                 }
