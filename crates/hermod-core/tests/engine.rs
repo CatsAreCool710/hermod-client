@@ -7764,6 +7764,104 @@ async fn channels_of_one_name_are_told_apart() {
     assert_eq!(channels[0].maker.as_deref(), Some("sam@example.org"));
 }
 
+fn binding_confirmation(e: &hermod_proto::RoomEvent) -> bool {
+    matches!(e, hermod_proto::RoomEvent::Group { answer, .. }
+        if matches!(**answer, hermod_proto::wire::Event::Bound { .. }))
+}
+
+/// A rules notification reopens the room. A signed State broadcast can
+/// beat the acknowledgement of the new binding on that same connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_announcement_before_binding_confirmation_does_not_stall_the_room() {
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let general = share_channel(&mut kim, &mut sam, "General").await;
+    let (state, _) = hub.current_removal_state("Kim");
+    let bound = hub.hold_next("Kim", binding_confirmation);
+    hub.tell(
+        "Kim",
+        hermod_proto::RoomEvent::Due {
+            room: state.position.group.room,
+            id: 1,
+            carry: false,
+            due: hermod_proto::due::Due::Rules,
+        },
+    );
+    let bound = tokio::time::timeout(WAIT, bound).await.unwrap().unwrap();
+    hub.repeat_state("Kim");
+    hub.tell("Kim", bound);
+    sam.send(Command::SendMessage {
+        to: general,
+        text: "back in".into(),
+        reply_to: None,
+    });
+    kim.wait(|e| {
+        assert!(!matches!(e, Event::Say(t) if t.contains("waiting for a verified update")));
+        text_of(e).as_deref() == Some("back in")
+    })
+    .await;
+}
+
+/// The server can finish saving a turn between Opened and the history
+/// response. Its live notification and the page describe the same turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recording_announced_during_reconnect_counts_once_in_catch_up() {
+    reconnect_with_recording(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recording_newer_than_the_inflight_missed_page_is_fetched() {
+    reconnect_with_recording(false).await;
+}
+
+async fn reconnect_with_recording(before_binding: bool) {
+    use hermod_proto::RoomEvent;
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    sam.send(Command::SetConnected(den.clone(), false));
+    sam.wait_say("Disconnected Den. You stay a member.").await;
+    kim.wait_lists(|c, _| {
+        c.iter()
+            .any(|c| c.name == "Den" && c.online == 0 && c.can_hear == 0)
+    })
+    .await;
+    let stored = hub.hold_next("Kim", |e| matches!(e, RoomEvent::TurnStored { .. }));
+    kim.send(Command::TalkStart(den.clone()));
+    assert_eq!(kim.wait(is_talking).await, talking(true, &den));
+    // A recorded turn must exceed the server's half-second minimum.
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    kim.send(Command::TalkStop);
+    assert_eq!(kim.wait(is_talking).await, talking(false, &den));
+    let stored = tokio::time::timeout(WAIT, stored).await.unwrap().unwrap();
+    let reply = if before_binding {
+        hub.hold_next("Sam", binding_confirmation)
+    } else {
+        hub.hold_next("Sam", |e| matches!(e, RoomEvent::Missed { .. }))
+    };
+    sam.send(Command::SetConnected(den.clone(), true));
+    sam.wait_say("Connected Den.").await;
+    let mut reply = tokio::time::timeout(WAIT, reply).await.unwrap().unwrap();
+    if let RoomEvent::Missed { turns, more, .. } = &mut reply {
+        // Deliver a snapshot taken just before the server saved this
+        // turn. A request from the same cursor will now see it.
+        assert_eq!(turns.len(), 1);
+        assert!(!*more);
+        turns.clear();
+    }
+    hub.tell("Sam", stored);
+    hub.tell("Sam", reply);
+    sam.wait_all(&[
+        &|e| matches!(e, Event::Say(s) if s == "Caught up: 1 missed voice message in Den."),
+        &|e| matches!(e, Event::Missed(counts) if counts.iter().any(|(t, n)| *t == den && *n == 1)),
+    ])
+    .await;
+}
+
 /// A disconnected channel stays in the lists and the account stays a
 /// member, while nothing comes from it and nobody counts the account
 /// among those who can hear. Connected again, what was said comes from

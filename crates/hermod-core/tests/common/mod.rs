@@ -1262,6 +1262,12 @@ pub enum RemovalResponse {
     Refused(hermod_proto::proposed::Reason),
 }
 
+struct HeldEvent {
+    account: String,
+    matches: fn(&hermod_proto::RoomEvent) -> bool,
+    send: tokio::sync::oneshot::Sender<hermod_proto::RoomEvent>,
+}
+
 #[derive(Default)]
 struct Rogue {
     /// The account it gives the floor, in lower case.
@@ -1274,11 +1280,7 @@ struct Rogue {
     /// The account it tells of the server's limits in one room only,
     /// in lower case, and whether it has.
     limits_once_to: Option<(String, bool)>,
-    /// Return this device's next grant to the test for ordered delivery.
-    hold_grant: Option<(
-        String,
-        tokio::sync::oneshot::Sender<hermod_proto::RoomEvent>,
-    )>,
+    held_event: Option<HeldEvent>,
     /// The account it never hands a channel's rules, in lower case.
     hides_rules_from: Option<String>,
     /// The account whose join tickets it signs itself, in lower case.
@@ -1438,9 +1440,54 @@ impl RogueHub {
         &self,
         account: &str,
     ) -> tokio::sync::oneshot::Receiver<hermod_proto::RoomEvent> {
+        self.hold_next(account, |e| {
+            matches!(e, hermod_proto::RoomEvent::TalkGranted { .. })
+        })
+    }
+
+    /// Deliver one real event later with `tell`, independently of other replies.
+    pub fn hold_next(
+        &self,
+        account: &str,
+        matches: fn(&hermod_proto::RoomEvent) -> bool,
+    ) -> tokio::sync::oneshot::Receiver<hermod_proto::RoomEvent> {
         let (send, receive) = tokio::sync::oneshot::channel();
-        self.state.lock().unwrap().hold_grant = Some((account.to_lowercase(), send));
+        let held = HeldEvent {
+            account: account.to_lowercase(),
+            matches,
+            send,
+        };
+        assert!(
+            self.state
+                .lock()
+                .unwrap()
+                .held_event
+                .replace(held)
+                .is_none()
+        );
         receive
+    }
+
+    /// Repeat the most recent signed announcement on the same connection.
+    pub fn repeat_state(&self, account: &str) {
+        let state = self
+            .state
+            .lock()
+            .unwrap()
+            .signed_state
+            .iter()
+            .rev()
+            .find(|(a, _)| a.eq_ignore_ascii_case(account))
+            .unwrap()
+            .1
+            .clone();
+        self.tell(
+            account,
+            hermod_proto::RoomEvent::Group {
+                hub: None,
+                answer: Box::new(hermod_proto::wire::Event::State { state }),
+            },
+        );
     }
 
     /// From here on the hub itself gives `account` the floor.
@@ -2719,10 +2766,10 @@ async fn rogue_connection(
                         state.held_log_answers += usize::from(log);
                         continue;
                     }
-                    if matches!(event, RoomEvent::TalkGranted { .. })
-                        && let Some((_, send)) = state.hold_grant.take_if(|(name, _)| *name == account)
-                    {
-                        send.send(event).unwrap();
+                    if let Some(held) = state.held_event.take_if(|h| {
+                        h.account == account && (h.matches)(&event)
+                    }) {
+                        held.send.send(event).unwrap();
                         continue;
                     }
                     if let RoomEvent::TalkStarted {stream,..} = &event

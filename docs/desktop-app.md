@@ -618,8 +618,9 @@ other devices stop counting it, and say nothing of it when they connect.
 When Hermod connects and something new waits that you did not read or
 hear elsewhere, it says it once, two seconds later, for example "Caught
 up: 3 missed voice messages in Kim, 2 in Lobby. 5 new messages in
-Testers." Conversations with notifications muted are counted, never
-said.
+Testers." A recording that finishes while Hermod catches up counts
+once, even if the server also announces it live. Conversations with
+notifications muted are counted, never said.
 
 - **Conversations** > **Mark all as read and heard** (Ctrl+Shift+E)
   marks everything waiting, in every conversation, muted or not. It says

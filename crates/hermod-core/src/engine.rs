@@ -2924,6 +2924,9 @@ struct Room {
     /// Asked the server for what was said since this device last caught
     /// up.
     caught_up: bool,
+    /// Highest stored turn announced while opening or paging through
+    /// missed turns. Some(0) starts a page with no newer notice yet.
+    pending_voice: Option<u64>,
     /// The server's sealed copies of a channel's welcome message: their
     /// epochs and bytes. Any may be stale or not the one the rules pin.
     welcome: Vec<(u64, Vec<u8>)>,
@@ -6448,6 +6451,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     retention: Retention::NONE,
                     last: 0,
                     caught_up: false,
+                    pending_voice: None,
                     welcome: Vec::new(),
                     resealed: None,
                     moved: None,

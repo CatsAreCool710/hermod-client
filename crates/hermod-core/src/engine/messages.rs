@@ -774,6 +774,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let (retention, last) = (r.retention, r.last);
+        let latest_voice = last.max(r.pending_voice.take().unwrap_or_default());
         // A run of contacts' missed voice messages that the end of the
         // last connection cut short starts again, with what is still
         // missed, once a contact's conversation is open again. Nothing
@@ -785,16 +786,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.auto_skipped.clear();
         }
         let (mut text, mut voice) = self.history.cursor(id);
-        if last < text.max(voice) {
+        let reset = last < text.max(voice);
+        if reset {
             // The server's numbers started over: the room was made again.
             let _ = self.history.reset_cursor(id);
             (text, voice) = (0, 0);
-            // And its marks with them.
-            if self.read_marks.rooms.contains_key(id) {
-                self.mark(MarkEdit::Reset {
-                    room: id.to_string(),
-                });
-            }
+        }
+        let ask_voice = retention.keeps_voice() && latest_voice > voice;
+        r.pending_voice = ask_voice.then_some(0);
+        if reset && self.read_marks.rooms.contains_key(id) {
+            self.mark(MarkEdit::Reset {
+                room: id.to_string(),
+            });
         }
         let mut out = Vec::new();
         if retention.keeps_text() && last > text {
@@ -804,7 +807,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 limit: MAX_HISTORY_BATCH,
             }));
         }
-        if retention.keeps_voice() && last > voice {
+        if ask_voice {
             out.push(room(RoomRequest::Missed {
                 room: id.to_string(),
                 after: voice,
@@ -1233,17 +1236,25 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.auto_skipped.clear();
             }
         }
-        match (more, last) {
-            (true, Some(after)) => vec![room(RoomRequest::Missed { room: id, after })],
-            // All of it is here: the voice keys a hand-off gave are
-            // judged, and what was missed may be downloaded ahead.
-            _ => {
-                self.ahead_soon();
-                let mut out = self.ask_seen(&id);
-                out.extend(self.judge_handoff(&id, super::handoff::Kind::Voice));
-                out
-            }
+        if more && let Some(after) = last {
+            return vec![room(RoomRequest::Missed { room: id, after })];
         }
+        // A live notice can overtake the final page. Ask once from its
+        // end if the page did not cover the announced turn. Consume the
+        // hint so an expired turn cannot cause a polling loop.
+        let after = last.unwrap_or(before);
+        if let Some(r) = self.rooms.get_mut(&id)
+            && r.pending_voice.take().is_some_and(|seq| seq > after)
+        {
+            r.pending_voice = Some(0);
+            return vec![room(RoomRequest::Missed { room: id, after })];
+        }
+        // All of it is here: the voice keys a hand-off gave are
+        // judged, and what was missed may be downloaded ahead.
+        self.ahead_soon();
+        let mut out = self.ask_seen(&id);
+        out.extend(self.judge_handoff(&id, super::handoff::Kind::Voice));
+        out
     }
 
     /// A turn the server stored: numbered here if this device heard it,
@@ -1310,13 +1321,21 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// The server stored a turn just relayed.
     pub(super) fn turn_stored(&mut self, id: String, t: TurnInfo) {
-        if !self.rooms.get(&id).is_some_and(|r| r.opened) {
+        let Some(r) = self.rooms.get_mut(&id).filter(|r| !r.closed) else {
+            return;
+        };
+        // Let history open and count the turn once, with verified keys
+        // and read marks. Inserting it now would make the page skip it
+        // as a duplicate and could advance past earlier missed turns.
+        if !r.caught_up || r.pending_voice.is_some() {
+            r.pending_voice = Some(r.pending_voice.unwrap_or_default().max(t.seq));
+            return;
+        }
+        if !r.opened {
             return;
         }
         let missed = self.stored_turn(&id, &t).is_some_and(|i| i.is_missed());
-        if self.rooms.get(&id).is_some_and(|r| r.caught_up) {
-            let _ = self.history.advance(&id, 0, t.seq);
-        }
+        let _ = self.history.advance(&id, 0, t.seq);
         if missed {
             self.missed_changed();
         }

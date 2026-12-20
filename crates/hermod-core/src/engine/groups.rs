@@ -1490,6 +1490,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }) {
             return Ok((self.start_answer(key, work, event, &keys)?, false));
         }
+        // A rules refresh can reopen the room while broadcasts from
+        // the previous binding are still in flight. Never install a live
+        // head until we can fetch its proofs. Otherwise the same head
+        // after confirmation looks like a duplicate and stalls replay.
+        // Confirmation asks for the current state or settles our draft.
+        if (work.asking || work.bound.as_ref().is_some_and(|b| b.expires == 0))
+            && matches!(
+                &event,
+                Event::State { .. } | Event::Evidence { .. } | Event::Nominated { .. }
+            )
+        {
+            return Ok((out, false));
+        }
         match event {
             Event::RestartState { state, place } => {
                 out.push(self.frozen_view(work, state, place, &keys)?)

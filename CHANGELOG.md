@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Reconnecting while a recording finishes now counts it once in the catch-up announcement. A channel's messages no longer get stuck when a membership update arrives during reconnection.
+
 - Stop capture at release, send the encoder's remaining audio, then give the floor back without a fixed QUIC delay. Late microphone packets and floor answers belong only to their own turn. Upgrade together with the servers and other apps.
 
 - When a turn's last sound plays before its end signal arrives, the next voice no longer waits extra for that gap. A gap followed by more speech on the same turn still increases the buffer.
