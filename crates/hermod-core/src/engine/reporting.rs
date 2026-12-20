@@ -1227,6 +1227,28 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         {
             made.times = times;
             let text = made.text();
+            let id = made.report.id.clone();
+            let about = made.report.about.clone();
+            let subject = subject_of(&about);
+            let reason = "The server changed how long it keeps reports.";
+            // The dialog that requested Send may already have closed.
+            // Keep the same draft and selections as for any unsent report.
+            let about = self.about_said(&about);
+            let next = if self.keep_draft(
+                &id,
+                Draft {
+                    request: request.clone(),
+                    about,
+                    subject,
+                    reason: reason.into(),
+                },
+            ) {
+                self.drafts_changed(false);
+                "Review it again in Report drafts."
+            } else {
+                "The draft could not be saved. Review the report again before sending."
+            };
+            self.say(format!("The report was not sent. {reason} {next}"));
             self.emit(Event::ReportReview { request, text });
             return Vec::new();
         }
@@ -1383,7 +1405,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Keeps a draft under the id its report was sent with. An older
     /// draft about the same person or channel goes: there is one for
     /// each.
-    fn keep_draft(&mut self, id: &str, draft: Draft) {
+    fn keep_draft(&mut self, id: &str, draft: Draft) -> bool {
         for (kept, other) in self.drafts() {
             if kept.uid != id && other.subject == draft.subject {
                 let _ = self.history.remove_report_draft(&kept.uid);
@@ -1399,7 +1421,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             });
         if let Err(e) = kept {
             tracing::warn!("could not keep a report as a draft: {e:#}");
+            return false;
         }
+        true
     }
 
     /// The drafts as an app shows them.

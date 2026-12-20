@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Keep the report draft when its retention periods change during review, so a closed dialog does not lose the reporter's selections.
+
 - Restore double-tap to lock the push-to-talk key when the first tap ends before permission arrives. Cancel the first request immediately and announce the lock only after a fresh grant.
 
 - Use the shared freeze rule for protocol version changes.

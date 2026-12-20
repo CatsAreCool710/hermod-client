@@ -15,6 +15,11 @@ to omit it. Check the review before Send. It names recipients, lists exactly wha
 will go with the report, and gives this server's retention periods.
 Other servers and channel staff control their own copies.
 
+If the server changes its retention periods while you are reviewing,
+Send stops and asks you to review again. If the dialog has already
+closed, open **Report drafts** to pick up your selections and note.
+Check the new periods before sending.
+
 A report goes to your own server. The apps call the people who read it
 there the server's Admins. They are the server's staff: its Owners, its
 Admins and its Moderators. Each of them can read a report. This page

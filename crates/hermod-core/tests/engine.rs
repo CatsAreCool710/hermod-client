@@ -1712,8 +1712,23 @@ async fn changed_report_retention_requires_another_review_before_sending() {
     };
     assert_eq!(other_lines(&first), other_lines(&second));
     assert!(!second.contains("180 days"));
+    // The original dialog can be gone by the time a changed policy
+    // reaches it. Report drafts must still offer the same selections.
+    use hermod_core::engine::ReportDraftAct;
+    sam.send(Command::ReportDrafts(ReportDraftAct::List));
+    let Event::ReportDrafts { drafts, .. } = sam
+        .wait(|e| matches!(e, Event::ReportDrafts { asked: true, .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].request, request);
     sam.send(Command::Report(request));
     sam.wait_say("Report sent to").await;
+    sam.send(Command::ReportDrafts(ReportDraftAct::List));
+    sam.wait(|e| matches!(e,Event::ReportDrafts{drafts,asked:true} if drafts.is_empty()))
+        .await;
 }
 
 /// A channel name that starts with "-", or one of the reserved names in
