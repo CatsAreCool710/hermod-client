@@ -485,6 +485,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 c.hub.as_deref().unwrap_or(&self.domain),
                 None,
                 None,
+                None,
                 Some(&share),
                 None,
                 None,

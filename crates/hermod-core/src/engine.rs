@@ -3120,6 +3120,13 @@ struct StaffReview {
     reviewed: Option<(u32, hermod_proto::record::Digest)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChannelAsk {
+    Create,
+    Add,
+    Link,
+}
+
 struct Session<'a, M: Mic, S: Speaker> {
     /// What outlives this connection.
     kept: &'a mut Kept,
@@ -3360,8 +3367,8 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// server's admins set that, once the server said so.
     local_account: Option<(bool, bool)>,
     local_review: Option<local::Review>,
-    /// Channel lookups: query to whether it was to create the channel.
-    channel_asks: HashMap<String, bool>,
+    /// The initiating action and exact name, including the requested host.
+    channel_asks: HashMap<String, ChannelAsk>,
     /// What the sign typed in front of a channel's name said of it, by
     /// name as [`hermod_proto::channel_key`] folds it: `&` for one on
     /// this server only, `#` for one that other servers can reach. Kept
@@ -6782,7 +6789,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.changes_check = Some(tokio::time::Instant::now() + CHANGES_CHECK);
         }
         let r = self.rooms.get_mut(id)?;
-        if r.fetching || !r.opened || r.closed {
+        if r.fetching || (!r.opened && !r.moved.as_ref().is_some_and(|m| m.checked)) || r.closed {
             return None;
         }
         r.clean = false;
@@ -6816,7 +6823,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 r.opened
                     || (r.fetching
                         && !r.closed
-                        && (r.group.closed_notice || matches!(r.conversation, Target::Contact(_))))
+                        && (r.group.closed_notice
+                            || r.moved.as_ref().is_some_and(|m| m.checked)
+                            || matches!(r.conversation, Target::Contact(_))))
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -10470,7 +10479,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 Vec::new()
             }
             Command::AddChannel(name) => {
-                self.channel_asks.insert(name.clone(), false);
+                self.channel_asks.insert(name.clone(), ChannelAsk::Add);
                 // Kept until the answer, which says what was not found.
                 let reach = self
                     .asked_reach
@@ -11939,7 +11948,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 problem: None,
                 ..
             } => {
-                let create = self.channel_asks.remove(&query).unwrap_or(false);
+                let create = self.channel_asks.remove(&query) == Some(ChannelAsk::Create);
                 self.creating.remove(&query);
                 let shown = channel_words(&one_line(&name, 320));
                 self.say(if create {
@@ -11957,20 +11966,93 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 name,
                 created,
                 local,
+                rosters,
                 problem: None,
                 ..
             } => {
-                let create = self.channel_asks.remove(&query).unwrap_or(false);
+                let Some(asked) = self.channel_asks.remove(&query) else {
+                    return out;
+                };
+                let create = asked == ChannelAsk::Create;
                 match name {
                     Some(name) => {
+                        let (label, domain) = channel_parts(&name);
+                        let host = domain.unwrap_or(&self.domain);
+                        let reach = if local {
+                            hermod_proto::Reach::Local
+                        } else {
+                            hermod_proto::Reach::Federated
+                        };
+                        let origin = hermod_proto::channel_room_id(label, host, reach);
+                        let matches = hermod_proto::typed_channel(&query).is_ok_and(|asked| {
+                            channels::same_channel(asked.name, label)
+                                && hermod_proto::same_domain(
+                                    asked.domain.unwrap_or(&self.domain),
+                                    host,
+                                )
+                                && asked.reach.is_none_or(|r| r == reach)
+                        });
+                        if !matches
+                            || created != create
+                            || (local && domain.is_some())
+                            || self
+                                .asked_reach
+                                .get(&hermod_proto::channel_key(&query))
+                                .is_some_and(|r| *r != reach)
+                        {
+                            self.creating.remove(&query);
+                            self.say("The channel lookup did not match your request.");
+                            return out;
+                        }
+                        let mut starting = None;
                         if created {
+                            if self
+                                .creating
+                                .get(&query)
+                                .is_none_or(|staff| staff.pin.origin != origin)
+                            {
+                                self.say("The channel does not match the one you created.");
+                                return out;
+                            }
                             out.extend(self.channel_created(&query, &name));
                             out.push(account(ClientMessage::ChannelLimits));
                         } else {
                             self.creating.remove(&query);
+                            let state = hermod_proto::moderation::ChannelState {
+                                rosters,
+                                ..Default::default()
+                            };
+                            let key = hermod_proto::channel_key(&name);
+                            let known = self.vault.channel_rosters.get(&key);
+                            let checked = moderation::lookup_roster(&state, &origin, host, known)
+                                .or_else(|| {
+                                    // A public channel may have started locally. Only
+                                    // this name at this host can be its predecessor.
+                                    if local || known.is_some() {
+                                        return None;
+                                    }
+                                    let first = hermod_proto::channel_room_id(
+                                        label,
+                                        host,
+                                        hermod_proto::Reach::Local,
+                                    );
+                                    moderation::lookup_roster(&state, &first, host, None)
+                                });
+                            let Some(checked) = checked else {
+                                self.say(format!("Waiting for {}. Its signed starting staff list is missing or could not be verified. Try joining again later.",channel_words(&name)));
+                                out.extend(self.edit(move |v| {
+                                    v.server_channels_joined.remove(&key);
+                                }));
+                                return out;
+                            };
+                            starting = Some(checked);
                         }
                         // Said each time, so nobody joins without knowing.
-                        let verb = if created { "Created" } else { "Added" };
+                        let verb = match asked {
+                            ChannelAsk::Link => "Joined",
+                            ChannelAsk::Create => "Created",
+                            ChannelAsk::Add => "Added",
+                        };
                         // One on this account's own server that other
                         // servers can reach.
                         let open = !local && self.elsewhere(&name).is_none();
@@ -12000,6 +12082,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                                 // Its room comes from its name and from
                                 // whether other servers can reach it.
                                 let key = hermod_proto::channel_key(&name);
+                                if let Some(staff) = &starting {
+                                    v.channel_rosters
+                                        .entry(key.clone())
+                                        .or_insert_with(|| staff.clone());
+                                }
                                 if open {
                                     v.open_channels.insert(key);
                                 } else {
@@ -12099,6 +12186,37 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 accept,
                 ..
             } => {
+                if let Some(r) = self.rooms.get(&id)
+                    && let Target::Channel(name) = &r.conversation
+                {
+                    let pin = self
+                        .vault
+                        .channel_rosters
+                        .get(&hermod_proto::channel_key(name));
+                    let host = r.hub.as_deref().unwrap_or(&self.domain);
+                    // A retired room has no current roster. Leave it closed
+                    // until the separately verified move arrives. Do not
+                    // consume the ticket or fetch any live state here.
+                    if channel.is_none() && pin.is_some() {
+                        self.say(format!(
+                            "Waiting for {}. Its staff list or signed move has not arrived.",
+                            channel_words(name)
+                        ));
+                        return out;
+                    }
+                    if !pin.is_some_and(|known| {
+                        channel.as_ref().is_some_and(|staff| {
+                            known.authorizes_open(staff, &id, host, self.private_room(&id))
+                        })
+                    }) {
+                        self.say(format!(
+                            "Waiting for {}. The staff list does not match the one you trusted.",
+                            channel_words(name)
+                        ));
+                        out.push(room(RoomRequest::Close { room: id }));
+                        return out;
+                    }
+                }
                 let mut back = None;
                 // The ticket this account joined with, as its maker
                 // signed it: shown when this device comes into the

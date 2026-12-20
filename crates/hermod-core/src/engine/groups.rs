@@ -1336,6 +1336,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             r.hub == hub
                 && (r.opened
                     || r.group.closed_notice
+                    || (r.fetching && r.moved.as_ref().is_some_and(|m| m.checked))
                     || (r.fetching && matches!(r.conversation, Target::Contact(_))))
                 && !r.closed
         }) else {
@@ -1566,7 +1567,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 )?);
             }
             Event::State { state } => {
-                ensure!(work.moved.is_none(), "retired group");
+                ensure!(
+                    work.moved.is_none()
+                        && !self.rooms[&id].moved.as_ref().is_some_and(|m| m.checked),
+                    "retired group"
+                );
                 let current =
                     Current::open(host, &keys, state).context("unverified announcement")?;
                 work.waiting_for_start = false;

@@ -30,6 +30,96 @@ pub(super) struct TrustedRoster {
     pub admins: Vec<Admin>,
 }
 
+impl TrustedRoster {
+    /// A move to a public room needs signed rules bound to that
+    /// destination. The lookup's original Owner signature alone proves
+    /// the predecessor, not the wider reach.
+    pub(super) fn authorizes_open(
+        &self,
+        state: &ChannelState,
+        room: &str,
+        host: &str,
+        private: bool,
+    ) -> bool {
+        state.admins_at(Some(&self.pin), host, private).is_some()
+            && (private
+                || self.pin.origin == room
+                || state
+                    .rules_for(room, Some(&self.pin))
+                    .is_some_and(|p| !p.private && p.local_to.is_none()))
+    }
+}
+
+#[test]
+fn widening_a_public_channel_needs_signed_rules_for_the_destination() {
+    let host = "example.org";
+    let local = hermod_proto::channel_room_id("Den", host, hermod_proto::Reach::Local);
+    let destination = hermod_proto::channel_room_id("Den", host, hermod_proto::Reach::Federated);
+    let owner = AccountSecret::generate();
+    let first = NextRoster::first(&local).roster(vec![Admin {
+        address: "Sam@example.org".into(),
+        key: owner.identity_key(),
+        level: Level::Owner,
+    }]);
+    let mut state = ChannelState::start(&local, owner.sign_roster(&first)).unwrap();
+    let known = lookup_roster(&state, &local, host, None).unwrap();
+    assert!(known.authorizes_open(&state, &local, host, false));
+    assert!(!known.authorizes_open(&state, &destination, host, false));
+    let mut policy = Policy {
+        room: destination.clone(),
+        version: 2,
+        roster: 1,
+        local_to: Some(host.to_string()),
+        ..Default::default()
+    };
+    state.policy = Some(owner.sign_policy(&policy));
+    assert!(!known.authorizes_open(&state, &destination, host, false));
+    policy.local_to = None;
+    state.policy = Some(owner.sign_policy(&policy));
+    assert!(known.authorizes_open(&state, &destination, host, false));
+}
+
+/// A signed lookup can introduce a channel, never reset its saved pin.
+pub(super) fn lookup_roster(
+    state: &ChannelState,
+    origin: &str,
+    host: &str,
+    known: Option<&TrustedRoster>,
+) -> Option<TrustedRoster> {
+    let checked = match known {
+        Some(staff) => state.admins_at(Some(&staff.pin), host, false),
+        None => state.public_start(origin, host),
+    }?;
+    Some(TrustedRoster {
+        // Until the first open ties this pin to the channel state, the
+        // lookup alone grants no roles or power to discard local history.
+        pin: checked.pin,
+        admins: vec![],
+    })
+}
+
+#[test]
+fn a_missing_or_different_start_does_not_introduce_staff() {
+    let host = "example.org";
+    let origin = hermod_proto::channel_room_id("Den", host, hermod_proto::Reach::Federated);
+    let make = || {
+        let owner = AccountSecret::generate();
+        let first = NextRoster::first(&origin).roster(vec![Admin {
+            address: "Kim@example.org".into(),
+            key: owner.identity_key(),
+            level: Level::Owner,
+        }]);
+        ChannelState::start(&origin, owner.sign_roster(&first)).unwrap()
+    };
+    let state = make();
+    let pin = lookup_roster(&state, &origin, host, None).unwrap();
+    assert!(pin.admins.is_empty());
+    assert!(lookup_roster(&ChannelState::default(), &origin, host, None).is_none());
+    assert!(lookup_roster(&state, "other", host, None).is_none());
+    assert!(lookup_roster(&state, &origin, host, Some(&pin)).is_some());
+    assert!(lookup_roster(&make(), &origin, host, Some(&pin)).is_none());
+}
+
 /// What this device knows of a channel's moderation in this session. Who
 /// its admins are is in the vault ([`TrustedRoster`]).
 #[derive(Debug, Clone, Default)]
@@ -620,20 +710,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .unwrap_or_default();
         let was_level = self.my_level(&name);
         let staff_before = self.channel_admins(&name);
-        // The chain of rosters must lead on from the roster this account
-        // accepted before. The first one seen for a channel is trusted
-        // from then on, as a contact's key is.
+        // A lookup, a local creation or an invitation supplies the pin.
+        // A room event cannot establish its own authority.
         let trusted = self.vault.channel_rosters.get(&key).cloned();
         let host = self
             .rooms
             .get(id)
             .and_then(|r| r.hub.as_deref())
             .unwrap_or(&self.domain);
-        let found = state.admins_at(
-            trusted.as_ref().map(|t| &t.pin),
-            host,
-            self.private_room(id),
-        );
+        let found = trusted
+            .as_ref()
+            .and_then(|t| state.admins_at(Some(&t.pin), host, self.private_room(id)));
         // Who made it: the owner who signed its first staff list, where
         // the lists kept still start there and check out.
         if found.is_some()
@@ -650,7 +737,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let mut broken = false;
         let (admins, roster, next) = match (found, trusted) {
             (Some(found), trusted) => {
-                if trusted.as_ref().map(|t| &t.pin) != Some(&found.pin) {
+                if trusted
+                    .as_ref()
+                    .is_none_or(|t| t.pin != found.pin || t.admins != found.roster.admins)
+                {
                     let newest = TrustedRoster {
                         pin: found.pin.clone(),
                         admins: found.roster.admins.clone(),
@@ -1124,6 +1214,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(trusted) = self.vault.channel_rosters.get(&key) else {
             return false;
         };
+        if trusted.admins.is_empty() {
+            return false;
+        }
         let Some(found) = state.admins(Some(&trusted.pin)) else {
             return false;
         };

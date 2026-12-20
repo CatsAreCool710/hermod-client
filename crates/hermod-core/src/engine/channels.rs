@@ -185,7 +185,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         };
         let rules = self.first_rules(&id, false, rules, reach);
-        self.channel_asks.insert(name.clone(), true);
+        self.channel_asks
+            .insert(name.clone(), super::ChannelAsk::Create);
         self.creating.insert(name.clone(), trusted);
         vec![room(RoomRequest::ChannelCreate {
             name,
@@ -614,12 +615,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // server.
         let (local, hub) = super::channel_parts(channel);
         let hub = hub.map_or_else(|| self.domain.clone(), str::to_ascii_lowercase);
+        let Some(staff) = self
+            .vault
+            .channel_rosters
+            .get(&hermod_proto::channel_key(channel))
+            .filter(|s| !s.admins.is_empty())
+        else {
+            self.say("Wait for the verified staff list before inviting anyone.");
+            return Vec::new();
+        };
         match secret.invite(
             &self.address,
             &address,
             &identity,
             &room_key,
             &hub,
+            Some(&staff.pin),
             Some(local),
             self.maker_of(channel).as_deref(),
             self.vault.profile.share.as_ref(),
@@ -672,6 +683,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let hub = self.elsewhere(&format!("@{}", invite.hub));
+        let Some(pin) = invite.pin.as_ref().filter(|p| p.valid()) else {
+            self.say("That invite has no verified staff list. Ask for another invite.");
+            return Vec::new();
+        };
         let key = self.invitation_key(&channel, hub.as_deref(), bytes);
         let id = key.id();
         if invite.ticket.is_some() && hermod_proto::RoomKind::Public.matches(&key.auth_key(), &id) {
@@ -721,6 +736,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 bytes,
                 Some(from),
                 hub.as_deref(),
+                pin.clone(),
                 Some(ticket),
             ));
             return answered;
@@ -756,6 +772,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         });
         self.notify("Channel invite", &text);
         let invitation = Invitation {
+            pin: pin.clone(),
             from: address,
             channel,
             key: to_b64(&bytes),
@@ -1230,6 +1247,7 @@ pub(super) struct Moved {
 /// An invitation to a channel, waiting for the user to join or decline.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Invitation {
+    pin: hermod_proto::moderation::RosterPin,
     /// Who sent it, as an address.
     pub(super) from: String,
     channel: String,
@@ -1538,17 +1556,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             && let Some(m) = r.moved.as_ref().filter(|m| m.checked)
             && self.keys.epoch(id).is_some_and(|epoch| epoch < m.epoch)
         {
-            out.extend(r.group.fetch_move(id));
+            if r.opened {
+                out.extend(r.group.fetch_move(id));
+            } else if let Some(wait) = self.need_host(id) {
+                out.extend(wait);
+            } else {
+                // Returning to a retired room: bind only for the replay
+                // covered by this signed move, never for live membership.
+                out.extend(self.fetch(id));
+            }
         }
         // An old invitation can still find the move notice. There is
         // no active group to bind in the retired room, so no later
         // snapshot will tell a new device it cannot follow the move.
-        if self
-            .rooms
-            .get(id)
-            .is_some_and(|r| r.opened && r.moved.is_some())
-            && self.keys.epoch(id).is_none()
-        {
+        if self.rooms.get(id).is_some_and(|r| r.moved.is_some()) && self.keys.epoch(id).is_none() {
             out.extend(self.move_unreadable(id));
         }
         out
@@ -1814,6 +1835,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         key: [u8; 32],
         from: Option<&str>,
         hub: Option<&str>,
+        pin: hermod_proto::moderation::RosterPin,
         ticket: Option<super::links::PendingTicket>,
     ) -> Vec<Out> {
         let channel = one_line(channel, 64);
@@ -1923,6 +1945,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             {
                 return;
             }
+            // Keep the pin and join in the same vault change. The pin grants
+            // no roles until the opening staff list reaches it.
+            v.channel_rosters.entry(k.clone()).or_insert_with(|| {
+                super::moderation::TrustedRoster {
+                    pin: pin.clone(),
+                    admins: vec![],
+                }
+            });
             if !public {
                 v.private_channels.insert(k.clone(), room_key.clone());
                 if let Some(ticket) = &ticket {
@@ -2020,6 +2050,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             key,
             None,
             invite.hub.as_deref(),
+            invite.pin,
             Some(ticket),
         )
     }
@@ -2092,7 +2123,35 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 (None, false) => {}
             }
         }
-        self.join_channel(&name, key, None, hub.as_deref(), ticket)
+        if link.key.is_none() {
+            let name = hub
+                .as_deref()
+                .map_or_else(|| name.clone(), |h| hermod_proto::channel_address(&name, h));
+            if self.vault.channels.iter().any(|joined| {
+                self.channel_room(joined).id()
+                    == RoomKey::for_channel(&link.name, &link.domain, reach).id()
+            }) {
+                self.say(format!("{name} is already in your channels."));
+                return Vec::new();
+            }
+            self.asked_reach
+                .insert(hermod_proto::channel_key(&name), reach);
+            self.channel_asks
+                .insert(name.clone(), super::ChannelAsk::Link);
+            return vec![room(RoomRequest::ChannelFind {
+                name,
+                reach: Some(reach),
+            })];
+        }
+        let Some(pin) = link.pin else {
+            self.say(super::links::ticket_refused_words(
+                &name,
+                hermod_proto::TicketRefusal::Needed,
+                false,
+            ));
+            return Vec::new();
+        };
+        self.join_channel(&name, key, None, hub.as_deref(), pin, ticket)
     }
 
     /// Joins the channels the server has everyone join, each once: one
@@ -2110,7 +2169,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             joined.push(key);
             if !self.has_channel(&name) {
-                self.channel_asks.insert(name.clone(), false);
+                self.channel_asks
+                    .insert(name.clone(), super::ChannelAsk::Add);
                 out.push(room(RoomRequest::ChannelFind { name, reach: None }));
             }
         }

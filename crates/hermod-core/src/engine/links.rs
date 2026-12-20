@@ -376,6 +376,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return Vec::new();
             }
             let link = ChannelLink {
+                pin: None,
                 domain,
                 name: local.to_string(),
                 key: None,
@@ -409,7 +410,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let hash = ticket.hash().to_vec();
         // The link says what the ticket makes of whoever joins with it:
         // a guest's device signs for the pass it was shown.
+        let Some(staff) = self
+            .vault
+            .channel_rosters
+            .get(&hermod_proto::channel_key(channel))
+            .filter(|s| !s.admins.is_empty())
+        else {
+            self.say("Wait for the channel's verified staff list before making a link.");
+            return Vec::new();
+        };
         let link = ChannelLink {
+            pin: Some(staff.pin.clone()),
             domain,
             name: local.to_string(),
             key: Some(self.channel_room(channel).to_bytes()),

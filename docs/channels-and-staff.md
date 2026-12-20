@@ -96,6 +96,14 @@ this server."
 
 ## Joining a channel
 
+Your device checks the channel staff before it opens the channel.
+An invitation or private link carries a fingerprint of the staff list.
+For a public channel joined by name, your device checks the first list
+signed by the Owner for that channel and the signed changes since then.
+A new lookup cannot replace a list you already trust. If the record is
+missing or does not match, Hermod tells you it is waiting. Ask for a
+new invitation or try the public name again when the record is available.
+
 - **Conversations** > **Join channel...** (Ctrl+Shift+A) asks for the
   channel's name or link. On your own server, `General` finds a channel
   of either kind, `&General` only a local one, and `#General` only one
