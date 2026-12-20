@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Use the shared freeze rule for protocol version changes.
+
 - Represent a pending handshake or succession lookup as one step in private restart review.
 
 - Show the report recipients, selected attachments and the home server's actual retention periods before Send. Request a new review if those periods change.

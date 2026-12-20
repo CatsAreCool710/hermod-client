@@ -63,8 +63,9 @@ line or kept in shell history.
   above all for cryptography, formats and protocols. Write code by hand
   only where no library fits, and say why in the commit. sqlx stays on
   0.8.
-- **No compatibility shims.** The protocol version stays 1: change the
-  format and the code together.
+- Keep protocol version 1 until the owner declares the freeze. Change
+  all implementations together without compatibility shims. After the
+  freeze, bump the version for every incompatible change.
 - **Names in examples and tests.** Only `example.org`, `example.net`,
   `*.example`, `hermod.test` and other reserved names, and test people
   such as Kim, Sam and Ana. Never real domains, real people, personal
