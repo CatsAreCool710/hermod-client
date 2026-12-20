@@ -290,11 +290,9 @@ jobs:
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist/*.dmg
-      # Named outside hermod-* until the macOS jobs are among those the
-      # pre-release waits for, so a pre-release never takes it half made.
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-dmg
+          name: hermod-macos-dmg
           path: dist/*.dmg*
           if-no-files-found: error
 
@@ -306,7 +304,7 @@ jobs:
   dev-build:
     name: Dev pre-release
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-    needs: [linux, windows, windows-package, linux-package, msrv, deny, hygiene]
+    needs: [linux, windows, macos, windows-package, linux-package, macos-package, msrv, deny, hygiene]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -352,7 +350,7 @@ jobs:
           {
             echo "A dev build of commit $GITHUB_SHA, made from the dev branch once its checks passed. It is not a release: it may break, and what it saves may not open in an older Hermod. Stable releases are the ones not marked pre-release."
             echo
-            echo "The Windows installer and program are not code-signed, so Windows may warn before running them. The Linux downloads are for x86_64 and for 64-bit ARM (aarch64), such as a Raspberry Pi. SHA256SUMS lists each download's checksum, and each download has a build attestation: check it with gh attestation verify FILE --repo $GITHUB_REPOSITORY."
+            echo "The Windows installer and program are not code-signed, so Windows may warn before running them. The macOS disk image is for Apple silicon and is not notarized: allow it once in System Settings, as the install guide says. The Linux downloads are for x86_64 and for 64-bit ARM (aarch64), such as a Raspberry Pi. SHA256SUMS lists each download's checksum, and each download has a build attestation: check it with gh attestation verify FILE --repo $GITHUB_REPOSITORY."
             echo
             echo "## In this build"
             echo
@@ -394,7 +392,7 @@ jobs:
   # version's section of CHANGELOG.md as the notes.
   release:
     name: Release
-    needs: [version, linux, windows, windows-package, linux-package, msrv, deny, hygiene]
+    needs: [version, linux, windows, macos, windows-package, linux-package, macos-package, msrv, deny, hygiene]
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -414,7 +412,8 @@ jobs:
         run: |
           set -eu
           for f in "hermod-$VERSION-windows-setup.exe" "hermod-$VERSION-windows-portable.zip" \
-            "hermod-$VERSION-linux-x86_64.tar.gz" "hermod-$VERSION-linux-aarch64.tar.gz"; do
+            "hermod-$VERSION-linux-x86_64.tar.gz" "hermod-$VERSION-linux-aarch64.tar.gz" \
+            "hermod-$VERSION-macos.dmg"; do
             if [ ! -f "dist/$f" ]; then
               echo "dist/$f is missing: the builds are not named $VERSION." >&2
               ls dist >&2
@@ -434,7 +433,7 @@ jobs:
           fi
           {
             echo
-            echo "The Windows installer and program are not code-signed, so Windows may warn before running them. The Linux downloads are for x86_64 and for 64-bit ARM (aarch64), such as a Raspberry Pi. SHA256SUMS lists each download's checksum, and each download has a build attestation: check it with gh attestation verify FILE --repo $GITHUB_REPOSITORY."
+            echo "The Windows installer and program are not code-signed, so Windows may warn before running them. The macOS disk image is for Apple silicon and is not notarized: allow it once in System Settings, as the install guide says. The Linux downloads are for x86_64 and for 64-bit ARM (aarch64), such as a Raspberry Pi. SHA256SUMS lists each download's checksum, and each download has a build attestation: check it with gh attestation verify FILE --repo $GITHUB_REPOSITORY."
           } >>notes.md
           cat notes.md
       - name: Publish

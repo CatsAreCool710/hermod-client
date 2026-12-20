@@ -240,7 +240,9 @@ console as well as on a desktop. Without it, they use ALSA directly.
 
 ## macOS
 
-The download is `hermod-VERSION-macos.dmg`, a disk image holding
+The download is `hermod-VERSION-macos.dmg`, on the releases page beside
+the Windows and Linux downloads (dev pre-releases carry it too): a disk
+image holding
 `Hermod.app` and a link to your Applications folder. It is for Macs with
 Apple silicon (M1 and later) and macOS 11 or later. It has no Intel
 build, and the terminal clients are not made for macOS.
@@ -249,8 +251,9 @@ Hermod for macOS is not notarized by Apple: it has no Apple developer
 signature, only the ad hoc one every app on Apple silicon needs. So the
 first time it opens, and after each update, macOS refuses to open it
 until you allow it, once, in System Settings. The steps are below. To
-check that a download is the one CI built, compare it with its `.sha256`
-file (`shasum -a 256 hermod-VERSION-macos.dmg`), or check its build
+check that a download is the one CI built, compare
+`shasum -a 256 hermod-VERSION-macos.dmg` with its line in the release's
+`SHA256SUMS`, or check its build
 attestation with `gh attestation verify hermod-VERSION-macos.dmg --repo
 OWNER/hermod-client`, using the repository's owner.
 
