@@ -142,10 +142,13 @@ pub(super) fn capture(
             let waiting = mic.samples_len().max(0) as usize;
             if waiting > 0 {
                 pcm.resize(waiting, 0);
-                if mic.capture_samples(&mut pcm[..]).is_ok() && gate.wanted() {
+                let turn = gate.current();
+                if mic.capture_samples(&mut pcm[..]).is_ok()
+                    && (turn != 0 || crate::audio_settings::vox_on())
+                {
                     let mono =
                         MicBuf::filled(pcm.iter().map(|&s| f32::from(s) / crate::audio::PCM_SCALE));
-                    let _ = chunks.try_send(Chunk::Samples(mono));
+                    let _ = chunks.try_send(Chunk::Samples(turn, mono));
                 }
             }
             // What the microphone took waits here until it is read.

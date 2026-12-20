@@ -382,8 +382,9 @@ fn open_input(
             // SAFETY: AAudio hands `frames` mono float samples, valid for
             // this call.
             let pcm = unsafe { std::slice::from_raw_parts(data.cast::<f32>(), frames as usize) };
-            if gate.wanted() {
-                let _ = chunks.try_send(Chunk::Samples(MicBuf::filled(pcm.iter().copied())));
+            let turn = gate.current();
+            if turn != 0 || crate::audio_settings::vox_on() {
+                let _ = chunks.try_send(Chunk::Samples(turn, MicBuf::filled(pcm.iter().copied())));
             }
             AudioCallbackResult::Continue
         }))

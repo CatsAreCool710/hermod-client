@@ -116,12 +116,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     pub(super) fn pause_speech(&mut self, id: &str) -> Vec<Out> {
         let mut out = Vec::new();
         if self.talk_to.as_ref() == Some(&super::Source::Room(id.into())) {
-            if let Some(end) = self.turn_end() {
+            if let Some(end) = self.interrupt_floor() {
                 out.push(end)
-            }
-            if self.awaiting_floor() {
-                self.stale_floors
-                    .push((super::Source::Room(id.into()), tokio::time::Instant::now()));
             }
             self.own_frames.clear();
             self.cut_off(Some("the room is changing".into()));

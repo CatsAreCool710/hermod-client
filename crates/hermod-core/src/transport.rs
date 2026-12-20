@@ -70,11 +70,6 @@ const _: () = assert!(QUIC_SILENCE.as_secs() < IDLE.as_secs());
 /// for this long, and it is gone, though nothing said so. Without it a
 /// dead server was only noticed when something was sent.
 const WS_SILENCE: Duration = Duration::from_secs(60);
-/// A stream message waits until this long after the last datagram, so
-/// the end of a turn cannot overtake the turn's last audio. It waits at
-/// most half of it from when it was written: nothing else is sent
-/// meanwhile, the talk's own audio included.
-const AFTER_AUDIO: Duration = Duration::from_millis(60);
 
 /// A message either way.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,6 +156,60 @@ impl QuicTrust {
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+/// Only the isolated release fixture enables this mode. The two test
+/// devices take turns. These counters contain no packet or identity.
+#[cfg(feature = "voice-timing")]
+pub mod handoff {
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::Instant;
+
+    #[derive(Clone, Copy, Default)]
+    pub struct Times {
+        pub packets: usize,
+        pub datagrams: usize,
+        pub last: Option<Instant>,
+        pub end: Option<Instant>,
+    }
+
+    static TIMING: Mutex<Option<Times>> = Mutex::new(None);
+    static EVERY: AtomicUsize = AtomicUsize::new(0);
+
+    pub fn start(mixed: bool) {
+        EVERY.store(if mixed { 3 } else { 0 }, Ordering::Relaxed);
+        *TIMING.lock().unwrap() = Some(Times::default());
+    }
+    pub fn active() -> bool {
+        TIMING.lock().unwrap().is_some()
+    }
+    pub fn take() -> Times {
+        EVERY.store(0, Ordering::Relaxed);
+        TIMING.lock().unwrap().take().unwrap()
+    }
+    pub(crate) fn fallback() -> bool {
+        let n = EVERY.load(Ordering::Relaxed);
+        n != 0
+            && TIMING
+                .lock()
+                .unwrap()
+                .is_some_and(|t| (t.packets + 1).is_multiple_of(n))
+    }
+    pub(crate) fn sent(datagram: bool) {
+        if let Some(t) = TIMING.lock().unwrap().as_mut() {
+            t.last = Some(Instant::now());
+            t.packets += 1;
+            t.datagrams += usize::from(datagram);
+        }
+    }
+    pub(crate) fn ended() {
+        if let Some(t) = TIMING.lock().unwrap().as_mut() {
+            t.end = Some(Instant::now());
+        }
+    }
+}
+
 // One per connection, so the QUIC variant's size does not matter.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Link {
@@ -169,8 +218,6 @@ pub(crate) enum Link {
         conn: quinn::Connection,
         out: FramedWrite<quinn::SendStream, LengthDelimitedCodec>,
         inc: FramedRead<quinn::RecvStream, LengthDelimitedCodec>,
-        /// When audio last went as a datagram.
-        last_audio: Option<tokio::time::Instant>,
         /// The server closed the connection: what it sent before that is
         /// still read from the stream, then the link is over.
         over: bool,
@@ -330,7 +377,6 @@ async fn connect_quic(websocket: &str, doc: &QuicDoc) -> anyhow::Result<Link> {
         conn,
         out: FramedWrite::new(send, codec()),
         inc: FramedRead::new(recv, codec()),
-        last_audio: None,
         over: false,
         heard: tokio::time::Instant::now(),
         packets: 0,
@@ -475,27 +521,28 @@ impl Link {
                     Frame::Text(t) => Message::Text(t.into()),
                     Frame::Binary(b) => Message::Binary(b.into()),
                 };
+                #[cfg(feature = "voice-timing")]
+                let binary = matches!(msg, Message::Binary(_));
                 tx.send(msg).await?;
-            }
-            Link::Quic {
-                conn,
-                out,
-                last_audio,
-                ..
-            } => match f {
-                Frame::Text(t) => {
-                    if let Some(at) = last_audio.take() {
-                        let latest = tokio::time::Instant::now() + AFTER_AUDIO / 2;
-                        tokio::time::sleep_until((at + AFTER_AUDIO).min(latest)).await;
-                    }
-                    out.send(frame(FRAME_TEXT, t.as_bytes())).await?
+                #[cfg(feature = "voice-timing")]
+                if binary {
+                    handoff::sent(false);
                 }
+            }
+            Link::Quic { conn, out, .. } => match f {
+                Frame::Text(t) => out.send(frame(FRAME_TEXT, t.as_bytes())).await?,
                 Frame::Binary(b) => {
-                    if conn.send_datagram(Bytes::copy_from_slice(&b)).is_ok() {
-                        *last_audio = Some(tokio::time::Instant::now());
-                    } else {
+                    #[cfg(feature = "voice-timing")]
+                    let fallback = handoff::fallback();
+                    #[cfg(not(feature = "voice-timing"))]
+                    let fallback = false;
+                    let datagram =
+                        !fallback && conn.send_datagram(Bytes::copy_from_slice(&b)).is_ok();
+                    if !datagram {
                         out.send(frame(FRAME_BINARY, &b)).await?;
                     }
+                    #[cfg(feature = "voice-timing")]
+                    handoff::sent(datagram);
                 }
             },
         }

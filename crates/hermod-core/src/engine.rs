@@ -2055,7 +2055,12 @@ pub fn refusal(message: &str) -> Refusal {
 pub trait Mic {
     /// Start sending encoded frames to the packet channel, at `quality`,
     /// in packets of `length` where the quality has a choice of them.
-    fn begin_turn(&self, quality: crate::audio::Quality, length: crate::audio::PacketLength);
+    fn begin_turn(
+        &self,
+        tag: u64,
+        quality: crate::audio::Quality,
+        length: crate::audio::PacketLength,
+    );
     /// The turn that is on goes on in packets of `length`, from its
     /// next packet. A microphone that cannot change its packets keeps
     /// them.
@@ -2066,7 +2071,7 @@ pub trait Mic {
     fn expected_loss(&self, _percent: u8) {}
     /// Stop; the packet channel then gets one empty packet once the last
     /// frame is out.
-    fn end_turn(&self);
+    fn end_turn(&self, tag: u64, flush: bool);
     /// Opens the microphone chosen in [`crate::audio_settings`] in place
     /// of this one. Says which it is, or why there is none.
     fn reopen(&self) -> Result<String, String> {
@@ -2267,6 +2272,15 @@ enum Talk {
 
 /// Where a message goes, or what the connection loop should do.
 enum Out {
+    Audio {
+        stream: u32,
+        seq: u32,
+        frame: Frame,
+    },
+    Release {
+        stream: u32,
+        echo: bool,
+    },
     /// On the connection now.
     Account(Frame),
     /// A room request: held until the server sends the challenge that
@@ -2274,6 +2288,27 @@ enum Out {
     Room(Frame),
 }
 
+/// Only successful sends on this connection reach this receipt.
+#[derive(Default)]
+struct SentAudio(Option<(u32, u32)>);
+impl SentAudio {
+    fn release(&mut self, stream: u32) -> hermod_proto::voice::TalkTail {
+        use hermod_proto::voice::TalkTail;
+        self.0
+            .take_if(|(id, _)| *id == stream)
+            .map_or(TalkTail::Empty, |(_, last)| TalkTail::FinalSeq(last))
+    }
+}
+fn end_frame(echo: bool, stream: u32, tail: hermod_proto::voice::TalkTail) -> Frame {
+    let msg = if echo {
+        ClientMessage::EchoEnd { stream, tail }
+    } else {
+        ClientMessage::Room {
+            request: RoomRequest::TalkEnd { stream, tail },
+        }
+    };
+    Frame::Text(msg.to_json())
+}
 fn account(msg: ClientMessage) -> Out {
     Out::Account(Frame::Text(msg.to_json()))
 }
@@ -3131,14 +3166,10 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Said for this turn that another server is taking long to give
     /// the floor.
     slow_floor_said: bool,
-    /// Requests for the floor we gave up waiting for, whose answers have
-    /// not come, each with where it asked and when it gave up: the
-    /// server answers in order, so the next answer about that
-    /// conversation is theirs, not the turn asked for since, whose note
-    /// and key differ. One is forgotten when its answer comes, when
-    /// the conversation's server says why there is none, and after
-    /// [`STALE_FLOOR_FOR`].
-    stale_floors: Vec<(Source, tokio::time::Instant)>,
+    /// Shared by room and Echo requests for the life of the connection.
+    press: u32,
+    /// Identifies the encoder turn even across a reconnect.
+    capture: u64,
     /// When we let go of a granted floor, to end the turn even if the
     /// encoder never hands over its last frame.
     released_at: Option<tokio::time::Instant>,
@@ -4057,7 +4088,7 @@ fn offline_command<S: Speaker>(
 /// reason to stop, if asked to before it is over.
 async fn offline<S: Speaker>(
     pause: Duration,
-    packets: &mut UnboundedReceiver<Vec<u8>>,
+    packets: &mut UnboundedReceiver<crate::audio::MicPacket>,
     commands: &mut UnboundedReceiver<Command>,
     kept: &mut Kept,
     speaker: &mut S,
@@ -4137,7 +4168,7 @@ async fn wipe_device(key_store: &std::path::Path) -> anyhow::Result<()> {
 pub async fn run<M: Mic, S: Speaker>(
     login: Login,
     mic: &M,
-    mut packets: UnboundedReceiver<Vec<u8>>,
+    mut packets: UnboundedReceiver<crate::audio::MicPacket>,
     speaker: &mut S,
     mut commands: UnboundedReceiver<Command>,
     events: &mut (dyn FnMut(Event) + Send),
@@ -4175,7 +4206,7 @@ pub async fn run<M: Mic, S: Speaker>(
                 if faults.len() >= MAX_FAULTS || kept.login(&login).is_none() || !kept.got_in {
                     break ENGINE_STOPPED.to_string();
                 }
-                mic.end_turn();
+                mic.end_turn(0, false);
                 speaker.tone(Tone::ConnectionLost);
                 events(Event::Reconnecting);
                 events(Event::Say(format!("{ENGINE_STOPPED} Reconnecting.")));
@@ -4217,7 +4248,7 @@ async fn run_kept<M: Mic, S: Speaker>(
     login: &Login,
     kept: &mut Kept,
     mic: &M,
-    packets: &mut UnboundedReceiver<Vec<u8>>,
+    packets: &mut UnboundedReceiver<crate::audio::MicPacket>,
     speaker: &mut S,
     commands: &mut UnboundedReceiver<Command>,
     events: &mut (dyn FnMut(Event) + Send),
@@ -4397,12 +4428,6 @@ async fn connect(login: &Login, try_quic: bool) -> anyhow::Result<(Route, Option
 
 /// How long to wait for the server to give us the floor.
 const FLOOR_WAIT: Duration = Duration::from_secs(5);
-
-/// How long the answer to a request for the floor is waited for after
-/// this device gave the request up. An answer about the same
-/// conversation that comes later is taken as one to what was asked
-/// since.
-const STALE_FLOOR_FOR: Duration = Duration::from_secs(30);
 
 /// How long the floor may take, when another server gives it, before
 /// the app says it is waiting for that server.
@@ -4764,7 +4789,7 @@ async fn session<M: Mic, S: Speaker>(
     resumed: bool,
     kept: &mut Kept,
     mic: &M,
-    packets: &mut UnboundedReceiver<Vec<u8>>,
+    packets: &mut UnboundedReceiver<crate::audio::MicPacket>,
     speaker: &mut S,
     commands: &mut UnboundedReceiver<Command>,
     events: &mut (dyn FnMut(Event) + Send),
@@ -4833,6 +4858,7 @@ async fn session<M: Mic, S: Speaker>(
     // How our turn is going out, to lower its quality when the
     // connection cannot keep up.
     let mut health: Option<transport::TurnHealth> = None;
+    let mut sent = SentAudio::default();
 
     // A device token is always asked for: to stay logged in with, or
     // else only to come back with after a lost connection ([`Kept`]). A
@@ -4893,7 +4919,8 @@ async fn session<M: Mic, S: Speaker>(
         invite_scripted: false,
         asked_at: None,
         slow_floor_said: false,
-        stale_floors: Vec::new(),
+        press: 0,
+        capture: 0,
         released_at: None,
         vox_asking: false,
         reopen_due: false,
@@ -5163,6 +5190,9 @@ async fn session<M: Mic, S: Speaker>(
             .flat_map(|i| [Some(i.heard + STREAM_SILENCE), i.ends_by, i.tail.deadline()])
             .flatten()
             .min();
+        if s.press == u32::MAX && s.talk == Talk::Idle {
+            return Ok(End::Lost("Reconnecting to start a fresh voice session.".into()))
+        }
         let out = tokio::select! {
             _ = crate::audio::device_gone() => {
                 s.device_gone();
@@ -5292,7 +5322,11 @@ async fn session<M: Mic, S: Speaker>(
                 let Some(packet) = packet else {
                     return Ok(End::Final("The microphone stopped.".into()));
                 };
-                s.mic_packet(packet)
+                if packet.0 == s.capture && s.capture != 0 {
+                    s.mic_packet(packet.1)
+                } else {
+                    Vec::new()
+                }
             }
 
             command = commands.recv(), if quit_by.is_none() => {
@@ -5334,6 +5368,11 @@ async fn session<M: Mic, S: Speaker>(
         };
         let handling = Instant::now();
         s.save_people().await?;
+        let mut out = out;
+        if s.talk == Talk::Canceled {
+            out.extend(s.interrupt_floor());
+            s.turn_over();
+        }
         if s.challenge.is_some() {
             for m in room_queue.drain(..) {
                 send_on(&mut link, m).await?;
@@ -5344,9 +5383,12 @@ async fn session<M: Mic, S: Speaker>(
         }
         for o in out {
             match o {
-                Out::Account(m @ Frame::Binary(_)) => {
+                Out::Release { stream, echo } =>
+                    send_on(&mut link, end_frame(echo, stream, sent.release(stream))).await?,
+                Out::Audio { stream, seq, frame } => {
                     let at = Instant::now();
-                    send_on(&mut link, m).await?;
+                    send_on(&mut link, frame).await?;
+                    sent.0 = Some((stream, seq));
                     if let Some(h) = &mut health {
                         h.sent(at.elapsed());
                         if let Some(window) = h.window(&link) {
@@ -5360,6 +5402,8 @@ async fn session<M: Mic, S: Speaker>(
             }
         }
         if std::mem::take(&mut s.link_judge) {
+            #[cfg(feature = "voice-timing")]
+            transport::handoff::ended();
             if let Some(window) = health.take().and_then(|h| h.rest(&link)) {
                 s.connection_measured(&window);
             }
@@ -5505,7 +5549,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.incoming_text = messages::IncomingText::default();
         self.cancel_press();
         if self.talk != Talk::Idle {
-            self.mic.end_turn();
+            self.mic.end_turn(self.capture, false);
             self.emit_talking(false);
             self.turn_over();
         }
@@ -6520,7 +6564,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// The server that hosts room `id` cannot be asked. Said once for
     /// each server, however many conversations it hosts.
     fn hub_unreachable(&mut self, id: &str, problem: hermod_proto::LookupProblem) {
-        self.stale_floors_gone(id);
         let Some(r) = self.rooms.get_mut(id) else {
             return;
         };
@@ -8550,26 +8593,50 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             None => return None,
         };
+        let stream = self.my_stream?;
+        let seq = self.seq;
         let frame = AudioUp {
-            seq: self.seq,
+            stream,
+            seq,
             payload: sealed.ok()?,
         }
         .encode();
         self.seq += 1;
-        Some(Out::Account(Frame::Binary(frame)))
+        Some(Out::Audio {
+            stream,
+            seq,
+            frame: Frame::Binary(frame),
+        })
     }
 
-    /// The message that ends our turn.
     fn turn_end(&self) -> Option<Out> {
-        self.talk_to.as_ref().map(Self::end_for)
+        Some(Out::Release {
+            stream: self.my_stream?,
+            echo: matches!(self.talk_to, Some(Source::Echo)),
+        })
     }
 
-    /// The message that gives back the floor taken for `source`.
-    fn end_for(source: &Source) -> Out {
-        match source {
-            Source::Echo => account(ClientMessage::EchoEnd),
-            Source::Room(_) => room(RoomRequest::TalkEnd),
-        }
+    fn interrupt_floor(&self) -> Option<Out> {
+        let source = self.talk_to.as_ref()?;
+        let press = self.press;
+        Some(match self.my_stream {
+            Some(stream) => Out::Account(end_frame(
+                matches!(source, Source::Echo),
+                stream,
+                hermod_proto::voice::TalkTail::Cut,
+            )),
+            None => match source {
+                Source::Echo => account(ClientMessage::EchoCancel { press }),
+                Source::Room(_) => room(RoomRequest::TalkCancel { press }),
+            },
+        })
+    }
+    fn return_grant(source: &Source, stream: u32) -> Out {
+        Out::Account(end_frame(
+            matches!(source, Source::Echo),
+            stream,
+            hermod_proto::voice::TalkTail::Empty,
+        ))
     }
 
     /// Our turn is over: nothing of it is left but what the history keeps.
@@ -8601,6 +8668,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         self.talk_scripted = false;
         self.my_stream = None;
+        self.capture = 0;
     }
 
     /// Says whether our turn is on, where, and who asked for it.
@@ -8632,7 +8700,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.talk_to == Some(Source::Room(id.to_string())) && self.talk != Talk::Idle {
             self.cut_off(Some("you are no longer in that conversation".into()));
         }
-        self.stale_floors_gone(id);
         let streams: Vec<u32> = self
             .streams
             .iter()
@@ -9024,14 +9091,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // A new id for every turn: its audio opens only with it.
         let turn = new_turn();
         let quality = self.turn_quality(&to);
+        let Some(press) = self.press.checked_add(1) else {
+            return refuse(self, "Please reconnect before talking again.".into());
+        };
         let (source, request) = match &to {
             Target::Contact(c) if is_echo(c) && self.vault.echo_removed => {
                 return refuse(self, ECHO_REMOVED.into());
             }
             Target::Contact(c) if is_echo(c) => {
                 self.echo_turn = turn;
-                self.echo_pending = true;
-                (Source::Echo, account(ClientMessage::EchoStart))
+                self.echo_pending = false;
+                (Source::Echo, account(ClientMessage::EchoStart { press }))
             }
             _ => {
                 let name = target_name(&to).to_string();
@@ -9163,6 +9233,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 (
                     Source::Room(id.clone()),
                     room(RoomRequest::TalkStart {
+                        press,
                         admin: self.takeover(&id),
                         owner: Some(self.owner(&id, &hermod_proto::to_b64(&turn))),
                         room: id,
@@ -9186,6 +9257,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Some(Source::Room(id)) => self.keys.group_epoch(id),
             _ => None,
         };
+        self.press = press;
         self.talk = Talk::Requesting;
         self.asked_at = Some(tokio::time::Instant::now());
         self.slow_floor_said = false;
@@ -9401,7 +9473,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.cancel_press();
         match self.talk {
             Talk::Talking => {
-                self.mic.end_turn();
+                self.mic.end_turn(self.capture, true);
                 self.talk = Talk::Releasing;
                 self.released_at = Some(tokio::time::Instant::now());
                 self.speaker.tone(Tone::OwnEnd);
@@ -9432,15 +9504,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         Vec::new()
     }
 
-    fn granted(&mut self, stream: u32, source: Source) -> Vec<Out> {
-        if self.stale_answer(&source) {
+    fn granted(&mut self, press: u32, stream: u32, source: Source) -> Vec<Out> {
+        if (stream & hermod_proto::ECHO_STREAM != 0) != matches!(source, Source::Echo) {
             return Vec::new();
         }
-        if self.talk_to.as_ref() != Some(&source) {
-            return vec![Self::end_for(&source)];
-        }
-        if matches!(self.talk, Talk::Talking | Talk::Releasing) {
+        if self.my_stream == Some(stream) {
             return Vec::new();
+        }
+        if press != self.press || self.talk_to.as_ref() != Some(&source) || !self.awaiting_floor() {
+            return vec![Self::return_grant(&source, stream)];
         }
         let live = self.talk == Talk::Requesting
             && self
@@ -9474,18 +9546,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.emit_talking(false);
             }
             self.turn_over();
-            return vec![Self::end_for(&source)];
+            return vec![Self::return_grant(&source, stream)];
         }
         let Some(to) = self.talk_target.clone() else {
             self.turn_over();
-            return vec![Self::end_for(&source)];
+            return vec![Self::return_grant(&source, stream)];
         };
         // The request fixes the quality and its signed note fixes the codec.
         // Packet length can still change while we wait for the grant.
         if self.own_quality != self.turn_quality(&to) {
             self.emit_talking(false);
             self.turn_over();
-            return vec![Self::end_for(&source)];
+            return vec![Self::return_grant(&source, stream)];
         }
         if let Source::Room(id) = &source {
             self.finish_tail(id);
@@ -9494,9 +9566,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.own_packet_ms = self.own_quality.packet_ms(length);
         self.own_started = Instant::now();
         self.own_at = unix_now();
+        if source == Source::Echo {
+            self.echo_pending = true;
+        }
         self.my_stream = Some(stream);
         self.talk = Talk::Talking;
-        self.mic.begin_turn(self.own_quality, length);
+        self.capture = crate::audio::capture_tag();
+        self.mic.begin_turn(self.capture, self.own_quality, length);
         self.link_begin = true;
         let settings = crate::audio_settings::get();
         if settings.duplex == crate::audio_settings::Duplex::Half {
@@ -9571,30 +9647,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
-    /// Whether an answer about the floor in `source` is one to a
-    /// request this device gave up on. If so, that request is done
-    /// with.
-    fn stale_answer(&mut self, source: &Source) -> bool {
-        self.stale_floors
-            .retain(|(_, at)| at.elapsed() < STALE_FLOOR_FOR);
-        let Some(i) = self.stale_floors.iter().position(|(s, _)| s == source) else {
-            return false;
-        };
-        self.stale_floors.remove(i);
-        true
-    }
-
-    /// No answer will come to the requests for the floor in room `id`
-    /// that this device gave up on: the room is gone, or its server
-    /// cannot be reached.
-    fn stale_floors_gone(&mut self, id: &str) {
-        self.stale_floors
-            .retain(|(s, _)| !matches!(s, Source::Room(room) if room == id));
-    }
-
-    /// No answer came to our request for the floor: the floor is given
-    /// back at once, so the server, which answers in order, ends what it
-    /// may have granted before a new request comes.
+    /// A timeout withdraws just this press, including a grant still in transit.
     fn floor_timeout(&mut self) -> Vec<Out> {
         if self.check_press.is_some() {
             self.cancel_press();
@@ -9616,12 +9669,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         tracing::warn!(state = ?self.talk, "no answer to the request to talk");
         self.asked_at = None;
-        // Its answer may still come; it is not the next turn's.
-        if let Some(source) = self.talk_to.clone() {
-            self.stale_floors
-                .push((source, tokio::time::Instant::now()));
-        }
-        let back = self.talk_to.as_ref().map(Self::end_for);
+        let back = self.interrupt_floor();
         self.refused("The server did not answer. Try again.".into());
         back.into_iter().collect()
     }
@@ -9649,7 +9697,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// The server cut our turn short.
     fn cut_off(&mut self, reason: Option<String>) {
         let _turn = self.turn_span.clone().entered();
-        self.mic.end_turn();
+        self.mic.end_turn(self.capture, false);
         if self.talk != Talk::Idle {
             self.speaker.tone(Tone::CutOff);
             self.emit_talking(false);
@@ -11493,7 +11541,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ServerMessage::LinkAnswered { message, sealed } => {
                 out.extend(self.link_answered(message, sealed).await?)
             }
-            ServerMessage::EchoGranted { stream } => out.extend(self.granted(stream, Source::Echo)),
+            ServerMessage::EchoGranted { press, stream } => {
+                out.extend(self.granted(press, stream, Source::Echo))
+            }
+            ServerMessage::EchoRefused { press, message } => {
+                if self.press == press
+                    && self.talk_to == Some(Source::Echo)
+                    && self.awaiting_floor()
+                {
+                    self.refused(one_line(&message, MAX_SERVER_TEXT));
+                }
+            }
             ServerMessage::EchoStarted { stream } => {
                 // No announcement: speech here would talk over the start
                 // of the playback. The incoming tone says it.
@@ -12183,7 +12241,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 due,
             } => out.extend(self.due_arrived(&id, n, carry, due)),
             RoomEvent::GuestEnded { room: id } => self.guest_ended(&id),
-            RoomEvent::ListenOnly { room: id } => self.listen_only(&id),
+            RoomEvent::ListenOnly { room: id, press } => {
+                if press.is_none_or(|p| {
+                    p == self.press
+                        && self.talk_to == Some(Source::Room(id.clone()))
+                        && self.awaiting_floor()
+                }) {
+                    self.listen_only(&id, press.is_some());
+                }
+            }
             RoomEvent::Kicked { room: id } => out.extend(self.kicked(&id)),
             RoomEvent::Banned { room: id, state } => out.extend(self.banned(&id, state)),
             RoomEvent::Restricted { room: id, server } => self.restricted(&id, &server),
@@ -12286,12 +12352,17 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 from,
                 data,
             } => out.extend(self.posted(id, from, data)),
-            RoomEvent::TalkGranted { room: id, stream } => {
-                out.extend(self.granted(stream, Source::Room(id)))
-            }
-            RoomEvent::Busy { room: id, note } => {
-                if self.stale_answer(&Source::Room(id.clone())) {
-                    // The answer to a request given up on.
+            RoomEvent::TalkGranted {
+                room: id,
+                stream,
+                press,
+            } => out.extend(self.granted(press, stream, Source::Room(id))),
+            RoomEvent::Busy {
+                room: id,
+                note,
+                press,
+            } => {
+                if press != self.press {
                     return out;
                 }
                 // Only an answer to our own request for this room counts.
@@ -12349,6 +12420,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.room_end(&id, stream, tail, reason);
             }
             RoomEvent::Error {
+                press,
                 message,
                 room: id,
                 request,
@@ -12380,13 +12452,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     return out;
                 }
                 if let Some(source) = floor_refusal(id, request.as_deref()) {
-                    if self.stale_answer(&source) {
-                        return out;
-                    }
-                    if self.talk_to.as_ref() == Some(&source) && self.awaiting_floor() {
+                    if press == Some(self.press)
+                        && self.talk_to.as_ref() == Some(&source)
+                        && self.awaiting_floor()
+                    {
                         self.refused(message);
-                        return out;
                     }
+                    return out;
                 }
                 self.say(message);
             }
@@ -12654,7 +12726,7 @@ pub fn start(login: Login, mut notify: impl FnMut(Event) + Send + 'static) -> Ha
 /// A microphone that may be missing. Without one, a turn sends nothing.
 struct OptionalMic {
     mic: std::cell::RefCell<Option<crate::audio::Capture>>,
-    packets: UnboundedSender<Vec<u8>>,
+    packets: UnboundedSender<crate::audio::MicPacket>,
     /// Where VOX tells the engine you started or stopped speaking.
     voice: UnboundedSender<Command>,
     /// The loss Opus was last told to prepare for, for a microphone
@@ -12676,9 +12748,14 @@ impl OptionalMic {
 }
 
 impl Mic for OptionalMic {
-    fn begin_turn(&self, quality: crate::audio::Quality, length: crate::audio::PacketLength) {
+    fn begin_turn(
+        &self,
+        tag: u64,
+        quality: crate::audio::Quality,
+        length: crate::audio::PacketLength,
+    ) {
         if let Some(m) = &*self.mic.borrow() {
-            m.begin_turn(quality, length);
+            m.begin_turn(tag, quality, length);
         }
     }
     fn packet_length(&self, length: crate::audio::PacketLength) {
@@ -12703,12 +12780,12 @@ impl Mic for OptionalMic {
         *self.mic.borrow_mut() = Some(mic);
         Ok(name)
     }
-    fn end_turn(&self) {
+    fn end_turn(&self, tag: u64, flush: bool) {
         match &*self.mic.borrow() {
-            Some(m) => m.end_turn(),
+            Some(m) => m.end_turn(flush),
             // Nothing to flush: finish the turn straight away.
             None => {
-                let _ = self.packets.send(Vec::new());
+                let _ = self.packets.send((tag, Vec::new()));
             }
         }
     }
@@ -12775,6 +12852,19 @@ impl Speaker for Option<crate::audio::Speakers> {
 #[cfg(test)]
 mod tests {
     use super::{gap_words, server_url};
+
+    #[test]
+    fn a_release_reports_only_the_handed_off_prefix_of_its_grant() {
+        use hermod_proto::voice::TalkTail;
+        let mut sent = super::SentAudio::default();
+        assert_eq!(sent.release(7), TalkTail::Empty);
+        sent.0 = Some((7, 0));
+        assert_eq!(sent.release(8), TalkTail::Empty);
+        assert_eq!(sent.release(7), TalkTail::FinalSeq(0));
+        assert_eq!(sent.release(7), TalkTail::Empty);
+        sent.0 = Some((8, 42));
+        assert_eq!(sent.release(8), TalkTail::FinalSeq(42));
+    }
 
     /// Audio that waits for its turn's start, or for a change, has waited
     /// only while the session was free to read: time spent taking in

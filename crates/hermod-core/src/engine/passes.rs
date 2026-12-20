@@ -532,12 +532,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// The server that hosts channel `id` refused this account the
     /// floor, a message or a nudge: it is a Listener there.
-    pub(super) fn listen_only(&mut self, id: &str) {
+    pub(super) fn listen_only(&mut self, id: &str, floor: bool) {
         let Some(Target::Channel(name)) = self.rooms.get(id).map(|r| r.conversation.clone()) else {
             return;
         };
         let why = listener_words(&channel_words(&name));
-        if self.talk_to == Some(super::Source::Room(id.to_string())) && self.awaiting_floor() {
+        if floor
+            && self.talk_to == Some(super::Source::Room(id.to_string()))
+            && self.awaiting_floor()
+        {
             self.refused(why);
         } else {
             self.say(why);

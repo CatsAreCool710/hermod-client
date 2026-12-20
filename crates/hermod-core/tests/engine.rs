@@ -72,7 +72,7 @@ async fn echo_round_trip() {
     assert_eq!(kim.wait(is_talking).await, talking(false, &echo()));
 
     kim.wait_say("Echo done").await;
-    // Let go before the grant arrived: the frames were held, not lost.
+    // The encoder handed over all three packets before release.
     let played = kim.played();
     // The three frames come back in order, between start and end.
     let voice: Vec<&str> = played
@@ -8869,6 +8869,39 @@ async fn a_talk_ends_when_only_repeated_voice_comes() {
     )
     .await;
     assert!(frames_played(&sam) > 0, "{:?}", sam.played());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn crossed_grants_and_old_mic_output_do_not_settle_the_next_press() {
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    hub.cross_next_press("Kim");
+    kim.send(Command::TalkStart(lobby.clone()));
+    hub_reaches("the first press", || hub.held_press()).await;
+    kim.send(Command::TalkStop);
+    kim.wait(|e| *e == talking(false, &lobby)).await;
+    assert_eq!(kim.encoder_turns(), 0);
+    for n in 1..=2 {
+        let before = frames_played(&sam);
+        kim.send(Command::TalkStart(lobby.clone()));
+        kim.wait(|e| *e == talking(true, &lobby)).await;
+        sam.wait_say("Kim talking in Lobby").await;
+        hub_reaches("the crossed grant returned empty", || {
+            hub.returned_crossed_grant()
+        })
+        .await;
+        assert_eq!(kim.encoder_turns(), n);
+        if n == 2 {
+            kim.late_mic_output();
+        }
+        kim.send(Command::TalkStop);
+        sam.wait_say("Kim done").await;
+        wait_frames_past(&sam, before + 2).await;
+        assert_eq!(frames_played(&sam), before + 3);
+    }
 }
 
 /// A request for the floor that gets no answer costs one press, in

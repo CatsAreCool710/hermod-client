@@ -89,7 +89,7 @@ fn bitrate(quality: Quality) -> u32 {
     }
 }
 
-/// Samples at 48 kHz in each packet. Every packet carries some 107
+/// Samples at 48 kHz in each packet. Every packet carries some 111
 /// bytes besides the voice (sealing, and the network's headers), so
 /// the less voice a packet holds, the longer it is made: 240 ms at
 /// minimal, 120 at ultra low, 60 at very low and low, 40 at medium.
@@ -231,9 +231,14 @@ pub fn packet_duration(codec: Codec, packet: &[u8]) -> std::time::Duration {
     std::time::Duration::from_micros(samples as u64 * 1_000_000 / u64::from(SAMPLE_RATE))
 }
 
-/// How long the microphone stays on after the talk key comes up, so the
-/// last word is not clipped.
-const HANG_MS: u64 = 200;
+/// The capture tag is local to the process, including across reconnects.
+/// It follows samples, encoded packets and the flush marker.
+pub type MicPacket = (u64, Vec<u8>);
+
+pub(crate) fn capture_tag() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 // ---------------------------------------------------------------------------
 // Resampling
@@ -344,7 +349,7 @@ pub fn resample_all(from: u32, to: u32, input: &[f32]) -> Vec<f32> {
 
 enum Chunk {
     /// Mono samples at the device rate.
-    Samples(MicBuf),
+    Samples(u64, MicBuf),
     /// Talk turn n begins, at this quality, in packets this long: drop
     /// anything left over.
     Reset(u64, Quality, PacketLength),
@@ -357,25 +362,18 @@ enum Chunk {
     /// Talk turn n ended: encode what is left, then send the end marker.
     /// Ignored when another turn has begun since.
     Flush(u64),
+    Discard(u64),
 }
 
 /// Which talk turn the microphone sends, kept in one atomic so the
-/// microphone, the engine and the hang-time thread always agree: a late end
-/// of one turn can never switch off the turn after it.
+/// microphone and the engine agree, even across device changes.
 #[derive(Default)]
 struct TurnGate {
-    /// The last turn number handed out.
-    last: AtomicU64,
     /// The turn being sent, or 0 for none.
     active: AtomicU64,
 }
 
 impl TurnGate {
-    /// A new turn's number; it is not sent until [`TurnGate::open`].
-    fn next(&self) -> u64 {
-        self.last.fetch_add(1, Ordering::SeqCst) + 1
-    }
-
     fn open(&self, turn: u64) {
         self.active.store(turn, Ordering::SeqCst);
     }
@@ -384,14 +382,14 @@ impl TurnGate {
         self.active.load(Ordering::SeqCst)
     }
 
+    #[cfg(test)]
     fn is_open(&self) -> bool {
         self.active.load(Ordering::Relaxed) != 0
     }
 
-    /// Whether the microphone's sound is wanted: in a turn, or while VOX
-    /// listens for you to speak. Kept on this computer either way.
+    #[cfg(target_os = "android")]
     fn wanted(&self) -> bool {
-        self.is_open() || crate::audio_settings::vox_on()
+        self.current() != 0 || crate::audio_settings::vox_on()
     }
 
     /// Ends `turn` if it is still the one being sent.
@@ -562,7 +560,7 @@ impl Capture {
     /// Starts the default microphone. Each encoded packet of voice is sent
     /// on `packets`; an empty packet marks the end of a talk turn.
     #[cfg(target_os = "android")]
-    pub fn start(packets: tokio::sync::mpsc::UnboundedSender<Vec<u8>>) -> anyhow::Result<Self> {
+    pub fn start(packets: tokio::sync::mpsc::UnboundedSender<MicPacket>) -> anyhow::Result<Self> {
         let gate = Arc::new(TurnGate::default());
         let (chunks_tx, chunks_rx) = std_mpsc::sync_channel(MIC_QUEUE);
         let voice = VoiceHook::default();
@@ -584,7 +582,7 @@ impl Capture {
     }
 
     #[cfg(not(target_os = "android"))]
-    pub fn start(packets: tokio::sync::mpsc::UnboundedSender<Vec<u8>>) -> anyhow::Result<Self> {
+    pub fn start(packets: tokio::sync::mpsc::UnboundedSender<MicPacket>) -> anyhow::Result<Self> {
         #[cfg(target_os = "linux")]
         if use_openal() {
             let gate = Arc::new(TurnGate::default());
@@ -670,8 +668,7 @@ impl Capture {
     }
 
     /// Starts a turn, sent at `quality` in packets of `length`.
-    pub fn begin_turn(&self, quality: Quality, length: PacketLength) {
-        let turn = self.gate.next();
+    pub fn begin_turn(&self, turn: u64, quality: Quality, length: PacketLength) {
         // The encoder hears of the turn before any of its samples.
         let _ = self.chunks.send(Chunk::Reset(turn, quality, length));
         self.gate.open(turn);
@@ -693,22 +690,23 @@ impl Capture {
         let _ = self.chunks.send(Chunk::Loss(percent));
     }
 
-    /// Ends the turn after a short hang time; the end marker follows the
-    /// last frame.
-    pub fn end_turn(&self) {
+    /// Close capture on key-up. Flush only samples captured during the turn.
+    pub fn end_turn(&self, flush: bool) {
         let turn = self.gate.current();
-        if turn == 0 {
+        if !self.gate.close(turn) {
             return;
         }
-        let (gate, chunks) = (self.gate.clone(), self.chunks.clone());
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(HANG_MS));
-            // A new turn began meanwhile: it carries on, and this one's end
-            // marker is not sent.
-            if gate.close(turn) {
-                let _ = chunks.send(Chunk::Flush(turn));
-            }
-        });
+        let end = if flush {
+            Chunk::Flush(turn)
+        } else {
+            Chunk::Discard(turn)
+        };
+        if let Err(std_mpsc::TrySendError::Full(end)) = self.chunks.try_send(end) {
+            let chunks = self.chunks.clone();
+            std::thread::spawn(move || {
+                let _ = chunks.send(end);
+            });
+        }
     }
 }
 
@@ -729,13 +727,14 @@ where
     let stream = device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
-            if !gate.wanted() {
+            let turn = gate.current();
+            if turn == 0 && !crate::audio_settings::vox_on() {
                 return;
             }
             let mono = MicBuf::filled(data.chunks(channels).map(|frame| {
                 frame.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / channels as f32
             }));
-            let _ = chunks.try_send(Chunk::Samples(mono));
+            let _ = chunks.try_send(Chunk::Samples(turn, mono));
         },
         |err| {
             tracing::warn!("microphone error: {err}");
@@ -1530,7 +1529,7 @@ impl Denoiser {
 fn encoder_thread(
     device_rate: u32,
     chunks: std_mpsc::Receiver<Chunk>,
-    packets: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    packets: tokio::sync::mpsc::UnboundedSender<MicPacket>,
     voice: VoiceHook,
 ) {
     let mut encoder = MicEncoder::new(device_rate);
@@ -1560,7 +1559,7 @@ fn encoder_thread(
             Chunk::Reset(new, quality, length) => {
                 // The turn before was not flushed: its end marker goes
                 // out now, so what came of it is not taken as this one's.
-                if sending && packets.send(Vec::new()).is_err() {
+                if sending && packets.send((turn, Vec::new())).is_err() {
                     return;
                 }
                 turn = new;
@@ -1573,13 +1572,16 @@ fn encoder_thread(
                 let early: Vec<f32> = preroll.drain(..).collect();
                 if heard {
                     for frame in encoder.encode(&early) {
-                        if packets.send(frame).is_err() {
+                        if packets.send((turn, frame)).is_err() {
                             return;
                         }
                     }
                 }
             }
-            Chunk::Samples(samples) => {
+            Chunk::Samples(tag, samples) => {
+                if tag != if sending { turn } else { 0 } {
+                    continue;
+                }
                 // VOX's settings are looked at about once a second; the
                 // chain's too, between turns.
                 if vox_checked.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
@@ -1648,7 +1650,7 @@ fn encoder_thread(
                     }
                 }
                 for frame in frames {
-                    if packets.send(frame).is_err() {
+                    if packets.send((turn, frame)).is_err() {
                         return;
                     }
                 }
@@ -1659,16 +1661,22 @@ fn encoder_thread(
                 }
             }
             Chunk::Loss(percent) => encoder.set_expected_loss(percent),
+            Chunk::Discard(id) => {
+                if id == turn {
+                    sending = false;
+                    sending_changed(false);
+                }
+            }
             Chunk::Flush(ended) if ended != turn => {}
             Chunk::Flush(_) => {
                 sending = false;
                 sending_changed(false);
                 for frame in encoder.flush() {
-                    if packets.send(frame).is_err() {
+                    if packets.send((turn, frame)).is_err() {
                         return;
                     }
                 }
-                if packets.send(Vec::new()).is_err() {
+                if packets.send((turn, Vec::new())).is_err() {
                     return;
                 }
             }
@@ -2944,11 +2952,11 @@ mod tests {
     #[test]
     fn a_late_end_never_stops_the_next_turn() {
         let gate = TurnGate::default();
-        let first = gate.next();
+        let first = capture_tag();
         gate.open(first);
-        // Let go, and press again before the hang time is up.
+        // An older release cannot close a new grant.
         let ending = gate.current();
-        let second = gate.next();
+        let second = capture_tag();
         gate.open(second);
         assert!(!gate.close(ending), "the first turn's end came late");
         assert!(gate.is_open());
@@ -2964,7 +2972,7 @@ mod tests {
                 let gate = gate.clone();
                 std::thread::spawn(move || {
                     for _ in 0..10_000 {
-                        let turn = gate.next();
+                        let turn = capture_tag();
                         gate.open(turn);
                         gate.close(turn.saturating_sub(1));
                     }
@@ -2974,7 +2982,7 @@ mod tests {
         for t in threads {
             t.join().unwrap();
         }
-        let last = gate.next();
+        let last = capture_tag();
         gate.open(last);
         // Stale ends from every thread lose to the newest turn.
         for stale in 1..last {
@@ -2998,7 +3006,7 @@ mod tests {
             .send(Chunk::Reset(2, Quality::Standard, short))
             .unwrap();
         chunks
-            .send(Chunk::Samples(vec![0.1; FRAME_SAMPLES].into()))
+            .send(Chunk::Samples(2, vec![0.1; FRAME_SAMPLES].into()))
             .unwrap();
         // Turn 1's end, arriving after turn 2 began: no end marker.
         chunks.send(Chunk::Flush(1)).unwrap();
@@ -3006,7 +3014,8 @@ mod tests {
         drop(chunks);
         encoder.join().unwrap();
         let mut got = Vec::new();
-        while let Ok(p) = out.try_recv() {
+        while let Ok((tag, p)) = out.try_recv() {
+            assert_eq!(tag, if got.is_empty() { 1 } else { 2 });
             got.push(p.is_empty());
         }
         // Turn 1, not flushed, is marked over as turn 2 starts, so
@@ -3292,12 +3301,16 @@ mod tests {
 
     #[test]
     fn each_quality_costs_what_its_choice_says() {
-        // Besides the voice, each packet carries the app's header (kind
-        // and number, 5 bytes), its sealing (41 to 45 bytes: 44 here),
-        // and the network's: IPv4 20, UDP 8, QUIC's short header 11 and
-        // tag 16, the datagram's frame 3.
+        // Measure the actual upstream header with the usual 44 bytes
+        // of sealing (41 to 45). Add IPv4, UDP, QUIC's short header,
+        // tag and the datagram frame.
         const NETWORK: usize = 20 + 8 + 11 + 16 + 3;
-        const BESIDES: usize = 5 + 44 + NETWORK;
+        let envelope = hermod_proto::AudioUp {
+            stream: 1,
+            seq: 0,
+            payload: vec![0; 44],
+        };
+        let besides = envelope.encode().len() + NETWORK;
         let tone: Vec<f32> = (0..SAMPLE_RATE as usize * 3)
             .map(|i| (i as f32 / 48_000.0 * 300.0 * std::f32::consts::TAU).sin() * 0.4)
             .collect();
@@ -3314,7 +3327,7 @@ mod tests {
                 );
                 let codec = codec_of(quality);
                 let each = packet_duration(codec, &packets[1]).as_secs_f64();
-                let kbits = ((voice + BESIDES) * 8) as f64 / each / 1000.0;
+                let kbits = ((voice + besides) * 8) as f64 / each / 1000.0;
                 // The words give the cost in the shortest packets, and
                 // for standard and high in the longer ones too.
                 let said = match quality.packet_ms(length) {
@@ -3551,7 +3564,7 @@ mod tests {
         let encoder = std::thread::spawn(move || {
             encoder_thread(SAMPLE_RATE, rx, packets, VoiceHook::default());
         });
-        let half_second = || Chunk::Samples(vec![0.1; SAMPLE_RATE as usize / 2].into());
+        let half_second = || Chunk::Samples(1, vec![0.1; SAMPLE_RATE as usize / 2].into());
         chunks
             .send(Chunk::Reset(1, Quality::Standard, PacketLength::Ms10))
             .unwrap();
@@ -3567,7 +3580,8 @@ mod tests {
         drop(chunks);
         encoder.join().unwrap();
         let mut lengths = Vec::new();
-        while let Ok(p) = out.try_recv() {
+        while let Ok((tag, p)) = out.try_recv() {
+            assert_eq!(tag, 1);
             if !p.is_empty() {
                 lengths.push(packet_duration(Codec::Opus, &p).as_millis());
             }

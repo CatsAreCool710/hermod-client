@@ -86,7 +86,9 @@ fn after(start: Instant, samples: usize) -> Instant {
 
 /// A microphone that hears [`signal`] while the account talks.
 struct SignalMic {
-    packets: UnboundedSender<Vec<u8>>,
+    #[cfg(feature = "voice-timing")]
+    timing: Arc<Mutex<Times>>,
+    packets: UnboundedSender<hermod_core::audio::MicPacket>,
     /// Counts up at each start and each end of a turn.
     turn: Arc<AtomicU64>,
     /// When each burst went in, and whether it was its turn's first.
@@ -101,11 +103,13 @@ struct SignalMic {
 }
 
 impl Mic for SignalMic {
-    fn begin_turn(&self, quality: Quality, length: PacketLength) {
+    fn begin_turn(&self, tag: u64, quality: Quality, length: PacketLength) {
         let turn = self.turn.fetch_add(1, Ordering::SeqCst) + 1;
         let (packets, current, bursts) =
             (self.packets.clone(), self.turn.clone(), self.bursts.clone());
         let packed = self.packed.clone();
+        #[cfg(feature = "voice-timing")]
+        let timing = self.timing.clone();
         let mut unpacked = true;
         self.length.store(length.ms(), Ordering::SeqCst);
         self.asked
@@ -141,13 +145,24 @@ impl Mic for SignalMic {
                     if std::mem::take(&mut unpacked) {
                         packed.lock().unwrap().push(Instant::now());
                     }
-                    let _ = packets.send(packet);
+                    let _ = packets.send((tag, packet));
+                }
+            }
+            #[cfg(feature = "voice-timing")]
+            if hermod_core::transport::handoff::active() {
+                // A final partial block of synthetic speech spans the
+                // flush. A quiet ending would conceal a lost packet.
+                let marker: Vec<_> = (0..BLOCK * 3 + BLOCK / 2).map(signal).collect();
+                for packet in encoder.push(&marker) {
+                    let _ = packets.send((tag, packet));
                 }
             }
             for packet in encoder.flush() {
-                let _ = packets.send(packet);
+                let _ = packets.send((tag, packet));
             }
-            let _ = packets.send(Vec::new());
+            #[cfg(feature = "voice-timing")]
+            timing.lock().unwrap().flushed.push(Instant::now());
+            let _ = packets.send((tag, Vec::new()));
         });
     }
 
@@ -161,7 +176,7 @@ impl Mic for SignalMic {
         }
     }
 
-    fn end_turn(&self) {
+    fn end_turn(&self, _tag: u64, _flush: bool) {
         self.turn.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -169,6 +184,12 @@ impl Mic for SignalMic {
 /// When things happened at a device's speakers.
 #[derive(Default)]
 struct Times {
+    #[cfg(feature = "voice-timing")]
+    change: Arc<tokio::sync::Notify>,
+    #[cfg(feature = "voice-timing")]
+    flushed: Vec<Instant>,
+    #[cfg(feature = "voice-timing")]
+    frames: usize,
     /// This device was given the floor.
     granted: Vec<Instant>,
     /// The first sound of someone's turn arrived.
@@ -200,6 +221,10 @@ impl Speaker for Heard {
             let mut times = self.times.lock().unwrap();
             let now = Instant::now();
             times.last_frame = Some(now);
+            #[cfg(feature = "voice-timing")]
+            {
+                times.frames += 1;
+            }
             if std::mem::take(&mut times.waiting_for_first) {
                 times.first_frame.push(now);
             }
@@ -211,6 +236,8 @@ impl Speaker for Heard {
             let mut times = self.times.lock().unwrap();
             if let Some(last) = times.last_frame.take() {
                 times.ends.push((last, Instant::now()));
+                #[cfg(feature = "voice-timing")]
+                times.change.notify_one();
             }
         }
         self.speakers.voice_ended(stream);
@@ -221,6 +248,8 @@ impl Speaker for Heard {
     fn tone(&mut self, tone: Tone) {
         if matches!(tone, Tone::Granted) {
             self.times.lock().unwrap().granted.push(Instant::now());
+            #[cfg(feature = "voice-timing")]
+            self.times.lock().unwrap().change.notify_one();
         }
     }
     fn voice_gain(&mut self, stream: u32, gain: f32) {
@@ -329,6 +358,8 @@ fn app(server: &str, username: &str, password: &str) -> App {
             keep_trying: false,
         },
         SignalMic {
+            #[cfg(feature = "voice-timing")]
+            timing: times.clone(),
             packets: packets_tx.clone(),
             turn: Arc::new(AtomicU64::new(0)),
             bursts: bursts.clone(),
@@ -691,6 +722,138 @@ async fn a_voice_is_heard_soon_after_it_is_said() {
         );
         let (_, middle, most) = spread(&measured.later);
         assert!(middle < 160.0 && most < 500.0, "{measured:?}");
+    }
+}
+
+/// Press to reply with a real flush packet, through both transport
+/// paths. This is a report, never a timing gate on a shared CI host.
+#[cfg(feature = "voice-timing")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "isolated release handoff measurement"]
+async fn release_to_reply() {
+    use hermod_core::transport::handoff;
+    let _alone = ONE_AT_A_TIME.lock().await;
+    hermod_core::audio_settings::in_memory_only();
+    for (route, quic, mixed) in [
+        ("quic", true, false),
+        ("mixed", true, true),
+        ("websocket", false, false),
+    ] {
+        for length in PacketLength::ALL {
+            hermod_core::audio_settings::update(|s| {
+                s.quality = QualityChoice::Standard;
+                s.while_talking = hermod_core::audio_settings::WhileTalking::Play;
+                s.packet_ms = PacketsChoice::Fixed(length);
+                s.sounds_off.insert(Tone::IncomingEnd.name().into());
+            })
+            .unwrap();
+            let server = start_server_with("example.org", false, quic).await;
+            server.run(&["user", "make-admin", "Kim"], "");
+            let mut kim = app(&server, "Kim", PASSWORD);
+            let mut sam = app(&server, "Sam", PASSWORD);
+            kim.client.wait_logged_in().await;
+            sam.client.wait_logged_in().await;
+            let target = share_channel(&mut kim.client, &mut sam.client, "Delay").await;
+            let stop = Arc::new(AtomicBool::new(false));
+            let ears = [
+                listen(kim.pull.clone(), stop.clone()),
+                listen(sam.pull.clone(), stop.clone()),
+            ];
+            let mut turns = Vec::new();
+            let mut missed = 0;
+            let mut answer = None;
+            for n in 0..6 {
+                let (speaker, listener) = if n % 2 == 0 {
+                    (&mut kim, &sam)
+                } else {
+                    (&mut sam, &kim)
+                };
+                let index = n / 2;
+                let incoming = listener.times.lock().unwrap().frames;
+                handoff::start(mixed);
+                let pressed = Instant::now();
+                speaker.client.send(Command::TalkStart(target.clone()));
+                if !speaker.wait_time(|t| t.granted.len() > index).await {
+                    missed += 1;
+                    println!("{route} press {n} refused or timed out");
+                    handoff::take();
+                    break;
+                }
+                let grant = speaker.times.lock().unwrap().granted[index];
+                // This is the duration of the generated speech.
+                tokio::time::sleep(Duration::from_millis(650)).await;
+                let up = Instant::now();
+                speaker.client.send(Command::TalkStop);
+                if !listener.wait_time(|t| t.ends.len() > index).await {
+                    missed += 1;
+                    println!("{route} press {n} missed end");
+                    handoff::take();
+                    break;
+                }
+                let sent = handoff::take();
+                let flush = speaker.times.lock().unwrap().flushed[index];
+                let heard = listener.times.lock().unwrap();
+                let end = heard.ends[index].1;
+                let received = heard.frames - incoming;
+                let ms =
+                    |a: Instant, b: Instant| b.saturating_duration_since(a).as_secs_f64() * 1000.0;
+                let gap = sent.last.zip(sent.end).map(|(a, b)| ms(a, b));
+                println!(
+                    "release {route} {}ms turn {n} flush={:.2} handoff_to_end={gap:.2?} key_up_to_end={:.2} received={received}/{} datagrams={}",
+                    length.ms(),
+                    ms(up, flush),
+                    ms(up, end),
+                    sent.packets,
+                    sent.datagrams
+                );
+                turns.push((pressed, up, answer.map(|at| (at, ms(at, grant)))));
+                answer = Some(up);
+            }
+            // Let the output clock pass the last possible marker.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            stop.store(true, Ordering::SeqCst);
+            let [first, second] = ears.map(|ear| ear.join().unwrap());
+            for (n, (press, up, reply)) in turns.iter().copied().enumerate() {
+                let played = if n % 2 == 0 { &second } else { &first };
+                let initial = within(&played.heard, press, Some(up));
+                let final_sound = within(&played.heard, up, Some(up + Duration::from_millis(500)));
+                missed += usize::from(initial.is_none()) + usize::from(final_sound.is_none());
+                let response = reply.map(|(at, grant)| (grant, initial.map(|i| ms(at, i))));
+                println!(
+                    "markers {route} {}ms turn {n} first={} final={} reply_grant_and_sound={response:.2?}",
+                    length.ms(),
+                    initial.is_some(),
+                    final_sound.is_some()
+                );
+            }
+            println!(
+                "handoff {route} {}ms turns={} missing={missed}",
+                length.ms(),
+                turns.len()
+            );
+            close(&mut kim.client).await;
+            close(&mut sam.client).await;
+        }
+    }
+}
+
+#[cfg(feature = "voice-timing")]
+impl App {
+    async fn wait_time(&self, ready: impl Fn(&Times) -> bool) -> bool {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let changed = {
+                    let t = self.times.lock().unwrap();
+                    if ready(&t) {
+                        return;
+                    }
+                    t.change.clone()
+                };
+                changed.notified().await;
+            }
+        })
+        .await
+        .is_ok()
     }
 }
 

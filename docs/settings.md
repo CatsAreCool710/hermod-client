@@ -392,24 +392,24 @@ or one of:
   least data there is. Others hear you 230 milliseconds later than at
   standard.
 - **Ultra low**: Codec2 at 1,600 bit/s, a packet every 120 milliseconds,
-  about 10 kbit/s in all. Robotic, but clear enough, for the worst
+  about 11 kbit/s in all. Robotic, but clear enough, for the worst
   connections. Others hear you 110 milliseconds later than at standard.
 - **Very low**: Opus at 8 kbit/s, to the telephone's band, a packet every
-  60 milliseconds, about 30 kbit/s in all. Others hear you 50
+  60 milliseconds, about 31 kbit/s in all. Others hear you 50
   milliseconds later.
-- **Low**: Opus at 12 kbit/s, a packet every 60 milliseconds, about 38
+- **Low**: Opus at 12 kbit/s, a packet every 60 milliseconds, about 39
   kbit/s in all, a little less clear than standard.
-- **Medium**: Opus at 16 kbit/s, a packet every 40 milliseconds, about 53
+- **Medium**: Opus at 16 kbit/s, a packet every 40 milliseconds, about 54
   kbit/s in all. It holds up when packets are lost.
 - **Standard**: Opus at 24 kbit/s, a packet every 10 milliseconds, about
-  110 kbit/s in all.
-- **High**: Opus at 48 kbit/s, a packet every 10 milliseconds, about 134
+  113 kbit/s in all.
+- **High**: Opus at 48 kbit/s, a packet every 10 milliseconds, about 137
   kbit/s in all, the clearest. It needs a microphone that records at 44.1
   or 48 kHz; from a slower one, your voice goes at standard.
 
-Each packet carries about 107 bytes besides the voice: its encryption (41
-to 45 bytes), its number, and the network's own headers (over QUIC and
-IPv4). That is why the lower qualities send fewer, longer packets, and
+Each packet carries about 111 bytes besides the voice. That covers encryption
+(41 to 45 bytes), the stream and packet numbers and the network headers
+for QUIC over IPv4. That is why the lower qualities send fewer, longer packets, and
 why the figures are not much smaller than the voice's own bitrates
 suggest.
 
@@ -425,10 +425,12 @@ packet carries the whole packet before it, and one lost packet is heard
 exactly as it was sent. That doubles the voice in each packet. It is
 why medium takes more data than standard does in 40 ms packets.
 
-When someone lets go of the talk button, you can answer right away. If
-some of the last packets are missing, the app gives them up to 60
-milliseconds to arrive. A new turn in that conversation ends the wait.
-An interruption stops playback immediately.
+When you stop talking, capture stops and the app sends the last of
+the recorded sound. Your server frees the floor as soon as the turn
+is complete. It can wait up to 30 milliseconds for missing datagrams.
+Across servers the host can wait up to another 250 milliseconds.
+Listeners can play late packets for up to 60 milliseconds after release.
+A new turn ends that playback wait. An interruption cuts it off at once.
 
 **Voice packets** (`voice-packets`) is how much voice goes in each
 packet. A shorter packet is heard sooner and takes more data:
@@ -436,9 +438,9 @@ packet. A shorter packet is heard sooner and takes more data:
 - **Automatic: 10 ms, or longer on a poor connection** (`auto`), to
   start with. See [what Automatic does](#what-automatic-does).
 - **10 ms: least delay**. Others hear you soonest.
-- **20 ms: less data, about 43 kbit/s less**. Others hear you 10
+- **20 ms: less data, about 44 kbit/s less**. Others hear you 10
   milliseconds later.
-- **40 ms: least data, about 64 kbit/s less at standard quality. High
+- **40 ms: least data, about 67 kbit/s less at standard quality. High
   quality goes in 20 ms**. Others hear you 30 milliseconds later at
   standard quality.
 
@@ -449,20 +451,20 @@ one packet length of its own: 240 ms at minimal, 120 ms at ultra low,
 | Quality | Voice | Packet | Packets a second | You send | Each listener receives |
 |---|---|---|---|---|---|
 | Minimal | 1.2 kbit/s, sent twice | 240 ms | 4 | 6 kbit/s | 6 kbit/s |
-| Ultra low | 1.6 kbit/s, sent twice | 120 ms | 8 | 10 kbit/s | 11 kbit/s |
-| Very low | 8 kbit/s, sent twice | 60 ms | 17 | 30 kbit/s | 31 kbit/s |
-| Low | 12 kbit/s, sent twice | 60 ms | 17 | 38 kbit/s | 39 kbit/s |
-| Medium | 16 kbit/s, sent twice | 40 ms | 25 | 53 kbit/s | 54 kbit/s |
-| Standard | 24 kbit/s | 40 ms | 25 | 45 kbit/s | 46 kbit/s |
-| Standard | 24 kbit/s | 20 ms | 50 | 67 kbit/s | 68 kbit/s |
-| Standard | 24 kbit/s | 10 ms | 100 | 110 kbit/s | 113 kbit/s |
-| High | 48 kbit/s | 20 ms | 50 | 91 kbit/s | 92 kbit/s |
-| High | 48 kbit/s | 10 ms | 100 | 134 kbit/s | 137 kbit/s |
+| Ultra low | 1.6 kbit/s, sent twice | 120 ms | 8 | 11 kbit/s | 11 kbit/s |
+| Very low | 8 kbit/s, sent twice | 60 ms | 17 | 31 kbit/s | 31 kbit/s |
+| Low | 12 kbit/s, sent twice | 60 ms | 17 | 39 kbit/s | 39 kbit/s |
+| Medium | 16 kbit/s, sent twice | 40 ms | 25 | 54 kbit/s | 54 kbit/s |
+| Standard | 24 kbit/s | 40 ms | 25 | 46 kbit/s | 46 kbit/s |
+| Standard | 24 kbit/s | 20 ms | 50 | 68 kbit/s | 68 kbit/s |
+| Standard | 24 kbit/s | 10 ms | 100 | 113 kbit/s | 113 kbit/s |
+| High | 48 kbit/s | 20 ms | 50 | 92 kbit/s | 92 kbit/s |
+| High | 48 kbit/s | 10 ms | 100 | 137 kbit/s | 137 kbit/s |
 
 The figures are for QUIC over IPv4. IPv6 adds 20 bytes to each packet:
 1 kbit/s at 4 or 8 packets a second, 3 kbit/s at 17, 4 kbit/s at 25,
-8 kbit/s at 50 and 16 kbit/s at 100. A listener's packet carries
-4 bytes more than yours, the number of the talk. A person who listens
+8 kbit/s at 50 and 16 kbit/s at 100. Both directions use the same
+nine-byte voice header. A person who listens
 can receive packets of every length at once, and in one talk: each
 packet says its own length.
 
@@ -499,12 +501,12 @@ list. When the connection does well for 10 seconds of talking in a row,
 the app goes one step back up. Each step takes less data than the one
 before it.
 
-1. Standard quality in 10 ms packets, about 110 kbit/s.
-2. Standard quality in 20 ms packets, about 67 kbit/s.
-3. Standard quality in 40 ms packets, about 45 kbit/s.
-4. Low quality, about 38 kbit/s.
-5. Very low quality, about 30 kbit/s.
-6. Ultra low quality, about 10 kbit/s.
+1. Standard quality in 10 ms packets, about 113 kbit/s.
+2. Standard quality in 20 ms packets, about 68 kbit/s.
+3. Standard quality in 40 ms packets, about 46 kbit/s.
+4. Low quality, about 39 kbit/s.
+5. Very low quality, about 31 kbit/s.
+6. Ultra low quality, about 11 kbit/s.
 7. Minimal quality, about 6 kbit/s.
 
 - **The packet length changes at once**, between two packets, also in
