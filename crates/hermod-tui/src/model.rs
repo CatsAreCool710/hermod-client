@@ -1490,12 +1490,26 @@ impl Model {
 
     /// F1 pressed, where the terminal says when it is let go.
     fn f1_down(&mut self) -> Vec<Action> {
+        self.f1_down_at(Instant::now())
+    }
+
+    fn f1_down_at(&mut self, now: Instant) -> Vec<Action> {
         if !self.connected {
             self.say("Not connected. Type account login.");
             return Vec::new();
         }
-        match self.latch.down(Mode::Hold, self.talking, Instant::now()) {
-            Do::Start => self.start_now(),
+        let target = self.talk.key_target(self.current.as_ref());
+        match self
+            .latch
+            .key_down(Mode::Hold, self.talking, now, false, target)
+        {
+            Do::Start => {
+                let actions = self.start_now();
+                if !self.talking {
+                    self.latch.reset();
+                }
+                actions
+            }
             Do::Stop => self.stop_now(),
             Do::Lock => {
                 self.say("Talk lock on. F1 stops.");
@@ -1507,10 +1521,11 @@ impl Model {
 
     /// F1 let go.
     fn f1_up(&mut self) -> Vec<Action> {
-        match self
-            .latch
-            .up(Mode::Hold, self.engine_talking, Instant::now())
-        {
+        self.f1_up_at(Instant::now())
+    }
+
+    fn f1_up_at(&mut self, now: Instant) -> Vec<Action> {
+        match self.latch.up(Mode::Hold, self.engine_talking, now) {
             Do::Stop => self.stop_now(),
             Do::Wait => vec![Action::TapWait],
             _ => Vec::new(),
@@ -1957,6 +1972,7 @@ impl Model {
                 self.show_admin = false;
                 self.pending = None;
                 self.reconnecting = true;
+                self.latch.reset();
                 self.talking = false;
                 self.engine_talking = false;
             }
@@ -2202,8 +2218,11 @@ impl Model {
             | Event::ChannelReportArrived { .. }
             | Event::Motd(_) => {}
             Event::Talking { on, to, scripted } => {
-                if !on {
-                    self.latch.reset();
+                if (!scripted || self.attached) && !self.latch.accepts_turn(on) {
+                    return;
+                }
+                if on && !self.engine_talking && self.latch.locked() {
+                    self.say("Talk lock on. F1 stops.");
                 }
                 let was = std::mem::replace(&mut self.engine_talking, on);
                 // Our own key press already set it off; otherwise the
@@ -2330,6 +2349,7 @@ impl Model {
         let was_connected = self.connected;
         self.connected = false;
         self.reconnecting = false;
+        self.latch.reset();
         self.talking = false;
         if self.quitting {
             return;
@@ -2511,6 +2531,38 @@ mod tests {
         m.event(talking(false, Some(echo())));
         assert_eq!(m.log.len(), before + 1);
         assert_eq!(m.log.last().unwrap(), "Stopped talking.");
+    }
+
+    #[test]
+    fn two_fast_f1_taps_lock_only_when_the_second_turn_is_granted() {
+        let mut m = connected();
+        let now = Instant::now();
+        let at = |ms| now + std::time::Duration::from_millis(ms);
+        assert!(matches!(
+            &m.f1_down_at(now)[..],
+            [Action::Engine(Command::TalkStart(_))]
+        ));
+        assert!(matches!(
+            &m.f1_up_at(at(40))[..],
+            [Action::Engine(Command::TalkStop)]
+        ));
+        assert!(matches!(
+            &m.f1_down_at(at(90))[..],
+            [Action::Engine(Command::TalkStart(_))]
+        ));
+        assert!(m.f1_up_at(at(120)).is_empty());
+        m.event(talking(false, Some(echo())));
+        assert!(m.talking);
+        assert!(!m.engine_talking);
+        assert!(!m.log.iter().any(|line| line.contains("Talk lock on")));
+        m.event(talking(true, Some(echo())));
+        assert!(m.log.iter().any(|line| line.contains("Talk lock on")));
+        assert!(m.tap_over().is_empty());
+        assert!(matches!(
+            &m.f1_down_at(at(500))[..],
+            [Action::Engine(Command::TalkStop)]
+        ));
+        assert!(!m.talking);
     }
 
     #[test]

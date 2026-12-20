@@ -2158,7 +2158,10 @@ Hermod app on this computer, and change at once.
   until the next press** (to start with), or **Press to start talking,
   press again to stop**. Letting go while the app is waiting for
   membership checks or permission to speak cancels the request at
-  once. Only a live turn can stay on for a second tap.
+  once. If you tap again within 200 milliseconds on the same key and
+  conversation, the second tap asks for a new turn and locks it when
+  permission arrives. The app announces the lock then. A single quick
+  tap cannot start talking after you let go.
 - **Global push-to-talk key...**: none to start with. A line of text
   above it says which is set. It asks for a key with Control, Alt or
   Windows (Shift may be added), or F13 to F24, Pause or Scroll Lock

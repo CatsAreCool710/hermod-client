@@ -3,6 +3,7 @@
 //! it is let go, or each press starts or stops. Shared by the desktop app
 //! and the terminal UI, and kept apart from them so it can be tested.
 
+use hermod_proto::Target;
 use std::time::{Duration, Instant};
 
 /// What pressing the talk key does.
@@ -55,6 +56,12 @@ pub enum Do {
 #[derive(Debug, Default)]
 pub struct Latch {
     down_at: Option<Instant>,
+    /// A released, ungranted press is over. Only its gesture survives.
+    canceled_at: Option<Instant>,
+    /// Commands and their final Talking events have the same order. An
+    /// earlier release may still be on its way back when the next key goes down.
+    canceled_turns: usize,
+    key: Option<(bool, Option<Target>)>,
     waiting: bool,
     locked: bool,
 }
@@ -70,6 +77,40 @@ impl Latch {
         self.locked
     }
 
+    /// Never pair taps across local and global keys or across conversations.
+    pub fn key_down(
+        &mut self,
+        mode: Mode,
+        talking: bool,
+        now: Instant,
+        global: bool,
+        target: Option<Target>,
+    ) -> Do {
+        let key = (global, target);
+        if self.key.as_ref() != Some(&key) {
+            self.canceled_at = None;
+            self.waiting = false;
+        }
+        let action = self.down(mode, talking, now);
+        self.key = Some(key);
+        action
+    }
+
+    /// Drain the final event of a canceled press without clearing a later
+    /// press. A grant already in the app's queue belongs to the old one too.
+    pub fn accepts_turn(&mut self, on: bool) -> bool {
+        if self.canceled_turns > 0 {
+            if !on {
+                self.canceled_turns -= 1;
+            }
+            return false;
+        }
+        if !on {
+            self.reset();
+        }
+        true
+    }
+
     pub fn down(&mut self, mode: Mode, talking: bool, now: Instant) -> Do {
         if mode == Mode::Toggle {
             self.reset();
@@ -80,12 +121,23 @@ impl Latch {
             self.locked = true;
             return Do::Lock;
         }
-        self.reset();
+        let second = self
+            .canceled_at
+            .take()
+            .is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_TAP);
+        self.down_at = None;
+        self.waiting = false;
+        self.locked = false;
         if talking {
             // Locked, or on from Ctrl+T: this press ends it.
             return Do::Stop;
         }
-        self.down_at = Some(now);
+        // This is a new request. No old grant is reused, and the app
+        // announces the lock only when the new grant arrives.
+        self.locked = second;
+        if !second {
+            self.down_at = Some(now);
+        }
         Do::Start
     }
 
@@ -99,6 +151,13 @@ impl Latch {
             Some(at) if live && now.saturating_duration_since(at) < DOUBLE_TAP => {
                 self.waiting = true;
                 Do::Wait
+            }
+            Some(at) if !live => {
+                if now.saturating_duration_since(at) < DOUBLE_TAP {
+                    self.canceled_at = Some(now);
+                }
+                self.canceled_turns += 1;
+                Do::Stop
             }
             Some(_) => Do::Stop,
             None => Do::Nothing,
@@ -131,6 +190,69 @@ mod tests {
         assert_eq!(l.up(Mode::Hold, false, t + ms(20)), Do::Stop);
         assert_eq!(l.wait_over(), Do::Nothing);
         assert!(!l.locked());
+    }
+
+    #[test]
+    fn double_tap_before_the_first_grant_starts_a_fresh_locked_turn() {
+        let mut key = Latch::default();
+        let t = Instant::now();
+        assert_eq!(key.down(Mode::Hold, false, t), Do::Start);
+        assert_eq!(key.up(Mode::Hold, false, t + ms(40)), Do::Stop);
+        assert!(!key.locked());
+        assert_eq!(key.down(Mode::Hold, false, t + ms(130)), Do::Start);
+        assert!(key.locked());
+        assert_eq!(key.up(Mode::Hold, false, t + ms(165)), Do::Nothing);
+        assert_eq!(key.wait_over(), Do::Nothing);
+        assert_eq!(key.down(Mode::Hold, true, t + ms(500)), Do::Stop);
+        assert!(!key.locked());
+    }
+
+    #[test]
+    fn a_late_first_grant_or_stop_does_not_answer_the_second_tap() {
+        for first_finished in [true, false] {
+            let mut key = Latch::default();
+            let t = Instant::now();
+            assert_eq!(key.down(Mode::Hold, false, t), Do::Start);
+            assert_eq!(key.up(Mode::Hold, false, t + ms(35)), Do::Stop);
+            if first_finished {
+                assert!(!key.accepts_turn(false));
+            }
+            assert_eq!(key.down(Mode::Hold, false, t + ms(60)), Do::Start);
+            if !first_finished {
+                assert!(!key.accepts_turn(true));
+                assert!(!key.accepts_turn(false));
+            }
+            assert!(key.locked());
+            assert!(key.accepts_turn(true));
+            assert_eq!(key.up(Mode::Hold, true, t + ms(100)), Do::Nothing);
+            assert!(key.accepts_turn(false));
+            assert!(!key.locked());
+        }
+    }
+
+    #[test]
+    fn no_lock_for_a_late_tap_a_different_key_a_different_target_or_a_refusal() {
+        for (gap, global, channel) in [(200, false, "Den"), (40, true, "Den"), (40, false, "Lobby")]
+        {
+            let t = Instant::now();
+            let mut key = Latch::default();
+            let room = |name: &str| Some(Target::Channel(name.into()));
+            key.key_down(Mode::Hold, false, t, false, room("Den"));
+            assert_eq!(key.up(Mode::Hold, false, t + ms(20)), Do::Stop);
+            assert!(!key.accepts_turn(false));
+            assert_eq!(
+                key.key_down(Mode::Hold, false, t + ms(20 + gap), global, room(channel)),
+                Do::Start
+            );
+            assert!(!key.locked());
+        }
+        let t = Instant::now();
+        let mut key = Latch::default();
+        key.down(Mode::Hold, false, t);
+        assert!(key.accepts_turn(false));
+        assert_eq!(key.up(Mode::Hold, false, t + ms(10)), Do::Nothing);
+        assert_eq!(key.down(Mode::Hold, false, t + ms(20)), Do::Start);
+        assert!(!key.locked());
     }
 
     #[test]

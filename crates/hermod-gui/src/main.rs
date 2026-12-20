@@ -1283,6 +1283,12 @@ impl App {
     /// Stops whatever turn is on.
     fn talk_stop(&mut self) {
         self.latch.reset();
+        self.end_key_turn();
+    }
+
+    /// Key-up stops the turn immediately. Keep the latch's gesture and
+    /// pending stop receipt until the engine answers.
+    fn end_key_turn(&mut self) {
         self.tap_timer.stop();
         self.talk_global = false;
         if self.any_talking() {
@@ -1309,22 +1315,33 @@ impl App {
     /// A talk key, the app's or the global one, went down.
     fn latch_down(&mut self, global: bool) {
         let now = Instant::now();
-        match self.latch.down(self.talk_mode, self.talking, now) {
+        let target = self.talk_target();
+        match self
+            .latch
+            .key_down(self.talk_mode, self.talking, now, global, target)
+        {
             talk_key::Do::Start => {
                 self.talk_start();
+                if !self.talking {
+                    self.latch.reset();
+                }
                 self.talk_global = global && self.talking;
             }
             talk_key::Do::Stop => self.talk_stop(),
             talk_key::Do::Lock => {
                 self.tap_timer.stop();
-                let name = match (&self.global_key, global) {
-                    (Some((_, chosen)), true) => chosen.name.clone(),
-                    _ => talk_key_name(self.talk_key),
-                };
-                self.say(&format!("Talk lock on. Press {name} to stop."));
+                self.say_talk_lock(global);
             }
             _ => {}
         }
+    }
+
+    fn say_talk_lock(&mut self, global: bool) {
+        let name = match (&self.global_key, global) {
+            (Some((_, chosen)), true) => chosen.name.clone(),
+            _ => talk_key_name(self.talk_key),
+        };
+        self.say(&format!("Talk lock on. Press {name} to stop."));
     }
 
     /// A talk key, the app's or the global one, was let go.
@@ -1333,7 +1350,7 @@ impl App {
             .latch
             .up(self.talk_mode, self.engine_talking, Instant::now())
         {
-            talk_key::Do::Stop => self.talk_stop(),
+            talk_key::Do::Stop => self.end_key_turn(),
             talk_key::Do::Wait => {
                 self.tap_timer
                     .start(talk_key::DOUBLE_TAP.as_millis() as i32, true);
@@ -1898,6 +1915,8 @@ impl App {
                 self.reconnecting = true;
                 // Whatever turn was on ended with the connection.
                 self.key_held = false;
+                self.latch.reset();
+                self.tap_timer.stop();
                 self.engine_talking = false;
                 self.talk_scripted = false;
                 self.talking = false;
@@ -2216,6 +2235,15 @@ impl App {
             Event::Leaving(info) => account::soon(move |app| leave_dialog(app, info)),
             Event::JoinRequests { .. } => {}
             Event::Talking { on, to, scripted } => {
+                if !scripted && !self.latch.accepts_turn(on) {
+                    if !self.talking {
+                        self.show_talking();
+                    }
+                    return None;
+                }
+                if on && !scripted && !self.engine_talking && self.latch.locked() {
+                    self.say_talk_lock(self.talk_global);
+                }
                 // Follows the engine, so a turn a script starts or stops
                 // shows here too, with where it talks.
                 if let Some(news) =
@@ -2381,6 +2409,8 @@ impl App {
         self.reconnecting = false;
         self.w.frame.set_title("Hermod");
         self.update_control();
+        self.latch.reset();
+        self.tap_timer.stop();
         self.engine_talking = false;
         self.talk_scripted = false;
         self.address.clear();

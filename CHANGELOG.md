@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Restore double-tap to lock the push-to-talk key when the first tap ends before permission arrives. Cancel the first request immediately and announce the lock only after a fresh grant.
+
 - Use the shared freeze rule for protocol version changes.
 
 - Represent a pending handshake or succession lookup as one step in private restart review.

@@ -811,8 +811,52 @@ async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
     assert_eq!(talk(&mut kim, &mut sam).await.1, PacketLength::Ms10);
 }
 
-/// The grant travels to the speaker independently of the announcement
-/// to listeners. Let a server limit change overtake the real grant.
+#[tokio::test(flavor = "multi_thread")]
+async fn double_tap_locks_the_second_request_across_a_late_first_grant() {
+    use hermod_core::talk_latch::{Do, Latch, Mode};
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    let mut key = Latch::default();
+    let t = std::time::Instant::now();
+    let ms = Duration::from_millis;
+    hub.cross_next_press("Kim");
+    assert_eq!(
+        key.key_down(Mode::Hold, false, t, false, Some(lobby.clone())),
+        Do::Start
+    );
+    kim.send(Command::TalkStart(lobby.clone()));
+    hub_reaches("first request", || hub.held_press()).await;
+    assert_eq!(key.up(Mode::Hold, false, t + ms(40)), Do::Stop);
+    kim.send(Command::TalkStop);
+    assert_eq!(
+        key.key_down(Mode::Hold, false, t + ms(130), false, Some(lobby.clone())),
+        Do::Start
+    );
+    kim.send(Command::TalkStart(lobby.clone()));
+    assert_eq!(key.up(Mode::Hold, false, t + ms(165)), Do::Nothing);
+    assert_eq!(kim.wait(is_talking).await, talking(false, &lobby));
+    assert!(!key.accepts_turn(false));
+    assert!(key.locked());
+    assert_eq!(kim.wait(is_talking).await, talking(true, &lobby));
+    assert!(key.accepts_turn(true));
+    hub_reaches("old grant returned", || hub.returned_crossed_grant()).await;
+    assert_eq!(kim.encoder_turns(), 1);
+    assert_eq!(key.wait_over(), Do::Nothing);
+    sam.wait_say("Kim talking in Lobby").await;
+    assert_eq!(
+        key.key_down(Mode::Hold, true, t + ms(500), false, Some(lobby.clone())),
+        Do::Stop
+    );
+    kim.send(Command::TalkStop);
+    assert_eq!(kim.wait(is_talking).await, talking(false, &lobby));
+    assert!(key.accepts_turn(false));
+    assert!(!key.locked());
+    sam.wait_say("Kim done").await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_repeated_start_cannot_announce_a_held_grant() {
     let server = start_server_for_public_creation().await;
@@ -843,6 +887,8 @@ async fn a_repeated_start_cannot_announce_a_held_grant() {
     assert_eq!(kim.wait(is_talking).await, talking(false, &den));
 }
 
+/// The grant travels to the speaker independently of the announcement
+/// to listeners. Let a server limit change overtake the real grant.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_packet_length_change_before_the_grant_uses_the_new_length() {
     use hermod_core::audio::PacketLength;
