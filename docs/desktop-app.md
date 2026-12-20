@@ -439,6 +439,11 @@ select the row first. The menu has:
 
 ### Talking
 
+Wait for confirmation before speaking. If you press again while waiting
+for a grant, the first request keeps its original destination and deadline.
+A refusal, release or timeout ends the wait. A late grant cannot start a
+new turn.
+
 - **The push-to-talk key**: hold it anywhere in the main window to talk
   to the selected conversation, and let it go to stop. It is the backtick
   (`` ` ``), left of 1, to start with. Press it twice quickly (within 200

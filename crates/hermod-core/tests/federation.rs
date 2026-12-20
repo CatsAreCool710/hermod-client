@@ -2616,6 +2616,10 @@ async fn an_account_local_to_its_server_reaches_no_other_server() {
     write(&sam, &to_kim, "are you there");
     sam.wait_say(&cannot_reach(&at("Kim", NET))).await;
     sam.send(Command::TalkStart(to_kim.clone()));
+    assert_eq!(
+        sam.wait(common::is_talking).await,
+        common::talking(false, &to_kim)
+    );
     sam.wait_say(&cannot_reach(&at("Kim", NET))).await;
     sam.send(Command::AddChannel(chan("Yard", NET)));
     sam.wait_say(&cannot_reach(&chan("Yard", NET))).await;

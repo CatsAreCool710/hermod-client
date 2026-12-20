@@ -2270,6 +2270,24 @@ enum Talk {
     Canceled,
 }
 
+impl Talk {
+    /// Release and cancellation already emitted the final state, even
+    /// while the microphone drains or the floor is being returned.
+    fn needs_stop_event(self) -> bool {
+        matches!(self, Self::Requesting | Self::Talking)
+    }
+}
+
+#[test]
+fn a_disconnect_or_cutoff_after_release_cannot_end_the_press_twice() {
+    for state in [Talk::Idle, Talk::Canceled, Talk::Releasing] {
+        assert!(!state.needs_stop_event());
+    }
+    for state in [Talk::Requesting, Talk::Talking] {
+        assert!(state.needs_stop_event());
+    }
+}
+
 /// Where a message goes, or what the connection loop should do.
 enum Out {
     Audio {
@@ -5626,7 +5644,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.cancel_press();
         if self.talk != Talk::Idle {
             self.mic.end_turn(self.capture, false);
-            self.emit_talking(false);
+            if self.talk.needs_stop_event() {
+                self.emit_talking(false);
+            }
             self.turn_over();
         }
         let streams: Vec<u32> = self.streams.keys().copied().collect();
@@ -9125,7 +9145,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Asks for the floor in `to`; `scripted` when a program connected
     /// through the control socket asked.
     fn talk_start(&mut self, to: Target, scripted: bool) -> Vec<Out> {
-        self.cancel_press();
+        // A repeat cannot cancel a held membership check or grant itself
+        // the floor. Keep the original target, press id and deadline.
+        if self.talk == Talk::Requesting
+            || self.removal_press.is_some()
+            || self.check_press.is_some()
+        {
+            if !self.slow_floor_said {
+                self.slow_floor_said = true;
+                self.say("Still waiting to talk.");
+            }
+            return Vec::new();
+        }
+        self.slow_floor_said = false;
         // Voice activity marks its own turn after the request.
         self.vox_turn = false;
         // Talking ends a run of contacts' missed voice messages that
@@ -9143,7 +9175,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             s.say(why);
             Vec::new()
         };
-        if matches!(self.talk, Talk::Requesting | Talk::Talking) {
+        if self.talk == Talk::Talking {
             // The turn on now stays on, and the microphone with it: says
             // so, rather than that talking stopped, so it can be stopped.
             self.speaker.tone(Tone::Busy);
@@ -9619,6 +9651,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !valid {
             if self.talk == Talk::Requesting {
                 self.emit_talking(false);
+                self.say("The conversation changed or the grant arrived too late. Press again when ready.");
             }
             self.turn_over();
             return vec![Self::return_grant(&source, stream)];
@@ -9631,6 +9664,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // Packet length can still change while we wait for the grant.
         if self.own_quality != self.turn_quality(&to) {
             self.emit_talking(false);
+            self.say("Voice quality changed before you could talk. Press again.");
             self.turn_over();
             return vec![Self::return_grant(&source, stream)];
         }
@@ -9773,7 +9807,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn cut_off(&mut self, reason: Option<String>) {
         let _turn = self.turn_span.clone().entered();
         self.mic.end_turn(self.capture, false);
-        if self.talk != Talk::Idle {
+        if self.talk.needs_stop_event() {
             self.speaker.tone(Tone::CutOff);
             self.emit_talking(false);
         }
@@ -10440,10 +10474,37 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     async fn command(&mut self, command: Command) -> anyhow::Result<Vec<Out>> {
+        let refused = match &command {
+            Command::TalkStart(to) => Some((to.clone(), false)),
+            Command::Scripted(inner) => match inner.as_ref() {
+                Command::TalkStart(to) => Some((to.clone(), true)),
+                _ => None,
+            },
+            _ => None,
+        };
+        // A repeated press must not clear the indication for the original
+        // one even if its new destination would be refused.
+        if let Some((to, scripted)) = &refused
+            && (self.talk.needs_stop_event()
+                || self.check_press.is_some()
+                || self.removal_press.is_some())
+        {
+            return Ok(self.talk_start(to.clone(), *scripted));
+        }
+        let refuse_press = |s: &mut Self| {
+            if let Some((to, scripted)) = &refused {
+                s.emit(Event::Talking {
+                    on: false,
+                    to: Some(to.clone()),
+                    scripted: *scripted,
+                });
+            }
+        };
         self.note_reach(&command);
         let command = match self.as_typed(command) {
             Ok(command) => command,
             Err(problem) => {
+                refuse_press(self);
                 self.say(problem);
                 return Ok(Vec::new());
             }
@@ -10451,12 +10512,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // A channel the account disconnected is not open: what needs it
         // open says so.
         if let Some(channel) = self.wants_closed_channel(&command) {
+            refuse_press(self);
             self.say(Self::closed_words(&channel));
             return Ok(Vec::new());
         }
         // An account that is local to its server reaches no other: what
         // would is refused here, with whom it cannot reach.
         if let Some(problem) = self.local_account_refuses(&command) {
+            refuse_press(self);
             self.forget_asked_reach(&command);
             self.say(problem);
             return Ok(Vec::new());

@@ -814,6 +814,36 @@ async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
 /// The grant travels to the speaker independently of the announcement
 /// to listeners. Let a server limit change overtake the real grant.
 #[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_start_cannot_announce_a_held_grant() {
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let mut kim = Client::logged_in(&hub.addr, "Kim").await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    let den = share_channel(&mut kim, &mut sam, "Den").await;
+    let grant = hub.hold_grant_for("Kim");
+    kim.send(Command::TalkStart(den.clone()));
+    let grant = tokio::time::timeout(WAIT, grant).await.unwrap().unwrap();
+    kim.send(Command::TalkStart(den.clone()));
+    kim.send(Command::TalkStart(den.clone()));
+    kim.send(Command::History(den.clone()));
+    let waiting = std::cell::Cell::new(0);
+    kim.wait(|e| {
+        assert!(!is_talking(e), "announced a held grant");
+        if matches!(e,Event::Say(s) if s=="Still waiting to talk.") {
+            waiting.set(waiting.get() + 1);
+        }
+        matches!(e, Event::History { .. })
+    })
+    .await;
+    assert_eq!(waiting.get(), 1);
+    assert!(kim.last_talk().is_none());
+    hub.tell("Kim", grant);
+    assert_eq!(kim.wait(is_talking).await, talking(true, &den));
+    kim.send(Command::TalkStop);
+    assert_eq!(kim.wait(is_talking).await, talking(false, &den));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_packet_length_change_before_the_grant_uses_the_new_length() {
     use hermod_core::audio::PacketLength;
     let server = start_server_for_public_creation().await;
@@ -872,6 +902,8 @@ async fn a_quality_change_before_the_grant_still_returns_the_floor() {
         .await;
     hub.tell("Kim", grant);
     assert_eq!(kim.wait(is_talking).await, talking(false, &den));
+    kim.wait_say("Voice quality changed before you could talk.")
+        .await;
     sam.wait_say("Kim done").await;
     assert_eq!(kim.last_talk(), None);
 }
