@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Stop waiting for list saves, read positions and missed voice pages after 30 seconds. Explain a reconnect and retry from saved progress. Refuse oversized encrypted lists before transmission.
+
 - Keep the original press until its grant or refusal. A repeated start while waiting no longer announces a live microphone. A refused press ends on the phone too.
 
 - Keep channel changes across reconnects and confirm only the exact signed change. Give each edit a deadline and announce pending, confirmed, uncertain and refused results.

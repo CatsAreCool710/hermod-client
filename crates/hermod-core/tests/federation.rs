@@ -150,9 +150,32 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
     servers[0].run(&["user", "make-admin", "Sam"], "");
     servers[1].run(&["user", "make-admin", "Sam"], "");
-    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    // "Added" is local. Do not change the recipient's policy while
+    // an earlier delivery is still in transit. A blocked request must
+    // receive exactly the same answer as a request that gets through.
+    let hub = RogueHub::before(&servers[0]).await;
+    let delivery = |sender: &str| {
+        hub.hold_next(sender, |e| {
+            matches!(e, hermod_proto::RoomEvent::Delivered { .. })
+        })
+    };
+    let delivered =
+        |sender: &'static str, reply: tokio::sync::oneshot::Receiver<hermod_proto::RoomEvent>| {
+            let hub = &hub;
+            async move {
+                let event = tokio::time::timeout(WAIT, reply)
+                    .await
+                    .expect("no response to the contact delivery")
+                    .unwrap();
+                assert!(
+                    matches!(&event,hermod_proto::RoomEvent::Delivered{to} if to.eq_ignore_ascii_case(&at("Kim",NET)))
+                );
+                hub.tell(sender, event);
+            }
+        };
+    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
     let bo = Client::logged_in(&servers[0], "Bo").await;
-    let mut root = Client::logged_in(&servers[0], "Rae").await;
+    let mut root = Client::logged_in(&hub.addr, "Rae").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut near = Client::logged_in(&servers[1], "Sam").await;
 
@@ -164,8 +187,10 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
             if *people == [at("sam", ORG)] && domains.is_empty())
     })
     .await;
+    let reply = delivery("Sam");
     sam.send(Command::AddContact(at("Kim", NET)));
     sam.wait_say(&format!("Added Kim@{NET}.")).await;
+    delivered("Sam", reply).await;
     // Bo, who is not blocked, gets through; Sam's request never shows.
     bo.send(Command::AddContact(at("Kim", NET)));
     wait_requests(&mut kim, &[at("Bo", ORG)]).await;
@@ -204,8 +229,10 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
         )
     })
     .await;
+    let reply = delivery("Rae");
     root.send(Command::AddContact(at("Kim", NET)));
     root.wait_say(&format!("Added Kim@{NET}.")).await;
+    delivered("Rae", reply).await;
     near.send(Command::AddContact("Kim".into()));
     wait_requests(&mut kim, &[at("Sam", NET)]).await;
 
@@ -238,7 +265,11 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
     sam.send(Command::Remove(hermod_proto::Target::Contact(at(
         "Kim", NET,
     ))));
+    let reply = delivery("Sam");
     sam.send(Command::AddContact(at("Kim", NET)));
+    sam.wait_say("Removed Kim").await;
+    sam.wait_say(&format!("Added Kim@{NET}.")).await;
+    delivered("Sam", reply).await;
     wait_requests(&mut kim, &[at("Sam", ORG)]).await;
 
     // An invite to a channel on the other server, from someone who is

@@ -8053,20 +8053,32 @@ async fn an_announcement_before_binding_confirmation_does_not_stall_the_room() {
 /// response. Its live notification and the page describe the same turn.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_recording_announced_during_reconnect_counts_once_in_catch_up() {
-    reconnect_with_recording(true).await;
+    reconnect_with_recording(true, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_recording_newer_than_the_inflight_missed_page_is_fetched() {
-    reconnect_with_recording(false).await;
+    reconnect_with_recording(false, false).await;
 }
 
-async fn reconnect_with_recording(before_binding: bool) {
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_voice_reply_explains_the_reconnect_and_retries_the_page() {
+    reconnect_with_recording(false, true).await;
+}
+
+async fn reconnect_with_recording(before_binding: bool, lose_page: bool) {
     use hermod_proto::RoomEvent;
     let server = start_server_for_public_creation().await;
     let hub = RogueHub::before(&server).await;
     let mut kim = Client::logged_in(&hub.addr, "Kim").await;
-    let mut sam = Client::logged_in(&hub.addr, "Sam").await;
+    // Only the lost page case reconnects the account. Keep Sam's device
+    // keys so that the same device can open the missing recording.
+    let directory = tempfile::tempdir().unwrap();
+    let mut sam = if lose_page {
+        Client::with_keys(&hub.addr, "Sam", &directory.path().join("sam.db")).await
+    } else {
+        Client::logged_in(&hub.addr, "Sam").await
+    };
     let den = share_channel(&mut kim, &mut sam, "Den").await;
     sam.send(Command::SetConnected(den.clone(), false));
     sam.wait_say("Disconnected Den. You stay a member.").await;
@@ -8099,7 +8111,19 @@ async fn reconnect_with_recording(before_binding: bool) {
         turns.clear();
     }
     hub.tell("Sam", stored);
-    hub.tell("Sam", reply);
+    if lose_page {
+        // No reply. Wait for the product's 30-second deadline and
+        // require the real page from the reopened room, exactly once.
+        drop(reply);
+        sam.wait_up_to(
+            Duration::from_secs(30) + WAIT,
+            |e| matches!(e, Event::Say(s) if s.contains("did not return missed voice messages")),
+        )
+        .await;
+        sam.wait(|e| *e == Event::Reconnecting).await;
+    } else {
+        hub.tell("Sam", reply);
+    }
     sam.wait_all(&[
         &|e| matches!(e, Event::Say(s) if s == "Caught up: 1 missed voice message in Den."),
         &|e| matches!(e, Event::Missed(counts) if counts.iter().any(|(t, n)| *t == den && *n == 1)),

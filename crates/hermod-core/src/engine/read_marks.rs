@@ -478,10 +478,25 @@ impl<M: super::Mic, S: super::Speaker> Session<'_, M, S> {
         };
         self.read_marks.counter += 1;
         let Ok(plain) = serde_json::to_vec(&self.read_marks) else {
+            self.read_marks.counter -= 1;
+            self.read_marks_at = None;
+            self.say(
+                "Could not prepare your read positions to save. Your changes have not synced.",
+            );
             return Vec::new();
         };
         let data = secret.seal_marks(&plain);
-        self.read_marks_saving = Some(self.read_marks_edits.len());
+        let Some(due) = super::save_deadline(data.len(), hermod_proto::MAX_MARKS, Instant::now())
+        else {
+            self.read_marks.counter -= 1;
+            self.read_marks_at = None;
+            self.say("The list of messages you have read is too large to save. Read positions have not synced.");
+            return vec![];
+        };
+        self.read_marks_saving = Some(super::PendingSave {
+            count: self.read_marks_edits.len(),
+            due,
+        });
         self.read_marks_at = None;
         vec![account(ClientMessage::MarksPut {
             version: self.read_marks_version,
@@ -585,7 +600,7 @@ impl<M: super::Mic, S: super::Speaker> Session<'_, M, S> {
     /// Our save was kept.
     pub(super) fn marks_saved(&mut self, version: u64) -> Vec<Out> {
         self.read_marks_version = version;
-        if let Some(n) = self.read_marks_saving.take() {
+        if let Some(super::PendingSave { count: n, .. }) = self.read_marks_saving.take() {
             self.read_marks_edits
                 .drain(..n.min(self.read_marks_edits.len()));
         }

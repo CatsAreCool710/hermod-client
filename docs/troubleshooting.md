@@ -1,5 +1,13 @@
 # Troubleshooting
 
+## A save or missed voice download got stuck
+
+If the server has not confirmed an account list or read position save
+or returned a page of missed voice messages within 30 seconds, Hermod
+tells you and reconnects. It reapplies pending edits and asks again for
+missing pages. A list that is too large to send stays on this device
+for the session. Reduce it before signing out.
+
 ## Logging in
 
 ### "Could not find the Hermod server for example.org"

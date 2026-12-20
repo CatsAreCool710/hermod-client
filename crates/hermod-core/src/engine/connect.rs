@@ -324,6 +324,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.unanswered.remove(&id);
             r.caught_up = false;
             r.pending_voice = None;
+            r.voice_due = None;
             r.welcome.clear();
             r.resealed = None;
             r.marked = None;

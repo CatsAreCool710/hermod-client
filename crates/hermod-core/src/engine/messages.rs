@@ -796,6 +796,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             (text, voice) = (0, 0);
         }
         let ask_voice = retention.keeps_voice() && latest_voice > voice;
+        r.voice_due = ask_voice.then(|| Instant::now() + super::ANSWER_WAIT);
         r.pending_voice = ask_voice.then_some(0);
         if reset && self.read_marks.rooms.contains_key(id) {
             self.mark(MarkEdit::Reset {
@@ -1240,6 +1241,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
         }
         if more && let Some(after) = last {
+            if let Some(r) = self.rooms.get_mut(&id) {
+                r.voice_due = Some(Instant::now() + super::ANSWER_WAIT);
+            }
             return vec![room(RoomRequest::Missed { room: id, after })];
         }
         // A live notice can overtake the final page. Ask once from its
@@ -1249,8 +1253,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let Some(r) = self.rooms.get_mut(&id)
             && r.pending_voice.take().is_some_and(|seq| seq > after)
         {
+            r.voice_due = Some(Instant::now() + super::ANSWER_WAIT);
             r.pending_voice = Some(0);
             return vec![room(RoomRequest::Missed { room: id, after })];
+        }
+        if let Some(r) = self.rooms.get_mut(&id) {
+            r.voice_due = None;
         }
         // All of it is here: the voice keys a hand-off gave are
         // judged, and what was missed may be downloaded ahead.

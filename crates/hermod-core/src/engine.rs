@@ -2945,6 +2945,7 @@ struct Room {
     /// Highest stored turn announced while opening or paging through
     /// missed turns. Some(0) starts a page with no newer notice yet.
     pending_voice: Option<u64>,
+    voice_due: Option<tokio::time::Instant>,
     /// The server's sealed copies of a channel's welcome message: their
     /// epochs and bytes. Any may be stale or not the one the rules pin.
     welcome: Vec<(u64, Vec<u8>)>,
@@ -3327,7 +3328,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// Changes to the marks not yet saved.
     read_marks_edits: Vec<read_marks::Edit>,
     /// How many of `read_marks_edits` the save on its way holds.
-    read_marks_saving: Option<usize>,
+    read_marks_saving: Option<PendingSave>,
     /// When the changes gathered are saved.
     read_marks_at: Option<tokio::time::Instant>,
     /// What the last mark asked for undoes to, while it may.
@@ -3346,7 +3347,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     waiting_summary: Vec<(Target, (u32, u32))>,
     summary_at: Option<tokio::time::Instant>,
     /// How many of `edits` the save on its way holds.
-    saving: Option<usize>,
+    saving: Option<PendingSave>,
     rooms: HashMap<String, Room>,
     /// This device has been idle for a while ([`Command::SetIdle`]):
     /// shown as away while the account is available.
@@ -4489,6 +4490,38 @@ async fn connect(login: &Login, try_quic: bool) -> anyhow::Result<(Route, Option
 /// How long to wait for the server to give us the floor.
 const FLOOR_WAIT: Duration = Duration::from_secs(5);
 
+/// Storage acknowledgments have no wire id. Reopen the connection on a
+/// missed deadline so a late answer cannot finish the next write.
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy)]
+struct PendingSave {
+    count: usize,
+    due: tokio::time::Instant,
+}
+
+/// Arm the timer only for a sealed message the server can accept.
+/// On failure, keep unsaved edits local and never enter the waiting state.
+fn save_deadline(
+    size: usize,
+    limit: usize,
+    now: tokio::time::Instant,
+) -> Option<tokio::time::Instant> {
+    (size <= limit).then(|| now + ANSWER_WAIT)
+}
+
+#[test]
+fn a_save_at_the_limit_has_a_deadline_and_oversized_edits_never_wait() {
+    let start = tokio::time::Instant::now();
+    for limit in [hermod_proto::MAX_VAULT, hermod_proto::MAX_MARKS] {
+        assert_eq!(
+            save_deadline(limit, limit, start),
+            Some(start + ANSWER_WAIT)
+        );
+        assert_eq!(save_deadline(limit + 1, limit, start), None);
+    }
+}
+
 /// How long the floor may take, when another server gives it, before
 /// the app says it is waiting for that server.
 const SLOW_FLOOR: Duration = Duration::from_secs(1);
@@ -5245,6 +5278,8 @@ async fn session<M: Mic, S: Speaker>(
     }
     loop {
         let rule_deadline=s.rule_deadline();
+        let save_due=[s.saving,s.read_marks_saving].into_iter().flatten().map(|save|save.due).min();
+        let voice_due=s.rooms.values().filter(|r|r.opened && !r.closed).filter_map(|r|r.voice_due).min();
         let floor_deadline = s.floor_deadline();
         let slow_floor_at = s.slow_floor_at();
         let warn_at = s.warn_at;
@@ -5289,6 +5324,12 @@ async fn session<M: Mic, S: Speaker>(
             _ = sleep_until(receipts_at) => s.send_receipts(),
 
             _ = sleep_until(rule_deadline) => { s.expire_rules(false);Vec::new() }
+            _ = sleep_until(save_due) => {
+                let reason="The server did not confirm a save. Reconnecting to check your changes.";s.say(reason);return Ok(End::Lost(reason.into()));
+            }
+            _ = sleep_until(voice_due) => {
+                let reason="The server did not return missed voice messages. Reconnecting to fetch them again.";s.say(reason);return Ok(End::Lost(reason.into()));
+            }
             _ = sleep_until(floor_deadline) => {
                 s.floor_timeout()
             }
@@ -6297,10 +6338,24 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         };
         self.vault.counter += 1;
         let Ok(plain) = serde_json::to_vec(&self.vault) else {
+            self.vault.counter -= 1;
+            self.say("Could not prepare your account list to save. Your changes have not synced.");
             return Vec::new();
         };
         let data = secret.seal_vault(&plain);
-        self.saving = Some(self.edits.len());
+        let Some(due) = save_deadline(
+            data.len(),
+            hermod_proto::MAX_VAULT,
+            tokio::time::Instant::now(),
+        ) else {
+            self.vault.counter -= 1;
+            self.say("Your account list is too large to save. Remove some items and try again.");
+            return vec![];
+        };
+        self.saving = Some(PendingSave {
+            count: self.edits.len(),
+            due,
+        });
         self.sent_vault = Some(data.clone());
         vec![account(ClientMessage::VaultPut {
             version: self.vault_version,
@@ -6545,6 +6600,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     last: 0,
                     caught_up: false,
                     pending_voice: None,
+                    voice_due: None,
                     welcome: Vec::new(),
                     resealed: None,
                     moved: None,
@@ -11622,7 +11678,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         .remember("vault", &hermod_proto::to_b64(&sent))
                         .await?;
                 }
-                if let Some(n) = self.saving.take() {
+                if let Some(PendingSave { count: n, .. }) = self.saving.take() {
                     let saved = n.min(self.edits.len());
                     self.edits.drain(..saved);
                     out.extend(self.retirements_saved(saved));
