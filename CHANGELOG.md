@@ -5,6 +5,7 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 ## [0.1.0] Unreleased
 
 - Channel info waits for your own changes to the rules and staff to settle before reading them back.
+- Talking or stopping playback can interrupt an automatic download right up to playback. The app announces the voice message when it starts playing.
 
 - Releases and dev pre-releases carry the macOS disk image, and wait for the macOS tests.
 

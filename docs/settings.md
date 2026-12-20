@@ -333,7 +333,10 @@ from a contact that are new to this device:
 - Two seconds later, it plays every missed voice message from your
   contacts, one after another, oldest first. A voice message that you
   left unplayed earlier is one of them.
-- It announces each one as it does when you play it yourself, such as
+- If it says "Downloading the voice message.", you have a second to
+  stop automatic playback or start talking. The download runs during
+  that second. Live talk always plays first.
+- It announces each message when playback starts, for example
   "Kim, 5 minutes ago, 9 seconds."
 - It marks each one heard when it has played to the end.
 - After the last one it says "No more missed voice messages."

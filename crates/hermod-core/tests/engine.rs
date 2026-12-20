@@ -10255,6 +10255,62 @@ async fn missed_voice_messages_are_downloaded_ahead_when_allowed() {
     assert_eq!(frames_played(&sam), 3, "{:?}", sam.played());
 }
 
+/// A download can finish before the app gets to stop the run. While
+/// someone is talking live, even a fully downloaded turn has not played.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_finished_during_live_talk_can_be_stopped_before_it_plays() {
+    use hermod_proto::RoomEvent;
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = Client::with_keys(&hub.addr, "Sam", &store).await;
+    befriend(&mut kim, &mut sam).await;
+    let to_sam = Target::Contact("Sam".into());
+    let to_kim = Target::Contact("Kim".into());
+    sam.send(Command::SetPlayMissed(true));
+    sam.wait(|e| *e == Event::PlayMissed(true)).await;
+    close(&mut sam).await;
+    leave_voice(&mut kim, &to_sam).await;
+
+    let turn = hub.hold_next("Sam", |e| matches!(e, RoomEvent::Turn { .. }));
+    let mut sam = Client::with_keys(&hub.addr, "Sam", &store).await;
+    sam.wait_say("Downloading the voice message.").await;
+    let turn = tokio::time::timeout(WAIT, turn).await.unwrap().unwrap();
+    assert!(matches!(turn, RoomEvent::Turn { more: false, .. }));
+    kim.send(Command::TalkStart(to_sam.clone()));
+    kim.wait(|e| *e == talking(true, &to_sam)).await;
+    sam.wait_say("Kim talking").await;
+    hub.tell("Sam", turn);
+    // A following notice on the same connection brackets the download.
+    hub.tell(
+        "Sam",
+        RoomEvent::Error {
+            room: None,
+            request: None,
+            press: None,
+            message: "Already connected.".into(),
+        },
+    );
+    sam.wait(|e| {
+        assert!(!plays_from(e, "kim"), "announced over live talk: {e:?}");
+        matches!(e, Event::Say(t) if t == "Already connected.")
+    })
+    .await;
+    sam.send(Command::StopPlaying);
+    sam.send(Command::History(to_kim.clone()));
+    sam.wait(|e| matches!(e, Event::History { .. })).await;
+    kim.send(Command::TalkStop);
+    sam.wait_say("Kim done").await;
+    sam.send(Command::PlayMissed(to_kim));
+    sam.wait(|e| {
+        assert_ne!(*e, Event::Say("Downloading the voice message.".into()));
+        plays_from(e, "kim")
+    })
+    .await;
+}
+
 /// Talking ends a run of contacts' missed voice messages that started by
 /// itself, and so does Stop playing, also before the run has started.
 /// What was not played to the end stays missed.

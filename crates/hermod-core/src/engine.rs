@@ -5207,7 +5207,12 @@ async fn session<M: Mic, S: Speaker>(
                 Vec::new()
             }
 
-            _ = sleep_until(replay_at) => s.replay_tick(),
+            _ = sleep_until(replay_at) => {
+                if quit_by.is_none() && s.auto_play_starting() && !commands.is_empty() {
+                    continue;
+                }
+                s.replay_tick()
+            }
 
             _ = sleep_until(read_state_at) => s.read_state_tick(),
 

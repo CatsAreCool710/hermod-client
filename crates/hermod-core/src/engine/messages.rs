@@ -41,7 +41,8 @@ pub(super) const REPLAY_STREAM: u32 = u32::MAX - 1;
 const FRAME: Duration = Duration::from_millis(hermod_proto::FRAME_MS as u64);
 /// How far ahead of playback frames go to the speakers.
 const LEAD: Duration = Duration::from_millis(300);
-/// The pause between one missed turn and the next.
+/// The pause between missed turns, or after announcing a download
+/// before a contact's message starts by itself.
 const NEXT_PAUSE: Duration = Duration::from_secs(1);
 /// A voice message stopped with no more than this left to play counts
 /// as heard.
@@ -76,6 +77,8 @@ pub(super) struct Replay {
     next: Instant,
     /// Not started yet: waiting for the pause before it, or for its audio.
     started: bool,
+    /// Said only when the speaker starts, never on download completion.
+    announcement: String,
     /// What plays after it.
     then: Then,
     /// While its audio is being downloaded: when it was asked for.
@@ -1929,107 +1932,69 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Plays a stored turn, downloading it first if need be.
     fn play(&mut self, id: String, item: HistoryItem, then: Then, paused: bool) -> Vec<Out> {
-        self.play_frames(id, item, then, paused, None)
-    }
-
-    /// Plays a stored turn: `frames` if given (just downloaded), else those
-    /// kept here, else downloads them.
-    fn play_frames(
-        &mut self,
-        id: String,
-        item: HistoryItem,
-        then: Then,
-        paused: bool,
-        fetched: Option<Vec<Vec<u8>>>,
-    ) -> Vec<Out> {
         let ItemKind::Voice { millis, .. } = item.kind else {
             return Vec::new();
         };
-        // Being downloaded ahead: it plays once it is here.
-        if fetched.is_none() && item.seq > 0 && self.fetching_ahead(&id, item.seq) {
+        let ahead = item.seq > 0 && self.fetching_ahead(&id, item.seq);
+        let frames = if ahead {
+            // Take over the existing download without interrupting it.
             self.ahead_asked();
-            if let Some(r) = self.replay.take()
-                && r.started
-            {
-                self.speaker.voice_ended(REPLAY_STREAM);
-            }
-            self.say("Downloading the voice message.");
-            self.replay = Some(Replay {
-                room: id,
-                item: item.id,
-                frames: VecDeque::new(),
-                codec: crate::audio::Codec::Opus,
-                speed: 100,
-                pushed: 0,
-                next: Instant::now(),
-                started: false,
-                then,
-                asked: Some(Instant::now()),
-            });
-            return Vec::new();
-        }
-        self.stop_replay();
-        // Downloaded already: never asked for again from here.
-        let paused_download = fetched.is_some();
-        let kept = match fetched {
-            Some(frames) => Ok(Some(frames)),
-            None => self.history.frames(item.id),
+            None
+        } else {
+            self.stop_replay();
+            self.history.frames(item.id).ok().flatten()
         };
-        let frames = match kept {
-            Ok(Some(frames)) => frames,
-            _ if item.seq > 0 && !paused_download => {
-                self.say("Downloading the voice message.");
-                self.replay = Some(Replay {
-                    room: id.clone(),
-                    item: item.id,
-                    frames: VecDeque::new(),
-                    codec: crate::audio::Codec::Opus,
-                    speed: 100,
-                    pushed: 0,
-                    next: Instant::now(),
-                    started: false,
-                    then,
-                    asked: Some(Instant::now()),
-                });
-                self.downloading = Some((id.clone(), item.seq));
-                self.downloaded.clear();
-                return vec![room(RoomRequest::FetchTurn {
-                    room: id,
-                    seq: item.seq,
-                })];
-            }
-            // A run of contacts' missed voice messages leaves it out
-            // without a word, and goes on to the next.
-            _ if then == Then::Contacts => {
+        if frames.is_none() && item.seq == 0 {
+            if then == Then::Contacts {
                 self.auto_skipped.push(item.id);
                 return self.auto_play_next(paused);
             }
-            _ => {
-                self.say("That voice message is no longer available.");
-                return Vec::new();
-            }
-        };
+            self.say("That voice message is no longer available.");
+            return Vec::new();
+        }
+
         let who = if item.own {
             "You".to_string()
         } else {
             self.display(&item.from)
         };
-        self.say(format!("{who}, {}, {}.", ago(item.at), seconds(millis)));
-        self.last_played = Some((id.clone(), item.id));
-        let wait = if paused { NEXT_PAUSE } else { Duration::ZERO };
+        let mut out = Vec::new();
+        let asked = if frames.is_none() {
+            self.say("Downloading the voice message.");
+            if !ahead {
+                self.downloading = Some((id.clone(), item.seq));
+                self.downloaded.clear();
+                out.push(room(RoomRequest::FetchTurn {
+                    room: id.clone(),
+                    seq: item.seq,
+                }));
+            }
+            Some(Instant::now())
+        } else {
+            None
+        };
+        // Give the download announcement room to be heard and the user
+        // time to interrupt automatic playback. The download itself counts
+        // towards that pause, even if it comes in several parts.
+        let wait = if paused || (asked.is_some() && then == Then::Contacts) {
+            NEXT_PAUSE
+        } else {
+            Duration::ZERO
+        };
         self.replay = Some(Replay {
             room: id,
             item: item.id,
-            frames: frames.into(),
+            frames: frames.unwrap_or_default().into(),
             codec: self.history.codec(item.id),
             speed: 100,
             pushed: 0,
-            next: Instant::now() + wait + LEAD,
+            next: asked.unwrap_or_else(Instant::now) + wait + LEAD,
             started: false,
+            announcement: format!("{who}, {}, {}.", ago(item.at), seconds(millis)),
             then,
-            asked: None,
+            asked,
         });
-        Vec::new()
+        out
     }
 
     /// A part of a stored talk being downloaded: `from`, the index of its
@@ -2114,10 +2079,15 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if ahead {
             self.ahead_finished(bytes as u64);
         }
-        let then = self.replay.as_ref().map_or(Then::Stop, |r| r.then);
-        if self.replay.as_ref().is_some_and(|r| r.item == item.id) {
-            let item = self.history.item(item.id).ok().flatten().unwrap_or(item);
-            return self.play_frames(id, item, then, false, Some(frames));
+        // Only fill the replay still waiting for this turn. Its start
+        // stays on the replay clock, cancellable until the first frame.
+        if let Some(r) = self.replay.as_mut()
+            && r.item == item.id
+            && r.room == id
+            && r.asked.is_some()
+        {
+            r.frames = frames.into();
+            r.asked = None;
         }
         Vec::new()
     }
@@ -2281,6 +2251,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .min_by_key(|(_, item)| (item.at, item.id))
     }
 
+    /// A queued Talk or Stop must get a chance before automatic playback
+    /// starts, even when the download and timer are both ready.
+    pub(super) fn auto_play_starting(&self) -> bool {
+        self.replay
+            .as_ref()
+            .is_some_and(|r| r.then == Then::Contacts && !r.started && r.asked.is_none())
+    }
+
     /// When the replay next needs the engine.
     pub(super) fn replay_due(&self) -> Option<Instant> {
         let Some(r) = self.replay.as_ref() else {
@@ -2329,6 +2307,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.speaker
                     .voice_speed(REPLAY_STREAM, f32::from(r.speed) / 100.0);
             }
+            self.last_played = Some((r.room.clone(), r.item));
+            let announcement = std::mem::take(&mut r.announcement);
+            self.say(announcement);
         }
         let Some(r) = self.replay.as_mut() else {
             return Vec::new();
