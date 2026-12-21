@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Keep quiet passages in recorded voice messages and wait for the speakers to finish. Stopping cuts queued audio immediately. The last-second rule counts only what played.
+
 - Keep voice and Echo working when a microphone clock differs from the system clock or wraps during a turn. Check Android timestamps against the input queue. Explain an empty recording.
 
 - Make the contact, moderation and voice tests wait for device events. Check that a remote moderator receives a message delivered before the ban update exactly once.

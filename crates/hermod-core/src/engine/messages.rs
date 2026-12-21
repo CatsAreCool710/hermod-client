@@ -23,8 +23,8 @@ use tokio::time::Instant;
 
 use super::read_marks::{Edit as MarkEdit, Kind as MarkKind};
 use super::{
-    Event, Mic, NOTE_FRESH_SECONDS, Note, Out, Session, SignedNote, Speaker, Stamped, account,
-    one_line, room, unix_now,
+    Event, Mic, NOTE_FRESH_SECONDS, Note, Out, ReplayProgress, Session, SignedNote, Speaker,
+    Stamped, account, one_line, room, unix_now,
 };
 use crate::audio::Tone;
 
@@ -74,6 +74,8 @@ pub(super) struct Replay {
     /// How fast it plays, in percent, from when it starts.
     speed: u16,
     pushed: u32,
+    /// Original media duration sent to the decoder, including any unplayed tail.
+    sent: Duration,
     /// When the next frame is due to be heard.
     next: Instant,
     /// Not started yet: waiting for the pause before it, or for its audio.
@@ -86,7 +88,72 @@ pub(super) struct Replay {
     asked: Option<Instant>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ReplayStep {
+    Playing,
+    Played,
+    Unavailable,
+}
+
 impl Replay {
+    /// Limit lookahead by what is still queued on the device. A late engine
+    /// tick or a stalled output must never advance a recording by wall time.
+    fn feed(&mut self, speaker: &mut impl Speaker, now: Instant) -> ReplayStep {
+        match speaker.replay_progress(REPLAY_STREAM) {
+            ReplayProgress::Buffered { queued, .. } => self.next = now + queued,
+            ReplayProgress::Unavailable => return ReplayStep::Unavailable,
+            ReplayProgress::Direct => {}
+        }
+        while self.next <= now + LEAD {
+            let Some(frame) = self.frames.pop_front() else {
+                break;
+            };
+            speaker.voice_frame(REPLAY_STREAM, self.pushed, &frame);
+            self.pushed += 1;
+            let duration = crate::audio::packet_duration(self.codec, &frame);
+            self.sent += duration;
+            self.next += duration * 100 / u32::from(self.speed);
+            if self.frames.is_empty() {
+                speaker.replay_flush(REPLAY_STREAM);
+            }
+        }
+        if !self.frames.is_empty() {
+            return ReplayStep::Playing;
+        }
+        match speaker.replay_progress(REPLAY_STREAM) {
+            ReplayProgress::Buffered { queued, .. } if !queued.is_zero() => {
+                // Check again when the device could have taken the tail.
+                self.next = now + queued.max(FRAME);
+                ReplayStep::Playing
+            }
+            ReplayProgress::Buffered { played, .. } if !played.is_zero() => ReplayStep::Played,
+            ReplayProgress::Direct if self.next > now => ReplayStep::Playing,
+            ReplayProgress::Direct => ReplayStep::Played,
+            _ => ReplayStep::Unavailable,
+        }
+    }
+
+    /// The last-second rule uses recording time, including audio still
+    /// waiting in the decoder or speakers. A stopped device heard nothing.
+    fn heard_on_stop(&self, speaker: &impl Speaker) -> bool {
+        let played = match speaker.replay_progress(REPLAY_STREAM) {
+            ReplayProgress::Buffered { played, .. } => {
+                played.mul_f64(f64::from(self.speed) / 100.0)
+            }
+            ReplayProgress::Direct => self.sent,
+            ReplayProgress::Unavailable => return false,
+        };
+        if played.is_zero() {
+            return false;
+        }
+        let remaining: Duration = self
+            .frames
+            .iter()
+            .map(|f| crate::audio::packet_duration(self.codec, f))
+            .sum();
+        (self.sent + remaining).saturating_sub(played) <= HEARD_WITHIN
+    }
+
     // Taking over an ahead download preserves the transfer but
     // relinquishes the previous recording's speaker stream now.
     fn install(slot: &mut Option<Self>, next: Self, speaker: &mut impl Speaker) -> Option<Self> {
@@ -95,10 +162,12 @@ impl Replay {
         previous
     }
 
+    /// Cut queued audio immediately and return only a recording that counts as heard.
     fn end(slot: &mut Option<Self>, speaker: &mut impl Speaker) -> Option<Self> {
         let old = slot.take().filter(|r| r.started)?;
-        speaker.voice_ended(REPLAY_STREAM);
-        Some(old)
+        let heard = old.heard_on_stop(speaker);
+        speaker.voice_cut(REPLAY_STREAM);
+        heard.then_some(old)
     }
 }
 
@@ -2117,6 +2186,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 codec: self.history.codec(item.id),
                 speed: 100,
                 pushed: 0,
+                sent: Duration::ZERO,
                 next: asked.unwrap_or_else(Instant::now) + wait + LEAD,
                 started: false,
                 announcement: format!("{who}, {}, {}.", ago(item.at), seconds(millis)),
@@ -2126,7 +2196,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.speaker,
         );
         if let Some(old) = previous {
-            self.replay_stopped(old);
+            self.replay_heard(&old);
         }
         out
     }
@@ -2228,28 +2298,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     pub(super) fn stop_replay(&mut self) {
         if let Some(r) = Replay::end(&mut self.replay, self.speaker) {
-            self.replay_stopped(r);
+            self.replay_heard(&r);
         }
         self.ahead_interrupted();
         self.downloading = None;
         self.downloaded.clear();
     }
 
-    fn replay_stopped(&mut self, r: Replay) {
-        // Stopped within its last second: heard.
-        let left: Duration = r
-            .frames
-            .iter()
-            .map(|f| crate::audio::packet_duration(r.codec, f))
-            .sum();
-        if left <= HEARD_WITHIN {
-            let _ = self.history.set_heard(r.item, true);
-            self.heard_here(&r.room, r.item);
-            if let Ok(Some(item)) = self.history.item(r.item) {
-                self.item_changed(&r.room, item, false);
-            }
-            self.missed_changed();
+    fn replay_heard(&mut self, r: &Replay) {
+        let _ = self.history.set_heard(r.item, true);
+        self.heard_here(&r.room, r.item);
+        if let Ok(Some(item)) = self.history.item(r.item) {
+            self.item_changed(&r.room, item, false);
         }
+        self.missed_changed();
     }
 
     /// The voice message that plays, or is being downloaded to play,
@@ -2437,7 +2499,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             r.started = true;
             r.next = now;
             r.speed = crate::audio_settings::get().replay_speed;
-            self.speaker.voice_started(REPLAY_STREAM, r.codec);
+            self.speaker.replay_started(REPLAY_STREAM, r.codec);
             if r.speed != 100 {
                 self.speaker
                     .voice_speed(REPLAY_STREAM, f32::from(r.speed) / 100.0);
@@ -2449,36 +2511,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(r) = self.replay.as_mut() else {
             return Vec::new();
         };
-        while r.next <= now + LEAD {
-            let Some(frame) = r.frames.pop_front() else {
-                break;
-            };
-            self.speaker.voice_frame(REPLAY_STREAM, r.pushed, &frame);
-            r.pushed += 1;
-            // Faster, it is heard sooner.
-            r.next += crate::audio::packet_duration(r.codec, &frame) * 100 / u32::from(r.speed);
-        }
-        if !r.frames.is_empty() || r.next > now {
-            return Vec::new();
+        match r.feed(self.speaker, now) {
+            ReplayStep::Playing => return Vec::new(),
+            ReplayStep::Unavailable => {
+                self.say("The voice message could not be played.");
+                return self.replay_failed();
+            }
+            ReplayStep::Played => {}
         }
         // All of it played.
         let Some(done) = self.replay.take() else {
             return Vec::new();
         };
         self.speaker.voice_ended(REPLAY_STREAM);
-        let _ = self.history.set_heard(done.item, true);
-        self.heard_here(&done.room, done.item);
-        if let Ok(Some(item)) = self.history.item(done.item)
-            && let Some(conversation) = self.conversation_of(&done.room)
-        {
-            let item = self.named(item);
-            self.emit(Event::Item {
-                conversation,
-                item,
-                live: false,
-            });
-        }
-        self.missed_changed();
+        self.replay_heard(&done);
         match done.then {
             Then::Stop => {}
             Then::Room => match self
@@ -2541,6 +2587,108 @@ mod tests {
         assert!(waiting.0.is_empty());
     }
 
+    fn recording(count: usize, start: Instant) -> Replay {
+        use opusic_c::{Application, Channels, Encoder, SampleRate};
+        let mut enc = Encoder::new(Channels::Mono, SampleRate::Hz48000, Application::Voip).unwrap();
+        let mut packet = Vec::with_capacity(1275);
+        enc.encode_float_to_vec(&[0.1; 480], &mut packet).unwrap();
+        Replay {
+            room: "Lobby".into(),
+            item: 1,
+            at: 1,
+            frames: vec![packet; count].into(),
+            codec: crate::audio::Codec::Opus,
+            speed: 100,
+            pushed: 0,
+            sent: Duration::ZERO,
+            next: start,
+            started: true,
+            announcement: String::new(),
+            then: Then::Stop,
+            asked: None,
+        }
+    }
+
+    #[test]
+    fn replay_waits_for_the_last_pull_even_when_its_due_time_passed() {
+        let start = Instant::now();
+        let mut r = recording(12, start);
+        let (output, pull) = crate::audio::Speakers::pulled(48_000);
+        let mut output = Some(output);
+        output.replay_started(REPLAY_STREAM, r.codec);
+        assert_eq!(r.feed(&mut output, start), ReplayStep::Playing);
+        let late = start + Duration::from_secs(8);
+        assert_eq!(r.feed(&mut output, late), ReplayStep::Playing);
+        assert!(!r.heard_on_stop(&output));
+        pull.fill(&mut [0.0; 12 * 480 - 1]);
+        assert_eq!(r.feed(&mut output, late), ReplayStep::Playing);
+        pull.fill(&mut [0.0]);
+        assert_eq!(r.feed(&mut output, late), ReplayStep::Played);
+    }
+
+    #[test]
+    fn replay_stops_feeding_a_stalled_device_and_counts_only_played_audio() {
+        let start = Instant::now();
+        let mut r = recording(120, start);
+        let (mut output, pull) = crate::audio::Speakers::pulled(48_000);
+        output.replay_started(REPLAY_STREAM, r.codec);
+        assert_eq!(r.feed(&mut output, start), ReplayStep::Playing);
+        assert!(!r.heard_on_stop(&output));
+        let sent = r.pushed;
+        assert_eq!(
+            r.feed(&mut output, start + Duration::from_secs(9)),
+            ReplayStep::Playing
+        );
+        assert_eq!(r.pushed, sent);
+        pull.fill(&mut [0.0; 480 * 20 - 1]);
+        assert!(!r.heard_on_stop(&output));
+        pull.fill(&mut [0.0]);
+        assert!(r.heard_on_stop(&output));
+    }
+
+    #[test]
+    fn replay_interrupt_discards_the_queue_and_a_closed_output_cannot_confirm_playback() {
+        let start = Instant::now();
+        let mut r = recording(12, start);
+        let (mut speaker, pull) = crate::audio::Speakers::pulled(48_000);
+        speaker.replay_started(REPLAY_STREAM, r.codec);
+        assert_eq!(r.feed(&mut speaker, start), ReplayStep::Playing);
+        assert!(Replay::end(&mut Some(r), &mut speaker).is_none());
+        let mut out = [1.0; 480];
+        pull.fill(&mut out);
+        assert_eq!(out, [0.0; 480]);
+        let mut next = recording(12, start);
+        assert_eq!(next.feed(&mut speaker, start), ReplayStep::Unavailable);
+        assert_eq!(
+            next.feed(&mut None::<crate::audio::Speakers>, start),
+            ReplayStep::Unavailable
+        );
+    }
+
+    #[test]
+    fn replay_drains_the_speed_change_at_the_output_rate() {
+        let start = Instant::now();
+        let mut r = recording(120, start);
+        r.speed = 150;
+        let (mut speaker, pull) = crate::audio::Speakers::pulled(44_100);
+        speaker.replay_started(REPLAY_STREAM, r.codec);
+        speaker.voice_speed(REPLAY_STREAM, 1.5);
+        for tick in 0..120 {
+            let step = r.feed(&mut speaker, start + Duration::from_millis(10 * tick));
+            if step == ReplayStep::Played {
+                assert!(
+                    (75..=85).contains(&tick),
+                    "1.2 seconds at 1.5x took {tick} blocks"
+                );
+                assert_eq!(r.pushed, 120);
+                return;
+            }
+            assert_eq!(step, ReplayStep::Playing);
+            pull.fill(&mut [0.0; 441]);
+        }
+        panic!("faster playback did not drain");
+    }
+
     #[test]
     fn stop_during_a_replacement_download_ends_the_first_stream_once() {
         use crate::audio::Codec;
@@ -2564,6 +2712,7 @@ mod tests {
             codec: Codec::Opus,
             speed: 100,
             pushed: 0,
+            sent: Duration::ZERO,
             next: Instant::now(),
             started,
             announcement: String::new(),

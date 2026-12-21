@@ -2483,8 +2483,15 @@ struct VoiceStream {
     /// Samples the speakers took while sound of it waited to begin: how
     /// long it has waited, by the speakers' own clock.
     waited: usize,
-    /// How its sound has been arriving.
-    arrival: Arrival,
+    source: VoiceSource,
+}
+
+enum VoiceSource {
+    Live(Arrival),
+    /// Output samples submitted after resampling and any speed change.
+    Replay {
+        submitted: usize,
+    },
 }
 
 /// How a voice's sound has been arriving.
@@ -2566,7 +2573,16 @@ impl Playout {
         let Some(v) = self.voices.get_mut(&stream) else {
             return;
         };
-        let a = &mut v.arrival;
+        let a = match &mut v.source {
+            VoiceSource::Replay { submitted } => {
+                // The replay scheduler limits this queue. Keep every sample, including
+                // quiet speech in the lookahead, and never measure it as network jitter.
+                *submitted += samples.len();
+                v.samples.extend(samples.iter().map(|s| s * v.gain));
+                return;
+            }
+            VoiceSource::Live(a) => a,
+        };
         let first = *a.first.get_or_insert(now);
         let begun = a.media > 0;
         // A turn may play out before its end signal arrives. Only more
@@ -2644,9 +2660,11 @@ impl Playout {
             // and by then the margin of it is left. Or at once, when a
             // piece and the margin wait already, as at the start of a
             // talk, whose first pieces come together.
-            if v.buffering {
+            if v.buffering
+                && let VoiceSource::Live(a) = &v.source
+            {
                 v.waited += usize::from(!v.samples.is_empty());
-                if v.waited > margin || v.samples.len() >= v.arrival.piece + margin || v.ended {
+                if v.waited > margin || v.samples.len() >= a.piece + margin || v.ended {
                     v.buffering = false;
                     v.waited = 0;
                 }
@@ -2655,7 +2673,9 @@ impl Playout {
                 match v.samples.pop_front() {
                     Some(s) => voices += s,
                     // Wait for the next piece or the end signal.
-                    None if !v.ended => v.buffering = true,
+                    None if !v.ended && matches!(v.source, VoiceSource::Live(_)) => {
+                        v.buffering = true
+                    }
                     None => {}
                 }
             }
@@ -2818,16 +2838,20 @@ impl Playback {
 
     /// A new incoming talk turn: start buffering it.
     pub fn voice_started(&self, stream: u32) {
+        self.start_voice(stream, VoiceSource::Live(Arrival::default()));
+    }
+
+    fn start_voice(&self, stream: u32, source: VoiceSource) {
         let mut p = self.shared.lock();
         p.voices.insert(
             stream,
             VoiceStream {
                 samples: VecDeque::new(),
-                buffering: true,
+                buffering: matches!(source, VoiceSource::Live(_)),
                 ended: false,
                 gain: 1.0,
                 waited: 0,
-                arrival: Arrival::default(),
+                source,
             },
         );
     }
@@ -2965,7 +2989,12 @@ impl Pull {
             .values()
             .next()
             .filter(|_| p.voices.len() == 1)
-            .and_then(|v| Some((v.arrival.first?, v.samples.len(), v.buffering, p.margin())));
+            .and_then(|v| {
+                let VoiceSource::Live(a) = &v.source else {
+                    return None;
+                };
+                Some((a.first?, v.samples.len(), v.buffering, p.margin()))
+            });
         for sample in out.iter_mut() {
             *sample = p.next_sample().clamp(-1.0, 1.0);
         }
@@ -2999,6 +3028,20 @@ pub struct Speakers {
 }
 
 impl Speakers {
+    fn flush(&mut self, stream: u32) {
+        if let Some(mut dec) = self.decoders.remove(&stream) {
+            let pcm = dec.flush();
+            if !pcm.is_empty() {
+                self.play(stream, &pcm);
+            }
+        }
+        if let Some(mut stretch) = self.stretched.remove(&stream) {
+            stretch.set_draining();
+            let out = stretched(&mut stretch);
+            self.playback.push_voice(stream, &out);
+        }
+    }
+
     /// Plays a stream's decoded sound, stretched if it plays faster.
     fn play(&mut self, stream: u32, pcm: &[f32]) {
         match self.stretched.get_mut(&stream) {
@@ -3057,18 +3100,39 @@ impl crate::engine::Speaker for Speakers {
         self.playback.voice_cut(stream);
     }
 
+    fn replay_started(&mut self, stream: u32, codec: Codec) {
+        self.decoders
+            .insert(stream, StreamDecoder::new(self.playback.rate, codec));
+        self.playback
+            .start_voice(stream, VoiceSource::Replay { submitted: 0 });
+    }
+
+    fn replay_progress(&self, stream: u32) -> crate::engine::ReplayProgress {
+        use crate::engine::ReplayProgress;
+        let p = self.playback.shared.lock();
+        let Some(v) = p.voices.get(&stream) else {
+            return ReplayProgress::Unavailable;
+        };
+        if v.ended {
+            return ReplayProgress::Unavailable;
+        }
+        let VoiceSource::Replay { submitted } = v.source else {
+            return ReplayProgress::Unavailable;
+        };
+        let queued = v.samples.len();
+        let duration = |n: usize| Duration::from_secs_f64(n as f64 / f64::from(self.playback.rate));
+        ReplayProgress::Buffered {
+            played: duration(submitted - queued),
+            queued: duration(queued),
+        }
+    }
+
+    fn replay_flush(&mut self, stream: u32) {
+        self.flush(stream);
+    }
+
     fn voice_ended(&mut self, stream: u32) {
-        if let Some(mut dec) = self.decoders.remove(&stream) {
-            let pcm = dec.flush();
-            if !pcm.is_empty() {
-                self.play(stream, &pcm);
-            }
-        }
-        if let Some(mut stretch) = self.stretched.remove(&stream) {
-            stretch.set_draining();
-            let out = stretched(&mut stretch);
-            self.playback.push_voice(stream, &out);
-        }
+        self.flush(stream);
         self.playback.voice_ended(stream);
     }
 
@@ -3840,6 +3904,41 @@ mod tests {
     }
 
     #[test]
+    fn replay_keeps_quiet_speech_at_both_speaker_rates() {
+        use crate::engine::Speaker;
+        for rate in [48_000, 44_100] {
+            let (mut speakers, pull) = Speakers::pulled(rate);
+            speakers.replay_started(1, Codec::Opus);
+            let per_tick = rate as usize / 100;
+            let mut actual = vec![0.0; rate as usize];
+            let mut expected = vec![0.6; rate as usize];
+            expected[40 * per_tick..60 * per_tick].fill(0.045);
+            // Feed 20 ms pieces with the same 300 ms lead as the engine.
+            let mut pushed = 0;
+            let start = Instant::now();
+            for (tick, out) in actual.chunks_mut(per_tick).enumerate() {
+                while pushed < expected.len() && pushed <= (tick + 30) * per_tick {
+                    let end = pushed + 2 * per_tick;
+                    speakers.playback.shared.lock().push(
+                        1,
+                        &expected[pushed..end],
+                        start + ms(tick as u64 * 10),
+                    );
+                    pushed = end;
+                }
+                // Keep the user's volume setting out of this sample comparison.
+                speakers.playback.shared.lock().output_cut = 0.0;
+                pull.fill(out);
+            }
+            assert_eq!(
+                actual.iter().zip(&expected).filter(|(a, b)| a != b).count(),
+                0,
+                "speaker rate {rate}"
+            );
+        }
+    }
+
+    #[test]
     fn streams_buffer_then_mix() {
         // A sample a millisecond: a piece is 3, and the margin 20.
         let mut p = Playout::new(1000);
@@ -3849,10 +3948,10 @@ mod tests {
             ended: false,
             gain: 1.0,
             waited: 0,
-            arrival: Arrival {
+            source: VoiceSource::Live(Arrival {
                 piece: 3,
                 ..Default::default()
-            },
+            }),
         };
         p.voices.insert(1, voice(&[0.1; 22]));
         // A sample short of a piece and the margin: still buffering,
@@ -4579,7 +4678,7 @@ mod tests {
                 ended: false,
                 gain: 1.0,
                 waited: 0,
-                arrival: Arrival::default(),
+                source: VoiceSource::Live(Arrival::default()),
             },
         );
         (p, std::time::Instant::now())
@@ -4812,7 +4911,7 @@ mod tests {
                 ended: false,
                 gain: 1.0,
                 waited: 0,
-                arrival: Arrival::default(),
+                source: VoiceSource::Live(Arrival::default()),
             },
         );
         p.tones.extend([0.2, 0.2, 0.2]);

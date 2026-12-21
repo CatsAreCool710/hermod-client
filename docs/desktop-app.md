@@ -622,8 +622,11 @@ that particular message. Finishing a later message does not confirm an
 earlier one. An interrupted line or a screen reader announcement without
 a completion signal leaves a closed conversation unread.
 
-A voice message played to within its last second is heard. Your
-other devices stop counting it, and say nothing of it when they connect.
+A voice message is heard when playback finishes, or if you stop it after
+playing into its last second. Audio still waiting for the speakers does
+not count. If playback never starts, the message stays unheard. Your
+other devices stop counting a heard message and say nothing of it when
+they connect.
 
 When Hermod connects and something new waits that you did not read or
 hear elsewhere, it says it once, two seconds later, for example "Caught

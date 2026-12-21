@@ -566,6 +566,9 @@ comes back down while voice plays smoothly. When more of a voice is
 waiting than needed, as at the start of talking, the app shortens the
 pauses in it until it has caught up. There is no setting for this.
 
+Recorded voice messages keep quiet speech and pauses at your chosen
+playback speed. If the speakers fall behind, playback waits for them.
+
 ### Sounds
 
 **Sound volume (not voices)** (`sounds-volume`, or `sounds volume` in

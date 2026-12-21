@@ -2086,10 +2086,31 @@ pub trait Mic {
     }
 }
 
+/// Where a stored turn is in the speaker pipeline. Durations are in output time.
+pub enum ReplayProgress {
+    /// A synchronous consumer with no output queue.
+    Direct,
+    /// The output was closed or replaced. No successful completion can be inferred.
+    Unavailable,
+    Buffered {
+        played: Duration,
+        queued: Duration,
+    },
+}
+
 /// The speaker side.
 pub trait Speaker {
     /// An incoming turn starts, encoded with `codec`.
     fn voice_started(&mut self, stream: u32, codec: crate::audio::Codec);
+    /// Begin playing a recording. Direct outputs can use their ordinary decoder.
+    fn replay_started(&mut self, stream: u32, codec: crate::audio::Codec) {
+        self.voice_started(stream, codec);
+    }
+    /// Deliver the tail of the decoder and any time stretcher before checking progress.
+    fn replay_flush(&mut self, _stream: u32) {}
+    fn replay_progress(&self, _stream: u32) -> ReplayProgress {
+        ReplayProgress::Direct
+    }
     /// One encoded frame of an incoming turn.
     fn voice_frame(&mut self, stream: u32, seq: u32, payload: &[u8]);
     fn voice_ended(&mut self, stream: u32);
@@ -13189,6 +13210,20 @@ impl Mic for OptionalMic {
 
 /// Speakers that may be missing, and can change while the app runs.
 impl Speaker for Option<crate::audio::Speakers> {
+    fn replay_started(&mut self, stream: u32, codec: crate::audio::Codec) {
+        if let Some(s) = self {
+            s.replay_started(stream, codec);
+        }
+    }
+    fn replay_flush(&mut self, stream: u32) {
+        if let Some(s) = self {
+            s.replay_flush(stream);
+        }
+    }
+    fn replay_progress(&self, stream: u32) -> ReplayProgress {
+        self.as_ref()
+            .map_or(ReplayProgress::Unavailable, |s| s.replay_progress(stream))
+    }
     fn voice_started(&mut self, stream: u32, codec: crate::audio::Codec) {
         if let Some(s) = self {
             s.voice_started(stream, codec);
