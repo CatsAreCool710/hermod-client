@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Group Account into nine tabs. Change and verify email on one page, view devices and scan settings in place, and cancel a pending web deletion. Validate Profile before applying other edits and preserve changes from other windows.
+
 - Build Settings pages on first visit and load device lists, sound packs, login state and notification permission in the background. Keep edits and focus when results arrive. Jump to numbered tabs with Ctrl and a digit in Settings and Account.
 
 - Open Edit welcome message from the Channel menu or Channel settings, Rules. Channel Admins and Owners can edit the current message or clear it.

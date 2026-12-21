@@ -138,10 +138,8 @@ const ID_CH_INVITE: i32 = 1062;
 const ID_CH_LINK: i32 = 1063;
 const ID_INVITATIONS: i32 = 1066;
 const ID_CHANGE_PASSWORD: i32 = 1069;
-const ID_DEVICES: i32 = 1070;
 const ID_SERVER_INVITE: i32 = 1071;
 const ID_PASTE_LINK: i32 = 1072;
-const ID_SECURITY: i32 = 1073;
 const ID_LOG_FOLDER: i32 = 1028;
 const ID_ACCOUNT: i32 = 1074;
 #[cfg(not(target_os = "macos"))]
@@ -246,7 +244,6 @@ const ID_MARK_UNREAD: i32 = 1174;
 const ID_UNDO_MARK: i32 = 1175;
 const ID_H_UNREAD: i32 = 1176;
 const ID_REVIEW_DELETION: i32 = 1177;
-const ID_CANCEL_DELETION: i32 = 1178;
 const ID_ADMIN_EMAIL: i32 = 1179;
 
 /// How often the computer is asked how long it has been idle.
@@ -2416,6 +2413,7 @@ impl App {
 
     /// Ends the session, if there is one, and goes back to the login page.
     fn reset_session(&mut self) {
+        settings::end_account();
         self.give_back_browser_login();
         self.engine = None;
         self.channel_limits = None;
@@ -3684,30 +3682,7 @@ fn action(app: &Shared, id: i32) {
             check_listening(&a.w.frame, &a.listening);
             a.send(Command::Listen(engine::ListenAct::TalkBack(on)));
         }
-        ID_SCAN_LIST => {
-            let (now, channels) = {
-                let a = app.borrow();
-                let channels: Vec<(String, String)> = a
-                    .items
-                    .iter()
-                    .flatten()
-                    .filter_map(|i| match i {
-                        Item::Channel(c) => {
-                            Some((c.name.clone(), hermod_core::commands::channel_spoken(c)))
-                        }
-                        Item::Contact(_) => None,
-                    })
-                    .collect();
-                (a.listening.clone(), channels)
-            };
-            if channels.is_empty() {
-                app.borrow_mut().say("You have no channels to scan.");
-                return;
-            }
-            if let Some(act) = listening::ask(&frame, &now, &channels) {
-                app.borrow().send(Command::Listen(act));
-            }
-        }
+        ID_SCAN_LIST => settings::account_dialog_at(app, settings::account_page::LISTENING),
         ID_CONNECT_ALL => app.borrow().send(Command::SetAllConnected(true)),
         ID_DISCONNECT_ALL => {
             let connected = app
@@ -3855,11 +3830,8 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
             }
         }
         ID_CHANGE_PASSWORD => account::change_password_dialog(app),
-        ID_DEVICES => account::devices_dialog(app),
         ID_PHONE_LOGIN => account::phone_login(app),
-        ID_SECURITY => account::security_dialog(app),
         ID_REVIEW_DELETION => app.borrow().send(Command::ReviewDeletion),
-        ID_CANCEL_DELETION => app.borrow().send(Command::CancelAccount),
         ID_SERVER_INVITE => account::invite_dialog(app),
         ID_PASTE_LINK => account::paste_link(app),
         ID_QUIT => {
@@ -4079,8 +4051,9 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
         ID_CH_SETTINGS => staff::channel_settings_dialog(app),
         ID_REPORT_PERSON => staff::report_from_selection(app),
         ID_REPORT_CHANNEL => staff::report_channel(app),
-        ID_SENT_REPORTS => staff::sent_reports_dialog(app),
-        ID_REPORT_DRAFTS => staff::report_drafts_dialog(app),
+        ID_SENT_REPORTS | ID_REPORT_DRAFTS => {
+            settings::account_dialog_at(app, settings::account_page::REPORTS)
+        }
         ID_CH_REPORTS => staff::channel_reports_dialog(app),
         ID_ADMIN_ANNOUNCE => {
             if let Some(text) = ask(

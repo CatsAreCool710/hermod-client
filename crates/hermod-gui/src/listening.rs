@@ -1,10 +1,7 @@
-//! The Scan list dialog: the channels heard while scanning, the priority
-//! channel, the hold time and how a change of channel is announced.
+//! Account, Listening. Build the scan controls when this page opens.
 
 use hermod_core::engine::{ListenAct, ListenMode, SwitchAnnounce};
 use wxdragon::prelude::*;
-
-use crate::account::{button_row, cancel_button, finish};
 
 /// How the account listens, as the engine last said.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,17 +36,14 @@ const ANNOUNCE: [(SwitchAnnounce, &str); 3] = [
     (SwitchAnnounce::Off, "Do nothing"),
 ];
 
-/// Asks for the scan list and its settings, starting from `now`.
-/// `channels` are the account's channels: the name the engine knows each
-/// by, and how it is said. `None` if cancelled.
-pub(crate) fn ask(
-    parent: &Frame,
+/// Return the controls' current settings without applying them.
+pub(crate) fn controls(
+    dialog: ScrolledWindow,
+    sizer: BoxSizer,
     now: &Listening,
-    channels: &[(String, String)],
-) -> Option<ListenAct> {
-    let dialog = Dialog::builder(parent, "Scan list").build();
+    channels: Vec<(String, String)>,
+) -> impl Fn() -> ListenAct + use<> {
     let gap = dialog.from_dip_int(crate::GAP);
-    let sizer = BoxSizer::builder(Orientation::Vertical).build();
 
     let text = StaticText::builder(&dialog)
         .with_label("&Channels heard while you scan")
@@ -60,13 +54,15 @@ pub(crate) fn ask(
         SizerFlag::Left | SizerFlag::Right | SizerFlag::Top,
         gap,
     );
-    let list = CheckListBox::builder(&dialog).build();
+    let list = CheckListBox::builder(&dialog)
+        .with_size(dialog.from_dip(Size::new(400, 140)))
+        .build();
     for (i, (name, shown)) in channels.iter().enumerate() {
         list.append(shown);
         list.check(i as u32, now.scan.contains(name));
     }
     crate::account::first_item_on_focus(&list);
-    sizer.add(&list, 1, SizerFlag::Expand | SizerFlag::All, gap);
+    sizer.add(&list, 0, SizerFlag::Expand | SizerFlag::All, gap);
 
     let mut priorities = vec!["None".to_string()];
     priorities.extend(channels.iter().map(|(_, shown)| shown.clone()));
@@ -133,18 +129,7 @@ pub(crate) fn ask(
         .build();
     sizer.add(&announce, 0, SizerFlag::Expand | SizerFlag::All, gap);
 
-    let row = button_row(&dialog, &sizer);
-    let save = Button::builder(&dialog)
-        .with_id(ID_OK)
-        .with_label("&Save")
-        .build();
-    row.add(&save, 0, SizerFlag::All, gap / 2);
-    save.set_default();
-    cancel_button(&dialog, &row, "Cancel");
-    finish(&dialog, sizer);
-    list.set_focus();
-
-    let answer = (dialog.show_modal() == ID_OK).then(|| {
+    move || {
         let at = |c: &Choice| c.get_selection().map_or(0, |i| i as usize);
         ListenAct::Scan {
             channels: channels
@@ -162,7 +147,5 @@ pub(crate) fn ask(
                 .get(at(&announce))
                 .map_or(SwitchAnnounce::Speech, |(how, _)| *how),
         }
-    });
-    dialog.destroy();
-    answer
+    }
 }

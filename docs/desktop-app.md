@@ -880,8 +880,8 @@ Every shortcut works from anywhere in the main window. **Help** >
     messages.
   - **Scan**: the channels of the scan list are heard, one voice at a
     time.
-  - **Scan list...**: a dialog with these controls, and **Save**, which
-    keeps them for your account:
+  - **Scan list...** opens **Account > Listening**. Choose **Apply** or
+    **OK** to save these settings for the account.
     - **Channels heard while you scan**: a check box for each channel.
       None is checked to start with.
     - **Priority channel: its voice cuts in on another channel's**:
@@ -2032,7 +2032,7 @@ press.
 **File** > **Account...** holds what goes with your account to every
 device. It has a tab for each subject, and **OK**, **Cancel** and
 **Apply**. Ctrl+Tab and Ctrl+Shift+Tab move between tabs. Ctrl+1
-through Ctrl+7 select a tab by number. You can resize the dialog or
+through Ctrl+9 select a tab by number. You can resize the dialog or
 scroll a page to reach controls outside the visible area. If a
 display name or status message is too long, **OK** says so and leaves
 the dialog open at that box.
@@ -2049,16 +2049,63 @@ have. The server sees only your address.
   disturb** or **Invisible, shown offline to contacts**.
 - **Status message**: up to 100 characters; empty to start with.
 
+### Sign-in and security
+
+**Email** shows the verification date or **No verified email address**.
+Hermod does not save the address. Enter a new address, choose **Send code**
+and enter the six digits here. **Send again** uses the same address.
+Choose **Verify** to finish or **Cancel email change** to clear the form.
+Closing Account or logging out also clears the address and code.
+**Remove email address** asks for confirmation. **Pending requests**
+lists requests you can stop or approve.
+
+- **Change password...**: asks for your current password and the new one
+  twice, all hidden. This device stays logged in; your other devices and
+  browsers are logged out. The app then says "Password changed. Your
+  other devices are logged out."
+The same tab lists passkeys, backup codes and two-step verification.
+Setting up an
+  authenticator app shows the setup key as text, with **Copy key**, and
+  its `otpauth://` setup link; enter a code from the app to turn it on.
+  The backup codes are then shown once, to copy and save. Passkeys are
+  listed, and **Remove passkey...** removes one. **Add a passkey in the
+  browser**, when the server has web pages, opens your account page,
+  where you add one. **Approve a browser's login...** logs in a browser
+  that shows a code.
+- **Open my account page**, when the server has web pages: your account
+  on the server's web page.
+
+See [login security](keys-and-devices.md#login-security).
+
+### Devices and keys
+
+- **Devices** lists the devices and browsers logged in to your account,
+  with this one marked. **Log out device...** logs the selected one out,
+  after asking.
+- **Link a device...**.
+- **Create a new recovery key...**: your current one stops working.
+- **Change keys and unlink other devices...**: for a lost or stolen
+  device.
+- **Start over with new keys...**: only on a device that is not linked
+  yet, for when you have no other device to link it with.
+
+[Keys and devices](keys-and-devices.md) explains each of them.
+
 ### Listening
+
+Choose the channels to scan, priority, hold time, announcement and
+whether to talk back to the last channel heard. **Talk > Listening >
+Scan list...** opens this tab directly.
+
 
 How voice messages reach you, on every device of your account.
 
 - **Play missed voice messages from contacts when you come back**: off to
   start with. See [playing what you missed when you come
   back](settings.md#playing-what-you-missed-when-you-come-back).
-- **Download missed voice messages ahead, on this computer: on.
-  Change...**: opens **Settings** > **Output**, where this computer keeps
-  that setting.
+- **Download missed voice messages ahead on this device...** opens
+  **Settings > Output**. Following the link back applies changes to
+  the second window and returns to the first one.
 
 ### Contacts and invites
 
@@ -2071,8 +2118,8 @@ How voice messages reach you, on every device of your account.
   invites from anyone else are dropped, and their senders are not told.
   See [whose requests and invites reach
   you](other-servers.md#whose-requests-and-invites-reach-you).
-- **Share a contact link...**, **Contact links...** and **Blocked people
-  and servers...**: as in the [Conversations](#conversations) menu.
+- **Share a contact link...** and **Contact links...** work as in the
+  [Conversations](#conversations) menu.
 
 Inviting someone to the server itself is in **File** > **Invite someone
 to this server...**, or **Admin** > **Invite someone to this server...**
@@ -2092,7 +2139,9 @@ for the server's Admins and Owners.
   this device](#history-on-this-device) limits, whatever this is set to.
   See [Keep on the server for](settings.md#keep-on-the-server-for).
 
-### Privacy
+### Privacy and blocking
+
+**Blocked people and servers...** lists blocks you can remove.
 
 - **Read receipts**: off to start with, on every device you use, with
   contacts only. When both of you have it on, each sees when the other
@@ -2107,44 +2156,18 @@ for the server's Admins and Owners.
   it, the check box cannot be changed. See [an account that is local to
   your server](other-servers.md#an-account-that-is-local-to-your-server).
 
-### Security
+### Reports
 
-- **Review deleting my account...** lists the channels you still
-  need to hand over, leave to other Owners or delete. Finish those
-  steps, then choose it again. The final question asks whether to
-  delete your account on every device. **Cancel account deletion**
-  ends the review. It leaves completed channel changes in effect.
-- **Change password...**: asks for your current password and the new one
-  twice, all hidden. This device stays logged in; your other devices and
-  browsers are logged out. The app then says "Password changed. Your
-  other devices are logged out."
-- **Authenticator app, backup codes and passkeys...**: opens **Login
-  security**, which shows the two-step verification status. Setting up an
-  authenticator app shows the setup key as text, with **Copy key**, and
-  its `otpauth://` setup link; enter a code from the app to turn it on.
-  The backup codes are then shown once, to copy and save. Passkeys are
-  listed, and **Remove passkey...** removes one. **Add a passkey in the
-  browser**, when the server has web pages, opens your account page,
-  where you add one. **Approve a browser's login...** logs in a browser
-  that shows a code.
-- **Open my account page**, when the server has web pages: your account
-  on the server's web page.
+**Reports you sent...** and **Report drafts...** open the corresponding
+lists. The File menu shortcuts open this tab.
 
-See [login security](keys-and-devices.md#login-security).
+### Delete account
 
-### Devices and keys
-
-- **Devices...**: the devices and browsers logged in to your account,
-  with this one marked. **Log out device...** logs the selected one out,
-  after asking.
-- **Link a device...**.
-- **Create a new recovery key...**: your current one stops working.
-- **Change keys and unlink other devices...**: for a lost or stolen
-  device.
-- **Start over with new keys...**: only on a device that is not linked
-  yet, for when you have no other device to link it with.
-
-[Keys and devices](keys-and-devices.md) explains each of them.
+**Review deleting my account...** lists the channels to hand over,
+leave to other Owners or delete. Finish those steps and review again
+before confirming. Declining the final question cancels the review.
+**Cancel account deletion** appears only for a pending web deletion.
+It stops that request. Completed channel changes remain in effect.
 
 ## The Settings dialog
 
@@ -2316,9 +2339,8 @@ what the server keeps does not change what this device keeps.
 - **Most space in all, in megabytes**: 200 to start with.
 - **Clear all history...**: deletes the history of every conversation
   from this computer, after asking.
-- **Keep on the server for, for your account: ... Change...**: names your
-  account's [Keep on the server for](#history-on-the-server) and opens
-  **Account** at **History on the server** to change it.
+- **Change history on the server for your account...** opens
+  **Account > History on the server**.
 
 ### Window
 
@@ -2402,4 +2424,4 @@ do about common problems.
 
 Enter your Hermod address and choose **Forgot password** on the login page. The app asks separately for your email address. During sign-up, review any server rules, check **I agree to the server's rules** and enter your address if asked. The code field takes focus and accepts paste. Choose **Send again** for a new code.
 
-**File > Account > Security** includes **Email and pending requests**, **Change email address** and **Remove email address**. **Stop it** cancels a waiting web deletion or password reset. For a password reset you can also choose **Approve it now**. Owners can open **Server settings > Email and rules** from the staff menu.
+**File > Account > Sign-in and security** starts with **Email**. **Stop it** cancels a waiting web deletion or password reset. For a password reset you can also choose **Approve it now**. Owners can open **Server settings > Email and rules** from the staff menu.

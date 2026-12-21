@@ -245,7 +245,7 @@ fn index_of<T>(rows: &[T], id: Option<i64>, id_of: impl Fn(&T) -> i64) -> Option
 // Building dialogs.
 
 /// A wrapped line of text in a dialog.
-pub(crate) fn text(dialog: &Dialog, sizer: &BoxSizer, label: &str) -> StaticText {
+pub(crate) fn text(dialog: &impl WxWidget, sizer: &BoxSizer, label: &str) -> StaticText {
     let border = dialog.from_dip_int(crate::GAP);
     let text = StaticText::builder(dialog).with_label(label).build();
     text.wrap(dialog.from_dip_int(TEXT_WIDTH));
@@ -255,7 +255,7 @@ pub(crate) fn text(dialog: &Dialog, sizer: &BoxSizer, label: &str) -> StaticText
 
 /// A label and then its text box, so screen readers pair them.
 pub(crate) fn field(
-    dialog: &Dialog,
+    dialog: &impl WxWidget,
     sizer: &BoxSizer,
     label: &str,
     style: TextCtrlStyle,
@@ -277,14 +277,14 @@ pub(crate) fn field(
 }
 
 /// A button in a row of them.
-pub(crate) fn button(dialog: &Dialog, row: &BoxSizer, label: &str) -> Button {
+pub(crate) fn button(dialog: &impl WxWidget, row: &BoxSizer, label: &str) -> Button {
     let b = Button::builder(dialog).with_label(label).build();
     row.add(&b, 0, SizerFlag::All, dialog.from_dip_int(crate::GAP) / 2);
     b
 }
 
 /// A row of buttons, added to `sizer`.
-pub(crate) fn button_row(dialog: &Dialog, sizer: &BoxSizer) -> BoxSizer {
+pub(crate) fn button_row(dialog: &impl WxWidget, sizer: &BoxSizer) -> BoxSizer {
     let row = BoxSizer::builder(Orientation::Horizontal).build();
     sizer.add_sizer(&row, 0, SizerFlag::All, dialog.from_dip_int(crate::GAP) / 2);
     row
@@ -1144,43 +1144,20 @@ pub(crate) fn mail_prompt(app: &Shared, prompt: engine::email::EmailPrompt) {
     );
 }
 
-fn email_address(app: &Shared) {
-    if let Some(email) = ask_code(
-        app,
-        "Change email address",
-        "We will send a six-digit code. Your current address stays in effect until you enter the code.",
-        "New email address",
-        "Send code",
-    ) {
-        app.borrow()
-            .send(Command::Email(hermod_proto::email::Request::Change {
-                email,
-            }));
-    }
-}
-
 pub(crate) fn mail_event(app: &Shared, event: hermod_proto::email::Event) {
-    use hermod_proto::email::{Event as Reply, Kind, Request};
+    use hermod_proto::email::Event as Reply;
     if !app.borrow().logged_in() {
+        return;
+    }
+    if crate::settings::mail::receive(&event) {
         return;
     }
     let words = engine::email::describe(&event);
     let frame = app.borrow().w.frame;
     let mut pending = Vec::new();
     match event {
-        Reply::ChangeCode => {
-            if let Some(code) = ask_code(
-                app,
-                "Email address",
-                "Enter the code we emailed to you. Choose Change email address again to send another.",
-                "Six-digit code",
-                "Verify",
-            ) {
-                app.borrow()
-                    .send(Command::Email(Request::VerifyChange { code }));
-            }
-            return;
-        }
+        // A delayed code response cannot reopen a canceled form.
+        Reply::ChangeCode => return,
         Reply::Policy { policy } => {
             if EMAIL_SETTINGS.replace(false) {
                 mail_settings(app, policy)
@@ -1190,10 +1167,7 @@ pub(crate) fn mail_event(app: &Shared, event: hermod_proto::email::Event) {
             return;
         }
         Reply::Status { status } => pending = status.pending,
-        Reply::Notice { pending: p } => {
-            tell(app, words.clone(), true);
-            pending.push(p)
-        }
+        Reply::Notice { pending: p } => pending.push(p),
         Reply::Rules { .. } => {
             let dialog = Dialog::builder(&frame, "Updated server rules").build();
             let sizer = BoxSizer::builder(Orientation::Vertical).build();
@@ -1217,8 +1191,17 @@ pub(crate) fn mail_event(app: &Shared, event: hermod_proto::email::Event) {
         tell(app, words, true);
         return;
     }
+    review_requests(app, &frame, pending);
+}
+
+pub(crate) fn review_requests(
+    app: &Shared,
+    parent: &dyn WxWidget,
+    pending: Vec<hermod_proto::email::Pending>,
+) {
+    use hermod_proto::email::{Kind, Request};
     for item in pending {
-        let dialog = Dialog::builder(&frame, "Account security").build();
+        let dialog = Dialog::builder(parent, "Account security").build();
         let sizer = BoxSizer::builder(Orientation::Vertical).build();
         text(&dialog, &sizer, &engine::email::notice(&item));
         let row = button_row(&dialog, &sizer);
@@ -1462,21 +1445,12 @@ pub(crate) fn describe_security(status: &SecurityStatus) -> String {
     lines.join("\n")
 }
 
-/// File, Account, Security, Authenticator app, backup codes and
-/// passkeys: the authenticator app, backup codes and passkeys, and
-/// approving a browser's login with the code its page shows. Passkeys are
-/// added on the server's account page, offered only if it has web pages.
-pub(crate) fn security_dialog(app: &Shared) {
-    let (frame, logged_in, server, web) = {
+/// Sign-in and security, below the email and password controls.
+pub(crate) fn security_controls(app: &Shared, dialog: ScrolledWindow, sizer: BoxSizer) {
+    let (server, web) = {
         let a = app.borrow();
-        (a.w.frame, a.logged_in(), a.server_url.clone(), a.web)
+        (a.server_url.clone(), a.web)
     };
-    if !logged_in {
-        app.borrow_mut().say("Log in first.");
-        return;
-    }
-    let dialog = Dialog::builder(&frame, "Login security").build();
-    let sizer = BoxSizer::builder(Orientation::Vertical).build();
     text(
         &dialog,
         &sizer,
@@ -1509,36 +1483,8 @@ pub(crate) fn security_dialog(app: &Shared) {
     let totp_on = button(&dialog, &row, "Set up an au&thenticator app...");
     let totp_off = button(&dialog, &row, "Turn the authenticator app &off...");
     let row = button_row(&dialog, &sizer);
-    {
-        let app = app.clone();
-        button(&dialog, &row, "Email and pending requests").on_click(move |_| {
-            app.borrow()
-                .send(Command::Email(hermod_proto::email::Request::Status))
-        });
-    }
-    {
-        let app = app.clone();
-        button(&dialog, &row, "Change email address").on_click(move |_| email_address(&app));
-    }
-    {
-        let app = app.clone();
-        button(&dialog, &row, "Remove email address").on_click(move |_| {
-            if confirm(
-                &frame,
-                "Remove your verified address and cancel email recovery?",
-                "Remove email address",
-            ) {
-                app.borrow()
-                    .send(Command::Email(hermod_proto::email::Request::Remove));
-            }
-        });
-    }
-    let row = button_row(&dialog, &sizer);
     let codes = button(&dialog, &row, "New &backup codes...");
     let approve = button(&dialog, &row, "Appro&ve a browser's login...");
-    let row = button_row(&dialog, &sizer);
-    cancel_button(&dialog, &row, "Close");
-    finish(&dialog, sizer);
 
     SECURITY.with(|s| {
         *s.borrow_mut() = Some(SecurityView {
@@ -1635,10 +1581,11 @@ pub(crate) fn security_dialog(app: &Shared) {
         });
     }
     security(app, SecurityRequest::Status);
-    summary.set_focus();
-    dialog.show_modal();
+}
+
+pub(crate) fn close_controls(app: &Shared) {
     SECURITY.with(|s| s.borrow_mut().take());
-    dialog.destroy();
+    app.borrow_mut().devices_view = None;
 }
 
 /// An answer about the account's second factors.
@@ -1955,19 +1902,8 @@ impl App {
     }
 }
 
-/// File, Account, Keys and devices, Devices: the devices and browsers that
-/// stay logged in as you, and forgetting one, which logs it out.
-pub(crate) fn devices_dialog(app: &Shared) {
-    let (frame, logged_in) = {
-        let a = app.borrow();
-        (a.w.frame, a.logged_in())
-    };
-    if !logged_in {
-        app.borrow_mut().say("Log in first.");
-        return;
-    }
-    let dialog = Dialog::builder(&frame, "Devices").build();
-    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+/// Account, Devices and keys. Load automatically on the first visit.
+pub(crate) fn devices_controls(app: &Shared, dialog: ScrolledWindow, sizer: BoxSizer) {
     text(
         &dialog,
         &sizer,
@@ -1989,9 +1925,7 @@ pub(crate) fn devices_dialog(app: &Shared) {
     let forget = button(&dialog, &row, "&Log out device...");
     forget.enable(false);
     let refresh = button(&dialog, &row, "&Refresh");
-    cancel_button(&dialog, &row, "Close");
-    finish(&dialog, sizer);
-
+    list.append("Loading devices...");
     app.borrow_mut().devices_view = Some(DevicesView {
         list,
         forget,
@@ -2040,10 +1974,6 @@ pub(crate) fn devices_dialog(app: &Shared) {
         refresh.on_click(move |_| app.borrow().send_msg(ClientMessage::ListDevices));
     }
     app.borrow().send_msg(ClientMessage::ListDevices);
-    list.set_focus();
-    dialog.show_modal();
-    app.borrow_mut().devices_view = None;
-    dialog.destroy();
 }
 
 // ---------------------------------------------------------------------

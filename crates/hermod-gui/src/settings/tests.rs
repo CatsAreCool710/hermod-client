@@ -74,3 +74,39 @@ fn tab_shortcuts_follow_the_visible_order_and_stop_at_the_last_page() {
     assert_eq!(tab_shortcut(48, 10), None);
     assert_eq!(tab_shortcut(58, 10), None);
 }
+
+#[test]
+fn account_shortcuts_start_with_profile_security_devices_and_listening() {
+    use account_page::*;
+    assert_eq!(
+        [
+            PROFILE, SECURITY, DEVICES, LISTENING, INVITES, HISTORY, PRIVACY
+        ],
+        [0, 1, 2, 3, 4, 5, 6]
+    );
+}
+
+#[test]
+fn invalid_profile_prevents_retention_and_remote_updates_survive() {
+    let pages = lazy::Pages::<Apply>::new(ACCOUNT_NAMES.len());
+    let sent = Rc::new(Cell::new(0));
+    let observed = sent.clone();
+    pages.visit(account_page::HISTORY, || {
+        Box::new(move || {
+            observed.set(1);
+            true
+        })
+    });
+    pages.visit(account_page::PROFILE, || {
+        Box::new(|| profile_problem(&"a".repeat(MAX_DISPLAY_NAME + 1), "").is_none())
+    });
+    assert!(!pages.visited().all(|apply| apply()));
+    assert_eq!(sent.get(), 0);
+    let selected = Cell::new(1);
+    let keep = changes(|| selected.get());
+    let current = 2;
+    assert_eq!(keep().unwrap_or(current), current);
+    selected.set(3);
+    assert_eq!(keep(), Some(3));
+    assert_eq!(keep(), None);
+}

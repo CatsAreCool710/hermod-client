@@ -8,6 +8,7 @@
 //! warnings.
 
 mod lazy;
+pub(crate) mod mail;
 #[cfg(test)]
 mod tests;
 
@@ -49,6 +50,8 @@ const AVAILABILITIES: [Availability; 4] = [
 /// A dialog of pages: a tab for each category, Ctrl+Tab and
 /// Ctrl+Shift+Tab to move between them.
 struct Paged {
+    // Cross-links return to this parent instead of opening another copy.
+    parent: Option<Notebook>,
     dialog: Dialog,
     tabs: Notebook,
     pages: Vec<(ScrolledWindow, BoxSizer)>,
@@ -56,10 +59,35 @@ struct Paged {
     queries: lazy::Queries,
 }
 
+#[derive(Clone)]
+struct OpenPage {
+    dialog: Dialog,
+    tabs: Notebook,
+    apply: Rc<dyn Fn() -> bool>,
+}
+
+thread_local! {
+    static OPEN: RefCell<Vec<OpenPage>> = const { RefCell::new(Vec::new()) };
+}
+
+fn destination(id: i32) -> Option<(usize, &'static str)> {
+    match id {
+        crate::ID_ACCOUNT_KEEP => Some((account_page::HISTORY, "History on the server")),
+        crate::ID_ACCOUNT_LISTENING => Some((account_page::LISTENING, "Listening")),
+        crate::ID_SETTINGS_OUTPUT => Some((2, "Output")),
+        _ => None,
+    }
+}
+
 impl Paged {
     fn new(frame: &Frame, title: &str, names: &[&str]) -> Paged {
         // Pages can scroll when large text needs more than the work area.
-        let dialog = Dialog::builder(frame, title)
+        let parent = OPEN.with(|o| o.borrow().last().cloned());
+        let owner: &dyn WxWidget = match &parent {
+            Some(p) => &p.dialog,
+            None => frame,
+        };
+        let dialog = Dialog::builder(owner, title)
             .with_style(DialogStyle::DefaultDialogStyle | DialogStyle::ResizeBorder)
             .build();
         let gap = dialog.from_dip_int(GAP);
@@ -80,6 +108,7 @@ impl Paged {
         }
         outer.add(&tabs, 1, SizerFlag::Expand | SizerFlag::All, gap);
         Paged {
+            parent: parent.map(|p| p.tabs),
             dialog,
             tabs,
             pages,
@@ -176,26 +205,33 @@ impl Paged {
     /// its own dialog.
     fn command(&self, i: usize, label: &str, app: &Shared, id: i32) -> Button {
         let (panel, sizer) = self.page(i);
-        let b = Button::builder(panel)
-            .with_label(&crate::keys::text(label))
-            .build();
+        let back = self.parent.zip(destination(id));
+        let caption = match back {
+            Some((_, (_, name))) => format!("Apply and return to {name}"),
+            None => crate::keys::text(label).into_owned(),
+        };
+        let b = Button::builder(panel).with_label(&caption).build();
         sizer.add(&b, 0, SizerFlag::All, panel.from_dip_int(GAP));
         let app = app.clone();
-        b.on_click(move |_| action(&app, id));
+        b.on_click(move |_| {
+            if let Some((tabs, (page, _))) = back {
+                let current = OPEN.with(|o| o.borrow().last().cloned());
+                if let Some(window) = current
+                    && (window.apply)()
+                {
+                    window.dialog.end_modal(ID_OK);
+                    tabs.set_selection(page);
+                    tabs.set_focus();
+                }
+            } else {
+                action(&app, id);
+            }
+        });
         b
     }
 
-    /// Lays it out with OK, Cancel and Apply, runs it, and calls `apply`
-    /// on OK and on Apply; OK closes it only if `apply` says all was
-    /// taken. The tabs start with the focus.
-    /// It starts on page `start`.
-    fn run_at(self, start: usize, apply: impl Fn() -> bool + 'static) {
-        for (panel, _) in &self.pages {
-            panel.layout();
-        }
-        self.show(start, apply);
-    }
-
+    /// Validate and apply visited pages in tab order, regardless of
+    /// which page opened first.
     fn run_lazy(
         self,
         start: usize,
@@ -298,8 +334,16 @@ impl Paged {
         if start > 0 {
             self.tabs.set_selection(start);
         }
+        OPEN.with(|o| {
+            o.borrow_mut().push(OpenPage {
+                dialog: self.dialog,
+                tabs: self.tabs,
+                apply,
+            })
+        });
         self.tabs.set_focus();
         self.dialog.show_modal();
+        OPEN.with(|o| o.borrow_mut().pop());
         self.queries.close();
         self.dialog.destroy();
     }
@@ -313,12 +357,14 @@ fn tab_shortcut(code: i32, count: usize) -> Option<usize> {
 /// The Account dialog's pages, in order.
 pub(crate) mod account_page {
     pub(crate) const PROFILE: usize = 0;
-    pub(crate) const LISTENING: usize = 1;
-    pub(crate) const INVITES: usize = 2;
-    pub(crate) const HISTORY: usize = 3;
-    pub(crate) const PRIVACY: usize = 4;
-    pub(crate) const SECURITY: usize = 5;
-    pub(crate) const DEVICES: usize = 6;
+    pub(crate) const SECURITY: usize = 1;
+    pub(crate) const DEVICES: usize = 2;
+    pub(crate) const LISTENING: usize = 3;
+    pub(crate) const INVITES: usize = 4;
+    pub(crate) const HISTORY: usize = 5;
+    pub(crate) const PRIVACY: usize = 6;
+    pub(crate) const REPORTS: usize = 7;
+    pub(crate) const DELETE: usize = 8;
 }
 
 /// A **Keep on the server for** choice's labels and what each sets: the
@@ -350,46 +396,167 @@ pub(crate) fn account_dialog(app: &Shared) {
     account_dialog_at(app, account_page::PROFILE);
 }
 
-/// File, Account, opened on page `start` of [`account_page`].
+thread_local! {
+    static ACCOUNT: Cell<Option<Dialog>> = const { Cell::new(None) };
+}
+
+pub(crate) fn end_account() {
+    mail::close();
+    if let Some(dialog) = ACCOUNT.take() {
+        dialog.end_modal(ID_CANCEL);
+    }
+}
+
+const ACCOUNT_NAMES: [&str; 9] = [
+    "Profile",
+    "Sign-in and security",
+    "Devices and keys",
+    "Listening",
+    "Contacts and invites",
+    "History on the server",
+    "Privacy and blocking",
+    "Reports",
+    "Delete account",
+];
+
 pub(crate) fn account_dialog_at(app: &Shared, start: usize) {
-    let (frame, logged_in, name, status, auto_join, invites_from, web, unlinked) = {
-        let a = app.borrow();
-        (
-            a.w.frame,
-            a.logged_in(),
-            a.display_name.clone(),
-            a.status.clone(),
-            a.auto_join,
-            a.invites_from,
-            a.web,
-            a.unlinked,
-        )
-    };
-    let ((local, local_locked), local_domain) = {
-        let a = app.borrow();
-        (a.local_account, a.local_domain.clone())
-    };
-    if !logged_in {
+    if !app.borrow().logged_in() {
         app.borrow_mut().say("Log in first.");
         return;
     }
-    let paged = Paged::new(
-        &frame,
-        "Account",
-        &[
-            "Profile",
-            "Listening",
-            "Contacts and invites",
-            "History on the server",
-            "Privacy",
-            "Security",
-            "Devices and keys",
-        ],
+    let paged = Paged::new(&app.borrow().w.frame, "Account", &ACCOUNT_NAMES);
+    ACCOUNT.set(Some(paged.dialog));
+    let window = app.clone();
+    paged.run_lazy(
+        start,
+        move |paged, i| account_controls(paged, i, &window),
+        || true,
     );
+    ACCOUNT.set(None);
+    mail::close();
+    crate::account::close_controls(app);
+}
+
+fn account_controls(paged: &Paged, page: usize, app: &Shared) -> Apply {
+    let (panel, sizer) = paged.pages[page];
+    match page {
+        account_page::PROFILE => return profile_page(paged, app),
+        account_page::SECURITY => {
+            mail::security(app, panel, sizer);
+            paged.command(
+                account_page::SECURITY,
+                "Change pass&word...",
+                app,
+                crate::ID_CHANGE_PASSWORD,
+            );
+            if app.borrow().web {
+                paged.command(
+                    account_page::SECURITY,
+                    "Open my account &page",
+                    app,
+                    crate::ID_ACCOUNT_PAGE,
+                );
+            }
+
+            crate::account::security_controls(app, panel, sizer);
+        }
+        account_page::DEVICES => {
+            crate::account::devices_controls(app, panel, sizer);
+            paged.command(
+                account_page::DEVICES,
+                "&Link a device...",
+                app,
+                crate::ID_LINK_DEVICE,
+            );
+            paged.command(
+                account_page::DEVICES,
+                "Create a new &recovery key...",
+                app,
+                crate::ID_RECOVERY,
+            );
+            paged.command(
+                account_page::DEVICES,
+                "C&hange keys and unlink other devices...",
+                app,
+                crate::ID_CHANGE_KEYS,
+            );
+            // Only for a device not linked yet: a linked one changes its keys
+            // above instead, keeping the lists.
+            if app.borrow().unlinked {
+                paged.command(
+                    account_page::DEVICES,
+                    "&Start over with new keys...",
+                    app,
+                    crate::ID_START_OVER,
+                );
+            }
+        }
+        account_page::LISTENING => return listening_page(paged, app),
+        account_page::INVITES => return contacts_page(paged, app),
+        account_page::HISTORY => return retention_page(paged, app),
+        account_page::PRIVACY => return privacy_page(paged, app),
+        account_page::REPORTS => {
+            paged.text(
+                page,
+                "Reports you sent are kept by your server. Unsent drafts stay on this device.",
+            );
+            for (label, open) in [
+                (
+                    "Reports you &sent...",
+                    crate::staff::sent_reports_dialog as fn(&Shared),
+                ),
+                ("Report &drafts...", crate::staff::report_drafts_dialog),
+            ] {
+                let app = app.clone();
+                crate::account::button(&panel, &crate::account::button_row(&panel, &sizer), label)
+                    .on_click(move |_| open(&app));
+            }
+        }
+        account_page::DELETE => {
+            paged.text(page, "Review what happens to your channels before deleting this account. A pending deletion requested on the web can be canceled here.");
+            paged.command(
+                page,
+                "Review &deleting my account...",
+                app,
+                crate::ID_REVIEW_DELETION,
+            );
+            mail::deletion(app, panel, sizer);
+        }
+        _ => unreachable!(),
+    }
+    Box::new(|| true)
+}
+
+fn profile_problem(name: &str, message: &str) -> Option<(bool, String)> {
+    for (is_name, label, length, limit) in [
+        (true, "Display name", name.chars().count(), MAX_DISPLAY_NAME),
+        (
+            false,
+            "Status message",
+            message.chars().count(),
+            MAX_STATUS_MESSAGE,
+        ),
+    ] {
+        if length > limit {
+            return Some((
+                is_name,
+                format!("{label} has {length} characters. The limit is {limit}."),
+            ));
+        }
+    }
+    None
+}
+
+fn profile_page(paged: &Paged, app: &Shared) -> Apply {
+    let (name, status) = {
+        let a = app.borrow();
+        (a.display_name.clone(), a.status.clone())
+    };
     paged.text(account_page::PROFILE,
         "Your display name and status message are encrypted with your profile key, which only your contacts and the members of your conversations have: the server sees only your address.",
     );
     let display = paged.field(account_page::PROFILE, "&Display name", &name);
+    let name_error = paged.text(account_page::PROFILE, "");
     let status_names: Vec<&str> = AVAILABILITIES
         .iter()
         .map(|a| availability_name(*a))
@@ -402,9 +569,53 @@ pub(crate) fn account_dialog_at(app: &Shared, start: usize) {
     paged.text(account_page::PROFILE, INVISIBLE_HIDES);
     let message = paged.field(account_page::PROFILE, "Status &message", &status.message);
 
-    // Listening: how voice messages reach you, on every device. The
-    // read-state work puts Download voice messages here, with its
-    // On this device pair.
+    let status_error = paged.text(account_page::PROFILE, "");
+    let tabs = paged.tabs;
+    let panel = paged.pages[account_page::PROFILE].0;
+    let changed_name = changes(move || display.get_value().trim().to_owned());
+    let changed_words = changes(move || message.get_value().trim().to_owned());
+    let changed_status = changes(move || availability.get_selection());
+    let app = app.clone();
+    Box::new(move || {
+        // Apply walks the pages in tab order. Profile is the only free-text
+        // draft, so no other page can send a command before this validates.
+        name_error.set_label("");
+        status_error.set_label("");
+        if let Some((is_name, error)) =
+            profile_problem(display.get_value().trim(), message.get_value().trim())
+        {
+            tabs.set_selection(account_page::PROFILE);
+            let (field, label) = if is_name {
+                (display, name_error)
+            } else {
+                (message, status_error)
+            };
+            label.set_label(&error);
+            panel.layout();
+            field.set_focus();
+            crate::account::tell(&app, error, true);
+            return false;
+        }
+        let mut a = app.borrow_mut();
+        if let Some(name) = changed_name() {
+            a.display_name.clone_from(&name);
+            a.send(Command::SetDisplayName(name));
+        }
+        let wanted = Status {
+            availability: changed_status()
+                .flatten()
+                .and_then(|i| AVAILABILITIES.get(i as usize).copied())
+                .unwrap_or(a.status.availability),
+            message: changed_words().unwrap_or_else(|| a.status.message.clone()),
+        };
+        if wanted != a.status {
+            a.send(Command::SetStatus(wanted));
+        }
+        true
+    })
+}
+
+fn listening_page(paged: &Paged, app: &Shared) -> Apply {
     let play_missed_now = app.borrow().play_missed;
     let play_missed = paged.check(
         account_page::LISTENING,
@@ -415,18 +626,58 @@ pub(crate) fn account_dialog_at(app: &Shared, start: usize) {
         account_page::LISTENING,
         "When Hermod connects, the voice messages from contacts that you missed play one after another, oldest first. Talking or Stop playing ends that, and the rest stay missed. Voice messages in channels never play by themselves.",
     );
-    // This computer's own, kept in Settings, Output: a door to it.
-    let ahead_now = app.borrow().voice_ahead;
+
     paged.command(
         account_page::LISTENING,
-        &format!(
-            "Download missed voice messages &ahead, on this computer: {}. Change...",
-            if ahead_now { "on" } else { "off" }
-        ),
+        "Download missed voice messages &ahead on this device...",
         app,
         crate::ID_SETTINGS_OUTPUT,
     );
+    let (now, channels) = {
+        let a = app.borrow();
+        let channels = a
+            .all_items
+            .iter()
+            .flatten()
+            .filter_map(|i| match i {
+                Item::Channel(c) => {
+                    Some((c.name.clone(), hermod_core::commands::channel_spoken(c)))
+                }
+                _ => None,
+            })
+            .collect();
+        (a.listening.clone(), channels)
+    };
+    let back = paged.check(
+        account_page::LISTENING,
+        "&Talk back to the last channel heard",
+        now.talk_back,
+    );
+    let (panel, sizer) = paged.pages[account_page::LISTENING];
+    let scan = changes(crate::listening::controls(panel, sizer, &now, channels));
+    let play = changes(move || play_missed.get_value());
+    let back = changes(move || back.get_value());
+    let app = app.clone();
+    Box::new(move || {
+        let a = app.borrow();
+        if let Some(on) = play() {
+            a.send(Command::SetPlayMissed(on));
+        }
+        if let Some(on) = back() {
+            a.send(Command::Listen(engine::ListenAct::TalkBack(on)));
+        }
+        if let Some(act) = scan() {
+            a.send(Command::Listen(act));
+        }
+        true
+    })
+}
 
+fn contacts_page(paged: &Paged, app: &Shared) -> Apply {
+    let (auto_join, invites_from) = {
+        let a = app.borrow();
+        (a.auto_join, a.invites_from)
+    };
     let auto = paged.check(
         account_page::INVITES,
         "&Auto-join channels when a verified contact invites you",
@@ -470,76 +721,27 @@ pub(crate) fn account_dialog_at(app: &Shared, start: usize) {
         app,
         crate::ID_CONTACT_LINKS,
     );
-    paged.command(
-        account_page::INVITES,
-        "&Blocked people and servers...",
-        app,
-        crate::ID_BLOCKED,
-    );
 
-    paged.command(
-        account_page::SECURITY,
-        "Change pass&word...",
-        app,
-        crate::ID_CHANGE_PASSWORD,
-    );
-    paged.command(
-        account_page::SECURITY,
-        "Authenticator app, backup codes and pass&keys...",
-        app,
-        crate::ID_SECURITY,
-    );
-    if web {
-        paged.command(
-            account_page::SECURITY,
-            "Open my account &page",
-            app,
-            crate::ID_ACCOUNT_PAGE,
-        );
-    }
+    let auto = changes(move || auto.get_value());
+    let from = changes(move || from.get_selection());
+    let app = app.clone();
+    Box::new(move || {
+        let mut a = app.borrow_mut();
+        if let Some(on) = auto() {
+            a.send(Command::SetAutoJoin(on));
+        }
+        if let Some(value) = from()
+            .flatten()
+            .and_then(|i| InvitesFrom::ALL.get(i as usize).copied())
+        {
+            a.invites_from = value;
+            a.send(Command::SetInvitesFrom(value));
+        }
+        true
+    })
+}
 
-    paged.command(
-        account_page::SECURITY,
-        "Review &deleting my account...",
-        app,
-        crate::ID_REVIEW_DELETION,
-    );
-    paged.command(
-        account_page::SECURITY,
-        "&Cancel account deletion",
-        app,
-        crate::ID_CANCEL_DELETION,
-    );
-    paged.command(account_page::DEVICES, "De&vices...", app, crate::ID_DEVICES);
-    paged.command(
-        account_page::DEVICES,
-        "&Link a device...",
-        app,
-        crate::ID_LINK_DEVICE,
-    );
-    paged.command(
-        account_page::DEVICES,
-        "Create a new &recovery key...",
-        app,
-        crate::ID_RECOVERY,
-    );
-    paged.command(
-        account_page::DEVICES,
-        "C&hange keys and unlink other devices...",
-        app,
-        crate::ID_CHANGE_KEYS,
-    );
-    // Only for a device not linked yet: a linked one changes its keys
-    // above instead, keeping the lists.
-    if unlinked {
-        paged.command(
-            account_page::DEVICES,
-            "&Start over with new keys...",
-            app,
-            crate::ID_START_OVER,
-        );
-    }
-
+fn retention_page(paged: &Paged, app: &Shared) -> Apply {
     // The account's, on every device: it offers no more than the
     // server keeps.
     let (keep_now, keep_most) = app.borrow().keep;
@@ -560,6 +762,25 @@ pub(crate) fn account_dialog_at(app: &Shared, start: usize) {
         ),
     );
 
+    let keep = changes(move || keep.get_selection());
+    let app = app.clone();
+    Box::new(move || {
+        if let Some(wanted) = keep()
+            .flatten()
+            .and_then(|i| keep_values.get(i as usize).copied().flatten())
+            && wanted != app.borrow().keep.0
+        {
+            app.borrow().send(Command::SetKeep(wanted));
+        }
+        true
+    })
+}
+
+fn privacy_page(paged: &Paged, app: &Shared) -> Apply {
+    let ((local, local_locked), local_domain) = {
+        let a = app.borrow();
+        (a.local_account, a.local_domain.clone())
+    };
     // The account's, on every device.
     let receipts = paged.check(
         account_page::PRIVACY,
@@ -584,82 +805,29 @@ pub(crate) fn account_dialog_at(app: &Shared, start: usize) {
         &local_words(&local_domain, local, local_locked),
     );
 
+    paged.command(
+        account_page::PRIVACY,
+        "&Blocked people and servers...",
+        app,
+        crate::ID_BLOCKED,
+    );
+
+    let local_check = changes(move || local_check.get_value());
+    let receipts = changes(move || receipts.get_value());
     let app = app.clone();
-    paged.run_at(start, move || {
-        if play_missed.get_value() != app.borrow().play_missed {
-            app.borrow()
-                .send(Command::SetPlayMissed(play_missed.get_value()));
-        }
-        // The server answers on every device, and this app says it then.
-        if let Some(wanted) = keep
-            .get_selection()
-            .and_then(|i| keep_values.get(i as usize).copied().flatten())
-            .filter(|k| *k != app.borrow().keep.0)
+    Box::new(move || {
+        let a = app.borrow();
+        if let Some(on) = local_check()
+            && !a.local_account.1
+            && on != a.local_account.0
         {
-            app.borrow().send(Command::SetKeep(wanted));
+            a.send(Command::SetLocalAccount { on, review: None });
         }
-        let mut a = app.borrow_mut();
-        let name = display.get_value().trim().to_string();
-        if name.chars().count() > MAX_DISPLAY_NAME {
-            drop(a);
-            display.set_focus();
-            crate::account::tell(
-                &app,
-                format!("A display name is at most {MAX_DISPLAY_NAME} characters."),
-                true,
-            );
-            return false;
-        }
-        let words = message.get_value().trim().to_string();
-        if words.chars().count() > MAX_STATUS_MESSAGE {
-            drop(a);
-            message.set_focus();
-            crate::account::tell(
-                &app,
-                format!("A status message is at most {MAX_STATUS_MESSAGE} characters."),
-                true,
-            );
-            return false;
-        }
-        if name != a.display_name {
-            a.display_name = name.clone();
-            a.send(Command::SetDisplayName(name));
-        }
-        let wanted = Status {
-            availability: availability
-                .get_selection()
-                .and_then(|i| AVAILABILITIES.get(i as usize).copied())
-                .unwrap_or_default(),
-            message: words,
-        };
-        if wanted != a.status {
-            a.send(Command::SetStatus(wanted));
-        }
-        if auto.get_value() != a.auto_join {
-            a.send(Command::SetAutoJoin(auto.get_value()));
-        }
-        let wanted = from
-            .get_selection()
-            .and_then(|i| InvitesFrom::ALL.get(i as usize).copied())
-            .unwrap_or_default();
-        if wanted != a.invites_from {
-            a.invites_from = wanted;
-            a.send(Command::SetInvitesFrom(wanted));
-        }
-        // The engine names the channels this leaves and asks first, and
-        // the server has the last word: the box follows what it says.
-        let (local, locked) = a.local_account;
-        if !locked && local_check.get_value() != local {
-            a.send(Command::SetLocalAccount {
-                on: local_check.get_value(),
-                review: None,
-            });
-        }
-        if receipts.get_value() != a.read_receipts {
-            a.send(Command::SetReceipts(receipts.get_value()));
+        if let Some(on) = receipts() {
+            a.send(Command::SetReceipts(on));
         }
         true
-    });
+    })
 }
 
 /// What the Privacy page says under **Local to this server**: how the
@@ -981,13 +1149,9 @@ fn history_page(paged: &Paged, app: &Shared) -> Apply {
     paged.command(6, "C&lear all history...", app, crate::ID_CLEAR_ALL_HISTORY);
     // The account's: kept in Account, History on the server, and only
     // opened from here.
-    let keep_now = app.borrow().keep.0;
     paged.command(
         6,
-        &format!(
-            "&Keep on the server for, for your account: {}. Change...",
-            engine::keep_label(&keep_now)
-        ),
+        "Change &history on the server for your account...",
         app,
         crate::ID_ACCOUNT_KEEP,
     );
