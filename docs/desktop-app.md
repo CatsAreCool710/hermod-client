@@ -851,7 +851,11 @@ Every shortcut works from anywhere in the main window. **Help** >
   to start with. The app says "Reply mode on: talking goes to whoever
   talked last." or "Reply mode off: talking goes to the selected
   conversation."
-- **Select Echo test** (Ctrl+E): selects Echo.
+- **Select Echo test** (Ctrl+E): selects Echo. The server plays back
+  the voice packets you sent. Windows checks the microphone clock
+  before you talk and estimates capture times from regularly arriving
+  blocks if the device provides no timestamps. An empty recording
+  gives a warning and has no playback.
 - **Solo: hear only the selected contact** (Ctrl+Shift+O): while it is
   on, only that contact is heard and only their messages are read aloud;
   the rest count as missed. Choose it again to hear them all. Solo is for

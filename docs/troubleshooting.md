@@ -328,6 +328,14 @@ operators can change it.
 Their server did not answer. Check the domain for typing mistakes, then
 try again later.
 
+### "No audio was sent. Check your microphone and try again."
+
+The server gave you a turn, but the app sent no voice packets. With
+nothing to play back, Echo stays silent and a voice message cannot
+appear in history. Check the microphone selected under **Settings** >
+**Input**. In the desktop app, select Echo with Ctrl+E and hold the
+talk key through the permit tone while you speak.
+
 ### My headset disconnected while I was talking
 
 On Android, losing the microphone ends the turn. Check the microphone

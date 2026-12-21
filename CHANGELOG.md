@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Keep Windows microphone input when device timestamps use a different clock. Explain an empty recording after a voice turn or Echo test.
+
 - Make the contact, moderation and voice tests wait for device events. Check that a remote moderator receives a message delivered before the ban update exactly once.
 
 - Wait for numbered turns and messages, saved read marks and completed shutdown in the client tests. Verify Solo and Deafen against actual playback.

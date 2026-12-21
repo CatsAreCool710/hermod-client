@@ -9698,6 +9698,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if packet.is_empty() {
             if self.talk == Talk::Releasing {
                 let end = self.turn_end();
+                tracing::debug!(packets = self.seq, "finished sending voice");
+                if self.seq == 0 {
+                    self.echo_pending = false;
+                    self.say("No audio was sent. Check your microphone and try again.");
+                }
                 self.turn_over();
                 return end.into_iter().collect();
             }

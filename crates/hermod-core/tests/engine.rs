@@ -219,6 +219,62 @@ async fn echo_keeps_the_first_and_last_markers_of_a_delayed_turn() {
     }
 }
 
+/// An input stream can open successfully and then provide no usable
+/// samples. Finish that turn, explain the silence and allow another try.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_echo_turn_is_explained_and_the_next_one_plays() {
+    use hermod_core::audio::{MicPacket, PacketLength, Quality};
+    use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+    struct Input(UnboundedSender<MicPacket>, AtomicBool);
+    impl engine::Mic for Input {
+        fn begin_turn(&self, tag: u64, _: Quality, _: PacketLength) {
+            if self.1.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                self.0.send((tag, vec![1; 10])).unwrap();
+            }
+        }
+        fn end_turn(&self, tag: u64, flush: bool) {
+            if flush {
+                self.0.send((tag, Vec::new())).unwrap();
+            }
+        }
+    }
+    let server = start_server().await;
+    let (tx, rx) = unbounded_channel();
+    let speaker = FakeSpeaker::default();
+    let mut kim = Client::start_with_sound(
+        Login {
+            server: server.to_string(),
+            username: "Kim".into(),
+            secret: Secret::Password(PASSWORD.into()),
+            remember_as: None,
+            key_store: None,
+            keep_trying: false,
+        },
+        Input(tx.clone(), AtomicBool::new(false)),
+        (tx, rx),
+        speaker.clone(),
+    );
+    kim.wait_logged_in().await;
+    for expected in ["No audio was sent.", "Echo done"] {
+        kim.send(Command::TalkStart(echo()));
+        assert_eq!(kim.wait(is_talking).await, talking(true, &echo()));
+        kim.send(Command::TalkStop);
+        assert_eq!(kim.wait(is_talking).await, talking(false, &echo()));
+        kim.wait_say(expected).await;
+    }
+    assert_eq!(
+        speaker
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.starts_with("frame "))
+            .count(),
+        1
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn echo_round_trip() {
     let server = start_server().await;

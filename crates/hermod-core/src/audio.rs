@@ -421,6 +421,56 @@ impl CaptureWindow {
     }
 }
 
+/// WASAPI can give us packet times on a different clock from Stream::now,
+/// or no usable timestamps. Learn the offset while the gate is closed.
+/// Never move a delayed packet forward just because a press started.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct InputTimeline {
+    // Device time and estimated stream time of a block before the grant.
+    anchor: Option<(Duration, Duration)>,
+    previous: Option<(Duration, Duration)>,
+}
+
+#[cfg(any(windows, test))]
+impl InputTimeline {
+    fn first(
+        &mut self,
+        capture: Duration,
+        now: Duration,
+        span: Duration,
+        live: bool,
+    ) -> Option<Duration> {
+        let previous = self.previous.replace((capture, now));
+        if !capture.is_zero()
+            && now
+                .checked_sub(capture)
+                .is_some_and(|age| age <= MAX_CAPTURE_DRAIN)
+        {
+            self.anchor = None;
+            return Some(capture);
+        }
+
+        let estimate = now.checked_sub(span)?;
+        if !live {
+            self.anchor = Some((capture, estimate));
+            return Some(estimate);
+        }
+        let (device, stream) = self.anchor?;
+        let (last, arrival) = previous?;
+        if capture == last {
+            // With a stuck timestamp only regularly arriving blocks have
+            // a usable end time. Skip stalls and bursts of queued input.
+            let gap = now.checked_sub(arrival)?;
+            return (gap >= span / 2 && gap <= span * 2).then_some(estimate);
+        }
+        // Keep the device's own sample spacing, including when several
+        // callbacks run together. A late block can still straddle key-up.
+        let first = stream.checked_add(capture.checked_sub(device)?)?;
+        (capture > last && first <= now).then_some(first.min(estimate))
+    }
+}
+
 /// Bound a missing callback. There is no extra recording time: a late
 /// block still has to fall within the original release boundary.
 const MAX_CAPTURE_DRAIN: Duration = Duration::from_millis(250);
@@ -458,6 +508,8 @@ enum Chunk {
 struct TurnGate {
     /// The turn being sent, or 0 for none.
     active: AtomicU64,
+    #[cfg(windows)]
+    clock: std::sync::OnceLock<(Instant, Duration)>,
     #[cfg(any(target_os = "android", test))]
     preparing: std::sync::atomic::AtomicBool,
     #[cfg(any(target_os = "android", test))]
@@ -769,6 +821,15 @@ impl Capture {
             SampleFormat::U16 => build_input::<u16>(&device, config, channels, &gate, &chunks_tx),
             other => return Err(anyhow!("microphone sample format {other} is not supported")),
         }?;
+        // The callback cannot borrow its own stream. Sample the same
+        // monotonic clock used at grant and release before starting it.
+        #[cfg(windows)]
+        gate.clock
+            .set((
+                Instant::now(),
+                stream.now().duration_since(cpal::StreamInstant::ZERO),
+            ))
+            .unwrap();
         stream.play().context("starting microphone")?;
 
         Ok(Capture {
@@ -876,20 +937,32 @@ where
 {
     let gate = gate.clone();
     let chunks = chunks.clone();
+    #[cfg(windows)]
+    let (mut timeline, rate) = (InputTimeline::default(), config.sample_rate);
     let stream = device.build_input_stream(
         config,
         move |data: &[T], info: &cpal::InputCallbackInfo| {
             let turn = gate.current();
+            let first = info
+                .timestamp()
+                .capture
+                .duration_since(cpal::StreamInstant::ZERO);
+            // Track block timing when idle too, without reading samples.
+            #[cfg(windows)]
+            let Some(first) = gate.clock.get().and_then(|(start, base)| {
+                let now = *base + start.elapsed();
+                let span =
+                    Duration::from_secs_f64((data.len() / channels) as f64 / f64::from(rate));
+                timeline.first(first, now, span, turn != 0)
+            }) else {
+                return;
+            };
             if turn == 0 && !crate::audio_settings::vox_on() {
                 return;
             }
             let mono = MicBuf::filled(data.chunks(channels).map(|frame| {
                 frame.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / channels as f32
             }));
-            let first = info
-                .timestamp()
-                .capture
-                .duration_since(cpal::StreamInstant::ZERO);
             let _ = chunks.try_send(Chunk::Samples(turn, first, mono));
         },
         |err| {
@@ -1759,6 +1832,8 @@ fn encoder_thread(
     let mut window = CaptureWindow::default();
     let mut drain: Option<(Instant, Arc<TurnGate>)> = None;
     let mut complete = false;
+    let mut input_samples = 0_u64;
+    let mut kept_samples = 0_u64;
     loop {
         let chunk = if let Some((deadline, _)) = &drain {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -1783,6 +1858,8 @@ fn encoder_thread(
                 }
                 window = CaptureWindow::granted(start);
                 complete = false;
+                input_samples = 0;
+                kept_samples = 0;
                 // The turn before was not flushed: its end marker goes
                 // out now, so what came of it is not taken as this one's.
                 if sending && packets.send((turn, Vec::new())).is_err() {
@@ -1816,6 +1893,8 @@ fn encoder_thread(
                 }
                 let samples = if sending {
                     let (part, last) = window.samples(first, device_rate, &block);
+                    input_samples += block.len() as u64;
+                    kept_samples += part.len() as u64;
                     complete = last;
                     if part.is_empty() {
                         continue;
@@ -1913,6 +1992,12 @@ fn encoder_thread(
             }
             Chunk::Flush(ended) if ended != turn || !sending => {}
             Chunk::Flush(_) => {
+                tracing::debug!(
+                    input_samples,
+                    kept_samples,
+                    complete,
+                    "microphone turn finished"
+                );
                 if let Some((_, gate)) = drain.take() {
                     gate.close(turn);
                 }
@@ -3209,6 +3294,68 @@ mod tests {
         let mut out = Vec::new();
         d.drain(&mut out);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn windows_microphone_blocks_with_a_different_clock_still_reach_the_encoder() {
+        let ms = Duration::from_millis;
+        // The grant and release are on the stream clock, about an hour
+        // after startup. A driver can return an unrelated or missing time.
+        for offset in [Some(0), Some(3_600_000), Some(7_200_000), None] {
+            let mut times = InputTimeline::default();
+            let mut window = CaptureWindow::granted(ms(3_600_015));
+            let mut mic = MicEncoder::new(48_000);
+            let mut packets = Vec::new();
+            let mut heard = Vec::new();
+            let mut finished = false;
+            for block in 0..=12 {
+                let now = ms(3_600_000 + (block + 1) * 10);
+                let capture = offset.map_or(Duration::ZERO, |start| ms(start + block * 10));
+                let first = times.first(capture, now, ms(10), block != 0);
+                if block == 0 {
+                    continue; // the gate is still closed
+                }
+                if block == 11 {
+                    window.release(ms(3_600_115));
+                }
+                let data: Vec<_> = (0..480)
+                    .map(|i| (block * 480 + i) as f32 / 8192.0)
+                    .collect();
+                let Some(first) = first else { continue };
+                let (part, end) = window.samples(first, 48_000, &data);
+                heard.extend_from_slice(part);
+                packets.extend(mic.push(part));
+                if end {
+                    packets.extend(mic.flush());
+                    finished = true;
+                    break;
+                }
+            }
+            assert_eq!(heard.len(), 4800, "clock {offset:?}");
+            assert_eq!((heard[0], heard[4799]), (720.0 / 8192.0, 5519.0 / 8192.0));
+            assert!(finished);
+            assert!(packets.iter().any(|p| !p.is_empty()));
+        }
+    }
+
+    #[test]
+    fn a_stall_cannot_relabel_queued_microphone_input_as_a_new_press() {
+        let ms = Duration::from_millis;
+        let mut times = InputTimeline::default();
+        let span = ms(10);
+        // An ordinary clock and a single delayed callback.
+        assert_eq!(times.first(ms(990), ms(1000), span, false), Some(ms(990)));
+        assert_eq!(times.first(ms(1000), ms(1080), span, true), Some(ms(1000)));
+        assert_eq!(times.first(ms(1010), ms(1310), span, true), None);
+        // The clock has a fixed offset. Delivery is late and bunched up.
+        assert_eq!(times.first(ms(10), ms(2010), span, false), Some(ms(2000)));
+        assert_eq!(times.first(ms(20), ms(2090), span, true), Some(ms(2010)));
+        assert_eq!(times.first(ms(30), ms(2090), span, true), Some(ms(2020)));
+        // Without timestamps, a stall or rapid backlog cannot date a block.
+        times.first(ms(0), ms(3000), span, false);
+        assert_eq!(times.first(ms(0), ms(3100), span, true), None);
+        assert_eq!(times.first(ms(0), ms(3101), span, true), None);
+        assert_eq!(times.first(ms(0), ms(3111), span, true), Some(ms(3101)));
     }
 
     #[test]
