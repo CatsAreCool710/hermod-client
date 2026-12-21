@@ -7,7 +7,7 @@ use hermod_core::engine::{
 use hermod_proto::TicketInfo;
 use wxdragon::prelude::*;
 
-use crate::account::{button, button_row, cancel_button, field, finish};
+use crate::account::{button, button_row, cancel_button, finish, ordinary_field as field};
 use crate::new_channel::choice;
 
 /// What a choice dialog offers, with the one a new link starts on.

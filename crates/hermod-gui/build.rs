@@ -1,5 +1,5 @@
 //! Platform fix-ups for the desktop app's build:
-//! - On Windows, puts the screen reader helper DLLs next to the executable,
+//! - On Windows, enables Common Controls v6 and puts the screen reader helper DLLs next to the executable,
 //!   where Tolk looks for them at run time.
 //! - On Linux, links SDL3 when it is installed: wxWidgets 3.3 builds its
 //!   sound support against SDL3 if it finds it, but wxdragon-sys only adds
@@ -10,7 +10,18 @@ use std::path::{Path, PathBuf};
 fn main() {
     println!("cargo:rerun-if-changed=windows");
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
-        Ok("windows") => copy_screen_reader_dlls(),
+        Ok("windows") => {
+            // Single-line EDIT relies on Windows for Ctrl+A. Keep existing DPI,
+            // code page and compatibility settings by requesting only v6.
+            let controls = embed_manifest::manifest::AssemblyIdentity::new(
+                "Microsoft.Windows.Common-Controls",
+                [6, 0, 0, 0],
+                0x6595_b641_44cc_f1df,
+            );
+            embed_manifest::embed_manifest(embed_manifest::empty_manifest().dependency(controls))
+                .expect("embed the Windows Common Controls manifest");
+            copy_screen_reader_dlls();
+        }
         Ok("linux") => {
             // Only the link flags are wanted; a missing SDL3 is fine.
             let _ = pkg_config::Config::new().probe("sdl3");

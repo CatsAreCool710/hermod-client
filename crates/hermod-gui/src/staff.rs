@@ -93,6 +93,7 @@ pub(crate) fn accounts_dialog(app: &Shared, frame: &Frame, accounts: Vec<Account
     };
     redraw();
     filter.on_text_changed(move |_| redraw());
+    crate::editing::ordinary(filter);
     list.on_selection_changed(move |_| update());
     let app = app.clone();
     act.on_click(move |_| {
@@ -209,7 +210,23 @@ fn account_filter_keeps_original_row_indices() {
     assert!(matches(&names, "no match").is_empty());
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Identity {
+    Name,
+    Address,
+}
+
+impl Identity {
+    fn label(self, address: &str, account: &str) -> String {
+        match self {
+            Self::Name => engine::person_for(address, account).to_owned(),
+            Self::Address => address.to_owned(),
+        }
+    }
+}
+
 struct People {
+    identity: Identity,
     channel: String,
     list: ListBox,
     names: Vec<String>,
@@ -251,7 +268,12 @@ pub(crate) fn offer_members(
             .chain(away.iter().cloned())
             .chain(elsewhere.iter().cloned());
         view.names = unique_names(people, me);
-        fill(&view.list, &view.names, "No other members listed");
+        let labels: Vec<_> = view
+            .names
+            .iter()
+            .map(|name| view.identity.label(name, me))
+            .collect();
+        fill(&view.list, &labels, "No other members listed");
         true
     })
 }
@@ -264,6 +286,7 @@ pub(crate) fn pick_person(
     channel: Option<&str>,
     question: &str,
     title: &str,
+    identity: Identity,
 ) -> Option<String> {
     let dialog = Dialog::builder(parent, title).build();
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
@@ -278,10 +301,10 @@ pub(crate) fn pick_person(
         },
         200,
     );
-    let other = crate::account::field(
+    let other = crate::account::ordinary_field(
         &dialog,
         &sizer,
-        "Or type a &name or address instead",
+        "&Name, like kim, or kim@example.org for another server",
         TextCtrlStyle::empty(),
     );
     let status = text(&dialog, &sizer, "");
@@ -297,15 +320,20 @@ pub(crate) fn pick_person(
             a.all_items[crate::CONTACTS]
                 .iter()
                 .filter_map(|item| match item {
-                    Item::Contact(c) => Some(c.name.clone()),
+                    Item::Contact(c) => Some(c.address.clone()),
                     _ => None,
                 }),
             &a.address,
         )
     };
+    let account = app.borrow().address.clone();
+    let labels: Vec<_> = names
+        .iter()
+        .map(|name| identity.label(name, &account))
+        .collect();
     fill(
         &list,
-        &names,
+        &labels,
         if channel.is_some() {
             "Reading members..."
         } else {
@@ -314,6 +342,7 @@ pub(crate) fn pick_person(
     );
     PEOPLE.with(|current| {
         current.replace(Some(People {
+            identity,
             channel: channel.unwrap_or_default().into(),
             list,
             names,
@@ -337,13 +366,17 @@ pub(crate) fn pick_person(
                     .cloned()
             })
         } else {
-            Some(typed.trim().to_string())
+            let typed = typed.trim();
+            Some(match engine::domain_of(&account) {
+                Some(home) if !typed.starts_with('@') => full_address(typed, &home),
+                _ => typed.to_string(),
+            })
         };
         if let Some(name) = chosen {
             result.replace(Some(name));
             dialog.end_modal(ID_OK);
         } else {
-            status.set_label("Select a person or type an address.");
+            status.set_label("Select a person or type a name.");
             other.set_focus();
         }
     });
@@ -353,6 +386,21 @@ pub(crate) fn pick_person(
     PEOPLE.with(|current| current.replace(None));
     dialog.destroy();
     answer.take()
+}
+
+#[cfg(test)]
+#[test]
+fn picker_shows_the_full_identity_for_reports_and_key_changes() {
+    let me = "sam@example.org";
+    assert_eq!(Identity::Name.label("Kim@example.org", me), "Kim");
+    assert_eq!(
+        Identity::Address.label("Kim@example.org", me),
+        "Kim@example.org"
+    );
+    assert_eq!(
+        Identity::Name.label("Kim@example.net", me),
+        "Kim@example.net"
+    );
 }
 
 #[cfg(test)]
@@ -1150,8 +1198,8 @@ pub(crate) fn report_person(app: &Shared, who: &str, conversation: Option<Target
             };
             let other = engine::report_server(&a.address, who, conversation.as_ref());
             Some(ReportDraft::new(
-                ReportWho::Person(who.to_string()),
-                hermod_proto::split_address(who).0.to_string(),
+                ReportWho::Person(address.clone()),
+                address.clone(),
                 // Items come from a conversation; without any, the
                 // report names none.
                 conversation.filter(|_| !listed.is_empty()),
@@ -1195,7 +1243,7 @@ pub(crate) fn report_item(app: &Shared, item: &HistoryItem, conversation: Target
         let other = engine::report_server(&a.address, &item.from, Some(&conversation));
         ReportDraft::new(
             ReportWho::Person(item.from.clone()),
-            item.name.clone(),
+            full_address(&item.from, &own),
             Some(conversation),
             listed,
             is_contact(&a.items, &item.from, &own),
@@ -1242,8 +1290,9 @@ pub(crate) fn report_from_selection(app: &Shared) {
                 app,
                 &frame,
                 Some(&c.name),
-                &format!("Who in {} to report? Their name, or name@server.", c.name),
+                &format!("Who in {} to report?", c.name),
                 "Report",
+                Identity::Address,
             ) else {
                 return;
             };
@@ -1447,6 +1496,7 @@ pub(crate) fn report_dialog(app: &Shared, mut draft: ReportDraft) {
         TextCtrlStyle::empty(),
     );
     note.change_value(&draft.note);
+    crate::editing::ordinary(note);
     let passing = draft.other.clone().map(|other| {
         let pass = CheckBox::builder(&dialog)
             .with_label(&format!("&Let {own} pass this on to {other}'s Admins"))
@@ -2189,8 +2239,9 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
                 &app,
                 &dialog,
                 Some(&channel),
-                &format!("Who to add to the staff of {channel}? Their name, or name@server."),
+                &format!("Who to add to the staff of {channel}?"),
                 "Add to staff",
+                Identity::Name,
             ) else {
                 return;
             };

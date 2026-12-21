@@ -549,11 +549,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // Members who disconnected the channel do not hear it: named
         // apart, and not counted.
         let away = self.away_now(&id);
+        // Pickers use these entries for commands, too. A display name
+        // can belong to several accounts and is never a routing address.
         let mut disconnected: Vec<String> = self
             .listeners(&id)
             .iter()
             .filter(|l| away.contains(&l.address))
-            .map(|l| self.display(&l.address))
+            .map(|l| self.full_address(&l.address))
             .collect();
         disconnected.sort();
         // So are members who are in it now and play another channel on
@@ -563,7 +565,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .listeners(&id)
             .iter()
             .filter(|l| !away.contains(&l.address) && quiet.contains(&l.address))
-            .map(|l| self.display(&l.address))
+            .map(|l| self.full_address(&l.address))
             .collect();
         elsewhere.sort();
         let hearers = self

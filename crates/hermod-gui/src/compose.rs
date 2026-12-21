@@ -11,6 +11,7 @@ pub fn pick(parent: &dyn WxWidget) -> Option<String> {
         "Emoji",
     )
     .build();
+    crate::editing::prompt(&ask);
     if ask.show_modal() != ID_OK {
         return None;
     }

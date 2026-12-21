@@ -3229,7 +3229,7 @@ async fn contacts_become_mutual_and_presence_is_announced() {
 
     // Before Sam adds Kim back, there is no talking to him.
     kim.send(Command::AddContact("Sam@example.org".into()));
-    sam.wait_say("kim@example.org wants to add you as a contact")
+    sam.wait_say("kim wants to add you as a contact. Answer it under Invites and requests, or with contact requests.")
         .await;
     kim.wait(|e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Sam" && !c.mutual)))
         .await;
@@ -3274,7 +3274,8 @@ async fn contact_requests_are_accepted_or_declined() {
     sam.wait(|e| matches!(e, Event::ContactRequests { waiting } if waiting.len() == 1))
         .await;
     sam.send(Command::DeclineContact("bo@example.org".into()));
-    sam.wait_say("Declined bo@example.org").await;
+    sam.wait_say("Declined bo. They are not told, and stay out of your contacts.")
+        .await;
     sam.wait(|e| matches!(e, Event::Lists { contacts, .. } if !contacts.iter().any(|c| c.name.eq_ignore_ascii_case("bo"))))
         .await;
     sam.wait(|e| matches!(e, Event::ContactRequests { waiting } if waiting.is_empty()))
@@ -3772,7 +3773,7 @@ async fn changing_keys_shuts_out_other_devices_and_keeps_the_lists() {
             .any(|s| s.contains("Secured(Contact"))
     );
     laptop.send(Command::AddContact("Sam".into()));
-    sam.wait_say("kim@example.org wants to add you as a contact")
+    sam.wait_say("kim wants to add you as a contact. Answer it under Invites and requests, or with contact requests.")
         .await;
     sam.send(Command::AddContact("Kim".into()));
     // Each hears the other only once the other's device checks out
@@ -6824,7 +6825,7 @@ async fn a_phone_renews_watches_and_removes_them_after_reconnect() {
     let mut bo = Client::logged_in(&server, "Bo").await;
     let before = hub.push_counts()[2];
     kim.send(Command::AddContact("Bo".into()));
-    bo.wait_say("kim@example.org wants to add you as a contact")
+    bo.wait_say("kim wants to add you as a contact. Answer it under Invites and requests, or with contact requests.")
         .await;
     bo.send(Command::AddContact("Kim".into()));
     kim.wait_lists(|_, contacts| {
@@ -7821,7 +7822,7 @@ async fn an_invitation_carries_a_ticket_for_one_and_members_invite_unless_the_ru
     let mut bo = Client::logged_in(&server, "Bo").await;
     befriend(&mut kim, &mut sam).await;
     sam.send(Command::AddContact("Bo@example.org".into()));
-    bo.wait_say("sam@example.org wants to add you as a contact")
+    bo.wait_say("sam wants to add you as a contact. Answer it under Invites and requests, or with contact requests.")
         .await;
     bo.send(Command::AddContact("Sam".into()));
     sam.wait(|e| matches!(e, Event::Lists { contacts, .. } if contacts.iter().any(|c| c.name == "Bo" && c.mutual && c.online)))

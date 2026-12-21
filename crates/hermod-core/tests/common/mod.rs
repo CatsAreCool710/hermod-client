@@ -996,7 +996,7 @@ pub async fn share_channel(kim: &mut Client, sam: &mut Client, channel: &str) ->
 /// encryption set up.
 pub async fn befriend(kim: &mut Client, sam: &mut Client) {
     kim.send(Command::AddContact("Sam@example.org".into()));
-    sam.wait_say("kim@example.org wants to add you as a contact")
+    sam.wait_say("kim wants to add you as a contact. Answer it under Invites and requests, or with contact requests.")
         .await;
     sam.send(Command::AddContact("Kim".into()));
     // Mutual, and each sees the other there: a device says it is there
@@ -1012,7 +1012,7 @@ pub async fn befriend(kim: &mut Client, sam: &mut Client) {
 /// encryption set up, as [`befriend`] does for Kim and Sam.
 pub async fn befriend_bo(bo: &mut Client, sam: &mut Client) {
     bo.send(Command::AddContact("Sam@example.org".into()));
-    sam.wait_say("bo@example.org wants to add you as a contact")
+    sam.wait_say("bo wants to add you as a contact. Answer it under Invites and requests, or with contact requests.")
         .await;
     sam.send(Command::AddContact("Bo".into()));
     bo.wait_lists(|_, contacts| {

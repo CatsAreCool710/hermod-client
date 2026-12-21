@@ -29,6 +29,7 @@ mod account;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod autostart;
 mod compose;
+mod editing;
 mod global_key;
 mod invite_links;
 mod keys;
@@ -778,6 +779,14 @@ type Shared = Rc<RefCell<App>>;
 /// the window then quits rather than hiding it.
 static SYSTEM_QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+fn window_title(address: &str, server_name: Option<&str>) -> String {
+    let (user, domain) = hermod_proto::split_address(address);
+    match server_name.filter(|s| !s.trim().is_empty()).or(domain) {
+        Some(server) => format!("Hermod - {user} on {server}"),
+        None => format!("Hermod - {user}"),
+    }
+}
+
 impl App {
     fn say(&mut self, text: &str) {
         let text = keys::text(text);
@@ -967,10 +976,7 @@ impl App {
     /// The window's title while logged in: the account, and the server's
     /// name if it has one.
     fn title(&self) -> String {
-        match &self.server_name {
-            Some(name) => format!("Hermod - {} on {name}", self.address),
-            None => format!("Hermod - {}", self.address),
-        }
+        window_title(&self.address, self.server_name.as_deref())
     }
 
     fn logged_in(&self) -> bool {
@@ -1125,7 +1131,11 @@ impl App {
             })
             .collect();
         self.requests = sections::requests(&self.contact_requests, &self.invitations, &channels);
-        let mut rows: Vec<String> = self.requests.iter().map(Request::label).collect();
+        let mut rows: Vec<String> = self
+            .requests
+            .iter()
+            .map(|r| r.label_for(&self.address))
+            .collect();
         if rows.is_empty() {
             rows.push(Section::Requests.empty_words().to_string());
         }
@@ -2469,7 +2479,7 @@ impl App {
 
     /// A row's label, with what waits in the conversation.
     fn row_label(&self, item: &Item) -> String {
-        let mut label = item.label();
+        let mut label = item.label_for(&self.address);
         let target = item.target();
         if let Some(n) = self.unread.get(&target).filter(|n| **n > 0) {
             label.push_str(&format!(", {n} unread"));
@@ -2992,9 +3002,27 @@ fn staff_greeting(role: ServerRole) -> &'static str {
 
 /// Asks for a line of text. Returns `None` if cancelled.
 fn ask_with(parent: &dyn WxWidget, question: &str, title: &str, value: &str) -> Option<String> {
+    prompt(parent, question, title, value, true)
+}
+
+// Link, code and recovery prompts use only the native control.
+fn private_prompt(parent: &dyn WxWidget, question: &str, title: &str) -> Option<String> {
+    prompt(parent, question, title, "", false).filter(|v| !v.is_empty())
+}
+
+fn prompt(
+    parent: &dyn WxWidget,
+    question: &str,
+    title: &str,
+    value: &str,
+    undo: bool,
+) -> Option<String> {
     let dialog = TextEntryDialog::builder(parent, question, title)
         .with_default_value(value)
         .build();
+    if undo {
+        editing::prompt(&dialog);
+    }
     if dialog.show_modal() != ID_OK {
         return None;
     }
@@ -3347,11 +3375,15 @@ fn action(app: &Shared, id: i32) {
                 app.borrow_mut().say("Select a channel first.");
                 return;
             };
-            let question = format!(
-                "Who to invite to {}? A contact's name, or name@server.",
-                c.name
-            );
-            if let Some(who) = staff::pick_person(app, &frame, None, &question, "Invite") {
+            let question = format!("Who to invite to {}?", c.name);
+            if let Some(who) = staff::pick_person(
+                app,
+                &frame,
+                None,
+                &question,
+                "Invite",
+                staff::Identity::Name,
+            ) {
                 app.borrow().send(Command::InviteToChannel {
                     channel: c.name,
                     who,
@@ -3359,8 +3391,8 @@ fn action(app: &Shared, id: i32) {
             }
         }
         ID_ADD_CHANNEL => {
-            let question = "Name or link of the channel to join. For one on another server, type its address, such as #General@example.org:";
-            if let Some(text) = ask(&frame, question, "Join channel") {
+            let question = "Channel name, like General, or #General@example.org for another server. You can also paste a link.";
+            if let Some(text) = private_prompt(&frame, question, "Join channel") {
                 if account::pasted_link(&text) {
                     account::open_link(app, &text, false);
                 } else if text.trim().to_lowercase().starts_with("hermod:") {
@@ -3440,7 +3472,12 @@ fn action(app: &Shared, id: i32) {
             }
             let mut labels: Vec<String> = requests
                 .iter()
-                .map(|r| format!("{}: wants to add you as a contact", r.who()))
+                .map(|r| {
+                    format!(
+                        "{}: wants to add you as a contact",
+                        r.who_for(&app.borrow().address)
+                    )
+                })
                 .collect();
             labels.extend(waiting.iter().map(engine::invitation_text));
             let Some(n) = choose(
@@ -3476,7 +3513,7 @@ fn action(app: &Shared, id: i32) {
                 return;
             };
             if n == 0 {
-                let question = "Block whom? Type an address, as in kim@example.net, or @ and a server's domain, as in @example.net, for everyone on that server: what they say or write in channels is then not played, shown or kept either. They are not told:";
+                let question = "Block whom? Type a name, like kim, or kim@example.net for another server. Use @example.net for everyone on that server. What they say or write in channels is then not played, shown or kept either. They are not told:";
                 if let Some(text) = ask(&frame, question, "Block") {
                     let who = match text.trim().strip_prefix('@') {
                         Some(domain) => BlockTarget::Domain(domain.trim().to_string()),
@@ -3532,7 +3569,7 @@ fn action(app: &Shared, id: i32) {
         ID_ADD_CONTACT => {
             if let Some(name) = ask(
                 &frame,
-                "Name or address of the person to add, as in kim or kim@example.org:",
+                "Name, like kim, or kim@example.org for another server",
                 "Add contact",
             ) {
                 if account::pasted_link(&name) {
@@ -3579,7 +3616,7 @@ fn action(app: &Shared, id: i32) {
             match selected {
                 Some(Item::Channel(c)) => app.borrow().send(Command::Who(c.name)),
                 Some(Item::Contact(c)) => {
-                    let text = Item::Contact(c).label();
+                    let text = Item::Contact(c).label_for(&app.borrow().address);
                     app.borrow_mut().say(&text);
                 }
                 None => app.borrow_mut().say("Nothing is selected."),
@@ -3729,7 +3766,7 @@ fn action(app: &Shared, id: i32) {
                 return;
             }
             let question = "On the new device, log in to your account. It shows an 8-digit code. Type that code here:";
-            if let Some(code) = ask(&frame, question, "Link a device") {
+            if let Some(code) = private_prompt(&frame, question, "Link a device") {
                 app.borrow().send(Command::LinkDevice(code));
             }
         }
@@ -4316,7 +4353,12 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         if id == ID_CH_UNBAN {
             ask(frame, question, title)
         } else {
-            staff::pick_person(app, frame, Some(&channel), question, title)
+            let identity = if id == ID_CH_KICK_KEY {
+                staff::Identity::Address
+            } else {
+                staff::Identity::Name
+            };
+            staff::pick_person(app, frame, Some(&channel), question, title, identity)
         }
     };
     if id == ID_CH_NEWCOMERS {
@@ -4368,7 +4410,7 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             }
         }),
         ID_CH_KICK => person(
-            &format!("Who to kick from {channel}? Their name, or name@server. They can rejoin."),
+            &format!("Who to kick from {channel}? They can rejoin."),
             "Kick",
         )
         .map(Moderate::Kick),
@@ -4376,7 +4418,7 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         // keys.
         ID_CH_KICK_KEY => person(
             &format!(
-                "Who to kick from {channel} with a change of its key? Their name, or name@server."
+                "Who to kick from {channel} with a change of its key?"
             ),
             "Kick and change key",
         )
@@ -4390,7 +4432,7 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         .map(Moderate::KickRekey),
         ID_CH_BAN => person(
             &format!(
-                "Who to ban from {channel}? Their name, or name@server. For everyone on a server, an at sign and its domain, like @example.org."
+                "Who to ban from {channel}? For everyone on a server, an at sign and its domain, like @example.org."
             ),
             "Ban",
         )
@@ -4398,7 +4440,7 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         ID_CH_UNBAN => {
             person(
                 &format!(
-                    "Who to unban from {channel}? Their name, or name@server. For a server, an at sign and its domain."
+                    "Who to unban from {channel}? Type a name, like kim, or kim@example.org for another server. Use @example.org for the whole server."
                 ),
                 "Unban",
             )
@@ -4406,21 +4448,21 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         }
         ID_CH_LISTENER => person(
             &format!(
-                "Who to make a Listener in {channel}? Their name, or name@server. They hear and read there, and cannot talk, write or react."
+                "Who to make a Listener in {channel}? They hear and read there, and cannot talk, write or react."
             ),
             "Make someone a Listener",
         )
         .map(|who| Moderate::Listener(who, true)),
         ID_CH_UNLISTENER => person(
             &format!(
-                "Which Listener to make a full member of {channel} again? Their name, or name@server. They can talk, write and react there."
+                "Which Listener to make a full member of {channel} again? They can talk, write and react there."
             ),
             "Make a Listener a full member",
         )
         .map(|who| Moderate::Listener(who, false)),
         ID_CH_KEEP_GUEST => person(
             &format!(
-                "Which guest to make a member of {channel}? Their name, or name@server. Their guest pass no longer ends."
+                "Which guest to make a member of {channel}? Their guest pass no longer ends."
             ),
             "Make a guest a member",
         )
@@ -5001,7 +5043,7 @@ Or restore your account's keys with your recovery key, or start over with new ke
     dialog.set_yes_no_labels("&Restore with recovery key", "&Start over");
     match dialog.show_modal() {
         ID_YES => {
-            let Some(key) = ask(
+            let Some(key) = private_prompt(
                 &frame,
                 "Type your recovery key: the twelve words, in order, with spaces between them.",
                 "Restore with recovery key",
@@ -5089,24 +5131,26 @@ fn crash_dialog(app: &Shared) {
 fn safety_words_dialog(app: &Shared, contact: &str, words: &[hermod_core::engine::SafetyRow]) {
     let frame = app.borrow().w.frame;
     let changed = app.borrow().keys_changed.iter().any(|c| c == contact);
+    let own = engine::domain_of(&app.borrow().address).unwrap_or_default();
+    let address = staff::full_address(contact, &own);
     // Two rows, one for each account, the same and in the same order on
     // both sides.
     let rows: Vec<String> = words.iter().map(|row| row.line()).collect();
     app.borrow_mut().say(&format!(
-        "Safety words with {contact}, in two rows. {}.",
+        "Safety words with {address}, in two rows. {}.",
         rows.join(". ")
     ));
     let words = rows.join("\n\n");
     let question = if changed {
         format!(
-            "{contact}'s keys changed. Read both rows of words to {contact}, in person or by phone, and have them read theirs. You both see the same two rows, in the same order:\n\n{words}\n\nDo they match? Yes accepts the new keys and marks {contact} verified."
+            "{address}'s keys changed. Read both rows of words to {address}, in person or by phone, and have them read theirs. You both see the same two rows, in the same order:\n\n{words}\n\nDo they match? Yes accepts the new keys and marks {address} verified."
         )
     } else {
         format!(
-            "Read both rows of words to {contact}, in person or by phone, and have them read theirs. You both see the same two rows, in the same order:\n\n{words}\n\nDo they match? Yes marks {contact} verified."
+            "Read both rows of words to {address}, in person or by phone, and have them read theirs. You both see the same two rows, in the same order:\n\n{words}\n\nDo they match? Yes marks {address} verified."
         )
     };
-    let matched = confirm(&frame, &question, &format!("Verify {contact}"));
+    let matched = confirm(&frame, &question, &format!("Verify {address}"));
     let a = app.borrow();
     if matched {
         if changed {
@@ -5119,7 +5163,7 @@ fn safety_words_dialog(app: &Shared, contact: &str, words: &[hermod_core::engine
         a.send(Command::SetVerified(contact.to_string(), false));
         drop(a);
         app.borrow_mut().say(&format!(
-            "The words did not match, so {contact} is not verified. If you expected them to match, someone may be listening in between."
+            "The words did not match, so {address} is not verified. If you expected them to match, someone may be listening in between."
         ));
     }
 }
@@ -6860,6 +6904,7 @@ fn main() {
             |p| TextCtrl::builder(p).with_size(field_width).build(),
             0,
         );
+        editing::ordinary(server);
         server.set_value(&config.read_string("server", ""));
         let remember = CheckBox::builder(&login_page)
             .with_label("Stay logged in on this compute&r")
@@ -7004,6 +7049,7 @@ fn main() {
         let message = TextCtrl::builder(&main_page)
             .with_style(TextCtrlStyle::ProcessEnter)
             .build();
+        editing::ordinary(message);
         message_row.add(&message, 1, SizerFlag::Expand | SizerFlag::All, gap / 2);
         let message_button = |label: &str, id: i32| {
             let b = Button::builder(&main_page).with_label(label).build();
@@ -7530,8 +7576,7 @@ fn main() {
                 }
                 // A talk key that types a character types it in the
                 // message field.
-                let typing =
-                    a.w.message.has_focus() && code.is_some_and(|c| (0x20..0x7f).contains(&c));
+                let typing = a.w.message.has_focus() && code.is_some_and(talk_key::edits_text);
                 if code == Some(a.talk_key)
                     && !key.control_down()
                     && !key.alt_down()
@@ -7758,6 +7803,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_title_names_the_server_once() {
+        assert_eq!(
+            window_title("kim@example.org", Some("Example Server")),
+            "Hermod - kim on Example Server"
+        );
+        for name in [None, Some("   ")] {
+            assert_eq!(
+                window_title("kim@example.org", name),
+                "Hermod - kim on example.org"
+            );
+        }
+    }
 
     #[test]
     fn only_channel_admins_and_owners_can_edit_the_welcome() {

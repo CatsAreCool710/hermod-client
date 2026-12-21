@@ -96,7 +96,8 @@ async fn people_on_two_servers_add_each_other() {
 
     // Kim on Sam's own server is someone else.
     sam.send(Command::AddContact("Kim".into()));
-    sam.wait_say(&format!("Added Kim@{ORG}.")).await;
+    sam.wait_say("Added Kim. You can talk once they accept your contact request.")
+        .await;
     let (_, contacts) = sam
         .wait_lists(|_, contacts| contacts.iter().any(|c| c.name == "Kim"))
         .await;
@@ -251,7 +252,9 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
     let mut local_bo = Client::logged_in(&servers[1], "Bo").await;
     let processed = local.next_inbox_ack("Kim");
     local_bo.send(Command::AddContact("Kim".into()));
-    local_bo.wait_say(&format!("Added Kim@{NET}.")).await;
+    local_bo
+        .wait_say("Added Kim. You can talk once they accept your contact request.")
+        .await;
     tokio::time::timeout(WAIT, processed)
         .await
         .expect("Kim did not acknowledge Bo's request")
@@ -3046,7 +3049,7 @@ async fn a_contact_link_gets_a_request_past_what_the_account_takes() {
     link(&kim, Some(3600), Some(5));
     let (second, _) = made(&mut kim).await;
     near.send(Command::AddContactLink(second.clone()));
-    kim.wait_say(&format!("sam@{NET} wants to add you as a contact"))
+    kim.wait_say("sam wants to add you as a contact. Answer it under Invites and requests, or with contact requests.")
         .await;
     bo.send(Command::AddContactLink(second.clone()));
     kim.wait_say(&format!("bo@{ORG} wants to add you as a contact"))

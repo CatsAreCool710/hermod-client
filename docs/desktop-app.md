@@ -172,8 +172,19 @@ buttons under it, and **Activity**. F6 moves from the sections to the
 list, from the list to the history, and from the history or the message
 field to the sections again. Shift+F6 goes the other way.
 
-The window's title is "Hermod -" and your address, followed by "on" and
-the server's name when the server has one.
+The window title gives your name and the server, as in
+"Hermod - kim on Example Server". Without a server name, it reads
+"Hermod - kim on example.org".
+
+In a text field, Ctrl+A selects all the text. Use Command+A on macOS.
+On Windows you can also Tab to a read-only box and select its text.
+The usual editing keys work in the message field even if you picked
+Backspace or Delete as the talk key. Password fields keep the system's
+limits on copying and undoing edits.
+
+On Linux, Ctrl+Z undoes the last keyboard edit in ordinary text fields
+while they have focus. Sending a message clears its undo. Login, email,
+code, recovery and link fields use only the system's own editing features.
 
 Right after you log in or reconnect, the app says how many of your contacts
 are online, as in "2 contacts online.", with no sound. Echo counts while
@@ -330,9 +341,14 @@ Each conversation section lists its conversations in the order
 
 - `Testers, public, this server only: channel, 4 can hear, 2 online`
 - `Lab, private, made by Kim, this server only: channel, you are a Moderator, nobody else can hear, nobody online`
-- `Sam Jones (sam@example.org): contact, online`
-- `Kim (kim@example.org): contact, online, away, back at 3, verified`
+- `Sam Jones (sam): contact, online`
+- `Kim (kim@example.net): contact, online, away, back at 3, verified`
 - `Echo: test contact, plays back what you say`
+
+For a contact on your server, the list and speech leave out the server
+name. Verification, blocking and reports show the full address. A name
+without `@` means your own server even when inviting someone to a
+channel hosted elsewhere.
 
 #### Sort and show
 
@@ -975,10 +991,9 @@ Every shortcut works from anywhere in the main window. **Help** >
   Owners of a private one to let you in, and **Another server...**
   shows another server's list. See [the public list and asking to
   join](#the-public-list-and-asking-to-join).
-- **Add contact...** (Ctrl+K): asks for a name or address, as in `kim` or
-  `kim@example.org`. You can talk once they accept. Someone on another
-  server needs their whole address; see [people on other
-  servers](other-servers.md).
+- **Add contact...** (Ctrl+K) takes a name like `kim` for someone on your
+  server, or `kim@example.org` for someone on [another server](other-servers.md).
+  You can talk once they accept.
 - **Share a contact link...**: makes a link that lets whoever holds it
   send you a contact request, whatever you chose in **Account** >
   **Invites** > **Take contact requests and channel invites from**. The
@@ -1138,8 +1153,8 @@ These act on the selected channel.
 - **Nickname...**: asks for your own name for the channel, which is then
   said and shown before its real one. Only your own devices know it. See
   [the conversation list](#the-conversation-list).
-- **Invite someone...** (Ctrl+Shift+I): asks for a contact's name, or
-  `name@server`. They choose whether to join. The invitation says what
+- **Invite someone...** (Ctrl+Shift+I) takes a name like `kim` or
+  `kim@example.org` for another server. They choose whether to join. The invitation says what
   the channel is and who made it, as in "Kim invites you to test. A
   private channel made by kim@example.org. It is not one of example.org's
   own channels."

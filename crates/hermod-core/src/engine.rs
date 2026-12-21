@@ -1304,13 +1304,32 @@ pub struct ContactRequestInfo {
     pub since: u64,
 }
 
+/// A label for everyday use. Keep full identities for commands and trust checks.
+/// With no signed-in account there is no safe domain to omit.
+pub fn person_for<'a>(address: &'a str, account: &str) -> &'a str {
+    let (name, domain) = hermod_proto::split_address(address);
+    match (domain, hermod_proto::split_address(account).1) {
+        (Some(server), Some(home))
+            if !name.is_empty() && hermod_proto::same_domain(server, home) =>
+        {
+            name
+        }
+        _ => address,
+    }
+}
+
 impl ContactRequestInfo {
     /// How it reads in a list: "Jill Ticket (jill@example.org)", or the
     /// address alone.
     pub fn who(&self) -> String {
+        self.who_for("")
+    }
+
+    pub fn who_for(&self, account: &str) -> String {
+        let address = person_for(&self.address, account);
         match &self.display_name {
-            Some(shown) => format!("{shown} ({})", self.address),
-            None => self.address.clone(),
+            Some(shown) => format!("{shown} ({address})"),
+            None => address.to_string(),
         }
     }
 }
@@ -5836,7 +5855,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.say(format!("No contact request from {address}."));
             return Vec::new();
         };
-        let shown = self.full_address(&address);
+        let shown = self.person_name(&address);
         self.say(format!(
             "Declined {shown}. They are not told, and stay out of your contacts."
         ));
@@ -5923,7 +5942,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             BlockTarget::Person(name) => {
                 let name = name.trim();
                 if name.is_empty() || is_echo(name) {
-                    self.say("Say whom to block: an address, or @ and a server's domain.");
+                    self.say(
+                        "Say whom to block. Use a name, an address, or @ and a server's domain.",
+                    );
                     return Vec::new();
                 }
                 let address = self.contact_address(name);
@@ -6050,9 +6071,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
+    // An actionable name, even when two members share a display name.
+    fn person_name(&self, address: &str) -> String {
+        person_for(&self.full_address(address), &self.address).to_string()
+    }
+
     /// How to call someone: the display name they shared, their contact
     /// name, the directory's spelling, or the start of their address.
-    /// Short, as it is said often; lists and requests show the full address.
+    /// Short, as it is said often. Lists also show the account name.
     /// Someone on another server is called with it, as in "Kim
     /// (example.net)": a display name never hides where they are.
     fn display(&self, address: &str) -> String {
@@ -8432,7 +8458,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             && c.added
             && !c.ended
         {
-            let name = self.full_address(&c.name);
+            let name = self.person_name(&c.name);
             self.say(format!("{name} is already in your contacts."));
             return Vec::new();
         }
@@ -8467,7 +8493,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             && !c.ended
             && (c.keys().contains(&identity.identity_key) || c.new_key.as_ref() == Some(&key))
         {
-            let shown = self.full_address(address);
+            let shown = self.person_name(address);
             self.say(format!("Added {shown}. Waiting for contact confirmation."));
             return self.edit(move |v| {
                 if let Some(c) = v
@@ -8536,7 +8562,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 return Vec::new();
             }
         };
-        let shown = self.full_address(address);
+        let shown = self.person_name(address);
         self.say(format!(
             "Added {shown}. You can talk once they accept your contact request."
         ));
@@ -8714,7 +8740,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             None => {
                 self.speaker.tone(Tone::ContactRequest);
                 {
-                    let shown = self.full_address(&address);
+                    let shown = self.person_name(&address);
                     self.say(contact_request_text(&shown));
                     self.notify("Contact request", &format!("{shown} wants to add you."));
                 }
@@ -8774,7 +8800,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 } else {
                     self.speaker.tone(Tone::ContactRequest);
                     {
-                        let shown = self.full_address(&address);
+                        let shown = self.person_name(&address);
                         self.say(contact_request_text(&shown));
                         self.notify("Contact request", &format!("{shown} wants to add you."));
                     }

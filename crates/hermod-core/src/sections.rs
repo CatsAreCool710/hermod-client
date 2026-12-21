@@ -108,8 +108,12 @@ pub enum Request {
 
 impl Request {
     pub fn label(&self) -> String {
+        self.label_for("")
+    }
+
+    pub fn label_for(&self, account: &str) -> String {
         match self {
-            Request::Contact(r) => format!("{}: wants to add you as a contact", r.who()),
+            Request::Contact(r) => format!("{}: wants to add you as a contact", r.who_for(account)),
             Request::Invitation(i) => invitation_text(i),
             Request::Join { channel } => {
                 let spoken = channel_spoken(channel);

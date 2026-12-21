@@ -2074,6 +2074,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "embed-manifest"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba92c8f4591bf29f89716b45e5f5f56577adbb81426e5620c6e994da7c88bb7a"
+
+[[package]]
 name = "emojis"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2806,6 +2812,7 @@ dependencies = [
  "ashpd",
  "auto-launch",
  "block2",
+ "embed-manifest",
  "futures-util",
  "global-hotkey",
  "hermod-core",
@@ -2825,8 +2832,10 @@ dependencies = [
  "tracing",
  "tts",
  "webbrowser",
+ "windows-sys 0.61.2",
  "winreg",
  "wxdragon",
+ "zeroize",
 ]
 
 [[package]]

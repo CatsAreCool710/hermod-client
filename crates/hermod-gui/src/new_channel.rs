@@ -5,7 +5,7 @@ use hermod_core::engine::{Moderate, NewChannel};
 use hermod_proto::{PRIVATE_CHANNEL_MEMBERS, PUBLIC_CHANNEL_MEMBERS};
 use wxdragon::prelude::*;
 
-use crate::account::{button_row, cancel_button, field, finish};
+use crate::account::{button_row, cancel_button, finish, ordinary_field as field};
 
 /// Shorter talk time limits a channel can set, in seconds. The first
 /// choice, the server's own limit, comes before them.

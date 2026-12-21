@@ -36,6 +36,11 @@ impl Item {
 
     /// How the row reads, as in the desktop app's list.
     pub fn label(&self) -> String {
+        self.label_for("")
+    }
+
+    /// The visible and spoken row for a signed-in account.
+    pub fn label_for(&self, account: &str) -> String {
         match self {
             Item::Channel(c) => {
                 // Public or private is said with its name.
@@ -103,9 +108,10 @@ impl Item {
                 } else {
                     &c.address
                 };
+                let address = crate::engine::person_for(address, account);
                 let name = match &c.display_name {
                     Some(shown) => format!("{shown} ({address})"),
-                    None => address.clone(),
+                    None => address.to_owned(),
                 };
                 let name = if c.bot { format!("{name}, bot") } else { name };
                 format!(
@@ -7005,6 +7011,26 @@ mod tests {
         assert_eq!(
             event_lines(&keep(true), false),
             ["Keep on the server for is now: A week of messages, a day of voice."]
+        );
+    }
+
+    #[test]
+    fn labels_omit_only_our_own_domain_and_keep_the_target() {
+        let item = items().remove(3);
+        let target = item.target();
+        assert!(
+            item.label_for("kim@EXAMPLE.ORG")
+                .starts_with("Sam Jones (Sam): contact,")
+        );
+        assert!(
+            item.label_for("kim@example.net")
+                .starts_with("Sam Jones (Sam@example.org): contact,")
+        );
+        assert_eq!(item.label_for(""), item.label());
+        assert_eq!(item.target(), target);
+        assert_eq!(
+            crate::engine::person_for("@example.org", "sam@example.org"),
+            "@example.org"
         );
     }
 

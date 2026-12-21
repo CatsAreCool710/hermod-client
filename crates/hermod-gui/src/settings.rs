@@ -153,6 +153,7 @@ impl Paged {
             0,
         );
         field.set_value(value);
+        crate::editing::ordinary(field);
         field
     }
 
@@ -2589,7 +2590,7 @@ pub(crate) fn personal_controls<T: WxWidget>(
             gap,
         );
         let shown = TextCtrl::builder(&history_box)
-            .with_style(TextCtrlStyle::ReadOnly)
+            .with_style(crate::account::copyable_style())
             .build();
         shown.set_value(&engine::keep_label(&keep_now));
         history.add(&shown, 0, SizerFlag::Expand | SizerFlag::All, gap);

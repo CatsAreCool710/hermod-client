@@ -12,6 +12,14 @@ use wxdragon::keycode::*;
 /// The default talk key: backtick, left of 1 on US keyboards.
 pub const DEFAULT: i32 = '`' as i32;
 
+/// Let text fields edit even when the user picked a typing or deletion key.
+pub fn edits_text(code: i32) -> bool {
+    matches!(code, 0x20..=0x7e | WXK_BACK | WXK_DELETE | WXK_NUMPAD_DELETE
+        | WXK_NUMPAD0..=WXK_NUMPAD9 | WXK_MULTIPLY | WXK_ADD | WXK_SUBTRACT
+        | WXK_DIVIDE | WXK_DECIMAL | WXK_NUMPAD_MULTIPLY | WXK_NUMPAD_ADD
+        | WXK_NUMPAD_SUBTRACT | WXK_NUMPAD_DIVIDE | WXK_NUMPAD_DECIMAL)
+}
+
 /// The key's name, or why it cannot be the talk key.
 pub fn check(code: i32) -> Result<String, &'static str> {
     let refuse = match code {
@@ -107,6 +115,20 @@ pub const MAX_LOCK_MS: i32 = hermod_core::talk_latch::MAX_LOCK_MS as i32;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_a_message_cannot_start_a_turn_with_a_deletion_key() {
+        for code in [
+            DEFAULT,
+            WXK_BACK,
+            WXK_DELETE,
+            WXK_NUMPAD_DELETE,
+            WXK_NUMPAD3,
+        ] {
+            assert!(edits_text(code));
+        }
+        assert!(!edits_text(WXK_F8));
+    }
 
     #[test]
     fn modifiers() {

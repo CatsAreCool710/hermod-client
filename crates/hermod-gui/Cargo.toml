@@ -37,6 +37,9 @@ notify-rust = "4.19.0"
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56.0"
 
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_LibraryLoader"] }
+
 # macOS: announcements through VoiceOver and whether it is on (AppKit),
 # the microphone permission (AVFoundation), and notifications and their
 # permission through UserNotifications (mac-usernotifications, by
@@ -52,13 +55,18 @@ objc2-av-foundation = { version = "0.3.2", default-features = false, features = 
 # The notification area icon on Linux goes through Ayatana AppIndicator,
 # which current desktops show; the older tray most do not.
 [target.'cfg(target_os = "linux")'.dependencies]
+zeroize = "1.9.2"
 quick-xml = "0.42.0"
 wxdragon = { version = "0.9.25", default-features = false, features = ["wx-asserts", "wx-regex", "appindicator"] }
 ashpd = { version = "0.12", default-features = false, features = ["tokio"] }
 tokio = { version = "1.54.1", features = ["rt", "macros", "sync"] }
 futures-util = "0.3.34"
 
+[dev-dependencies]
+zeroize = "1.9.2"
+
 [build-dependencies]
+embed-manifest = "1.5.1"
 pkg-config = "0.3.34"
 
 # The macOS app bundle, made by cargo-bundle (scripts/package-macos.sh,

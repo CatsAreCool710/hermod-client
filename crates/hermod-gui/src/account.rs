@@ -250,6 +250,28 @@ pub(crate) fn text(dialog: &impl WxWidget, sizer: &BoxSizer, label: &str) -> Sta
     text
 }
 
+// wxMSW skips single-line read-only boxes in Tab order, and even the
+// v6 control ignores Ctrl+A there. Multiline boxes support both.
+pub(crate) fn copyable_style() -> TextCtrlStyle {
+    if cfg!(windows) {
+        TextCtrlStyle::ReadOnly | TextCtrlStyle::MultiLine
+    } else {
+        TextCtrlStyle::ReadOnly
+    }
+}
+
+/// Ordinary text only. Keep credentials, links and codes on `field`.
+pub(crate) fn ordinary_field(
+    dialog: &impl WxWidget,
+    sizer: &BoxSizer,
+    label: &str,
+    style: TextCtrlStyle,
+) -> TextCtrl {
+    let control = field(dialog, sizer, label, style);
+    crate::editing::ordinary(control);
+    control
+}
+
 /// A label and then its text box, so screen readers pair them.
 pub(crate) fn field(
     dialog: &impl WxWidget,
@@ -299,7 +321,7 @@ pub(crate) fn cancel_button(dialog: &Dialog, row: &BoxSizer, label: &str) -> But
 
 /// A read-only box with text to copy, and its Copy button.
 fn copy_field(dialog: &Dialog, sizer: &BoxSizer, label: &str, copy: &str) -> (TextCtrl, Button) {
-    let boxed = field(dialog, sizer, label, TextCtrlStyle::ReadOnly);
+    let boxed = field(dialog, sizer, label, copyable_style());
     let row = button_row(dialog, sizer);
     let copy = button(dialog, &row, copy);
     (boxed, copy)
@@ -488,13 +510,13 @@ pub(crate) fn signup_dialog(
         "&Invite code or link (optional)",
         TextCtrlStyle::empty(),
     );
-    let note = field(
+    let note = ordinary_field(
         &dialog,
         &sizer,
         "&Note to the Admins (if sign-ups need approval)",
         TextCtrlStyle::empty(),
     );
-    let server = field(
+    let server = ordinary_field(
         &dialog,
         &sizer,
         "&Server, only if it cannot be found from your address",
@@ -1244,21 +1266,21 @@ fn mail_settings(app: &Shared, policy: hermod_proto::email::Policy) {
     };
     let require = tick("Require a verified email address", policy.require);
     let reset = tick("Password reset by email", policy.password_reset);
-    let wait = field(
+    let wait = ordinary_field(
         &dialog,
         &sizer,
         "Seconds before reset or web deletion (0 to 604800)",
         TextCtrlStyle::empty(),
     );
     wait.change_value(&policy.wait_seconds.to_string());
-    let limit = field(
+    let limit = ordinary_field(
         &dialog,
         &sizer,
         "Accounts per address",
         TextCtrlStyle::empty(),
     );
     limit.change_value(&policy.accounts_per_address.to_string());
-    let rules = field(
+    let rules = ordinary_field(
         &dialog,
         &sizer,
         "Server rules (empty for none)",
@@ -2064,7 +2086,7 @@ pub(crate) fn invite_dialog(app: &Shared) {
     );
     let counts = admin.then(|| {
         (
-            field(&dialog, &sizer, "How many &people", TextCtrlStyle::empty()),
+            ordinary_field(&dialog, &sizer, "How many &people", TextCtrlStyle::empty()),
             field(
                 &dialog,
                 &sizer,

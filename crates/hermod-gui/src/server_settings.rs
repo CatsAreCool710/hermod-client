@@ -5,7 +5,7 @@
 use hermod_proto::{ChannelMakers, ServerSettings, SettingsChange, SignupMode};
 use wxdragon::prelude::*;
 
-use crate::account::{button_row, cancel_button, field, finish};
+use crate::account::{button_row, cancel_button, finish, ordinary_field as field};
 
 const SIGNUPS: [(SignupMode, &str); 3] = [
     (
@@ -316,6 +316,7 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
                 .build()
         },
     );
+    crate::editing::ordinary(auto_join);
     auto_join.set_value(&crate::staff::channel_names_text(&rules.auto_join));
     let row = button_row(&dialog, &sizer);
     let save = Button::builder(&dialog)
