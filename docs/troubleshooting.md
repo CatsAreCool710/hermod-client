@@ -336,6 +336,11 @@ appear in history. Check the microphone selected under **Settings** >
 **Input**. In the desktop app, select Echo with Ctrl+E and hold the
 talk key through the permit tone while you speak.
 
+Hermod checks microphone times against the clock used for the press.
+It also handles a clock that starts over during the turn. On Android,
+it can date input from the queued samples. Changing the time of day on
+your device will not change these clocks.
+
 ### My headset disconnected while I was talking
 
 On Android, losing the microphone ends the turn. Check the microphone

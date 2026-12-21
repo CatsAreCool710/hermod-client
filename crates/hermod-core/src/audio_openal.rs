@@ -151,9 +151,7 @@ pub(super) fn capture(
                 {
                     let mono =
                         MicBuf::filled(pcm.iter().map(|&s| f32::from(s) / crate::audio::PCM_SCALE));
-                    let first = at.saturating_sub(Duration::from_secs_f64(
-                        waiting as f64 / f64::from(SAMPLE_RATE),
-                    ));
+                    let first = super::queued_input(at, waiting as i64);
                     let _ = chunks.try_send(Chunk::Samples(turn, first, mono));
                 }
             }

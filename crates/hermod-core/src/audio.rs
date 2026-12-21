@@ -421,10 +421,10 @@ impl CaptureWindow {
     }
 }
 
-/// WASAPI can give us packet times on a different clock from Stream::now,
+/// A device can give us packet times on a different clock from Stream::now,
 /// or no usable timestamps. Learn the offset while the gate is closed.
 /// Never move a delayed packet forward just because a press started.
-#[cfg(any(windows, test))]
+#[cfg(any(not(target_os = "android"), test))]
 #[derive(Default)]
 struct InputTimeline {
     // Device time and estimated stream time of a block before the grant.
@@ -432,7 +432,7 @@ struct InputTimeline {
     previous: Option<(Duration, Duration)>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(not(target_os = "android"), test))]
 impl InputTimeline {
     fn first(
         &mut self,
@@ -456,14 +456,18 @@ impl InputTimeline {
             self.anchor = Some((capture, estimate));
             return Some(estimate);
         }
-        let (device, stream) = self.anchor?;
         let (last, arrival) = previous?;
-        if capture == last {
-            // With a stuck timestamp only regularly arriving blocks have
-            // a usable end time. Skip stalls and bursts of queued input.
+        if capture == last || last.saturating_sub(capture) > MAX_CAPTURE_DRAIN {
+            // A stopped or wrapping device clock needs a new origin.
+            // Only regularly arriving blocks have a usable end time.
             let gap = now.checked_sub(arrival)?;
-            return (gap >= span / 2 && gap <= span * 2).then_some(estimate);
+            if gap < span / 2 || gap > span * 2 {
+                return None;
+            }
+            self.anchor = Some((capture, estimate));
+            return Some(estimate);
         }
+        let (device, stream) = self.anchor?;
         // Keep the device's own sample spacing, including when several
         // callbacks run together. A late block can still straddle key-up.
         let first = stream.checked_add(capture.checked_sub(device)?)?;
@@ -480,6 +484,33 @@ fn capture_now() -> Duration {
     use rustix::time::{ClockId, clock_gettime};
     let now = clock_gettime(ClockId::Monotonic);
     Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+}
+
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+fn frame_time(frames: i64) -> Duration {
+    Duration::from_secs_f64(frames.max(0) as f64 / f64::from(SAMPLE_RATE))
+}
+
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+fn queued_input(now: Duration, waiting: i64) -> Duration {
+    now.saturating_sub(frame_time(waiting))
+}
+
+#[cfg(any(target_os = "android", test))]
+fn phone_input(now: Duration, origin: u64, position: i64, written: i64, frames: i32) -> Duration {
+    let waiting = written
+        .saturating_sub(position.max(0))
+        .max(i64::from(frames));
+    let oldest = queued_input(now, waiting);
+    // AAudio may publish no timestamp at startup, or one on an unrelated
+    // clock. Keep real queued input dated before the press in either case.
+    if origin != 0 && position >= 0 {
+        let first = Duration::from_nanos(origin) + frame_time(position);
+        if first <= now && oldest.saturating_sub(first) <= MAX_CAPTURE_DRAIN {
+            return first;
+        }
+    }
+    oldest
 }
 
 enum Chunk {
@@ -508,7 +539,7 @@ enum Chunk {
 struct TurnGate {
     /// The turn being sent, or 0 for none.
     active: AtomicU64,
-    #[cfg(windows)]
+    #[cfg(not(target_os = "android"))]
     clock: std::sync::OnceLock<(Instant, Duration)>,
     #[cfg(any(target_os = "android", test))]
     preparing: std::sync::atomic::AtomicBool,
@@ -823,7 +854,6 @@ impl Capture {
         }?;
         // The callback cannot borrow its own stream. Sample the same
         // monotonic clock used at grant and release before starting it.
-        #[cfg(windows)]
         gate.clock
             .set((
                 Instant::now(),
@@ -937,7 +967,6 @@ where
 {
     let gate = gate.clone();
     let chunks = chunks.clone();
-    #[cfg(windows)]
     let (mut timeline, rate) = (InputTimeline::default(), config.sample_rate);
     let stream = device.build_input_stream(
         config,
@@ -948,7 +977,6 @@ where
                 .capture
                 .duration_since(cpal::StreamInstant::ZERO);
             // Track block timing when idle too, without reading samples.
-            #[cfg(windows)]
             let Some(first) = gate.clock.get().and_then(|(start, base)| {
                 let now = *base + start.elapsed();
                 let span =
@@ -3343,6 +3371,50 @@ mod tests {
             assert!(finished);
             assert!(packets.iter().any(|p| !p.is_empty()));
         }
+    }
+
+    #[test]
+    fn a_device_clock_wrapping_mid_turn_cannot_silence_the_rest_of_the_turn() {
+        let ms = Duration::from_millis;
+        let mut times = InputTimeline::default();
+        let span = ms(10);
+        let start = ms(1_844_674_400);
+        let mut window = CaptureWindow::granted(start + ms(10));
+        window.release(start + ms(55));
+        let mut kept = 0;
+        let mut finished = false;
+        for (n, stamp) in [184_467_405, 184_467_415, 184_467_425, 184_467_435, 4, 14]
+            .into_iter()
+            .enumerate()
+        {
+            let now = start + span * (n as u32 + 1);
+            if let Some(first) = times.first(ms(stamp), now, span, n > 0) {
+                let (part, end) = window.samples(first, 48000, &[0.2; 480]);
+                kept += part.len();
+                finished = end;
+            }
+        }
+        assert_eq!(kept, 2160);
+        assert!(finished);
+    }
+
+    #[test]
+    fn phone_and_openal_use_the_oldest_queued_sample_when_timing_is_missing_or_implausible() {
+        let ms = Duration::from_millis;
+        let now = ms(1_750_000_000);
+        let queued = queued_input(now, 1440);
+        assert_eq!(queued, now - ms(30));
+        let ns = |d: Duration| d.as_nanos() as u64;
+        // The first sample of the callback is ten milliseconds after the stream origin.
+        let first = |origin| phone_input(now, origin, 480, 1920, 480);
+        assert_eq!(first(ns(now - ms(55))), now - ms(45));
+        for origin in [0, ns(ms(90_000_000)), ns(now + ms(10))] {
+            assert_eq!(first(origin), queued);
+        }
+        assert_eq!(phone_input(now, 0, 0, 0, 480), now - ms(10));
+        // Waiting samples captured before permission must not be moved into the press.
+        let grant = CaptureWindow::granted(now - ms(15));
+        assert!(grant.samples(queued, 48000, &[0.4; 480]).0.is_empty());
     }
 
     #[test]

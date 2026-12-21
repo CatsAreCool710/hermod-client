@@ -368,7 +368,7 @@ pub(super) fn capture(
                     && time.frame_position >= 0
                     && time.time_nanoseconds > 0
                 {
-                    let since_start = frame_time(time.frame_position);
+                    let since_start = super::frame_time(time.frame_position);
                     origin.store(
                         (time.time_nanoseconds as u64)
                             .saturating_sub(since_start.as_nanos() as u64),
@@ -391,10 +391,6 @@ pub(super) fn capture(
         }
     })?;
     Ok((worker, "the phone's microphone".into()))
-}
-
-fn frame_time(frames: i64) -> Duration {
-    Duration::from_secs_f64(frames.max(0) as f64 / f64::from(SAMPLE_RATE))
 }
 
 fn open_input(
@@ -427,16 +423,13 @@ fn open_input(
             if turn != 0 || crate::audio_settings::vox_on() {
                 let zero = origin.load(Ordering::Acquire);
                 let position = s.frames_read();
-                let first = if zero != 0 && position >= 0 {
-                    Duration::from_nanos(zero) + frame_time(position)
-                } else {
-                    // AAudio can take several bursts to publish its first
-                    // timestamp. Account for at least the whole input block.
-                    let now = super::capture_now();
-                    let waiting =
-                        (s.frames_written().saturating_sub(position)).max(i64::from(frames));
-                    now.saturating_sub(frame_time(waiting))
-                };
+                let first = super::phone_input(
+                    super::capture_now(),
+                    zero,
+                    position,
+                    s.frames_written(),
+                    frames,
+                );
                 let _ = chunks.try_send(Chunk::Samples(
                     turn,
                     first,
