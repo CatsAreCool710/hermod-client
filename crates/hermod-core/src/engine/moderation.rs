@@ -181,7 +181,7 @@ pub(super) enum RuleChange {
     /// Whether members may send reports to the channel's staff.
     Reports(bool),
     /// Whether members who are not on the staff may invite people to
-    /// an invite-only channel.
+    /// a private channel.
     MemberInvites(bool),
     /// Whether people who see the channel on the public list may ask to
     /// join it.
@@ -426,7 +426,7 @@ pub enum Moderate {
     TalkLimit(u32),
     /// Put someone out now; they can come back.
     Kick(String),
-    /// Put someone out of an invite-only channel and move the channel
+    /// Put someone out of a private channel and move the channel
     /// to a new key at once. The move's ticket is sealed for the
     /// members who are left, and the tickets of the room the channel
     /// leaves are for nothing in the new one: so the channel's server
@@ -471,9 +471,9 @@ pub enum Moderate {
     /// Whether members may send reports to the channel's staff.
     Reports(bool),
     /// Whether members who are not on the staff may invite people to
-    /// an invite-only channel.
+    /// a private channel.
     MemberInvites(bool),
-    /// Put an invite-only channel on its server's public list, with a
+    /// Put a private channel on its server's public list, with a
     /// short description, or change the description: owners only. The
     /// server and everyone who sees the list learn the channel's name
     /// and the description.
@@ -1024,7 +1024,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             room: id.to_string(),
             ..Policy::default()
         });
-        // Made invite-only or not, and it stays so.
+        // Made private or not, and it stays so.
         let private = self.private_room(id);
         let before = self.channel_admins(&name);
         // A channel on this server only says so in its rules, so its
@@ -1313,7 +1313,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if let Some(r) = self.rooms.get_mut(id) {
             r.opened = false;
         }
-        // An invite-only channel takes nobody back without a new
+        // A private channel takes nobody back without a new
         // invite link: the kick ended this account's membership.
         if self.is_private(&name) {
             let shown = super::channel_words(&name);
@@ -1631,7 +1631,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 } else if there {
                     self.say(format!("Kicked {name} from {channel}."));
                 } else {
-                    // An invite-only channel: the kick ends a
+                    // A private channel: the kick ends a
                     // membership whether or not they are connected.
                     self.say(format!(
                         "{name} is not in {channel} right now. If they were a member, they now need a new invite link to come back."
@@ -2088,7 +2088,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Asks the server to put the account at `address` out of the room,
     /// every connection of it, with a kick signed for the members: the
     /// server makes it a due, and a member's device takes the account's
-    /// devices out of the group on it. In an invite-only channel the
+    /// devices out of the group on it. In a private channel the
     /// server ends the membership too, connected or not, so the request
     /// goes whether or not the account has the channel open. In a
     /// public channel it goes only for an account that is there.
@@ -2247,11 +2247,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             };
             match self.listing_words(channel, id) {
                 Some(listing) => {
-                    parts.push(format!("Invite-only: {invites}."));
+                    parts.push(format!("Private: {invites}."));
                     parts.push(listing);
                 }
                 None => parts.push(format!(
-                    "Invite-only: {invites}, and the server does not know its name."
+                    "Private: {invites}, and the server does not know its name."
                 )),
             }
         }

@@ -453,14 +453,14 @@ see, `settings` alone the settings, `audio` alone the devices in use, and
 
 | Command | What it does |
 |---------|--------------|
-| `channel create NAME` (or `channel new`) | Creates an invite-only channel on your server only: only people with an invite or its link can join, the server does not know its name, and people on other servers cannot find or join it. `channel create private NAME` does the same. If your server's public list has a public channel with that name, or with a name that looks like it, it asks first: "There is already a public channel called test on this server. Use the name anyway? Type yes to go ahead." |
+| `channel create NAME` (or `channel new`) | Creates a private channel on your server only: only people with an invite or its link can join, the server does not know its name, and people on other servers cannot find or join it. `channel create private NAME` does the same. If your server's public list has a public channel with that name, or with a name that looks like it, it asks first: "There is already a public channel called test on this server. Use the name anyway? Type yes to go ahead." |
 | `channel create public NAME` | For server Admins. Creates a public channel on your server only, which anyone on the server can find by its name and join. |
-| `channel create open NAME`, `channel create public open NAME` | Creates a channel that is open to other servers: an invite-only one, or a public one. The words before the name go in either order. `channel create #NAME` also makes one that is open to other servers, and `channel create &NAME` one on your server only. See [channels on your server only](other-servers.md#channels-on-your-server-only). |
-| `channel limits` | Says how many channels of each kind you have created on your server and still have, and how many you can have, such as "Private channels: 2 of 25 used." and "Public channels: 1 used, with no limit." Private channels are the invite-only ones. Where you cannot create a kind, it says "Public channels: you cannot create them on this server." At the limit it says "Private channels: 25 of 25 used. That is the most this server allows one account. Deleting one frees a slot." Channels you joined, and channels on other servers, are not counted. |
+| `channel create open NAME`, `channel create public open NAME` | Creates a channel that is open to other servers: a private one, or a public one. The words before the name go in either order. `channel create #NAME` also makes one that is open to other servers, and `channel create &NAME` one on your server only. See [channels on your server only](other-servers.md#channels-on-your-server-only). |
+| `channel limits` | Says how many channels of each kind you have created on your server and still have, and how many you can have, such as "Private channels: 2 of 25 used." and "Public channels: 1 used, with no limit." Private channels are the private ones. Where you cannot create a kind, it says "Public channels: you cannot create them on this server." At the limit it says "Private channels: 25 of 25 used. That is the most this server allows one account. Deleting one frees a slot." Channels you joined, and channels on other servers, are not counted. |
 | `channel join NAME` or `channel join LINK` (or `channel add`) | Joins a channel by name or link. A link is asked about first, with what the channel is and who made it: "Join test? A private channel made by kim@example.org. It is not one of example.org's own channels. Type yes to go ahead." A channel on another server is typed by its address, as in `channel join #Lobby@example.org`. On your own server, `channel join Lobby` finds a channel of either kind, `channel join &Lobby` only one that is on your server only, and `channel join #Lobby` only one that is open to other servers. |
-| `channel browse`, `channel browse DOMAIN` | Lists the channels on your server's public list, or on another server's: its public channels, and the invite-only channels their Owners put there. A line reads "Lobby: public", "General: invite only. For the choir" or "Den: invite only, takes no requests to join". `channel public-list` does the same as `channel browse`. See [the public list](#the-public-list-and-asking-to-join). |
-| `channel ask NAME` | Asks the Admins and Owners of an invite-only channel on the public list to let you in. For one on another server, type its address, as in `channel ask #General@example.net`. They see your address and that you asked. |
-| `channel leave [CHANNEL]` | Leaves it, and tells its server that you are no longer a member, so your place is free for someone else. It asks first, saying what leaving means: rejoining an invite-only channel needs a new invite, and its history on this computer is deleted. The last member of an invite-only channel deletes it by leaving. For the last Owner alone in a public channel, yes disconnects and keeps membership. Only `channel delete` closes it. The only Owner of a channel others are in cannot just leave: it lists who is in it, to make one of them the Owner with `channel hand-over`, or to delete it. See [leaving a channel you made](channels-and-staff.md#leaving-a-channel-you-made). |
+| `channel browse`, `channel browse DOMAIN` | Lists the channels on your server's public list, or on another server's: its public channels, and the private channels their Owners put there. A line reads "Lobby: public", "General: private. For the choir" or "Den: private, takes no requests to join". `channel public-list` does the same as `channel browse`. See [the public list](#the-public-list-and-asking-to-join). |
+| `channel ask NAME` | Asks the Admins and Owners of a private channel on the public list to let you in. For one on another server, type its address, as in `channel ask #General@example.net`. They see your address and that you asked. |
+| `channel leave [CHANNEL]` | Leaves it, and tells its server that you are no longer a member, so your place is free for someone else. It asks first, saying what leaving means: rejoining a private channel needs a new invite, and its history on this computer is deleted. The last member of a private channel deletes it by leaving. For the last Owner alone in a public channel, yes disconnects and keeps membership. Only `channel delete` closes it. The only Owner of a channel others are in cannot just leave: it lists who is in it, to make one of them the Owner with `channel hand-over`, or to delete it. See [leaving a channel you made](channels-and-staff.md#leaving-a-channel-you-made). |
 | `channel hand-over NAME [in CHANNEL]` (or `channel handover`) | Offers ownership to a member on the channel's server who has a device in the channel. Once they accept, you can leave separately. |
 | `channel successor NAME [in CHANNEL]`, `channel successor clear [in CHANNEL]` | Names a successor for a private channel or cancels the choice. The same membership rules apply as for a handover. They must accept. |
 | `channel accept N [in CHANNEL]`, `channel decline N [in CHANNEL]`, `channel withdraw N [in CHANNEL]` | Answers or withdraws the numbered offer. If the proposed Owner's last device leaves, a new offer is needed. |
@@ -473,7 +473,7 @@ see, `settings` alone the settings, `audio` alone the devices in use, and
 | `channel accept ADDRESS` | Accepts a verified member's new keys. Use their full address including the server. A number alone accepts an ownership offer. |
 | `channel info` (or `channel show`, `channel rules`) | Its staff (Owners, Admins and Moderators), its rules and welcome message, and the most history the server lets channels keep. |
 | `channel servers` | The servers it takes people from, with its staff and rules, as `channel info` shows them. |
-| `channel link` (or `channel share`) | Makes a link to it and shows it. For an invite-only channel the link lasts 7 days and lets 25 people in. See [invite links](#invite-links-to-an-invite-only-channel). |
+| `channel link` (or `channel share`) | Makes a link to it and shows it. For a private channel the link lasts 7 days and lets 25 people in. See [invite links](#invite-links-to-an-private-channel). |
 | `channel link create [expires TIME] [uses N] [guest TIME] [listen-only] [label NOTE]` (or `channel link new`) | Makes an invite link with its own limits. `expires` (or `lasts`) takes a time of at most 366 days, as in `45m`, `1h`, `7d` or `2w`, or `never` (or `none`); `7d` to start with. `uses` takes a number from 1 to 100,000, or `unlimited` (or `any`); 25 to start with. `guest` makes the link a guest pass, and takes a time up to `30d`; without it, or with `guest off` (or `guest no`, `guest none`), whoever joins is a member. `listen-only` (or `listener`) makes whoever joins a Listener. `label` takes a note of at most 64 characters on one line, which the server can read; it comes last. For a time or a number outside these limits it makes no link and says what the command takes; for a longer label it says "A label has at most 64 characters, on one line." |
 | `channel link list` | Lists the channel's open invite links: yours, or everyone's if you are an Admin or Owner. |
 | `channel link revoke N` | Revokes link N of that list: one you made, or any as an Admin or Owner. |
@@ -503,7 +503,7 @@ with `in CHANNEL` for another channel than the selected one, as in
 `open` and `delete` also take the channel's name straight after, as in
 `channel disconnect Lobby`.
 
-A link to an invite-only channel carries a ticket, so it is never taken
+A link to a private channel carries a ticket, so it is never taken
 as a one-shot command: start `hermod-cli`, type `account paste`, and paste
 it there. As a one-shot command, `hermod-cli --yes channel join LINK`
 answers yes for a link to a public channel.
@@ -520,14 +520,14 @@ these can end with `in CHANNEL`, except `channel welcome`.
 
 | Command | Who | What it does |
 |---------|-----|--------------|
-| `channel kick NAME` | Moderators | Removes someone. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link to come back, and the invite links they made stop working. This holds for a member who is not connected too. |
+| `channel kick NAME` | Moderators | Removes someone. From a public channel they can rejoin at once. From a private channel they need a new invite link to come back, and the invite links they made stop working. This holds for a member who is not connected too. |
 | `channel reports` (or `channel reports list`), `channel reports N`, `channel reports delete N` | Moderators | Lists the reports members sent to the channel's Admins, reads report N, or deletes it from this computer after asking. This computer keeps them. See [reports to a channel's Admins](reporting.md#reports-to-a-channels-admins). |
-| `channel kick-and-change-key NAME` (or `channel kick-key NAME`) | Admins | Only in an invite-only channel: removes someone and changes the channel's key at once, after asking. See [kick and change key](#kick-and-change-key). |
+| `channel kick-and-change-key NAME` (or `channel kick-key NAME`) | Admins | Only in a private channel: removes someone and changes the channel's key at once, after asking. See [kick and change key](#kick-and-change-key). |
 | `channel limit SECONDS` | Admins | Sets the talk time limit; 0 for the server's, which is what a channel starts with. |
-| `channel ban NAME` | Admins | Bans someone, after asking. In an invite-only channel, the channel's key changes. `channel ban @example.net` bans everyone on that server. |
+| `channel ban NAME` | Admins | Bans someone, after asking. In a private channel, the channel's key changes. `channel ban @example.net` bans everyone on that server. |
 | `channel unban NAME` | Admins | Lets them rejoin. `channel unban @example.net` lifts a ban on a server. |
 | `channel listener NAME`, `channel listener NAME off` | Admins | Makes someone a Listener, who hears and reads and cannot talk, write or react, or makes them a full member again. `on` (or `yes`) after the name does the same as the name alone, and `no` works in place of `off`. See [guest passes and Listeners](#guest-passes-and-listeners). |
-| `channel keep-guest NAME` | Admins | Makes a guest of an invite-only channel a member whose time does not end. |
+| `channel keep-guest NAME` | Admins | Makes a guest of a private channel a member whose time does not end. |
 | `channel allow-server DOMAIN` | Admins | Takes people from that server. The first server starts the channel's list of servers: from then on, only people on the servers on the list can be in the channel. A channel has no list to start with. See [which servers a channel takes people from](other-servers.md#which-servers-a-channel-takes-people-from). |
 | `channel remove-server DOMAIN` | Admins | Takes a server off the list, after asking. People on it are removed and cannot rejoin. |
 | `channel any-server` | Admins | Deletes the list: people on any server can join. |
@@ -535,18 +535,18 @@ these can end with `in CHANNEL`, except `channel welcome`.
 | `channel quality LOWEST HIGHEST`, `channel quality ONE`, `channel quality any` | Admins | The voice quality members may send: `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`. The word `to` may go between the two, as in `channel quality low to high`. `channel quality any` sets no limit, which is what a channel starts with. A highest quality above the one the server's Owners allow is refused: "The highest voice quality on example.org is low. Choose a highest quality for Lobby that is no higher." |
 | `channel welcome TEXT`, `channel welcome off` | Admins | Sets or clears the selected channel's welcome message. |
 | `channel reports off`, `channel reports on` | Admins | Whether the channel takes reports to its Admins. It takes them to start with. |
-| `channel set history-for-newcomers none`, `hour`, `day`, `week` or `all` | Admins | How far back people who join the channel can read and hear. A public channel gives the last day to start with, an invite-only channel nothing. `channel newcomers day` is the same. |
+| `channel set history-for-newcomers none`, `hour`, `day`, `week` or `all` | Admins | How far back people who join the channel can read and hear. A public channel gives the last day to start with, a private channel nothing. `channel newcomers day` is the same. |
 | `channel set guest-history on`, `channel set guest-history off` | Admins | Whether guests get the history newcomers get. Off to start with: a guest gets nothing from before they joined. |
-| `channel link revoke-all` | Admins | Revokes every invite link to an invite-only channel, after asking. The channel's key does not change, nobody is banned, and the members stay. |
-| `channel member-invites off`, `channel member-invites on` | Admins | In an invite-only channel: `off` lets only the channel's staff invite people, `on` lets any member. Any member can, to start with. |
-| `channel requests` (or `channel requests list`) | Admins | Lists who asked to join an invite-only channel that is on the public list, as in "Kim (kim@example.org) asks to join General, 2 hours ago." |
+| `channel link revoke-all` | Admins | Revokes every invite link to a private channel, after asking. The channel's key does not change, nobody is banned, and the members stay. |
+| `channel member-invites off`, `channel member-invites on` | Admins | In a private channel: `off` lets only the channel's staff invite people, `on` lets any member. Any member can, to start with. |
+| `channel requests` (or `channel requests list`) | Admins | Lists who asked to join a private channel that is on the public list, as in "Kim (kim@example.org) asks to join General, 2 hours ago." |
 | `channel requests let-in ADDRESS`, `channel requests decline ADDRESS` | Admins | Answers a request. `let-in` (or `letin`, `accept`) sends that person an invitation with a join ticket for one account. `decline` tells them only that the request was declined. |
 | `channel requests off`, `channel requests on` | Admins | Whether people who see the channel on the public list can ask to join it. They can, to start with. |
 | `channel mod NAME` (or `channel moderator NAME`) | Admins | Makes someone a Moderator. |
 | `channel unstaff NAME` (or `channel unadmin NAME`) | Admins | Removes someone from the staff. |
 | `channel admin NAME`, `channel owner NAME` | Owners | Makes someone an Admin or an Owner. |
 | `channel staff NAME LEVEL` | Admins, Owners | Sets someone's level: `owner`, `admin`, `moderator` or `none`. `off` and `member` work in place of `none`. Admins choose only Moderators. |
-| `channel listed on [DESCRIPTION]` | Owners | Puts an invite-only channel on your server's public list, after asking, with a description of at most 200 characters if you type one. The server and everyone who sees the list learn the channel's name and the description. Typing it again changes the description. |
+| `channel listed on [DESCRIPTION]` | Owners | Puts a private channel on your server's public list, after asking, with a description of at most 200 characters if you type one. The server and everyone who sees the list learn the channel's name and the description. Typing it again changes the description. |
 | `channel listed off` | Owners | Takes the channel off the public list. Requests to join it that wait are dropped. |
 | `channel open` | Owners | Opens a channel that is on your server only to other servers, after asking: "Opening General to other servers moves it to #General@example.org. Old links stop working." It cannot be put back on one server only. |
 | `channel delete` | Owners | Deletes it for everyone, after asking: its history and settings are deleted on the server, and this cannot be undone. |
@@ -555,7 +555,7 @@ Staff can interrupt someone who is talking. See [channels and
 staff](channels-and-staff.md).
 
 After a ban or a
-`channel kick-and-change-key` in an invite-only channel, the channel has
+`channel kick-and-change-key` in a private channel, the channel has
 a new key and everyone's app joins it again. A message you write in those
 seconds waits, for 10 seconds at most, and the program says "Waiting to
 send to Lobby: the channel changed its key, and its people are joining
@@ -569,8 +569,8 @@ refuses the invite link that person joined with. The members' programs
 cannot see that a link was used before, so after a kick alone the
 channel's server is what keeps that person out.
 
-`channel kick-and-change-key NAME`, for the Admins and Owners of an
-invite-only channel, kicks the person and then changes the channel's
+`channel kick-and-change-key NAME`, for the Admins and Owners of a
+private channel, kicks the person and then changes the channel's
 key. The new key is encrypted for the members who are left, and every
 invite link made for the old key stops working, for everyone. A kick
 alone already keeps the person out: the members' programs remember it,
@@ -589,9 +589,9 @@ It is refused in a public channel, for someone on the channel's staff
 The messages are the same as in the desktop app: see [kick and change
 key](desktop-app.md#kick-and-change-key).
 
-#### Invite links to an invite-only channel
+#### Invite links to a private channel
 
-An invite-only channel takes a new member only with an invite link or an
+A private channel takes a new member only with an invite link or an
 invitation. Each holds the channel's key and a join ticket, both after
 the number sign, which the program sends to no server when the link is
 opened. The channel's server checks that the program holds the ticket
@@ -631,7 +631,7 @@ say what the channel's server has for it, or this device's clock is more
 than 5 minutes off.", each followed by "Ask one of the Admins of Den for
 a new one." When a channel's key changes, every invite link to it stops
 working. The desktop app's guide has [the same in
-full](desktop-app.md#invite-links-to-an-invite-only-channel).
+full](desktop-app.md#invite-links-to-an-private-channel).
 
 #### Guest passes and Listeners
 
@@ -665,11 +665,11 @@ passes](desktop-app.md#guest-passes) and
 #### The public list and asking to join
 
 Every server has a public list of channels: its public channels, and the
-invite-only channels their Owners put there. `channel browse` shows your
+private channels their Owners put there. `channel browse` shows your
 server's list, and `channel browse example.net` another server's. A list
 shows at most 500 channels.
 
-`channel ask General` asks the Admins and Owners of a listed invite-only
+`channel ask General` asks the Admins and Owners of a listed private
 channel to let you in. The program says "Asked to join General. Its
 Admins see your address and that you asked. If one of them lets you in,
 you get an invitation to it." The invitation then shows in
@@ -683,7 +683,7 @@ description to the server and to everyone on its public list. Put it on
 the list?" and lists the channel when you type `yes`. Only an Owner of
 the channel can, on the channel's own server, and only where the server
 lets that account list private channels. On a new server that means only
-its staff. The channel stays invite-only and encrypted.
+its staff. The channel stays private and encrypted.
 
 When someone asks, the program says "Kim asks to join Den." to the
 channel's Admins and Owners. `channel requests` lists who waits.
@@ -886,11 +886,11 @@ In place of NAME, `server warn`, `suspend`, `unsuspend`, `restrict` and
   `everyone`; `staff`, the server's Moderators, Admins and Owners;
   `admins`, its Admins and Owners only; or `nobody`.
 - Only server Admins and Owners create public channels. A channel keeps its kind.
-- `private-channels-per-account`: the most invite-only channels one
+- `private-channels-per-account`: the most private channels one
   account can have, 25 on a new server.
 - `public-members-per-channel`: the most members of a public channel,
   1,000 on a new server.
-- `private-members-per-channel`: the most members of an invite-only
+- `private-members-per-channel`: the most members of a private
   channel, 100 on a new server.
 - `auto-join`: public channels everyone joins once, separated by commas,
   or `none`, which is the default.
@@ -1043,9 +1043,9 @@ These are never taken as one-shot commands:
 - `talk` alone, `quit`, and `history reply`, `original`, `react`,
   `report`, `delete` and `play`, which count in a history shown before;
 - recovery key words, login links, invite links, contact links and links
-  to invite-only channels, because the shell's history and other programs
-  would see them. For a contact link or a link to an invite-only channel,
-  it says "A contact link or a link to an invite-only channel carries a
+  to private channels, because the shell's history and other programs
+  would see them. For a contact link or a link to a private channel,
+  it says "A contact link or a link to a private channel carries a
   ticket, and on the command line the shell's history and other programs
   can see it. Start hermod-cli, type account paste, and paste it when
   asked, where it is not shown.";

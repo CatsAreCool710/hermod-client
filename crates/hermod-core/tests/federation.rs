@@ -2314,7 +2314,7 @@ async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
     };
     assert_eq!(domain.as_deref(), Some(ORG));
     assert_eq!(channels.len(), 2);
-    assert_eq!(lines, ["Den: invite only. For the choir", "Lobby: public"]);
+    assert_eq!(lines, ["Den: private. For the choir", "Lobby: public"]);
     kim.send(Command::PublicChannels(Some(UNREACHABLE.into())));
     kim.wait_say(&format!(
         "{UNREACHABLE} could not be reached. Try again later."
@@ -2334,7 +2334,7 @@ async fn someone_on_another_server_finds_a_listed_channel_and_asks_to_join() {
     let there = chan("Den", ORG);
     kim.send(Command::AddChannel(there.clone()));
     kim.wait_say(&format!(
-        "Den on {ORG} is an invite-only channel. Ask to join it, and its Admins can let you in."
+        "Den on {ORG} is a private channel. Ask to join it, and its Admins can let you in."
     ))
     .await;
     kim.send(Command::AskToJoin(there.clone()));
@@ -2529,11 +2529,11 @@ async fn a_channel_on_one_server_only_is_out_of_reach_until_its_owner_opens_it()
     let (channels, _) = root.wait_lists(|_, _| true).await;
     assert!(reach(&channels, "Lobby").is_none(), "{channels:?}");
 
-    // An invite-only channel opens the same way, and then takes someone
+    // A private channel opens the same way, and then takes someone
     // from the other server.
     let den = Target::Channel("Den".into());
     sam.send(Command::CreatePrivateChannel("Den".into()));
-    sam.wait_say("Created the invite-only channel Den, on this server only.")
+    sam.wait_say("Created the private channel Den, on this server only.")
         .await;
     sam.send(Command::AddContact("Bo".into()));
     bo.wait_say("wants to add you as a contact").await;

@@ -74,7 +74,7 @@ one:
 - A login link.
 - An invitation to the server.
 - A contact link.
-- A link to an invite-only channel, whether the channel is open to
+- A link to a private channel, whether the channel is open to
   other servers or on one server only.
 
 What that copy does depends on whether the app is running:
@@ -197,7 +197,7 @@ connected. Reconnecting.". See
 section only.
 
 - **Contacts** (Ctrl+1): your contacts, with Echo.
-- **Private channels** (Ctrl+2): the invite-only channels you are in, on
+- **Private channels** (Ctrl+2): the private channels you are in, on
   your server or another.
 - **Public channels** (Ctrl+3): the public channels you are in that other
   servers can reach, written `#General`, on your server or another.
@@ -286,8 +286,8 @@ The buttons under each list:
 channel** show only while a row is selected. **New public channel...**
 and **New local channel...** show only if the server lets you create
 those channels: on most servers, only its staff can. A local account
-creates no public channels. **New private channel...** makes an
-invite-only channel, with no choice of kind. **Find public channels...**
+creates no public channels. **New private channel...** makes a
+private channel, with no choice of kind. **Find public channels...**
 and **Find local channels...** open your server's public list.
 
 ### The section menu
@@ -374,14 +374,14 @@ of one name are not taken for each other:
   channels, on your server only.
 - `Testers on example.org, public` is a public channel that other
   servers can reach, on your server or on another.
-- `Testers, private, made by Kim, this server only` is an invite-only
-  channel. Anyone can give an invite-only channel any name, the name of
+- `Testers, private, made by Kim, this server only` is a private
+  channel. Anyone can give a private channel any name, the name of
   a public channel too, so the row says who made it: the name of a
   contact, their address, or `made by you`. The app learns who made a
   channel from the channel's staff list when it opens. Until then the
   row says `Testers, private, this server only`.
-- `Testers on example.net, private, made by Sam (example.net)` is an
-  invite-only channel that other servers can reach.
+- `Testers on example.net, private, made by Sam (example.net)` is a
+  private channel that other servers can reach.
 
 **Channel > Nickname...** gives the selected channel a name of your own.
 It comes first in the row and in what the app says, with the rest after
@@ -486,7 +486,7 @@ to talk says who can hear, as in "To Testers, 4 can hear", unless
 **Settings** > **Talking** > **Announce who can hear when I talk, as in
 To Testers, 4 can hear** is off. It is on to start with.
 
-If someone you have not verified joined an invite-only conversation since
+If someone you have not verified joined a private conversation since
 you last talked there, or a member's keys changed since then, a message
 box names them before you talk, as in "Before you talk in Den: The keys
 of Sam (sam@example.org) changed since you last spoke there. They will
@@ -918,7 +918,7 @@ Every shortcut works from anywhere in the main window. **Help** >
     joins, and it stays on your server. Only server Admins and Owners
     create public and local channels. A channel keeps its kind. Each choice
     says the most members such a channel takes as a server starts: 100
-    for an invite-only channel and 1,000 for the others. Once the server
+    for a private channel and 1,000 for the others. Once the server
     has said, each choice ends with how many channels of that kind you
     have created on this server and how many you can have, as in "Private
     channels: 2 of 25 used." Public and local channels are counted
@@ -930,7 +930,7 @@ Every shortcut works from anywhere in the main window. **Help** >
   - **Name**.
   - **A private channel takes people from**: **This server only** (to
     start with) or **Other servers too**. It is there when a private
-    channel is offered, and applies to an invite-only channel only: see [channels on your server
+    channel is offered, and applies to a private channel only: see [channels on your server
     only](other-servers.md#channels-on-your-server-only).
   - **Talk time limit**: **The server's limit** (to start with), which
     says how long it is, as in "The server's limit (1 minute)", or a
@@ -959,10 +959,10 @@ Every shortcut works from anywhere in the main window. **Help** >
   On your own server, `Lobby` finds a channel of either kind, `&Lobby`
   only one that is on your server only, and `#Lobby` only one that is
   open to other servers.
-- **Public channels...**: the channels on your server's public list: its
-  public channels, and the invite-only channels their Owners put there.
+- **Find public channels...**: the channels on your server's public list: its
+  public channels, and the private channels their Owners put there.
   **Join** joins a public channel, **Ask to join** asks the Admins and
-  Owners of an invite-only one to let you in, and **Another server...**
+  Owners of a private one to let you in, and **Another server...**
   shows another server's list. See [the public list and asking to
   join](#the-public-list-and-asking-to-join).
 - **Add contact...** (Ctrl+K): asks for a name or address, as in `kim` or
@@ -1004,9 +1004,9 @@ Every shortcut works from anywhere in the main window. **Help** >
   removes the selected contact, after asking. Leaving a channel tells its
   server that you are no longer a member, so your place is free for
   someone else. What it asks depends on the channel:
-  - Others stay: "Leave General?", Yes or No. For an invite-only
+  - Others stay: "Leave General?", Yes or No. For a private
     channel it adds that rejoining needs a new invite.
-  - You are the last member of an invite-only channel: leaving deletes
+  - You are the last member of a private channel: leaving deletes
     it, as nobody is left to let anyone in. It asks "Leave and delete
     Den?" first.
   - You are an Owner and nobody else is in a public or local channel:
@@ -1134,13 +1134,13 @@ These act on the selected channel.
   private channel made by kim@example.org. It is not one of example.org's
   own channels."
 - **Copy invite link...**: copies a link to the channel, to share.
-  Pasting it in **Join channel...** joins it. For an invite-only channel
+  Pasting it in **Join channel...** joins it. For a private channel
   it first asks how long the link lasts and how many people it lets in:
-  see [invite links to an invite-only
-  channel](#invite-links-to-an-invite-only-channel).
-- **Invite links...**: for an invite-only channel, lists its open invite
+  see [invite links to a private
+  channel](#invite-links-to-an-private-channel).
+- **Invite links...**: for a private channel, lists its open invite
   links, to revoke them.
-- **Requests to join...**: for the Admins and Owners of an invite-only
+- **Requests to join...**: for the Admins and Owners of a private
   channel that is on the public list, lists who asked to join. **Let in**
   sends the selected person an invitation, and **Decline** declines after
   asking.
@@ -1187,7 +1187,7 @@ An invitation offers the contact list as well as manual entry.
   for...**, **History for newcomers...**, **Voice quality...**,
   **Edit welcome message...** and **Reports to the Admins...**.
 - **Joining and servers** (Admins): **Who can invite...** and
-  **Requests to join...** for an invite-only channel, and the servers
+  **Requests to join...** for a private channel, and the servers
   it takes people from.
 - **Owner** (Owners) can open the channel to
   other servers, the public list, and **Delete channel...**.
@@ -1200,19 +1200,19 @@ the server allows) and the staff list with each one's level. These are
 the buttons, each for the level named and those above it:
 
 - **Kick someone...** (Moderators): removes someone from the channel.
-  From a public channel they can rejoin at once. From an invite-only
+  From a public channel they can rejoin at once. From a private
   channel they need a new invite link to come back, and the invite links
   they made stop working. This holds for a member who is not connected
   too: the app then says "Sam is not in Den right now. If they were a
   member, they now need a new invite link to come back." Once Sam is
   out of the channel's encryption, the members hear "Sam was kicked
   from Den by Kim.", and you hear "Sam was kicked from Den by you."
-- **Kick and change key...** (Admins): only in an invite-only channel.
+- **Kick and change key...** (Admins): only in a private channel.
   Removes someone and changes the channel's key at once, after asking.
   Use it after you decide to kick someone if you do not trust the server
   that hosts the channel. See [kick and change key](#kick-and-change-key).
 - **Ban someone...** (Admins): removes someone and stops them rejoining.
-  In an invite-only channel this also changes the channel's key, so old
+  In a private channel this also changes the channel's key, so old
   invite links stop working. Type an at sign and a domain, as in
   `@example.net`, to ban everyone on that server.
 - **Unban someone...** (Admins): lets someone rejoin. Type
@@ -1222,7 +1222,7 @@ the buttons, each for the level named and those above it:
   [Listeners](#listeners).
 - **Make a Listener a full member...** (Admins): makes a Listener a full
   member again.
-- **Make a guest a member...** (Admins): for an invite-only channel,
+- **Make a guest a member...** (Admins): for a private channel,
   makes a guest a member whose time does not end. See [guest
   passes](#guest-passes).
 - **Allow a server...** (Admins): takes people from a server, by its
@@ -1249,7 +1249,7 @@ the buttons, each for the level named and those above it:
   join**, **The last hour**, **The last day**, **The last week**, or
   **All the history the channel keeps**. Check **Guests get it too** to
   give guests the same. A public channel gives the last day to start
-  with, an invite-only channel nothing, and guests nothing. The summary
+  with, a private channel nothing, and guests nothing. The summary
   at the top of Channel settings says what it is now.
 - **Voice quality...** (Admins): the lowest and highest voice quality
   members may send in this channel, or no limit. Their apps follow it.
@@ -1265,10 +1265,10 @@ the buttons, each for the level named and those above it:
 - **Reports to the Admins...** (Admins): whether a member who reports
   someone in the channel can send the same words to the channel's Admins
   too. Members can, to start with.
-- **Who can invite...** (Admins): only in an invite-only channel, whether
+- **Who can invite...** (Admins): only in a private channel, whether
   any member can invite people, or only the channel's staff. Any member
   can, to start with.
-- **Requests to join...** (Admins): only in an invite-only channel,
+- **Requests to join...** (Admins): only in a private channel,
   whether people who see the channel on the public list can ask to join
   it. They can, to start with. It matters only while the channel is on
   the list.
@@ -1284,7 +1284,7 @@ the buttons, each for the level named and those above it:
   to a new room with a new key, and cannot be put back on one server
   only. See [channels on your server
   only](other-servers.md#channels-on-your-server-only).
-- **Put on the public list...** (Owners): only in an invite-only channel
+- **Put on the public list...** (Owners): only in a private channel
   that is not on the public list. Puts it on your server's public list,
   with an optional description. See [the public list and asking to
   join](#the-public-list-and-asking-to-join).
@@ -1305,7 +1305,7 @@ channel always keeps an Owner.
 
 #### Kick and change key
 
-**Kick and change key...** is in the channel settings of an invite-only
+**Kick and change key...** is in the channel settings of a private
 channel, for its Admins and Owners. Moderators have **Kick someone...**
 only.
 
@@ -1360,12 +1360,12 @@ This device takes them out of the channel's encrypted group." or "Sam
 came into Den with no invite link to show, and is not on its staff.
 This device takes them out of the channel's encrypted group."
 
-A ban also changes the key of an invite-only channel, and keeps the
+A ban also changes the key of a private channel, and keeps the
 person out until an Admin or Owner lifts it.
 
-#### Invite links to an invite-only channel
+#### Invite links to a private channel
 
-An invite-only channel takes a new member only with an invite link or
+A private channel takes a new member only with an invite link or
 an invitation. Each holds two secrets: the channel's key, and a join
 ticket. The key lets an app read and hear the channel. The ticket is
 what lets a new account in: your app shows the channel's server, and
@@ -1522,7 +1522,7 @@ A public channel's link has no key and no ticket, and does not end.
 
 #### Guest passes
 
-A guest pass is an invite link to an invite-only channel that makes
+A guest pass is an invite link to a private channel that makes
 whoever joins with it a guest. As a guest, you are a member for a set
 time: 1 hour, 1 day, 1 week, or a number of days up to 30. The time
 counts from the moment you join, not from the making of the link. You
@@ -1600,8 +1600,8 @@ There are two ways to become one:
 - An Admin or Owner makes a member a Listener: **Channel > Channel
   settings... > Make someone a Listener...**. The app says "Sam is now a
   Listener in Den: they hear and read there, and cannot talk, write or
-  react." This works in public and invite-only channels.
-- Someone joins an invite-only channel with a listen-only link, which
+  react." This works in public and private channels.
+- Someone joins a private channel with a listen-only link, which
   is one made with **Whoever joins only listens: they hear and read,
   and cannot talk, write or react** checked.
 
@@ -1650,19 +1650,19 @@ as it was signed.
 #### The public list and asking to join
 
 Every server has a public list of channels. Each of its public channels
-is on the list by its name. An invite-only channel is on the list only
+is on the list by its name. A private channel is on the list only
 when one of its Owners puts it there.
 
-**Conversations > Public channels...** opens the list of your own
+**Conversations > Find public channels...** opens the list of your own
 server. The dialog has a list, **Channels on your server's public
 list**, and four buttons: **Join**, **Ask to join**, **Another
 server...** and **Close**. Each channel is one line:
 
 - "Lobby: public" is a public channel. **Join** joins it.
-- "General: invite only. For the choir" is an invite-only channel with
+- "General: private. For the choir" is a private channel with
   the description its Owner wrote. **Ask to join** asks its Admins and
   Owners.
-- "Den: invite only, takes no requests to join" is an invite-only
+- "Den: private, takes no requests to join" is a private
   channel whose Admins or Owners turned requests off. You need an
   invitation or an invite link from a member.
 
@@ -1697,11 +1697,11 @@ you get an invitation to it."
   right now. Try again later." The server limits requests to join as it
   limits contact requests.
 
-Typing the name of a listed invite-only channel in **Join channel...**
-does not join it. The app says "General is an invite-only channel. Ask
+Typing the name of a listed private channel in **Join channel...**
+does not join it. The app says "General is a private channel. Ask
 to join it, and its Admins can let you in."
 
-##### Putting an invite-only channel on the list
+##### Putting a private channel on the list
 
 Only an Owner of the channel can, and only on the channel's own server.
 On a new server only staff can list a private channel they own.
@@ -1719,7 +1719,7 @@ General, with no description.", or the same with the description.
 Listing changes these things and nothing else:
 
 - The server learns the channel's name and the description. Before, it
-  knew an invite-only channel only by a number. The people who run the
+  knew a private channel only by a number. The people who run the
   server can read both.
 - Everyone with an account on the server sees the name and the
   description in the list. So does everyone on a server that talks to
@@ -1728,10 +1728,10 @@ Listing changes these things and nothing else:
   with it or list another channel by it. The app says "A channel with
   that name is on this server's public list already."
 
-The channel stays invite-only. Its key, its messages and its voice stay
+The channel stays private. Its key, its messages and its voice stay
 encrypted for its members, and the server still cannot read or hear
 them. Nobody joins without an invitation or an invite link, and the
-limit on members of an invite-only channel still applies.
+limit on members of a private channel still applies.
 
 **Channel > Channel settings... > Public list description...** changes
 the description. **Channel > Channel settings... > Take off the public
@@ -1983,13 +1983,13 @@ says otherwise.
 - **Who can list private channels in the public directory** (`public-channels`): **Everyone**,
   **The server's staff: Moderators, Admins and Owners** (to start with),
   **The server's Admins and Owners, not its Moderators**, or **Nobody**.
-- **Who can create invite-only channels** (`private-channels`): the same
+- **Who can create private channels** (`private-channels`): the same
   choices; **Everyone** to start with.
-- **Most invite-only channels one account can have (0 for no limit; staff
+- **Most private channels one account can have (0 for no limit; staff
   have none)** (`private-channels-per-account`): 25 to start with.
 - **Most members of a public channel (0 for no limit)**
   (`public-members-per-channel`): 1,000 to start with.
-- **Most members of an invite-only channel (0 for no limit)**
+- **Most members of a private channel (0 for no limit)**
   (`private-members-per-channel`): 100 to start with.
 - **Channels everyone joins, one per line (optional; each joins once and
   can leave)** (`auto-join`): empty to start with. Each person joins each

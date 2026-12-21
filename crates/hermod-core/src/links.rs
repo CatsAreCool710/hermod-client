@@ -823,10 +823,7 @@ impl HermodLink {
             },
             HermodLink::Invite(i) => format!("an invite to sign up on {}", i.domain),
             HermodLink::Channel(c) if c.key.is_some() => {
-                format!(
-                    "a link to the invite-only channel {} on {}",
-                    c.name, c.domain
-                )
+                format!("a link to the private channel {} on {}", c.name, c.domain)
             }
             HermodLink::Channel(c) => format!("a link to the channel {} on {}", c.name, c.domain),
             HermodLink::Contact(c) => format!("a contact link for {}", c.address()),
@@ -899,7 +896,7 @@ pub fn holds_secret_link(text: &str) -> bool {
 }
 
 /// Whether text holds a link that carries a ticket or a channel's key:
-/// a contact link, or a link to an invite-only channel, even one too
+/// a contact link, or a link to a private channel, even one too
 /// broken to use. Such a link is made to be shared with the people it
 /// is for, so it is shown and can be sent in a message. It is not taken
 /// on a shell's command line, where the shell's history and other
@@ -1036,7 +1033,7 @@ mod tests {
         assert_eq!(c.name, "Book club");
         assert!(!holds_secret_link(channel));
         // A link to a public channel carries nothing to keep. One to an
-        // invite-only channel carries its key and a ticket.
+        // private channel carries its key and a ticket.
         assert!(!holds_ticket_link(channel));
         assert!(holds_ticket_link(&format!(
             "channel join {channel}#AAECAwQFBgcICQoLDA0ODw"

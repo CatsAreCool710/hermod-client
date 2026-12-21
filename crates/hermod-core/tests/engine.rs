@@ -1900,8 +1900,7 @@ async fn invite_only_channels_and_their_sealed_welcome() {
     befriend(&mut kim, &mut sam).await;
 
     kim.send(Command::CreatePrivateChannel("Book club".into()));
-    kim.wait_say("Created the invite-only channel Book club")
-        .await;
+    kim.wait_say("Created the private channel Book club").await;
     let club = Target::Channel("Book club".into());
     kim.wait(|e| *e == Event::Secured(club.clone())).await;
     kim.wait(|e| matches!(e, Event::Lists { channels, .. } if channels.iter().any(|c| c.name == "Book club" && c.private && c.level == Some(hermod_proto::moderation::Level::Owner))))
@@ -1927,8 +1926,7 @@ async fn invite_only_channels_and_their_sealed_welcome() {
     sam.wait_say("Kim invites you to Book club. A private channel made by kim@example.org. It is not one of example.org's own channels.")
         .await;
     accept_invitation(&mut sam, "Book club").await;
-    sam.wait_say("Joined the invite-only channel Book club")
-        .await;
+    sam.wait_say("Joined the private channel Book club").await;
     sam.wait(|e| *e == Event::Secured(club.clone())).await;
     sam.wait_say("Welcome to Book club: One chapter a week, no spoilers.")
         .await;
@@ -2082,7 +2080,7 @@ async fn a_new_channel_starts_with_its_rules_and_invitations() {
         ],
         invite: vec!["Sam".into()],
     }));
-    kim.wait_say("Created the invite-only channel Garden").await;
+    kim.wait_say("Created the private channel Garden").await;
     kim.wait_say("Talk time limit in Garden: 30 seconds").await;
     kim.wait_say("Invited Sam to Garden").await;
 
@@ -5780,7 +5778,7 @@ async fn a_newcomer_waits_for_the_list_and_never_starts_a_late_microphone() {
     kim.send(Command::TalkStop);
 }
 
-/// Kim makes the invite-only channel Den and Sam joins it by link: the
+/// Kim makes the private channel Den and Sam joins it by link: the
 /// two are not contacts. Each has spoken there once, so only what comes
 /// after is warned of.
 async fn den_without_contacts(kim: &mut Client, sam: &mut Client) -> Target {
@@ -5919,7 +5917,7 @@ async fn a_verified_channel_members_new_keys_are_held_until_accepted() {
     kim.send(Command::TalkStop);
 }
 
-/// An account that changed its keys comes back into its own invite-only
+/// An account that changed its keys comes back into its own private
 /// channel with no new link, and stays: before, a member's device took
 /// a device under the new keys for a newcomer with no ticket, and took
 /// it out again.
@@ -7026,7 +7024,7 @@ async fn staff_suspend_a_channel_for_everyone_until_they_lift_it() {
     kim.send(Command::AddChannel("Lobby".into()));
     kim.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
         .await;
-    // An invite-only channel, which the server knows by its ID alone.
+    // A private channel, which the server knows by its ID alone.
     kim.send(Command::CreatePrivateChannel("Den".into()));
     kim.wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
         .await;
@@ -7273,7 +7271,7 @@ async fn an_account_sees_how_many_channels_it_has_and_can_have() {
     let used = |n: u32| move |e: &Event| matches!(e, Event::ChannelLimits { private, asked: false, .. } if private.used == n);
     for (name, n) in [("Den", 1), ("Book club", 2)] {
         kim.send(Command::CreatePrivateChannel(name.into()));
-        kim.wait_say(&format!("Created the invite-only channel {name}"))
+        kim.wait_say(&format!("Created the private channel {name}"))
             .await;
         kim.wait_all(&[&used(n), &|e| {
             *e == Event::Secured(Target::Channel(name.into()))
@@ -7282,7 +7280,7 @@ async fn an_account_sees_how_many_channels_it_has_and_can_have() {
     }
     kim.send(Command::CreatePrivateChannel("Third".into()));
     kim.wait_say(
-        "You have 2 invite-only channels, the most this server allows one account. Deleting one frees a slot.",
+        "You have 2 private channels, the most this server allows one account. Deleting one frees a slot.",
     )
     .await;
     kim.send(Command::ChannelLimits);
@@ -7304,7 +7302,7 @@ async fn an_account_sees_how_many_channels_it_has_and_can_have() {
     kim.wait_say("Den was deleted.").await;
     kim.wait(used(1)).await;
     kim.send(Command::CreatePrivateChannel("Third".into()));
-    kim.wait_say("Created the invite-only channel Third").await;
+    kim.wait_say("Created the private channel Third").await;
     kim.wait(used(2)).await;
     // The server's staff have no limit, and make public channels.
     let mut root = Client::logged_in(&server, "Rae").await;
@@ -7382,9 +7380,9 @@ async fn a_full_channel_says_how_many_members_it_has() {
     root.send(Command::AddChannel("Lobby".into()));
     root.wait_say("Lobby is full: it has 2 members, the most this server allows.")
         .await;
-    // An invite-only channel has its own number: one, here.
+    // A private channel has its own number: one, here.
     kim.send(Command::CreatePrivateChannel("Den".into()));
-    kim.wait_say("Created the invite-only channel Den").await;
+    kim.wait_say("Created the private channel Den").await;
     kim.wait(|e| *e == Event::Secured(Target::Channel("Den".into())))
         .await;
     kim.send(Command::ChannelLink("Den".into()));
@@ -7735,7 +7733,7 @@ async fn an_invitation_carries_a_ticket_for_one_and_members_invite_unless_the_ru
     kim.wait_say("Only the staff of Den can invite people to it now. Invite links that members made before keep working until they end or are revoked.")
         .await;
     // Sam's device refuses by the rules it has: once Kim's change is there.
-    wait_rules_say(&mut sam, "Den", "Invite-only: only its staff invite others").await;
+    wait_rules_say(&mut sam, "Den", "Private: only its staff invite others").await;
     sam.send(Command::ChannelLink("Den".into()));
     sam.wait_say("Only Den's staff can invite people to it.")
         .await;
@@ -7749,8 +7747,7 @@ async fn an_invitation_carries_a_ticket_for_one_and_members_invite_unless_the_ru
         channel: "Den".into(),
         what: Moderate::Show,
     });
-    kim.wait_say("Invite-only: only its staff invite others")
-        .await;
+    kim.wait_say("Private: only its staff invite others").await;
     // The staff still do.
     invite_link(&mut kim, "Den", engine::LinkTerms::default()).await;
 
@@ -7761,7 +7758,7 @@ async fn an_invitation_carries_a_ticket_for_one_and_members_invite_unless_the_ru
     });
     kim.wait_say("Members of Den can invite people to it.")
         .await;
-    wait_rules_say(&mut sam, "Den", "Invite-only: members invite others").await;
+    wait_rules_say(&mut sam, "Den", "Private: members invite others").await;
     sam.send(Command::InviteToChannel {
         channel: "Den".into(),
         who: "Bo".into(),
@@ -7830,7 +7827,7 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     assert!(channels.is_empty());
     assert_eq!(lines, ["Your server has no channels on its public list."]);
     sam.send(Command::AskToJoin("Den".into()));
-    sam.wait_say("There is no invite-only channel called Den on the public list.")
+    sam.wait_say("There is no private channel called Den on the public list.")
         .await;
     let (waiting, lines) = join_requests(&mut kim, "Den").await;
     assert!(waiting.is_empty());
@@ -7868,14 +7865,14 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
             requests: true,
         }]
     );
-    assert_eq!(lines, ["Den: invite only. For the choir"]);
+    assert_eq!(lines, ["Den: private. For the choir"]);
     // Its name does not let anyone in, and is not free for a new channel.
     sam.send(Command::AddChannel("Den".into()));
-    sam.wait_say("Den is an invite-only channel. Ask to join it, and its Admins can let you in.")
+    sam.wait_say("Den is a private channel. Ask to join it, and its Admins can let you in.")
         .await;
     sam.send(Command::CreateChannel("Den".into()));
     sam.wait_say(
-        "There is an invite-only channel called Den on the public list already. Choose another name.",
+        "There is a private channel called Den on the public list already. Choose another name.",
     )
     .await;
 
@@ -7992,7 +7989,7 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     assert!(!channels[0].requests);
     assert_eq!(
         lines,
-        ["Den: invite only, takes no requests to join. For the choir"]
+        ["Den: private, takes no requests to join. For the choir"]
     );
     root.send(Command::AskToJoin("Den".into()));
     root.wait_say(
@@ -8057,7 +8054,7 @@ async fn an_owner_lists_an_invite_only_channel_and_its_admins_answer_who_asks() 
     )
     .await;
     root.send(Command::AskToJoin("Lobby".into()));
-    root.wait_say("There is no invite-only channel called Lobby on the public list.")
+    root.wait_say("There is no private channel called Lobby on the public list.")
         .await;
 }
 
@@ -8089,7 +8086,7 @@ async fn only_server_staff_list_a_channel_on_a_server_as_it_starts() {
     root.wait_say("Loft is on example.org's public list as Loft, with no description.")
         .await;
     let (_, lines) = public_channels(&mut kim, None).await;
-    assert_eq!(lines, ["Loft: invite only"]);
+    assert_eq!(lines, ["Loft: private"]);
     // Nothing of Kim's channel shows in her own list of channels.
     kim.send(Command::Moderate {
         channel: "Den".into(),
@@ -8125,7 +8122,7 @@ async fn a_new_channel_is_on_its_server_only() {
     kim.wait_say("Created Yard, a public channel on this server only.")
         .await;
     kim.send(Command::CreatePrivateChannel("Den".into()));
-    kim.wait_say("Created the invite-only channel Den, on this server only.")
+    kim.wait_say("Created the private channel Den, on this server only.")
         .await;
     let (channels, _) = kim.wait_lists(|c, _| local(c, "Den").is_some()).await;
     assert_eq!(local(&channels, "Yard"), here);
@@ -8241,7 +8238,7 @@ async fn channels_of_one_name_are_told_apart() {
         .await;
     assert!(matches!(first, Event::Say(_)), "{first:?}");
 
-    // An invite-only channel with a public one's name is asked about
+    // A private channel with a public one's name is asked about
     // first, from the list the app has.
     sam.send(Command::CreatePrivateChannel("help".into()));
     let Event::Confirm { question, command } =
@@ -8272,11 +8269,11 @@ async fn channels_of_one_name_are_told_apart() {
     let first = sam
         .wait(|e| {
             matches!(e, Event::Confirm { .. })
-                || matches!(e, Event::Say(t) if t.contains("Created the invite-only channel"))
+                || matches!(e, Event::Say(t) if t.contains("Created the private channel"))
         })
         .await;
     assert!(
-        matches!(&first, Event::Say(t) if t.starts_with("Created the invite-only channel Den, on this server only.")),
+        matches!(&first, Event::Say(t) if t.starts_with("Created the private channel Den, on this server only.")),
         "{first:?}"
     );
     let (channels, _) = sam
@@ -8289,7 +8286,7 @@ async fn channels_of_one_name_are_told_apart() {
         "{command:?}"
     );
     sam.send(*command);
-    sam.wait_say("Created the invite-only channel help, on this server only.")
+    sam.wait_say("Created the private channel help, on this server only.")
         .await;
 
     // Its row says what it is and who made it.
@@ -8580,7 +8577,7 @@ async fn a_disconnected_channel_brings_nothing_until_it_is_connected_again() {
     let mut sam = Client::logged_in(&server, "Sam").await;
     befriend(&mut kim, &mut sam).await;
     kim.send(Command::CreatePrivateChannel("Den".into()));
-    kim.wait_say("Created the invite-only channel Den").await;
+    kim.wait_say("Created the private channel Den").await;
     let den = Target::Channel("Den".into());
     kim.wait(|e| *e == Event::Secured(den.clone())).await;
     kim.send(Command::InviteToChannel {
@@ -9563,7 +9560,7 @@ async fn a_ticket_a_server_made_in_a_members_name_lets_nobody_stay() {
     .await;
 }
 
-/// The key of an invite-only channel alone gets nobody into it,
+/// The key of a private channel alone gets nobody into it,
 /// whatever the channel's server lets in. Here the server
 /// ([`RogueHub`]) lets Bo in as one would that works with someone who
 /// holds the channel's key: Bo's device comes into the encrypted group
@@ -10018,7 +10015,7 @@ async fn a_kick_with_a_change_of_key_is_refused_where_it_keeps_nobody_out() {
     kim.wait_say("General is public: anyone can join it by its name, so a new key keeps nobody out. Kick Sam, or ban them to keep them out.")
         .await;
 
-    // An invite-only one, where Sam is a Moderator and Bo a member.
+    // A private one, where Sam is a Moderator and Bo a member.
     kim.send(Command::CreatePrivateChannel("Den".into()));
     let den = Target::Channel("Den".into());
     kim.wait(|e| *e == Event::Secured(den.clone())).await;
@@ -10071,7 +10068,7 @@ async fn a_kick_with_a_change_of_key_is_refused_where_it_keeps_nobody_out() {
     );
 }
 
-/// Kim kicks Sam from an invite-only channel, and the members' devices
+/// Kim kicks Sam from a private channel, and the members' devices
 /// take his device out of the encrypted group. Then the channel's
 /// server ([`RogueHub`]) works with Sam and lets him back in: with the
 /// ticket he joined with before the kick, or with none (`bare`). The
@@ -10188,7 +10185,7 @@ async fn kicked_and_let_back_in(bare: bool) {
     }
 }
 
-/// A member who is kicked from an invite-only channel needs a new
+/// A member who is kicked from a private channel needs a new
 /// invite link to come back. The link Sam joined with has uses left,
 /// and does not let him in again. The channel stays in his list,
 /// closed, through all of it. A new link of Kim's lets him back in.
@@ -10416,7 +10413,7 @@ async fn a_device_drops_a_listeners_talk_that_the_server_lets_through() {
     assert_eq!(frames_played(&bo), heard, "{:?}", bo.played());
 }
 
-/// Someone who joined an invite-only channel with a listen-only link
+/// Someone who joined a private channel with a listen-only link
 /// signed that for the room the channel was in then. When the channel
 /// changes its key, the Admin's device puts them on the new room's
 /// signed list of Listeners, so every member's device holds them to
@@ -11316,7 +11313,7 @@ async fn a_voice_message_deleted_while_it_plays_does_not_end_the_run() {
 }
 
 /// A move to a new key is an admin's as well as an owner's. With only
-/// an admin connected, the admin's ban from an invite-only channel
+/// an admin connected, the admin's ban from a private channel
 /// moves it, the server takes the move, and the owner's device follows
 /// when it is next connected.
 #[tokio::test(flavor = "multi_thread")]
@@ -11354,7 +11351,7 @@ async fn an_admin_moves_a_channel_to_a_new_key() {
     bo.wait_say("You are now an Admin of Den").await;
 
     // Kim goes. Bo bans Sam, and his device moves the channel: an
-    // admin's ban from an invite-only channel is not left with the old
+    // admin's ban from a private channel is not left with the old
     // key.
     close(&mut kim).await;
     bo.send(Command::Moderate {
@@ -11398,7 +11395,7 @@ async fn an_admin_moves_a_channel_to_a_new_key() {
     }
 }
 
-/// Joins `joiner` to invite-only channel `channel` with a plain invite
+/// Joins `joiner` to private channel `channel` with a plain invite
 /// link of `admin`'s.
 async fn join_with_link(admin: &mut Client, joiner: &mut Client, channel: &str) {
     let (link, _) = invite_link(admin, channel, engine::LinkTerms::default()).await;
@@ -12079,7 +12076,7 @@ async fn a_newcomer_to_a_public_channel_is_handed_the_last_day() {
     assert_eq!(texts_of(&mut phone, &testers).await, ["before you came"]);
 }
 
-/// Someone invited into an invite-only channel is handed nothing from
+/// Someone invited into a private channel is handed nothing from
 /// before they came: the channel's rules give newcomers no history.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_newcomer_to_an_invite_only_channel_is_handed_nothing() {
@@ -12242,7 +12239,7 @@ async fn history_turned_down(hub: &RogueHub, account: &str) {
 }
 
 /// A member's device hands no history to a device that came into an
-/// invite-only channel with no ticket that checks out, not even none: it
+/// private channel with no ticket that checks out, not even none: it
 /// turns the hand-off down. The server ([`RogueHub`]) lets Bo in with
 /// nothing to show, and drops the change of Kim's that takes Bo out, so
 /// Bo is still in the group when Kim's device is asked. Before, it
@@ -13258,7 +13255,7 @@ async fn the_only_owner_hands_a_channel_over_before_leaving() {
     assert_eq!(told(&mut sam).await.kind, LeaveKind::LastOwner);
 }
 
-/// The last member of an invite-only channel deletes it by leaving: its
+/// The last member of a private channel deletes it by leaving: its
 /// server keeps nothing of it, and its slot is free.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_member_of_an_invite_only_channel_deletes_it_by_leaving() {

@@ -1,7 +1,7 @@
-//! Who comes into an invite-only channel's encrypted group, as this
+//! Who comes into a private channel's encrypted group, as this
 //! device judges it.
 //!
-//! The key of an invite-only channel does not make anyone a member: a
+//! The key of a private channel does not make anyone a member: a
 //! join ticket does. The server that hosts the channel is never shown
 //! a ticket: it knows each by its hash, and decides whom it lets open
 //! the room. The members' devices do not take its word for it. Every
@@ -60,7 +60,7 @@ use super::{Mic, Out, Session, Speaker, Target, channel_words};
 /// the vault.
 const MOST_REFUSED_KEPT: usize = 256;
 
-/// What a device makes of someone who came into an invite-only
+/// What a device makes of someone who came into a private
 /// channel's group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Verdict {
@@ -134,7 +134,7 @@ fn used_words(used: UsedBacking) -> Option<&'static str> {
 }
 
 /// Judges `joined`, a device that came into the group of the
-/// invite-only channel in `room` by a change of its own, by what the
+/// private channel in `room` by a change of its own, by what the
 /// change itself carries. Nothing a server hands on is asked: a server
 /// could leave it out.
 pub(super) fn verdict(room: &str, joined: &Joined, makers: &Makers<'_>) -> Verdict {
@@ -249,7 +249,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// Looks at the devices that came into groups by the changes this
     /// device applied since the last call, in room `id`, whose server
     /// sent the change with `accept`. An account that came into an
-    /// invite-only channel with no ticket, or with one that does not
+    /// private channel with no ticket, or with one that does not
     /// check out, no longer belongs ([`super::Policy::belongs`]), so
     /// the device holds output and requests a backed removal from the host.
     pub(super) fn joins_judged(&mut self, id: &str, accept: Option<JoinAccept>) -> Vec<Out> {
@@ -338,7 +338,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             };
             tracing::warn!(
                 ?why,
-                "a device joined an invite-only channel with no ticket that checks out"
+                "a device joined a private channel with no ticket that checks out"
             );
             let (new, kept) = self.join_refused(id, who);
             out.extend(kept);

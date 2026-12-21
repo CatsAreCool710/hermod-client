@@ -225,7 +225,7 @@ online".
 - Starting to talk says "To Testers, 4 can hear", unless you turn that
   off: **Announce who can hear when I talk** in the desktop app, or
   `say-listeners`.
-- If someone you have not verified joined an invite-only conversation
+- If someone you have not verified joined a private conversation
   since you last talked there, or a member's keys changed since then, the
   app warns you before you talk, in a message box in the desktop app.
   Talking again talks anyway.

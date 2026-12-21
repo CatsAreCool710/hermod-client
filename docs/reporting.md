@@ -89,7 +89,7 @@ example.org is your server. It has, in order:
   message is listed. Select a voice message in the list and choose
   **Play the recording** to hear it. What plays is the recording that
   the report copies. A voice message whose recording is not on this
-  computer reads "recording not on this computer: Play the recording
+  computer reads "recording not on this device: Play the recording
   downloads it" in the list. Playing it downloads it, and the report
   can then include it. Playing stops when the dialog closes.
 - **Include the recordings of voice messages you tick**: checked by
@@ -478,7 +478,7 @@ The server's operator guide describes it.
 
 In **Admin > Reports...** the queue shows the subject, date,
 category and permission to pass the report on. A private channel
-appears as “an invite-only channel”. Two reports with that label
+appears as “a private channel”. Two reports with that label
 can be about different channels.
 
 - **Read...** asks the server for one report. The server checks
@@ -541,7 +541,7 @@ the server with your address.
   and end a suspension early.
 - **Keeping the account out of public channels.** The account opens no
   public channel and creates no public channel, until a staff member
-  lets it back in. Its contacts and invite-only channels are not touched. The
+  lets it back in. Its contacts and private channels are not touched. The
   person is told that the server's staff did this, not why: a reason you give is
   for the server's record only. Moderators, Admins and Owners can do
   this. With a full address on another server, such as
@@ -605,7 +605,7 @@ staff did to your account, write to them some other way.
 When a channel itself is the problem, you can suspend it as one of
 your server's staff. A suspended channel opens for nobody until you or
 another staff member lifts the suspension. Moderators, Admins and
-Owners can do this on their own server. For an invite-only channel
+Owners can do this on their own server. For a private channel
 the server needs a report it can bind to a verified place in the
 channel. A complaint alone gives no control over a channel.
 

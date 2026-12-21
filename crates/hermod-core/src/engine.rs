@@ -88,7 +88,7 @@ pub use reporting::{
 };
 
 /// A new channel, and how it starts: see [`Command::NewChannel`].
-/// Invite-only unless said otherwise.
+/// Private unless said otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewChannel {
     pub name: String,
@@ -111,7 +111,7 @@ pub struct NewChannel {
     /// or `#` in front says which, whatever this says.
     #[serde(default)]
     pub open: bool,
-    /// Make an invite-only channel though the server's public list, as
+    /// Make a private channel though the server's public list, as
     /// this app last got it, has a public channel of the same name or
     /// one that looks like it. Without this the engine asks first
     /// ([`Event::Confirm`]).
@@ -128,7 +128,7 @@ pub use pairing::pair_ticket_words;
 pub use passes::{guest_pass_words, guest_words, listener_words};
 pub use people::{Hearer, describe_audience};
 
-/// New channels are invite-only unless made public.
+/// New channels are private unless made public.
 fn invite_only_by_default() -> bool {
     true
 }
@@ -522,10 +522,10 @@ pub enum Command {
     /// Make a new public channel and add it: anyone on the server can find
     /// it by its name.
     CreateChannel(String),
-    /// Make a new invite-only channel and add it: only those invited can
+    /// Make a new private channel and add it: only those invited can
     /// join, and the server does not know its name.
     CreatePrivateChannel(String),
-    /// Make a new channel, public or invite-only, set up as it says once
+    /// Make a new channel, public or private, set up as it says once
     /// it is made: its rules, and who is invited.
     NewChannel(NewChannel),
     /// Invite a contact to a channel.
@@ -610,7 +610,7 @@ pub enum Command {
     /// pasted or typed.
     AskJoinLink(String),
     /// Make a link to a channel, to share: [`Event::ChannelLink`]. For
-    /// an invite-only channel it lasts 7 days and lets 25 people in.
+    /// a private channel it lasts 7 days and lets 25 people in.
     ChannelLink(String),
     /// Give a channel in the lists a name of this account's own, said
     /// and shown before its real one, or take it away with `None`. It
@@ -626,7 +626,7 @@ pub enum Command {
         channel: String,
         terms: LinkTerms,
     },
-    /// List an invite-only channel's open invite links:
+    /// List a private channel's open invite links:
     /// [`Event::ChannelLinks`].
     ChannelLinks(String),
     /// Revoke one invite link, by the number the list gives it.
@@ -639,7 +639,7 @@ pub enum Command {
     /// Ask for a server's public list of channels: this account's own
     /// server's, or that of the domain given. [`Event::PublicChannels`].
     PublicChannels(Option<String>),
-    /// Ask the admins of an invite-only channel on a public list to let
+    /// Ask the admins of a private channel on a public list to let
     /// this account in. They see its address.
     AskToJoin(String),
     /// Show who waits to join a channel, to one of its admins:
@@ -1222,7 +1222,7 @@ pub fn invitation_text(invitation: &InvitationInfo) -> String {
 /// What a channel is, said before someone joins it: "One of
 /// example.org's public channels.", or "A private channel made by
 /// kim@example.org. It is not one of example.org's own channels." A
-/// public channel is its server's, by name. An invite-only one is
+/// public channel is its server's, by name. A private one is
 /// whoever's made it, and can have any name, a public channel's too.
 /// `maker` is the address of who made it, if that is known, and
 /// `domain` the server the channel is on.
@@ -1537,7 +1537,7 @@ pub enum Event {
         #[serde(default)]
         unread_first: bool,
     },
-    /// A link to a channel, to copy or show. For an invite-only channel
+    /// A link to a channel, to copy or show. For a private channel
     /// it holds the channel's key and a join ticket, and `about` says
     /// how long it lasts and how many people it lets in.
     ChannelLink {
@@ -1546,7 +1546,7 @@ pub enum Event {
         private: bool,
         about: String,
     },
-    /// An invite-only channel's open invite links, with `lines` to say
+    /// A private channel's open invite links, with `lines` to say
     /// or show: all of them for one of its admins or owners, otherwise
     /// those this account made. Never a link itself.
     ChannelLinks {
@@ -1578,7 +1578,7 @@ pub enum Event {
     /// A server's public list of channels, with `lines` to say or show:
     /// this account's own server's when `domain` is `None`. A public
     /// channel is joined by its name ([`Command::AddChannel`]); an
-    /// invite-only one that takes `requests` is asked for
+    /// private one that takes `requests` is asked for
     /// ([`Command::AskToJoin`]). `more` says the server has more
     /// channels than it lists at once.
     PublicChannels {
@@ -1607,7 +1607,7 @@ pub enum Event {
     Receipts(bool),
     /// The engine did not do what a command asked, and asks first:
     /// `question` is put to the user, and `command` is sent if they say
-    /// yes. Nothing is sent otherwise. An invite-only channel whose name
+    /// yes. Nothing is sent otherwise. A private channel whose name
     /// a public channel of this account's server has is asked about
     /// this way: "There is already a public channel called test on this
     /// server. Use the name anyway?"
@@ -2662,18 +2662,18 @@ struct Vault {
     /// leave out a ban, on another device or after a restart.
     #[serde(default)]
     rules_versions: std::collections::BTreeMap<String, u64>,
-    /// Invite-only channels' room keys, base64, by channel (lower case).
+    /// Private channels' room keys, base64, by channel (lower case).
     #[serde(default)]
     private_channels: std::collections::BTreeMap<String, String>,
     /// Invitations to channels waiting for an answer.
     #[serde(default)]
     invitations: Vec<channels::Invitation>,
-    /// The join tickets this account joined invite-only channels with,
+    /// The join tickets this account joined private channels with,
     /// by room, each kept until the room opens or the ticket is
     /// refused.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     join_tickets: std::collections::BTreeMap<String, links::PendingTicket>,
-    /// For each invite-only channel's room that the channel moved to
+    /// For each private channel's room that the channel moved to
     /// while this account was a member: the ticket for that room which
     /// the admin who moved the channel made and signed, and sealed for
     /// the members of the room it left ([`hermod_proto::MoveNote`]).
@@ -2683,7 +2683,7 @@ struct Vault {
     /// another room.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     move_passes: std::collections::BTreeMap<String, hermod_proto::MovePass>,
-    /// For each invite-only channel's room: the accounts that came into
+    /// For each private channel's room: the accounts that came into
     /// its encrypted group with no ticket that checks out, and are
     /// still in it. This account's devices take them out and seal
     /// nothing for the room while they are there. Kept here so that
@@ -2700,7 +2700,7 @@ struct Vault {
     /// ticket ([`hermod_proto::due::used_backing`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     kicks: std::collections::BTreeMap<String, Vec<hermod_proto::due::ChannelAction>>,
-    /// The listed invite-only channels this account asked to join and
+    /// The listed private channels this account asked to join and
     /// has no answer about yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     asked: Vec<listing::Asked>,
@@ -3033,7 +3033,7 @@ const CHANGES_CHECK: Duration = Duration::from_secs(10);
 /// never end.
 const MAX_REMOVALS: u32 = 30;
 
-/// Times this device may be taken out of the group of an invite-only
+/// Times this device may be taken out of the group of a private
 /// channel it joined with a ticket before it takes that as the members'
 /// devices turning the ticket down ([`Session::join_turned_down`]).
 const MAX_TICKET_REMOVALS: u32 = 5;
@@ -3070,7 +3070,7 @@ struct Policy {
     /// it told the room: taken out, as someone banned is. Never anyone
     /// on the channel's staff.
     ended: Vec<String>,
-    /// Accounts that came into an invite-only channel's group with a
+    /// Accounts that came into a private channel's group with a
     /// ticket that did not check out: taken out, as someone banned is.
     /// Each is an address as addresses are compared, with the identity
     /// key its device showed. The key is part of it: anyone who gets
@@ -3289,7 +3289,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// room, with when they said so: read from this device's store when
     /// first asked for.
     away: HashMap<String, std::collections::BTreeMap<String, u64>>,
-    /// How the invite-only channels that are open stand on their
+    /// How the private channels that are open stand on their
     /// server's public list, by room.
     listed: HashMap<String, hermod_proto::Listing>,
     /// Who waits to join the channels this account is an admin of, by
@@ -3402,7 +3402,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// this server only, `#` for one that other servers can reach. Kept
     /// from when a command is read until it is carried out.
     asked_reach: HashMap<String, hermod_proto::Reach>,
-    /// The invite-only channels being made for other servers to reach,
+    /// The private channels being made for other servers to reach,
     /// by room.
     creating_open: HashSet<String>,
     /// The first rosters of channels asked to be made, until the server
@@ -3411,7 +3411,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The person asked for the channel limits, and the answer is on its
     /// way.
     limits_asked: bool,
-    /// Invite-only channels asked for, by room: name, key and first roster.
+    /// Private channels asked for, by room: name, key and first roster.
     creating_private: HashMap<String, (String, RoomKey, moderation::TrustedRoster)>,
     /// How channels being made start, by [`hermod_proto::channel_key`]:
     /// done once this account is seen to be the admin.
@@ -3540,7 +3540,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// the server about yet: the channel as it was typed, and the
     /// request's token as text.
     asking: HashMap<String, String>,
-    /// For each invite-only channel's room this account joined with a
+    /// For each private channel's room this account joined with a
     /// ticket: the ticket as its maker signed it, as the channel's
     /// server handed it over. This device shows it in the change that
     /// brings it into the encrypted group.
@@ -3552,7 +3552,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     /// The rooms this device joined with a ticket in this session, and
     /// when the channel's server let it in.
     ticket_joins: HashMap<String, Instant>,
-    /// For each invite-only channel's room: the accounts that came into
+    /// For each private channel's room: the accounts that came into
     /// its group with a ticket that did not check out, while this
     /// device was connected. They do not belong in the group
     /// ([`Session::joins_judged`]). The vault has them too
@@ -3713,7 +3713,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     changing: Option<PasswordChange>,
     /// Others' profiles as this device knows them, by address.
     profiles: HashMap<String, people::KnownProfile>,
-    /// For each invite-only conversation, the members whose keys changed
+    /// For each private conversation, the members whose keys changed
     /// since this account last spoke there ([`pins`]).
     keys_changed_in: HashMap<String, std::collections::BTreeSet<String>>,
     /// This device's own pins, by conversation (as the vault's prefs key
@@ -7516,7 +7516,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// Counts that this device was taken out of the group of room
     /// `id`, and says whether that is the members' devices turning it
-    /// down ([`Session::join_turned_down`]): an invite-only channel
+    /// down ([`Session::join_turned_down`]): a private channel
     /// whose staff this account is not on, and the device was taken
     /// out a few times after it joined with a ticket, or with nothing
     /// to show, or many times whatever it showed.
@@ -11666,7 +11666,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 // For the New channel dialog, which shows them.
                 out.push(account(ClientMessage::ChannelLimits));
                 // The server's public list, kept to warn of an
-                // invite-only channel named like a public one. Nobody
+                // private channel named like a public one. Nobody
                 // asked for it, so it is not shown.
                 self.list_asks.clear();
                 self.list_asks.push_back(false);
@@ -12178,7 +12178,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 self.stop_setup(&query);
                 self.say(cannot_add_text(query.trim(), problem));
             }
-            // An invite-only channel on the public list: its name is
+            // A private channel on the public list: its name is
             // found, and joining it takes an invitation.
             RoomEvent::Channel {
                 query,
@@ -12196,11 +12196,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 let shown = channel_words(&one_line(&name, 320));
                 self.say(if create {
                     format!(
-                        "There is an invite-only channel called {shown} on the public list already. Choose another name."
+                        "There is a private channel called {shown} on the public list already. Choose another name."
                     )
                 } else {
                     format!(
-                        "{shown} is an invite-only channel. Ask to join it, and its Admins can let you in."
+                        "{shown} is a private channel. Ask to join it, and its Admins can let you in."
                     )
                 });
             }
@@ -12359,7 +12359,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     }
                 }
             }
-            // An invite-only channel on this account's own server that
+            // A private channel on this account's own server that
             // other servers can reach: its room does not say so.
             RoomEvent::ChannelOpen { room: id } => {
                 let name = match self.rooms.get(&id).map(|r| &r.conversation) {

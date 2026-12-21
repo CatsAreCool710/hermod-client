@@ -590,7 +590,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             },
             ReportAbout::PrivateChannel { room } => match self.rooms.get(room) {
                 Some(r) => format!("the channel {}", target_name(&r.conversation)),
-                None => "an invite-only channel".into(),
+                None => "a private channel".into(),
             },
         }
     }

@@ -143,7 +143,7 @@ comes from your server, so it is not end-to-end encrypted.
 Your server's staff keep your account out of public channels, on your
 server and on others. The channels stay in your list, closed. You
 cannot create a public channel. Your contacts, group conversations and
-invite-only channels work as before. You are not told why. When the
+private channels work as before. You are not told why. When the
 staff let you back in, the channels open at your next login.
 
 If the message ends with "there", as in "An Admin of example.net keeps
@@ -152,7 +152,7 @@ server, and it holds only for the public channels that server hosts.
 
 ### "This invite link has expired." or "This invite link has been used up."
 
-An invite link to an invite-only channel lasts for a set time and lets
+An invite link to a private channel lasts for a set time and lets
 a set number of people in. The person who made it chose both. Ask one
 of the channel's staff, or whoever sent the link, for a new one. The
 channel is not added to your list.
@@ -172,7 +172,7 @@ way to you: ask for a new one.
 
 ### "Den did not open: this account is no longer one of its members."
 
-You were in this invite-only channel, and you are no longer a member:
+You were in this private channel, and you are no longer a member:
 you left it, one of its staff kicked you while your app was not
 connected, or you have not opened it for 365 days. The channel stays in
 your list with its history. Ask someone who may invite people to it
@@ -182,7 +182,7 @@ The link you joined with before does not work a second time.
 ### "You were kicked from Den."
 
 In a public channel a kick puts you out for the moment, and the
-channel opens again when you next connect. In an invite-only channel a
+channel opens again when you next connect. In a private channel a
 kick ends your membership. The channel stays in your list, closed,
 with its history. Ask a member for a new invite link and join with it.
 
@@ -193,7 +193,7 @@ member does.
 
 ### "The members' apps did not let this device back into Den"
 
-In an invite-only channel the members' apps let in only an account
+In a private channel the members' apps let in only an account
 that shows an invite link, that already has a device in the channel,
 or that is on the channel's staff. This device had none of these: your
 account has no device left in the channel, which happens when you
@@ -208,9 +208,9 @@ An Admin or Owner of the channel lets only its staff invite people:
 its Owners, Admins and Moderators. Ask one of them to invite the
 person.
 
-### "General is an invite-only channel. Ask to join it, and its Admins can let you in."
+### "General is a private channel. Ask to join it, and its Admins can let you in."
 
-The name is that of an invite-only channel on the server's public list.
+The name is that of a private channel on the server's public list.
 Its name does not let anyone in. Choose **Conversations > Public
 channels...**, select the channel and choose **Ask to join**, or type
 `channel ask General` in the terminal clients. An Admin or Owner of
@@ -234,7 +234,7 @@ channels, whatever the listing rule.
 
 The channel has as many members as its server allows one channel, and
 you are not one of them. The members counted are the accounts that
-opened it in the last 30 days. A new server allows 100 in an invite-only
+opened it in the last 30 days. A new server allows 100 in a private
 channel and 1,000 in a public one; its Owners can change both, and its
 Admins can give one channel its own number. For a channel on another
 server the message names that server, as in "Lobby on example.net is
@@ -277,7 +277,7 @@ channel on another server, it is that server's staff, not your own.
 
 ### "That name looks too much like Help, which already exists."
 
-You created a public channel or put an invite-only channel on the public
+You created a public channel or put a private channel on the public
 list. Its name looks like the name of a public or listed channel on the
 same server. Letters that look the same
 count as the same: capital and small letters, letters of another
@@ -295,7 +295,7 @@ case and any spelling that looks like one of them counts, such as
 
 ### "There is already a public channel called test on this server. Use the name anyway?"
 
-You are creating an invite-only channel, and your server has a public
+You are creating a private channel, and your server has a public
 channel with that name or with a name that looks like it. Answer no and
 choose another name if people could take your channel for the public
 one. Answer yes to create it. Its row then reads "test, private, made
@@ -304,10 +304,10 @@ server only".
 
 ### Two channels in my list have the same name
 
-A row always says what the channel is: "public", or "private" for an
-invite-only one, who made an invite-only one, and its server or "this
+A row always says what the channel is: "public", or "private" for a
+private one, who made a private one, and its server or "this
 server only". A public channel is its server's own channel of that
-name. An invite-only one comes from the person the row names. To tell
+name. A private one comes from the person the row names. To tell
 two apart at once, give one a name of your own: **Channel >
 Nickname...**, or `channel nickname TEXT`.
 
@@ -374,7 +374,7 @@ Owners can open the channel to other servers, and then for a new link.
 You created a channel that is open to other servers, or opened one, on
 a server whose operators have not turned federation on. In the desktop
 app's **New channel** dialog, choose **Local** under **Kind of
-channel**. For an invite-only channel, choose **Private** there, and
+channel**. For a private channel, choose **Private** there, and
 **This server only** under **A private channel takes people from**. In
 the terminal clients, create the channel without `open` and without
 the number sign.

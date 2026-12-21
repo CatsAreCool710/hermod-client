@@ -152,7 +152,7 @@ In the terminal clients, by their address, as `channel hear` shows it:
 | `channel unverify ADDRESS` | Removes the verified mark. |
 | `channel accept ADDRESS` | Accepts a verified member's new keys. |
 
-A member you verified who joins an invite-only channel is not warned of
+A member you verified who joins a private channel is not warned of
 before you talk, as a verified contact is not.
 
 ### When a channel member's keys change
@@ -162,7 +162,7 @@ where they are, as in "Sam's keys changed in Den, perhaps because they
 set up the app again. Compare safety words with them if you want to be
 sure."
 
-- In an invite-only channel, the next time you talk there, the app warns
+- In a private channel, the next time you talk there, the app warns
   you first, as in "Before you talk in Den: The keys of Sam
   (sam@example.org) changed since you last spoke there." Talking again
   talks anyway.
@@ -405,7 +405,7 @@ logged out and need linking again, and your contacts will hear that your
 keys changed. Your lists are kept." Link your other devices again
 afterward.
 
-This device stays in your channels under the new keys, invite-only
+This device stays in your channels under the new keys, private
 ones too, with no new invite link: your account had a device there.
 The other members hear that your keys changed, and those who verified
 you hear nothing from you until they verify you again or accept the new

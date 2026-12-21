@@ -74,7 +74,7 @@ The conversations list never shows a sign. A channel's row names its
 kind and where it is. A channel on your server only reads "General,
 public, this server only". A channel that is open to other servers
 reads "General on example.org, public", on your own server as on any
-other. An invite-only channel reads "private" in place of "public", and
+other. A private channel reads "private" in place of "public", and
 who made it.
 
 What the app says names a channel on another server as "Lobby on
@@ -159,7 +159,7 @@ A channel is either on your server only or open to other servers. How
 you create a channel decides which it is.
 
 In the terminal clients, a new channel is on your server only and
-invite-only by default. `channel create NAME` creates an invite-only
+private by default. `channel create NAME` creates a private
 channel on your server only, and `channel create public NAME` a public
 one.
 
@@ -168,7 +168,7 @@ decides:
 
 | Kind | Where the new channel is |
 |------|--------------------------|
-| **Private** | An invite-only channel. **A private channel takes people from** is **This server only** by default, so the channel is on your server only unless you choose **Other servers too**. |
+| **Private** | A private channel. **A private channel takes people from** is **This server only** by default, so the channel is on your server only unless you choose **Other servers too**. |
 | **Public** | A public channel that is open to other servers from the start. |
 | **Local** | A public channel that anyone on your server joins by its name. It is on your server only. |
 
@@ -185,11 +185,11 @@ server talks to other servers:
 - Nothing of it is sent to another server.
 
 To create a channel that is open to other servers in the desktop app,
-choose **Public** under **Kind of channel**. For an invite-only
+choose **Public** under **Kind of channel**. For a private
 channel, choose **Private** there, and **Other servers too** under **A
 private channel takes people from**. In the terminal clients, type
 `channel create public open NAME`, or `channel create open NAME` for
-an invite-only one. Typing the number
+a private one. Typing the number
 sign does the same, as in `channel create public #General`. The app says
 "Created General on example.org, a public channel that is open to other
 servers. Your server can see who is in it, and so can the server of
@@ -233,7 +233,7 @@ together: where `&General` exists, nobody can create
 `#General@example.org`, and an Owner cannot open another channel under
 that name.
 
-A public channel, and an invite-only channel on the public list, cannot
+A public channel, and a private channel on the public list, cannot
 have a name that looks like one that exists. Letters that look the same
 count as the same: capital and small letters, letters of another
 alphabet that look like Latin ones, and a capital I, a small l and the
@@ -245,9 +245,9 @@ case and in any spelling that looks like them: admin, administrator,
 owner, moderator, mod, support, staff, system, root, hermod
 and server. The app says "The name Admin is reserved. Choose another
 name." or "Invalid channel name: name cannot start with -." This holds
-for invite-only channels too.
+for private channels too.
 
-An invite-only channel that is not on the public list can have any
+A private channel that is not on the public list can have any
 name. The server does not know the name, so it cannot compare it. Three
 things tell such a channel from a public one of the same name:
 
@@ -261,14 +261,14 @@ things tell such a channel from a public one of the same name:
   "Join test? One of example.org's public channels." Who made the
   channel is what the link or invitation says. Once the channel is
   open, the row takes it from the channel's signed staff list.
-- When you create an invite-only channel with the name of a public
+- When you create a private channel with the name of a public
   channel on your server, or a name that looks like one, the app asks:
   "There is already a public channel called test on this server. Use
   the name anyway?" The app compares the name with the public list it
   fetched when you logged in. It does not ask the server, so the server
   does not learn the name.
 
-When you join an invite-only channel whose name is in your channels
+When you join a private channel whose name is in your channels
 already, the app keeps it with a number after the name, as in "test
 (2)". Give it a name of your own with **Channel > Nickname...** or
 `channel nickname TEXT`. A nickname is kept with your account's
@@ -300,7 +300,7 @@ on example.org" in the conversations list and in what the app says.
 - When you invite someone to a channel, or copy its link, the invite
   and the link name the channel's own server. Someone on a third
   server can join with them if their server talks to that server.
-- An invite link or invitation to an invite-only channel holds a join
+- An invite link or invitation to a private channel holds a join
   ticket. No server is sent the ticket. Your app signs with a key that
   only the ticket gives, and the server that hosts the channel checks
   that signature, for accounts of any server. Your own server passes
@@ -313,15 +313,15 @@ each person is on.
 ### The public list of another server
 
 A server has a public list of channels: its public channels, and the
-invite-only channels their Owners put there. You can read the list of
+private channels their Owners put there. You can read the list of
 any server that talks to yours.
 
-- In the desktop app, choose **Conversations > Public channels...** and
+- In the desktop app, choose **Conversations > Find public channels...** and
   then **Another server...**, and type the domain. In the terminal
   clients, type `channel browse example.org`.
 - **Join** joins a public channel there. **Ask to join**, or `channel
-  ask #General@example.org`, asks the Admins and Owners of an
-  invite-only channel to let you in. The app says "Asked to join
+  ask #General@example.org`, asks the Admins and Owners of a
+  private channel to let you in. The app says "Asked to join
   General on example.org." and the rest as for a channel on your own
   server.
 - Your server passes the request to the channel's server, which keeps
@@ -343,7 +343,7 @@ any server that talks to yours.
 With federation on, your server gives its public list to every server
 it talks to, and through them to their accounts: the names of its
 public channels, and the names and descriptions of the listed
-invite-only channels. Federation is off by default.
+private channels. Federation is off by default.
 
 ## Channel staff on other servers
 
@@ -443,7 +443,7 @@ and cannot rejoin." `channel servers` and `channel info` show the list.
   is at your level or above. The app says who that is.
 - With no list, the app says "Lobby has no list of servers: it takes
   people from any server."
-- In an invite-only channel, when taking a server off removes someone,
+- In a private channel, when taking a server off removes someone,
   the channel also gets a new key, as with a ban. The app says "Lobby's
   key changes, so they cannot rejoin with the old key or a link."
 - When you invite someone who is banned, or whose server is not on the

@@ -66,7 +66,7 @@ such as `granted.wav`.
 | 17 | Someone joins a channel you are in | `someone_joined` | Someone comes into a channel you are in, once for everyone who came at the same moment. |
 | 18 | Someone leaves a channel you are in, or is put out of it | `someone_left` | Someone leaves a channel you are in, is kicked, or loses the connection. |
 | 19 | Someone invites you to a channel | `invitation` | An invite to a channel arrives. |
-| 20 | Someone asks to join a channel you run | `join_request` | Someone asks to join an invite-only channel whose Admins or Owners you are among. |
+| 20 | Someone asks to join a channel you run | `join_request` | Someone asks to join a private channel whose Admins or Owners you are among. |
 | 21 | Someone asks to add you as a contact | `contact_request` | A contact request arrives. |
 | 22 | A contact's keys changed | `keys_changed` | A contact's encryption keys change. |
 | 23 | A text message arrives | `message` | Someone else's text message arrives. |

@@ -51,7 +51,7 @@ fn summary(program: &str, settings: &[(String, String)], attached: &[String]) ->
         std::env::consts::ARCH,
         crate::logs::level().name(),
     );
-    text.push_str("Settings on this computer:\n");
+    text.push_str("Settings on this device:\n");
     for (name, value) in settings {
         text.push_str(&format!("  {name} = {value}\n"));
     }

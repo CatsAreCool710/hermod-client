@@ -297,7 +297,7 @@ impl App {
         }
         if given.as_deref().is_some_and(links::holds_ticket_link) {
             self.model.show_login(
-                "A contact link or a link to an invite-only channel carries a ticket, so it is not accepted on the command line, where the shell's history and other programs can see it. Paste it at the address here instead.",
+                "A contact link or a link to a private channel carries a ticket, so it is not accepted on the command line, where the shell's history and other programs can see it. Paste it at the address here instead.",
             );
             self.model.login.field = LoginField::Address;
             return;

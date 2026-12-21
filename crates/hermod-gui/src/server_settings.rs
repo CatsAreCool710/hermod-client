@@ -280,11 +280,11 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
         "Who can list private channels in the public director&y",
         rules.public,
     );
-    let private = makers("&Who can create invite-only channels", rules.private);
+    let private = makers("&Who can create private channels", rules.private);
     let private_per_account = number(
         &dialog,
         &sizer,
-        "Most invite-only channels one acco&unt can have (0 for no limit; staff have none)",
+        "Most private channels one acco&unt can have (0 for no limit; staff have none)",
         rules.private_per_account,
         0,
         hermod_proto::MOST_CHANNEL_LIMIT,
@@ -300,7 +300,7 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
     let private_members = number(
         &dialog,
         &sizer,
-        "Most m&embers of an invite-only channel (0 for no limit)",
+        "Most m&embers of a private channel (0 for no limit)",
         rules.private_members,
         0,
         hermod_proto::MOST_CHANNEL_LIMIT,

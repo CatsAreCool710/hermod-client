@@ -1,8 +1,8 @@
 //! A server's public list of channels, and asking to join one.
 //!
-//! A server's public list has its public channels, and the invite-only
+//! A server's public list has its public channels, and the private
 //! channels their owners put there with a name and a description. A
-//! listed channel is still invite-only: nobody joins it without an
+//! listed channel is still private: nobody joins it without an
 //! invitation. Someone who sees it on the list can ask to join; the
 //! channel's server shows the request to the channel's admins, and one
 //! of them lets the person in, with an invitation, or declines, with a
@@ -101,9 +101,9 @@ pub fn listed_line(channel: &ListedChannel) -> String {
         return format!("{}: public", channel.name);
     }
     let kind = if channel.requests {
-        "invite only"
+        "private"
     } else {
-        "invite only, takes no requests to join"
+        "private, takes no requests to join"
     };
     match &channel.description {
         Some(about) => format!("{}: {kind}. {about}", channel.name),
@@ -227,7 +227,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         )
     }
 
-    /// Asks the admins of a listed invite-only channel to let this
+    /// Asks the admins of a listed private channel to let this
     /// account in.
     pub(super) fn ask_to_join(&mut self, channel: &str) -> Vec<Out> {
         if self.has_channel(channel) {
@@ -289,7 +289,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 format!("You have asked to join {shown} already. Its Admins have not answered.")
             }
             AskResult::NotListed => {
-                format!("There is no invite-only channel called {shown} on the public list.")
+                format!("There is no private channel called {shown} on the public list.")
             }
             AskResult::Closed => format!(
                 "{shown} takes no requests to join. You need an invitation or an invite link from a member."
@@ -381,7 +381,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.ask_answered(&note.channel, &note.hub)
     }
 
-    /// The room of an invite-only channel this account has open and is
+    /// The room of a private channel this account has open and is
     /// an admin or owner of, for its requests to join. Says why not
     /// otherwise.
     fn requests_room(&mut self, channel: &str) -> Option<String> {
@@ -596,7 +596,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
-    /// Puts an invite-only channel on its server's public list, as one
+    /// Puts a private channel on its server's public list, as one
     /// of its owners, or changes what the list says of it.
     pub(super) fn list_channel(
         &mut self,
@@ -640,7 +640,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         })]
     }
 
-    /// Takes an invite-only channel off its server's public list, as one
+    /// Takes a private channel off its server's public list, as one
     /// of its owners.
     pub(super) fn unlist_channel(&mut self, channel: &str, id: &str) -> Vec<Out> {
         let shown = super::channel_words(channel);
@@ -720,7 +720,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.join_requests.remove(id);
     }
 
-    /// What the rules of the invite-only channel in room `id` say of
+    /// What the rules of the private channel in room `id` say of
     /// the public list, for [`super::Moderate::Show`].
     pub(super) fn listing_words(&self, channel: &str, id: &str) -> Option<String> {
         let listing = self.listed.get(id)?;
@@ -770,9 +770,9 @@ mod tests {
         assert_eq!(
             public_list_lines(None, &channels, false),
             [
-                "General: invite only. Talk about everything",
+                "General: private. Talk about everything",
                 "Lobby: public",
-                "Members: invite only, takes no requests to join",
+                "Members: private, takes no requests to join",
             ]
         );
         assert_eq!(

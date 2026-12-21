@@ -231,7 +231,7 @@ There are four kinds of `hermod://` link:
 |------|--------------|
 | A login link, `hermod://login?...` | Logs the app in as its account. It works once, for a few minutes. It works like a password. |
 | An invite link, `hermod://invite?...` | Opens account creation with the server and the invite code filled in. It works like a password until it is used up. |
-| A channel link, `hermod://channel/...` or `hermod://local-channel/...` | Joins the channel. For an invite-only channel, it lets you join. The app asks first, and says what the channel is and who made it. |
+| A channel link, `hermod://channel/...` or `hermod://local-channel/...` | Joins the channel. For a private channel, it lets you join. The app asks first, and says what the channel is and who made it. |
 | A contact link, `hermod://contact/...` | Sends a contact request to whoever made it. The app asks first. See [contact links](other-servers.md#contact-links). |
 
 Login links are made on the server's account web page, or by **File** >
@@ -243,7 +243,7 @@ the server's staff, or from members if the server lets them invite. See
 Login links and invite links are never shown, saved in history or
 written to the log, and never taken on a shell's command line, where the
 shell's history and other programs would see them. A contact link, and a
-link to an invite-only channel, carries a ticket. It is shown, since it
+link to a private channel, carries a ticket. It is shown, since it
 is made to be shared, but the terminal clients do not take it on a
 shell's command line either.
 

@@ -446,7 +446,7 @@ pub(crate) const ROLES_TO_GIVE: [Option<ServerRole>; 3] =
 fn role_choice(role: Option<ServerRole>) -> &'static str {
     match role {
         Some(ServerRole::Moderator) => {
-            "Moderator: reports, public channels and reported invite-only channels"
+            "Moderator: reports, public channels and reported private channels"
         }
         Some(ServerRole::Admin) => {
             "Admin: that, and accounts, sign-ups, bots, announcements and blocked channel names"
@@ -682,7 +682,7 @@ pub(crate) fn act_on_account(
             if confirm(
                 parent,
                 &format!(
-                    "Keep {said} out of public channels? They are removed from the public channels they have open, and can open and create none until you let them back in. Contacts and invite-only channels are not touched."
+                    "Keep {said} out of public channels? They are removed from the public channels they have open, and can open and create none until you let them back in. Contacts and private channels are not touched."
                 ),
                 "Keep out of public channels",
             ) {
@@ -943,7 +943,7 @@ pub(crate) fn report_line(item: &HistoryItem) -> String {
         ItemKind::Voice {
             downloaded: false, ..
         } => format!(
-            "{}, recording not on this computer: Play the recording downloads it",
+            "{}, recording not on this device: Play the recording downloads it",
             item.line()
         ),
         _ => item.line(),
@@ -2029,7 +2029,7 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         crate::ID_CH_KICK,
     ));
     if mine >= Level::Admin {
-        // Only an invite-only channel has a key to change.
+        // Only a private channel has a key to change.
         if c.private {
             actions.push((
                 button_on(members, &row, "Kick and change ke&y..."),
@@ -2115,7 +2115,7 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
                 crate::ID_CH_OPEN_SERVERS,
             ));
         }
-        // An invite-only channel can be on the server's public list.
+        // A private channel can be on the server's public list.
         let row = row_on(owner);
         if c.private && c.listed.is_some() {
             actions.push((
@@ -3372,7 +3372,7 @@ mod tests {
         assert_eq!(
             report_line(&voice),
             format!(
-                "{}, recording not on this computer: Play the recording downloads it",
+                "{}, recording not on this device: Play the recording downloads it",
                 voice.line()
             )
         );

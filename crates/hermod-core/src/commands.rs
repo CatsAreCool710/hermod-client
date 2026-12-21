@@ -129,7 +129,7 @@ impl Item {
 ///   made by Kim" for channels that other servers can reach, on the
 ///   account's own server or another.
 ///
-/// Who made an invite-only channel is said once the app knows, and as
+/// Who made a private channel is said once the app knows, and as
 /// "made by you" for the account's own. A nickname the account gave the
 /// channel comes first, with the rest after it: "Friends (test,
 /// private, made by Kim, this server only)".
@@ -487,13 +487,13 @@ fn report_number(numbers: &[u32], n: usize) -> u32 {
 }
 
 /// Whom or what a report is about, in words: an address, "the channel
-/// #Lobby@example.org" or "an invite-only channel".
+/// #Lobby@example.org" or "a private channel".
 pub fn about_words(about: &hermod_proto::CaseSubject) -> String {
     use hermod_proto::CaseSubject;
     match about {
         CaseSubject::Person { address } => address.clone(),
         CaseSubject::Channel { address } => format!("the channel {address}"),
-        CaseSubject::PrivateChannel {} => "an invite-only channel".into(),
+        CaseSubject::PrivateChannel {} => "a private channel".into(),
     }
 }
 
@@ -1238,7 +1238,7 @@ pub fn channel_pool_line(kind: &str, pool: &hermod_proto::ChannelPool) -> String
     }
 }
 
-/// The lines of [`crate::engine::Event::ChannelLimits`]: the invite-only
+/// The lines of [`crate::engine::Event::ChannelLimits`]: the private
 /// channels first, then the public ones.
 pub fn channel_limit_lines(
     public: &hermod_proto::ChannelPool,
@@ -1593,7 +1593,7 @@ pub fn channel_rules_line(c: &hermod_proto::ChannelRules) -> String {
         }
     };
     format!(
-        "Channels: public ones created by server Admins and Owners, private ones listed by {}, invite-only ones created by {}; invite-only channels per account: {}; members per public channel: {}; members per invite-only channel: {}; {}.",
+        "Channels: public ones created by server Admins and Owners, private ones listed by {}, private ones created by {}; private channels per account: {}; members per public channel: {}; members per private channel: {}; {}.",
         c.public.name(),
         c.private.name(),
         limit(c.private_per_account),
@@ -1951,8 +1951,8 @@ Everyday: list (or l) numbers the conversations; go NAME or go NUMBER selects on
 Listening: listen all hears every connected channel; listen one hears only the selected channel live, and keeps the voice of the others as missed voice messages; listen scan hears the channels of the scan list, one voice at a time. listen alone says how you listen. listen talkback on makes the push-to-talk key talk to the channel last heard for the hold time while you listen to all channels; listen talkback off stops that.
   scan add [CHANNEL] and scan remove [CHANNEL] change the scan list. scan priority CHANNEL names the channel whose voice cuts in; scan priority off names none. scan on is listen scan, and scan off is listen all. scan hold SECONDS sets the hold time, 0 to 30, 4 to start. scan announce speech, sound or off chooses how a change of channel is announced. channel connect all and channel disconnect all connect or disconnect every channel.
 Commands come in groups: channel, contact, history, account, server, audio, sounds, settings. Each acts on the selected conversation unless you name one.
-Channels: channel create NAME creates an invite-only channel: only those invited can join, and the server does not know its name. Only the server's Admins and Owners can use channel create public NAME to create a public channel. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create public open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK; a link is asked about first, with what the channel is and who made it. channel leave [CHANNEL] says what leaving means and asks first: the last member of an invite-only channel deletes it by leaving, and its only Owner first makes someone else Owner with channel hand-over NAME [in CHANNEL], waits for acceptance and then leaves, or deletes it with channel delete. channel successor NAME [in CHANNEL] offers succession in a private channel. channel successor clear cancels the choice. Answer a numbered offer with channel accept N or channel decline N, or withdraw with channel withdraw N. Add in CHANNEL to name the channel. Accept changed keys with channel accept ADDRESS, including the server name. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the invite-only channels their Owners put there. channel ask NAME asks the Admins of an invite-only channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
-  channel who, channel hear (who can hear, from the encryption, verified or not), channel words ADDRESS shows the safety words to compare with a member who is not a contact, channel verify ADDRESS or channel unverify ADDRESS marks them, channel accept ADDRESS accepts a verified member's new keys, channel info, channel servers (the servers it takes people from, with the staff and the rules), channel invite NAME. channel link (or share) makes a link to it; for an invite-only channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires and a time such as 45m, 1h, 7d or 2w, at most 366 days, or never; uses and a number from 1 to 100000, or unlimited; label NOTE, as in channel link create expires 1d uses 5 label Choir. guest 1h, 1d, 7d or any time up to 30d makes whoever joins with the link a guest for that long, and listen-only makes them a Listener, who hears and reads and cannot talk, write or react; both come before label. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
+Channels: channel create NAME creates a private channel: people join with an invitation or a link, and the server does not know its name. Only the server's Admins and Owners can use channel create public NAME to create a public channel. A new channel is on your server only, written &NAME: people on other servers cannot find or join it. channel create open NAME, or channel create public open NAME, creates one that is open to other servers, written #NAME@DOMAIN. channel limits says how many channels of each kind you have created on this server and how many you can have, as in Private channels: 2 of 25 used. channel join NAME or LINK; a link is asked about first, with what the channel is and who made it. channel leave [CHANNEL] says what leaving means and asks first: the last member of a private channel deletes it by leaving, and its only Owner first makes someone else Owner with channel hand-over NAME [in CHANNEL], waits for acceptance and then leaves, or deletes it with channel delete. channel successor NAME [in CHANNEL] offers succession in a private channel. channel successor clear cancels the choice. Answer a numbered offer with channel accept N or channel decline N, or withdraw with channel withdraw N. Add in CHANNEL to name the channel. Accept changed keys with channel accept ADDRESS, including the server name. channel browse lists the channels on your server's public list, and channel browse DOMAIN another server's: its public channels, and the private channels their Owners put there. channel ask NAME asks the Admins of a private channel on the list to let you in; they see your address, and you get an invitation if one of them lets you in. A channel on another server is written with # in front and its server after it, as in channel join #General@example.org; a person is written kim@example.org. On your own server, channel join &General finds only a channel that is on your server only, channel join #General only one that is open to other servers, and channel join General either.
+  channel who, channel hear (who can hear, from the encryption, verified or not), channel words ADDRESS shows the safety words to compare with a member who is not a contact, channel verify ADDRESS or channel unverify ADDRESS marks them, channel accept ADDRESS accepts a verified member's new keys, channel info, channel servers (the servers it takes people from, with the staff and the rules), channel invite NAME. channel link (or share) makes a link to it; for a private channel the link lasts 7 days and lets 25 people in, and channel link create sets that: expires and a time such as 45m, 1h, 7d or 2w, at most 366 days, or never; uses and a number from 1 to 100000, or unlimited; label NOTE, as in channel link create expires 1d uses 5 label Choir. guest 1h, 1d, 7d or any time up to 30d makes whoever joins with the link a guest for that long, and listen-only makes them a Listener, who hears and reads and cannot talk, write or react; both come before label. channel link list lists your open invite links, and channel link revoke N revokes one. End with in CHANNEL for a channel other than the selected one, as in channel who in Lobby. ch is short for channel.
   channel nickname TEXT gives the selected channel a name of your own, said and shown before its real one, as in Friends (test, private, made by Kim); channel nickname off takes it away. Only your own devices know it, and go and the other commands take it too. The list says each channel's kind: public or private, who made a private one, and this server only or the server it is on.
   channel disconnect [CHANNEL] stops everything from a channel on all your devices while you stay a member: no voice, no messages and no notifications come from it, and you do not count among those who can hear. channel connect [CHANNEL] opens it again, and what was said meanwhile comes from its history.
   channel mute and channel unmute mute or unmute its notifications (messages and nudges). channel voice off (or mute) mutes voice in it; channel voice on (or unmute) unmutes it. channel read on, off or default reads its messages aloud or not, whatever the app setting. channel volume PERCENT sets how loud it plays on every device of your account, 0 to 200, or default; a contact's own volume counts too. channel volume here PERCENT sets it for this computer only; channel volume here account follows the account's again. channel pin and channel unpin put it at the top of the lists or not, on every device; channel pin here and channel unpin here on this device only; channel pin here account follows the account's again.
@@ -1962,14 +1962,14 @@ History: history [NAME] shows what this device saved, each item with a number. h
 Email: account email shows verification and pending requests. Add change, verify, remove, stop reset, approve or stop deletion. Owners can use server email, server email test, server email require on/off, server email reset on/off, server email wait SECONDS, server email limit COUNT and server rules TEXT or off.
 Account: account devices lists your logged-in devices; account logout-device N (or forget-device N) logs out number N. account password changes your password and logs out your other devices. account paste asks for a Hermod link (not shown) and opens it. account link CODE links a new device. account recovery creates a new recovery key. account recover restores keys on an unlinked device with your recovery key's twelve words: hermod-cli asks for them without showing them, and hermod-tui takes them after the command. account startover makes new keys on an unlinked device. account changekeys makes new keys and logs out every other device. account keep says or sets Keep on the server for (see History). account login after a disconnect. account logout forgets this computer's login and keys, after asking. account reports lists the reports you sent; account reports withdraw N takes one back while the Admins have not resolved it. account reports drafts lists the reports that were not sent, which this device keeps; account reports draft N reads one again and sends it, and account reports draft delete N deletes it.
   account security shows your two-step verification. account totp on sets up an authenticator app; account totp confirm CODE finishes; account totp off CODE turns it off. account backup-codes CODE creates new backup codes. account passkeys shows the same, passkeys included; account passkey remove N removes one. account code CODE answers a login that asks for a code. account approve CODE logs in a browser that shows that code.
-Channel staff: channel info lists the staff (Owners, Admins and Moderators) and the rules. Moderators: channel kick NAME removes someone. From a public channel they can rejoin at once. From an invite-only channel they need a new invite link. channel reports lists the reports members sent to the channel's Admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
-Channel Admins: channel limit SECONDS sets the talk time limit; channel kick-and-change-key NAME (or kick-key NAME), in an invite-only channel, removes someone and changes the channel's key at once, after asking, so that the server that hosts the channel cannot let them back in: use it when you do not trust that server. channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, and channel any-server deletes the list. channel mod NAME makes someone a Moderator, channel unstaff NAME removes their role; channel staff NAME moderator or none does the same. channel listener NAME makes someone a Listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's Admins, and channel reports on allows it again. channel set history-for-newcomers followed by none, hour, day, week or all says how far back people who join can read and hear, and channel set guest-history on gives guests the same; off, guests get nothing from before they joined. For an invite-only channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join an invite-only channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
-Channel Owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts an invite-only channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
+Channel staff: channel info lists the staff (Owners, Admins and Moderators) and the rules. Moderators: channel kick NAME removes someone. From a public channel they can rejoin at once. From a private channel they need a new invite link. channel reports lists the reports members sent to the channel's Admins, which this device keeps; channel reports N reads one, and channel reports delete N deletes it from this device. Each can end with in CHANNEL.
+Channel Admins: channel limit SECONDS sets the talk time limit; channel kick-and-change-key NAME (or kick-key NAME), in a private channel, removes someone and changes the channel's key at once, after asking, so that the server that hosts the channel cannot let them back in: use it when you do not trust that server. channel ban NAME, unban NAME, keep DAYS HOURS or keep off, quality LOWEST HIGHEST or quality any. channel allow-server DOMAIN takes people from that server, and the first one starts the channel's list of servers: people on any server that is not on it are removed and cannot rejoin. channel remove-server DOMAIN takes a server off the list, and channel any-server deletes the list. channel mod NAME makes someone a Moderator, channel unstaff NAME removes their role; channel staff NAME moderator or none does the same. channel listener NAME makes someone a Listener, who hears and reads and cannot talk, write or react, and channel listener NAME off makes them a full member again. channel keep-guest NAME makes a guest a member whose time does not end. channel reports off stops members sending reports to the channel's Admins, and channel reports on allows it again. channel set history-for-newcomers followed by none, hour, day, week or all says how far back people who join can read and hear, and channel set guest-history on gives guests the same; off, guests get nothing from before they joined. For a private channel, channel link list lists everyone's open invite links, channel link revoke N revokes any of them, channel link revoke-all revokes them all, and channel member-invites off lets only the channel's staff invite people; on lets members again. channel requests lists who asked to join a private channel that is on the public list; channel requests let-in ADDRESS sends that person an invitation, and channel requests decline ADDRESS declines, which tells them only that the request was declined. channel requests off stops people asking, and channel requests on allows it again. Each can end with in CHANNEL. channel welcome TEXT or welcome off sets the selected channel's welcome message.
+Channel Owners: channel admin NAME and channel owner NAME, or channel staff NAME LEVEL (owner, admin, moderator or none), set someone's role. channel open opens a channel that is on your server only to other servers, after asking: it moves to #NAME@DOMAIN, old links to it stop working, and it cannot be made local again. channel listed on puts a private channel on your server's public list, after asking, and a description of up to 200 characters can follow, as in channel listed on For the choir: the server and everyone who sees the list learn the channel's name and the description. channel listed off takes it off the list. channel delete deletes it for everyone: its history and settings are deleted on the server, and this cannot be undone.
 Invites: server invite create creates a code that lets one person sign up, even when sign-ups are closed; Admins can add the number of people and days, as in server invite create 5 30. server invite list lists unused invites; server invite revoke ID revokes one. Members can create them only if the server allows it.
 Server: server motd says the server's message of the day again; it is said automatically when you log in only if it changed. server about says what your server says about itself: its name, description, sign-ups, languages, contact and its pages, as before signing up. server about DOMAIN says the same of another server.
 Server Moderators: server shows what your role lets you see, with the reports waiting; server reports does too. server report N reads report N in full. server resolve N acted, no-action or false closes it; its reporter is told that it was looked at, never which. server delete-report N deletes it. server forward N passes report N on to the Admins of the other server it is about, if the reporter allowed that. server channels lists public channels. Use server delete CHANNEL, server channel-suspend CHANNEL because REASON or server channel-unsuspend CHANNEL on a fresh listing. After reading an authorized private report, use server case-suspend N REASON, server case-lift N or server case-delete N to act on that channel. server warn NAME TEXT sends someone a warning from the Admins, which their apps show once. server restrict NAME keeps an account out of public channels, with a reason for the record if you add one, and server unrestrict NAME lets it back in; a full address on another server keeps that account out of this server's public channels. In place of NAME, #N means whoever report N is about.
 Server Admins: server shows the settings, sign-up requests and the accounts too. server approve NAME, reject NAME, disable NAME, enable NAME. server local NAME makes an account local to this server, after asking: other servers are told nothing about it, it reaches no other server, and the person cannot change it back; server federated NAME lets it reach other servers again. server approve-bot NAME and reject-bot NAME answer bot requests; reject-bot also removes the bot label. server announce TEXT sends an announcement to everyone. server motd TEXT sets the message of the day; server motd off clears it. server block NAME stops anyone creating a public channel by that name; server unblock NAME allows it again. server suspend NAME TIME REASON keeps an account from logging in for a time, from one minute to five years, as in server suspend Sam 7d Spam: the reason is optional, and the person is told it. server unsuspend NAME ends it early.
-Server Owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server pair makes a pairing ticket, shown once, that lets one other server pair with this one, so that each is on the other's allow list; it lasts 30 minutes, or as many as you add, as in server pair 60. Give it to the other server's operator, who enters it there with hermod-server federation pair use. server signups closed, approval or open sets who can sign up. server talk-limit 90s sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), description (a sentence or two shown on the web pages and before signing up; off for none), accent and accent-dark (the web pages' color for links and buttons in the light and dark themes, such as #1d4ed8; off for Hermod's), signups, talk-limit, voice-quality (the highest voice quality anyone talks at on the server: minimal, ultra-low, very-low, low, medium, standard or high), voice-packets (the shortest voice packets anyone sends on the server: 10, 20 or 40 ms), text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, refresh-hours (hours between fresh keys for conversations where something was said, 4 to 168), idle-days (days before a device that stayed away is taken out of conversations, 30 to 365), public-channels for listing private channels and private-channels for creating them (everyone, staff, admins for the server's Admins and Owners only, or nobody), private-channels-per-account (invite-only channels one account can have), public-members-per-channel and private-members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; Owners are made on the server itself.
+Server Owners: server restart 5m REASON restarts the server in five minutes, warning everyone now and as it gets closer; the reason is optional. server restart off cancels it. server pair makes a pairing ticket, shown once, that lets one other server pair with this one, so that each is on the other's allow list; it lasts 30 minutes, or as many as you add, as in server pair 60. Give it to the other server's operator, who enters it there with hermod-server federation pair use. server signups closed, approval or open sets who can sign up. server talk-limit 90s sets the talk time limit for the whole server, up to 10m. server set NAME VALUE changes any server setting: name (off for none), description (a sentence or two shown on the web pages and before signing up; off for none), accent and accent-dark (the web pages' color for links and buttons in the light and dark themes, such as #1d4ed8; off for Hermod's), signups, talk-limit, voice-quality (the highest voice quality anyone talks at on the server: minimal, ultra-low, very-low, low, medium, standard or high), voice-packets (the shortest voice packets anyone sends on the server: 10, 20 or 40 ms), text-days, text-count, voice-hours, voice-count, member-invites (on or off), invite-days, invites-per-member, announcement-days, refresh-hours (hours between fresh keys for conversations where something was said, 4 to 168), idle-days (days before a device that stayed away is taken out of conversations, 30 to 365), public-channels for listing private channels and private-channels for creating them (everyone, staff, admins for the server's Admins and Owners only, or nobody), private-channels-per-account (private channels one account can have), public-members-per-channel and private-members-per-channel (0 for no limit), auto-join (channels everyone joins once, separated by commas, or none). server staff NAME moderator, admin or none sets someone's role; Owners are made on the server itself.
 Audio: audio says the microphone and speakers in use, and whether you are deafened. audio devices lists them, numbered; audio microphone N and audio speakers N choose one by number or part of its name, or default. audio deafen stops every voice playing, and again starts them; audio deafen on or off for one way. audio voice-activity turns voice activity on or off: talking starts when you speak and stops when you go quiet. They hold for every Hermod app on this computer.
 Settings: settings list shows settings on this device. account settings shows choices on every device. settings get NAME; settings set NAME VALUE, as in settings set display-name Sam Jones or settings set say-listeners off.
   settings report FILE saves a diagnostic report to that file, to attach to a bug report: a zip file with the version, the system, this computer's settings, the log level, the last two log files and the newest crash report. Nothing is sent anywhere.
@@ -2802,7 +2802,7 @@ fn staff_account(word: &str, rest: &str) -> Result<Input, &'static str> {
                 reason: more.to_string(),
             }),
             format!(
-                "Keep {said} out of public channels? They are removed from the public channels they have open, and can open and create none until you let them back in. Contacts and invite-only channels are not touched."
+                "Keep {said} out of public channels? They are removed from the public channels they have open, and can open and create none until you let them back in. Contacts and private channels are not touched."
             ),
         ),
         _ => Input::Engine(act(AccountAct::Unrestrict)),
@@ -3089,7 +3089,7 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
         ),
         "create" | "new" => {
             // `public` (or `private`) and `open` come first, in any order:
-            // invite-only unless public is asked for, and open to other
+            // private unless public is asked for, and open to other
             // servers or not.
             let (mut public, mut private, mut open, mut name) = (false, false, false, args);
             while let Some((first, rest)) = name.split_once(char::is_whitespace) {
@@ -3135,7 +3135,7 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
             _ => need("nothing for your server's public list, or another server's domain"),
         },
         "ask" if args.is_empty() => {
-            need("the name of an invite-only channel on the public list, as channel browse shows it")
+            need("the name of a private channel on the public list, as channel browse shows it")
         }
         "ask" => Input::Engine(Command::AskToJoin(args.to_string())),
         // The app says what the channel is and asks before joining.
@@ -3521,7 +3521,7 @@ fn link_lasts(value: &str) -> Result<Option<u32>, String> {
         .ok_or_else(|| LINK_CREATE.to_string())
 }
 
-/// `channel requests`, for the admins of an invite-only channel on the
+/// `channel requests`, for the admins of a private channel on the
 /// public list: who waits to join. `channel requests let-in NAME` lets
 /// someone in, `channel requests decline NAME` declines, and `channel
 /// requests on` or `off` says whether the channel takes requests.
@@ -3554,7 +3554,7 @@ fn channel_requests(channel: String, args: &str) -> Input {
     }
 }
 
-/// `channel listed on [DESCRIPTION]` puts an invite-only channel on its
+/// `channel listed on [DESCRIPTION]` puts a private channel on its
 /// server's public list, after asking, and `channel listed off` takes
 /// it off.
 fn channel_listed(channel: String, args: &str) -> Input {
@@ -3731,7 +3731,7 @@ pub fn open_question(channel: &str, domain: &str) -> String {
     )
 }
 
-/// What is asked before someone is kicked from an invite-only channel
+/// What is asked before someone is kicked from a private channel
 /// with a change of its key, in every app.
 pub fn kick_key_question(who: &str, channel: &str) -> String {
     format!(
@@ -3739,7 +3739,7 @@ pub fn kick_key_question(who: &str, channel: &str) -> String {
     )
 }
 
-/// Whether the channel `name` in the list is invite-only.
+/// Whether the channel `name` in the list is private.
 fn is_private(name: &str, ctx: &Context) -> bool {
     matches!(find(name, ctx.items), Ok(Item::Channel(c)) if c.private)
 }
@@ -5609,7 +5609,7 @@ mod tests {
             about: ReportAbout::PrivateChannel { room: "r".into() },
             ..base.clone()
         };
-        assert!(line(&private).contains("About: an invite-only channel "));
+        assert!(line(&private).contains("About: a private channel "));
         // From another server: nobody is named unless they chose, and
         // several about one person in a day count as one.
         let from_there = hermod_proto::Report {
@@ -5663,7 +5663,7 @@ mod tests {
         let shown = admin_lines(true, &mut seen, Some(ServerRole::Admin), &event);
         assert!(shown.contains(&"Blocked channel names: Help.".to_string()));
         assert!(shown.contains(&"Waiting: ana.".to_string()));
-        assert!(shown.contains(&"Channels: public ones created by server Admins and Owners, private ones listed by everyone, invite-only ones created by staff; invite-only channels per account: 25; members per public channel: 1000; members per invite-only channel: 100; everyone joins Lobby.".to_string()), "{shown:?}");
+        assert!(shown.contains(&"Channels: public ones created by server Admins and Owners, private ones listed by everyone, private ones created by staff; private channels per account: 25; members per public channel: 1000; members per private channel: 100; everyone joins Lobby.".to_string()), "{shown:?}");
         assert!(admin_lines(true, &mut seen, None, &Event::Say("x".into())).is_empty());
         assert_eq!(report_lines(&[], &[], 0), ["No reports are waiting."]);
     }
@@ -6315,7 +6315,7 @@ mod tests {
             run("channel create private Book club", None),
             Input::Engine(Command::CreatePrivateChannel(n)) if n == "Book club"
         ));
-        // Invite-only unless public is asked for.
+        // Private unless public is asked for.
         assert!(matches!(
             run("ch create Book club", None),
             Input::Engine(Command::CreatePrivateChannel(n)) if n == "Book club"
@@ -7233,7 +7233,7 @@ mod tests {
     fn channels_are_made_local_or_open_and_opened_later() {
         use crate::engine::NewChannel;
         // New channels are on their server only unless open is typed,
-        // and invite-only unless public is.
+        // and private unless public is.
         assert!(matches!(
             run("channel create Yard", None),
             Input::Engine(Command::CreatePrivateChannel(n)) if n == "Yard"

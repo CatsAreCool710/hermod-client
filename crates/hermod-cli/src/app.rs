@@ -532,7 +532,7 @@ fn send(engine: &Engine, command: Command) {
 
 pub(crate) const LINK_NOT_ON_COMMAND_LINE: &str = "A login link or invite link works like a password, and on the command line the shell's history and other programs can see it. Run hermod-cli login --link, or hermod-cli account signup --invite, and paste it when asked, where it is not shown.";
 
-pub(crate) const TICKET_NOT_ON_COMMAND_LINE: &str = "A contact link or a link to an invite-only channel carries a ticket, and on the command line the shell's history and other programs can see it. Start hermod-cli, type account paste, and paste it when asked, where it is not shown.";
+pub(crate) const TICKET_NOT_ON_COMMAND_LINE: &str = "A contact link or a link to a private channel carries a ticket, and on the command line the shell's history and other programs can see it. Start hermod-cli, type account paste, and paste it when asked, where it is not shown.";
 
 /// Why what was given on the command line is not taken there, if it
 /// holds a link that must not be: one that works like a password, or

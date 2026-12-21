@@ -1,6 +1,6 @@
-//! Invite-only channels and channels' sealed welcome messages.
+//! Private channels and channels' sealed welcome messages.
 //!
-//! An invite-only channel's room key is random, kept in the vault with the
+//! A private channel's room key is random, kept in the vault with the
 //! channel's name, and handed on in invitations; the server keeps it as a
 //! channel without knowing its name. A welcome message is sealed with the
 //! channel's keys and pinned by its hash in the signed rules; members seal
@@ -23,10 +23,10 @@ use hermod_proto::Reach;
 use hermod_proto::moderation::{Policy, SignedPolicy};
 
 impl<M: Mic, S: Speaker> Session<'_, M, S> {
-    // --- invite-only channels ----------------------------------------------
+    // --- private channels ----------------------------------------------
 
     /// The room key of a channel in the lists: its own if it is
-    /// invite-only, else the one made from its name.
+    /// private, else the one made from its name.
     pub(super) fn channel_room(&self, name: &str) -> RoomKey {
         self.vault
             .private_channels
@@ -155,14 +155,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         )
     }
 
-    /// Whether a channel in the lists is invite-only.
+    /// Whether a channel in the lists is private.
     pub(super) fn is_private(&self, name: &str) -> bool {
         self.vault
             .private_channels
             .contains_key(&hermod_proto::channel_key(name))
     }
 
-    /// Whether room `id` is an invite-only channel's.
+    /// Whether room `id` is a private channel's.
     pub(super) fn private_room(&self, id: &str) -> bool {
         matches!(
             self.rooms.get(id).map(|r| &r.conversation),
@@ -238,7 +238,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         // The server's rules for a new channel's name, said here first:
-        // an invite-only channel's name may never reach a server.
+        // a private channel's name may never reach a server.
         if let Err(why) = hermod_proto::validate_channel_name(&new.name) {
             self.say(format!("Invalid channel name: {why}."));
             return Vec::new();
@@ -256,7 +256,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         let name = new.name.clone();
         let invite_only = new.invite_only;
-        // An invite-only channel can have any name, a public channel's
+        // A private channel can have any name, a public channel's
         // too, and could then be taken for it: asked about first. The
         // list is the one this app has, so the server is not asked, and
         // does not learn the name.
@@ -429,7 +429,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         out
     }
 
-    /// Makes an invite-only channel: a random key, and this account its
+    /// Makes a private channel: a random key, and this account its
     /// admin. The server is told only its room, its first roster and the
     /// `rules` it starts with, if any.
     pub(super) fn create_private_channel(
@@ -517,7 +517,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
     }
 
-    /// The server made the invite-only channel.
+    /// The server made the private channel.
     pub(super) fn private_channel_created(&mut self, id: &str) -> Vec<Out> {
         let Some((name, key, trusted)) = self.creating_private.remove(id) else {
             return Vec::new();
@@ -531,12 +531,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let open = self.creating_open.remove(id);
         self.say(if open {
             format!(
-                "Created the invite-only channel {name} on {}, open to people on other servers. Invite people to it now.",
+                "Created the private channel {name} on {}, open to people on other servers. Invite people to it now.",
                 self.domain
             )
         } else {
             format!(
-                "Created the invite-only channel {name}, on this server only. Invite people to it now."
+                "Created the private channel {name}, on this server only. Invite people to it now."
             )
         });
         let told = self
@@ -663,7 +663,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Ok(found) => found,
             Err(out) => return out,
         };
-        // An invite-only channel takes them only with a join ticket:
+        // A private channel takes them only with a join ticket:
         // one for one account goes in the invitation.
         let Ok(ticket) = self.invitation_ticket(channel) else {
             return Vec::new();
@@ -1288,7 +1288,7 @@ pub(super) struct PendingMove {
     /// Times the server refused it.
     tries: u32,
     /// The ticket for the new room that went with the move, once it
-    /// was sent: an invite-only room's members show it.
+    /// was sent: a private room's members show it.
     pass: Option<hermod_proto::MovePass>,
     /// Whoever was kicked with a change of key when the move was
     /// sealed, and so was out of the group it was sealed for.
@@ -1354,7 +1354,7 @@ pub(super) struct Invitation {
     /// this account's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hub: Option<String>,
-    /// The join ticket it carries for an invite-only channel.
+    /// The join ticket it carries for a private channel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ticket: Option<String>,
     /// The address of the account that made the channel, as the sender
@@ -1534,7 +1534,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             (m.key.clone(), !self.private_room(id), m.open)
         };
         let new_room = key.id();
-        // The members' devices take nobody into an invite-only room's
+        // The members' devices take nobody into a private room's
         // encrypted group without a ticket, and the tickets of the room
         // the channel leaves are not for the new one. So the move
         // carries one: made and signed here for the new room, with no
@@ -1896,7 +1896,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             // The ticket for the room the channel left is for nothing
             // now. The one for the new room is kept only for an
-            // invite-only room: a public one takes anyone.
+            // private room: a public one takes anyone.
             v.move_passes.remove(&old);
             v.refused_joins.remove(&old);
             match pass.clone().filter(|_| !public) {
@@ -1919,7 +1919,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     // --- invitations and links -----------------------------------------------
 
     /// Adds a channel by its name and key: a public one if the key is the
-    /// one its name gives. An invite-only one whose name another channel
+    /// one its name gives. A private one whose name another channel
     /// has gets a number; nothing in the lists is ever replaced, except a
     /// channel that its admins moved to this very key.
     pub(super) fn join_channel(
@@ -2023,10 +2023,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.say(match (from, public) {
             (Some(from), true) => format!("{from} added you to {shown}."),
             (Some(from), false) => {
-                format!("{from} added you to the invite-only channel {shown}.")
+                format!("{from} added you to the private channel {shown}.")
             }
             (None, true) => format!("Joined {shown}."),
-            (None, false) => format!("Joined the invite-only channel {shown}."),
+            (None, false) => format!("Joined the private channel {shown}."),
         });
         let k = hermod_proto::channel_key(&name);
         let room_key = to_b64(&key);
@@ -2052,7 +2052,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     v.join_tickets.insert(id.clone(), ticket.clone());
                 }
             }
-            // An invite-only one says so when it opens.
+            // A private one says so when it opens.
             if open {
                 v.open_channels.insert(k.clone());
             } else {
@@ -2190,7 +2190,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let key = link.key.unwrap_or_else(|| {
             RoomKey::for_channel(&name, hub.as_deref().unwrap_or(&self.domain), reach).to_bytes()
         });
-        // An invite-only channel's link carries a join ticket, which is
+        // A private channel's link carries a join ticket, which is
         // kept until the channel has opened.
         let ticket = link.key.map(|_| super::links::PendingTicket {
             guest: link.guest.filter(|_| link.ticket.is_some()),

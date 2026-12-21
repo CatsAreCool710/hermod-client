@@ -1,5 +1,5 @@
 //! The dialogs for a server's public list of channels, and for the
-//! requests to join an invite-only channel that is on it.
+//! requests to join a private channel that is on it.
 
 use hermod_core::engine::{Command, JoinRequestInfo, listed_line};
 use hermod_proto::ListedChannel;
@@ -18,7 +18,7 @@ const OTHER_SERVER: i32 = 3;
 enum Chosen {
     /// Join the public channel at this address.
     Join(String),
-    /// Ask to join the invite-only channel at this address.
+    /// Ask to join the private channel at this address.
     Ask(String),
     /// Nothing, and why.
     Say(String),
@@ -41,10 +41,10 @@ fn chosen(ask: bool, channel: Option<&ListedChannel>, domain: Option<&str>) -> C
     match (ask, channel.invite_only, channel.requests) {
         (false, false, _) => Chosen::Join(address(name, domain)),
         (false, true, true) => Chosen::Say(format!(
-            "{name} is invite only. Choose Ask to join, and its Admins can let you in."
+            "{name} is private. Choose Ask to join, and its Admins can let you in."
         )),
         (_, true, false) => Chosen::Say(format!(
-            "{name} is invite only and takes no requests to join. You need an invitation or an invite link from a member."
+            "{name} is private and takes no requests to join. You need an invitation or an invite link from a member."
         )),
         (true, false, _) => Chosen::Say(format!("{name} is a public channel: choose Join.")),
         (true, true, true) => Chosen::Ask(address(name, domain)),
@@ -53,16 +53,16 @@ fn chosen(ask: bool, channel: Option<&ListedChannel>, domain: Option<&str>) -> C
 
 /// Shows a server's public list: this account's own server's, or that
 /// of `domain`. The person can join a public channel, ask to join an
-/// invite-only one, or look at another server's list.
+/// private one, or look at another server's list.
 pub fn show(app: &crate::Shared, domain: Option<&str>, channels: &[ListedChannel], more: bool) {
     let frame = app.borrow().w.frame;
     let (title, label) = match domain {
         Some(domain) => (
-            format!("Public channels on {domain}"),
+            format!("Find public channels on {domain}"),
             format!("&Channels on the public list of {domain}"),
         ),
         None => (
-            "Public channels".to_string(),
+            "Find public channels".to_string(),
             "&Channels on your server's public list".to_string(),
         ),
     };

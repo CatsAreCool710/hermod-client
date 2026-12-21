@@ -235,3 +235,12 @@ fn feedback_is_attached_to_the_password_field() {
     assert!(change.contains("set_label("));
     assert!(!change.contains("tell(&app"));
 }
+
+#[test]
+fn shared_wording_distinguishes_a_private_channel_from_the_public_directory() {
+    let text = include_str!("../../../hermod-core/src/commands.rs");
+    assert!(text.contains("channel create NAME creates a private channel"));
+    assert!(!text.contains("an invite-only channel"));
+    let menu = include_str!("../main.rs");
+    assert!(menu.contains("Find public channels") && menu.contains("Join channel"));
+}

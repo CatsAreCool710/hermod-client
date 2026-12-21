@@ -150,8 +150,8 @@ An item's `id` is its number on this computer, from an `Item` or
 |---------|--------------|
 | `{"AddChannel":"Lobby"}` | Joins a channel by name. |
 | `{"JoinLink":"LINK"}` | Joins a channel from its link. |
-| `{"CreateChannel":"NAME"}`, `{"CreatePrivateChannel":"NAME"}` | Creates a public or an invite-only channel. |
-| `{"NewChannel":{"name":"NAME","invite_only":true,"rules":[],"invite":[]}}` | Creates a channel and sets it up: `invite_only` is `false` for a public channel, `rules` are moderation requests to make once it exists (see `Moderate` below), and `invite` the contacts to invite. Only `name` is needed; without `invite_only`, the channel is invite-only. |
+| `{"CreateChannel":"NAME"}`, `{"CreatePrivateChannel":"NAME"}` | Creates a public or a private channel. |
+| `{"NewChannel":{"name":"NAME","invite_only":true,"rules":[],"invite":[]}}` | Creates a channel and sets it up: `invite_only` is `false` for a public channel, `rules` are moderation requests to make once it exists (see `Moderate` below), and `invite` the contacts to invite. Only `name` is needed; without `invite_only`, the channel is private. |
 | `{"ChannelLink":"Lobby"}` | Asks for a channel's link, which comes as a `ChannelLink` event. |
 | `{"InviteToChannel":{"channel":"Lobby","who":"sam@example.org"}}` | Invites a contact to a channel. |
 | `{"AcceptInvitation":"ID"}`, `{"DeclineInvitation":"ID"}` | Answers a channel invite, by its `id` from the `Invitations` event. |
@@ -207,7 +207,7 @@ as the `channel` commands do. WHAT is one of:
 |------|--------------|
 | `"Show"` | Says the staff and the rules. |
 | `{"Kick":"ADDRESS"}` | Removes someone; they can rejoin. |
-| `{"KickRekey":"ADDRESS"}` | Removes someone from an invite-only channel and moves the channel to a new key at once. They come back only with a new invite link. |
+| `{"KickRekey":"ADDRESS"}` | Removes someone from a private channel and moves the channel to a new key at once. They come back only with a new invite link. |
 | `{"Ban":"ADDRESS"}`, `{"Unban":"ADDRESS"}` | Bans someone, or lets them rejoin. |
 | `{"TalkLimit":60}` | The talk time limit in seconds; 0 for the server's. |
 | `{"Staff":["ADDRESS","moderator"]}` | Sets someone's level: `owner`, `admin` or `moderator`; `null` removes them from the staff. |
@@ -216,10 +216,10 @@ as the `channel` commands do. WHAT is one of:
 | `{"History":{"text_days":7,"text_count":1000,"voice_hours":24,"voice_count":100}}` | How long the server keeps the channel's history. |
 | `{"Quality":{"lowest":"low","highest":"high"}}` | The voice quality members may send, from `minimal`, `ultra_low`, `very_low`, `low`, `medium`, `standard` and `high`; `null` for any. |
 | `{"Welcome":"TEXT"}` | The welcome message; `""` for none. |
-| `{"MemberInvites":true}` | Whether members who are not on the staff may invite people to an invite-only channel. |
+| `{"MemberInvites":true}` | Whether members who are not on the staff may invite people to a private channel. |
 | `{"Reports":true}` | Whether members may send reports to the channel's staff. |
 | `{"JoinRequests":true}` | Whether people who see the channel on the public list may ask to join it. |
-| `{"List":{"description":"TEXT"}}`, `"Unlist"` | Puts an invite-only channel on its server's public list, with a short description, or takes it off. Owners only. |
+| `{"List":{"description":"TEXT"}}`, `"Unlist"` | Puts a private channel on its server's public list, with a short description, or takes it off. Owners only. |
 | `"OpenToServers"` | Opens a channel that lives on its own server only to other servers. Its address changes from `&General` to `#General@example.org`. Owners only. Nothing makes it local again. |
 | `{"AllowServer":"example.net"}`, `{"RemoveServer":"example.net"}`, `"AnyServer"` | The channel's list of servers. Once it has one, only people on those servers can be in the channel. `"AnyServer"` deletes the list. |
 | `"Close"` | Deletes the channel for everyone without asking first here. |
@@ -263,11 +263,11 @@ if you leave `minutes` out. It comes back as a `PairTicket` event.
 | Request | What it does |
 |---------|--------------|
 | `{"AskJoinLink":"LINK"}` | Asks before joining a channel from a link, as a `Confirm` event that says what the channel is. Answering yes sends `JoinLink`. |
-| `{"CreateChannelLink":{"channel":"Lobby","terms":TERMS}}` | Makes an invite link to an invite-only channel, which comes as a `ChannelLink` event. TERMS is `{"expires_in":604800,"uses":25,"label":null}`: seconds it lasts and people it lets in, `null` for no end, with optional `"guest":SECONDS` for a guest pass and `"listener":true` for Listeners. |
+| `{"CreateChannelLink":{"channel":"Lobby","terms":TERMS}}` | Makes an invite link to a private channel, which comes as a `ChannelLink` event. TERMS is `{"expires_in":604800,"uses":25,"label":null}`: seconds it lasts and people it lets in, `null` for no end, with optional `"guest":SECONDS` for a guest pass and `"listener":true` for Listeners. |
 | `{"ChannelLinks":"Lobby"}` | Lists a channel's open invite links, as a `ChannelLinks` event. |
 | `{"RevokeChannelLink":{"channel":"Lobby","link":2}}`, `{"RevokeChannelLinks":"Lobby"}` | Revokes one invite link, by its number in the list, or all of them. |
 | `{"PublicChannels":null}` | Asks for your server's public list of channels, or with a domain, such as `"example.net"`, another server's. It comes as a `PublicChannels` event. |
-| `{"AskToJoin":"NAME"}` | Asks the admins of an invite-only channel on a public list to let you in. They see your address. |
+| `{"AskToJoin":"NAME"}` | Asks the admins of a private channel on a public list to let you in. They see your address. |
 | `{"JoinRequests":"Lobby"}` | For a channel's admins: who waits to join, as a `JoinRequests` event. |
 | `{"AnswerJoinRequest":{"channel":"Lobby","who":"sam@example.net","let_in":true}}` | Lets someone in, with an invite, or declines them. |
 | `{"SetNickname":{"channel":"Lobby","nickname":"Ops"}}` | Gives a channel a name of your own, shown before its real one, on your own devices only; `null` takes it away. |
@@ -312,7 +312,7 @@ and link go to no program on the socket unless it asked for that invite.
 
 Everything else the app is told goes to programs connected to the
 socket. That includes a new channel link, a new contact link and a new
-pairing ticket, when you or a script make one. A link to an invite-only
+pairing ticket, when you or a script make one. A link to a private
 channel holds the channel's key and a join ticket. Only programs that
 run as you can connect, and such a program can already read your
 history and join channels through the socket, so these are not kept

@@ -2192,7 +2192,7 @@ impl App {
                 return Some(event);
             }
             // The engine asks before going on: joining a channel from a
-            // link, or giving an invite-only channel a public one's name.
+            // link, or giving a private channel a public one's name.
             Event::Confirm { question, command } => {
                 account::soon(move |app| {
                     let frame = app.borrow().w.frame;
@@ -3499,7 +3499,7 @@ fn action(app: &Shared, id: i32) {
         ID_CH_LINK => {
             let selected = app.borrow().selected().cloned();
             match selected {
-                // An invite-only channel's link has an end and a number
+                // A private channel's link has an end and a number
                 // of people it lets in, which the person chooses.
                 Some(Item::Channel(c)) if c.private => {
                     if let Some(terms) = invite_links::ask_terms(&frame, &c.name) {
@@ -5705,7 +5705,7 @@ fn section_actions(
             (
                 ID_NEW_PRIVATE,
                 "&New private channel...\tCtrl+N",
-                "Create an invite-only channel, and invite contacts to it",
+                "Create a private channel, and invite contacts to it",
             ),
             join,
         ],
@@ -5976,17 +5976,17 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .append_item(
             ID_CH_LINK,
             "Copy invite &link...",
-            "Copy a link to the selected channel, to share; for an invite-only channel, choose how long it lasts and how many people it lets in",
+            "Copy a link to the selected channel, to share; for a private channel, choose how long it lasts and how many people it lets in",
         )
         .append_item(
             ID_CH_LINKS,
             "Invite lin&ks...",
-            "The open invite links to the selected invite-only channel, to revoke them",
+            "The open invite links to the selected private channel, to revoke them",
         )
         .append_item(
             ID_CH_JOIN_REQUESTS,
             "Re&quests to join...",
-            "Who asked to join the selected invite-only channel, for its Admins and Owners to let in or decline",
+            "Who asked to join the selected private channel, for its Admins and Owners to let in or decline",
         )
         .append_item(
             ID_REPORT_PERSON,
@@ -6699,7 +6699,7 @@ fn main() {
             }
             Start::End => std::process::exit(0),
             // A login link or an invitation works like a password, and
-            // a contact link or a link to an invite-only channel
+            // a contact link or a link to a private channel
             // carries a ticket. This copy would run on with it on its
             // command line, for any program listing processes to read.
             // It starts another with nothing on its command line, and
