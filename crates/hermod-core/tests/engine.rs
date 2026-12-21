@@ -2005,6 +2005,44 @@ async fn a_welcome_set_right_after_another_rule_reaches_the_members() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_during_new_channel_setup_identifies_the_unsent_work() {
+    let server = start_server().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut kim = Client::with_keys(&hub.addr, "Kim", &dir.path().join("kim.db")).await;
+    let mut sam = Client::logged_in(&server, "Sam").await;
+    befriend(&mut kim, &mut sam).await;
+    let held = hub.hold_next("Kim", |e| {
+        matches!(e, hermod_proto::RoomEvent::PrivateChannel { .. })
+    });
+    kim.send(Command::NewChannel(engine::NewChannel {
+        name: "Garden".into(),
+        invite_only: true,
+        open: false,
+        anyway: false,
+        rules: vec![Moderate::Welcome("Bring gloves.".into())],
+        invite: vec!["Sam".into()],
+    }));
+    tokio::time::timeout(WAIT, held).await.unwrap().unwrap();
+    hub.ends_links_of("Kim");
+    let explained = std::cell::Cell::new(false);
+    kim.wait(|e| {
+        if let Event::Say(line) = e {
+            assert!(!line.contains("Invited Sam to Garden"));
+            if line.contains("Setup of Garden stopped")
+                && line.contains("welcome message")
+                && line.contains("invitations")
+            {
+                explained.set(true);
+            }
+        }
+        is_resumed(e)
+    })
+    .await;
+    assert!(explained.get(), "channel setup vanished on reconnect");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_channel_starts_with_its_rules_and_invitations() {
     let server = start_server().await;
     let mut kim = Client::logged_in(&server, "Kim").await;

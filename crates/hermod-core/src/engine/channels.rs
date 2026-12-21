@@ -317,10 +317,67 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .insert(hermod_proto::channel_key(&name), told);
         new.rules = later;
         if !new.rules.is_empty() || !new.invite.is_empty() {
-            self.channel_setup
-                .insert(hermod_proto::channel_key(&name), new);
+            self.channel_setup.insert(
+                hermod_proto::channel_key(&name),
+                (tokio::time::Instant::now() + super::ANSWER_WAIT, new),
+            );
         }
         out
+    }
+
+    /// A creation request is identified by name until the first signed
+    /// roster comes back. Do not run a stale setup against a later channel
+    /// with the same name. Signed edits already submitted reconcile separately.
+    fn unfinished_setup(&mut self, setup: NewChannel) {
+        let mut left = Vec::new();
+        if setup
+            .rules
+            .iter()
+            .any(|r| matches!(r, Moderate::Welcome(_)))
+        {
+            left.push("the welcome message");
+        }
+        if setup
+            .rules
+            .iter()
+            .any(|r| !matches!(r, Moderate::Welcome(_)))
+        {
+            left.push("the remaining rules");
+        }
+        if !setup.invite.is_empty() {
+            left.push("the invitations");
+        }
+        self.say(format!(
+            "Setup of {} stopped. Hermod did not send {}. Check the channel before trying again.",
+            setup.name,
+            left.join(" and ")
+        ));
+    }
+
+    pub(super) fn stop_setup(&mut self, name: &str) {
+        if let Some((_, setup)) = self.channel_setup.remove(&hermod_proto::channel_key(name)) {
+            self.unfinished_setup(setup);
+        }
+    }
+
+    pub(super) fn stop_room_setup(&mut self, id: &str) {
+        if let Some(super::Target::Channel(name)) = self.conversation_of(id) {
+            self.stop_setup(&name);
+        }
+    }
+
+    pub(super) fn expire_setup(&mut self, all: bool) {
+        let now = tokio::time::Instant::now();
+        let names: Vec<_> = self
+            .channel_setup
+            .values()
+            .filter(|(due, _)| all || *due <= now)
+            .map(|(_, setup)| setup.name.clone())
+            .collect();
+        for name in names {
+            self.stop_setup(&name);
+        }
+        self.expire_links(all);
     }
 
     /// A channel being made with [`super::Command::NewChannel`]: once
@@ -349,16 +406,20 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.pending_rules.contains_key(id) || self.welcome_waiting.contains_key(id) {
             return Vec::new();
         }
-        let Some(mut setup) = self.channel_setup.remove(&key) else {
+        let Some((deadline, mut setup)) = self.channel_setup.remove(&key) else {
             return Vec::new();
         };
+        if tokio::time::Instant::now() >= deadline {
+            self.unfinished_setup(setup);
+            return Vec::new();
+        }
         let mut out = Vec::new();
         if !setup.rules.is_empty() {
             for rule in std::mem::take(&mut setup.rules) {
                 out.extend(self.moderate(&name, rule));
             }
             if !setup.invite.is_empty() {
-                self.channel_setup.insert(key, setup);
+                self.channel_setup.insert(key, (deadline, setup));
             }
             return out;
         }
@@ -856,6 +917,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             if !self.pending_rules.contains_key(id) {
                 // Rules that pin it are no longer on their way.
                 self.welcome_waiting.remove(id);
+                self.stop_room_setup(id);
                 self.say("The rules no longer match your welcome message. Check the channel and try again.");
             }
             return Vec::new();

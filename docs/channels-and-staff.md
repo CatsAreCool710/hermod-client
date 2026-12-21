@@ -237,6 +237,12 @@ later cannot turn on the microphone.
 
 ## Channel staff
 
+If the connection drops during setup, Hermod tells you which steps
+it had yet to send. Check the new channel before setting its welcome
+or rules again or sending the remaining invitations. A setup or
+invitation still waiting for an answer after 30 seconds stops and
+tells you. Check the channel’s links before making another one.
+
 A ban, a staff change or an edit to the rules is pending until your
 device sees the matching signed change accepted by the channel's server.
 If the connection drops, Hermod checks the channel when it reopens.

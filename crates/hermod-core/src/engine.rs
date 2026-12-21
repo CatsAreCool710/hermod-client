@@ -3409,7 +3409,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     creating_private: HashMap<String, (String, RoomKey, moderation::TrustedRoster)>,
     /// How channels being made start, by [`hermod_proto::channel_key`]:
     /// done once this account is seen to be the admin.
-    channel_setup: HashMap<String, NewChannel>,
+    channel_setup: HashMap<String, (tokio::time::Instant, NewChannel)>,
     /// What a channel being made starts with, said once it is made: by
     /// [`hermod_proto::channel_key`].
     first_rules_told: HashMap<String, Vec<String>>,
@@ -5567,6 +5567,7 @@ async fn session<M: Mic, S: Speaker>(
 
     // Whatever was on stops with the connection: our turn, and the turns
     // being heard.
+    s.expire_setup(true);
     s.connection_gone();
     // However it ended, the changes to the lists and the read marks it
     // had not saved go to the next connection's.
@@ -12153,6 +12154,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             } => {
                 self.channel_asks.remove(&query);
                 self.creating.remove(&query);
+                self.stop_setup(&query);
                 self.say(cannot_add_text(query.trim(), problem));
             }
             // An invite-only channel on the public list: its name is
@@ -12167,6 +12169,9 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             } => {
                 let create = self.channel_asks.remove(&query) == Some(ChannelAsk::Create);
                 self.creating.remove(&query);
+                if create {
+                    self.stop_setup(&query);
+                }
                 let shown = channel_words(&one_line(&name, 320));
                 self.say(if create {
                     format!(

@@ -911,6 +911,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     /// A channel that cannot reopen cannot reconcile our edits.
     pub(super) fn cancel_rules(&mut self, id: &str) {
+        self.stop_room_setup(id);
         if self.pending_rules.remove(id).is_some_and(|p| p.is_busy()) {
             self.welcome_waiting.remove(id);
             self.say("The channel closed before your changes were confirmed. Check the rules before trying again.");
@@ -922,10 +923,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .values()
             .filter_map(|p| p.deadline)
             .chain(self.welcome_waiting.values().map(|w| w.deadline))
+            .chain(self.channel_setup.values().map(|(at, _)| *at))
+            .chain(self.pending_links.values().map(|link| link.deadline))
             .min()
     }
 
     pub(super) fn expire_rules(&mut self, all: bool) {
+        self.expire_setup(all);
         let now = tokio::time::Instant::now();
         let messages: Vec<_> = self
             .welcome_waiting
@@ -934,6 +938,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .map(|(id, _)| id.clone())
             .collect();
         for id in messages {
+            self.stop_room_setup(&id);
             self.welcome_waiting.remove(&id);
             self.say("Could not confirm the welcome message. Check the channel and try again.");
         }
@@ -944,6 +949,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .map(|(id, _)| id.clone())
             .collect();
         for id in expired {
+            self.stop_room_setup(&id);
             let who = match self.conversation_of(&id) {
                 Some(Target::Channel(n)) => n,
                 _ => "the channel".into(),
@@ -1210,6 +1216,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         pending.changes.drain(..sent.count);
         pending.retries = 0;
         let done = pending.changes.is_empty();
+        self.stop_room_setup(id);
         self.say(message);
         if done {
             self.welcome_waiting.remove(id);

@@ -271,6 +271,7 @@ impl PendingTicket {
 /// A ticket whose hash went to the channel's server, and what happens
 /// when that server says it has it.
 pub(super) struct PendingLink {
+    pub(super) deadline: tokio::time::Instant,
     room: String,
     then: Then,
 }
@@ -440,6 +441,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.pending_links.insert(
             hash,
             PendingLink {
+                deadline: tokio::time::Instant::now() + super::ANSWER_WAIT,
                 room: id,
                 then: Then::Link {
                     channel: channel.to_string(),
@@ -495,6 +497,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.pending_links.insert(
             hash,
             PendingLink {
+                deadline: tokio::time::Instant::now() + super::ANSWER_WAIT,
                 room: id,
                 then: Then::Invite { to, data, said },
             },
@@ -502,11 +505,40 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         vec![request]
     }
 
+    /// A ticket alone cannot deliver the invitation. Never retain
+    /// sealed invitations or links for a different connection.
+    pub(super) fn expire_links(&mut self, all: bool) {
+        let now = tokio::time::Instant::now();
+        let expired: Vec<_> = self
+            .pending_links
+            .iter()
+            .filter(|(_, p)| all || p.deadline <= now)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in expired {
+            if let Some(pending) = self.pending_links.remove(&k) {
+                self.unfinished_link(pending);
+            }
+        }
+    }
+
+    fn unfinished_link(&mut self, pending: PendingLink) {
+        let channel = self.room_name(&pending.room);
+        match pending.then{
+            Then::Invite{..}=>self.say(format!("An invitation to {channel} was not sent. Check the channel before inviting again.")),
+            Then::Link{..}=>self.say(format!("Could not confirm the new link for {channel}. Check the channel's links before making another.")),
+        }
+    }
+
     /// The channel's server took a ticket this device made.
     pub(super) fn ticket_created(&mut self, hash: &[u8]) -> Vec<Out> {
         let Some(pending) = self.pending_links.remove(hash) else {
             return Vec::new();
         };
+        if pending.deadline <= tokio::time::Instant::now() {
+            self.unfinished_link(pending);
+            return Vec::new();
+        }
         match pending.then {
             Then::Link {
                 channel,
