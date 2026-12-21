@@ -62,20 +62,15 @@ pub fn turned_on() {
     std::thread::spawn(|| mac::ask(true));
 }
 
-/// On macOS, a line for Settings > Notifications on whether macOS lets
-/// Hermod show them. Elsewhere, `None`.
-pub fn status() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    return Some(mac::status_line());
-    #[cfg(not(target_os = "macos"))]
-    None
+/// Called on the Settings worker. The UI never waits for permission.
+#[cfg(target_os = "macos")]
+pub fn status() -> String {
+    mac::status_line()
 }
 
 #[cfg(target_os = "macos")]
 mod mac {
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc;
-    use std::time::Duration;
 
     use mac_usernotifications::{AuthorizationStatus, Notification, blocking};
 
@@ -150,15 +145,10 @@ mod mac {
         }
     }
 
-    /// Whether macOS lets Hermod show them, without asking. Waits up to
-    /// two seconds for macOS to answer.
+    /// Whether macOS lets Hermod show them, without asking.
     pub fn status_line() -> String {
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(blocking::get_notification_settings());
-        });
-        match rx.recv_timeout(Duration::from_secs(2)) {
-            Ok(Ok(s)) => match s.authorization_status {
+        match blocking::get_notification_settings() {
+            Ok(s) => match s.authorization_status {
                 AuthorizationStatus::Authorized
                 | AuthorizationStatus::Provisional
                 | AuthorizationStatus::Ephemeral => {
@@ -169,11 +159,10 @@ mod mac {
                 }
                 _ => format!("macOS does not let Hermod show notifications. Allow them in {WHERE}."),
             },
-            Ok(Err(e)) => {
+            Err(e) => {
                 tracing::warn!("notification permission: {e}");
                 format!("macOS did not say whether Hermod may show notifications. If none appear, allow them in {WHERE}.")
             }
-            Err(_) => format!("macOS did not answer whether Hermod may show notifications. If none appear, allow them in {WHERE}."),
         }
     }
 }

@@ -6496,11 +6496,11 @@ fn release_talk_on<W: WindowEvents>(control: &W, app: &Shared) {
 }
 
 /// Adds a label and then its control, so screen readers pair them.
-fn labelled<W: WxWidget>(
-    panel: &Panel,
+fn labelled<W: WxWidget, P: WxWidget>(
+    panel: &P,
     sizer: &BoxSizer,
     label: &str,
-    make: impl FnOnce(&Panel) -> W,
+    make: impl FnOnce(&P) -> W,
     grow: i32,
 ) -> W {
     let gap = panel.from_dip_int(GAP);

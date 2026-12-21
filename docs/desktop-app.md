@@ -2031,8 +2031,9 @@ press.
 
 **File** > **Account...** holds what goes with your account to every
 device. It has a tab for each subject, and **OK**, **Cancel** and
-**Apply**. Ctrl+Tab and Ctrl+Shift+Tab move between the tabs. Dragging
-the dialog's edge makes it larger, and the controls grow with it. If a
+**Apply**. Ctrl+Tab and Ctrl+Shift+Tab move between tabs. Ctrl+1
+through Ctrl+7 select a tab by number. You can resize the dialog or
+scroll a page to reach controls outside the visible area. If a
 display name or status message is too long, **OK** says so and leaves
 the dialog open at that box.
 
@@ -2147,10 +2148,26 @@ See [login security](keys-and-devices.md#login-security).
 
 ## The Settings dialog
 
-**File** > **Settings...** (Ctrl+,) holds what this computer does. It has
-a tab for each subject, and **OK**, **Cancel** and **Apply**, as the
-Account dialog does. **Input**, **Output** and **Sounds** hold for every
-Hermod app on this computer, and change at once.
+**File > Settings...** (Ctrl+,) opens on Talking. Ctrl+Tab and
+Ctrl+Shift+Tab move between tabs. Ctrl+1 through Ctrl+9 jump directly
+to Talking, Input, Output, Sounds, Speech, Notifications, History on
+this device, Window and Scripting. Diagnostics is last. You can scroll
+each page and use Tab to move through its controls.
+
+Hermod builds each page the first time you visit it. You can change
+tabs or cancel while it looks for audio devices, sound packs, the
+login setting or notification permission. A loading message on the
+page changes when the result arrives. A disconnected device stays
+available by name. List updates leave focus where you put it.
+
+**Apply** saves your edits and keeps the dialog open. **OK** saves
+them and closes it. **Cancel** discards unapplied edits. Changes to
+sounds take effect immediately. Input, Output and Sounds apply to
+every Hermod app on this device.
+
+The diagnostic log can record the time to first focus, first paint,
+page construction and list readiness. These measurements contain
+only durations, page numbers and counts.
 
 ### Talking
 
@@ -2303,20 +2320,6 @@ what the server keeps does not change what this device keeps.
   account's [Keep on the server for](#history-on-the-server) and opens
   **Account** at **History on the server** to change it.
 
-### Scripting
-
-- **Let scripts and other programs control Hermod**: on to start with.
-  Programs of yours on this computer can then talk, send messages and
-  follow events while you are logged in. See [scripting](scripting.md).
-
-### Diagnostics
-
-- **Diagnostic log**: **Off**, **Normal** (to start with), **Detailed,
-  for bug reports**, or **Everything (trace), until Hermod next
-  starts**. The log stays on this computer. A detailed log names your
-  conversations, so share it only with someone you trust.
-- **Open the log folder**.
-
 ### Window
 
 On Windows and Linux: closing, minimizing and starting in the
@@ -2334,6 +2337,20 @@ to start with:
   `~/Library/LaunchAgents/Hermod.plist`, which **System Settings** >
   **General** > **Login Items & Extensions** lists. It starts Hermod
   where it is now, so move it to Applications first.
+
+### Scripting
+
+- **Let scripts and other programs control Hermod**: on to start with.
+  Programs of yours on this computer can then talk, send messages and
+  follow events while you are logged in. See [scripting](scripting.md).
+
+### Diagnostics
+
+- **Diagnostic log**: **Off**, **Normal** (to start with), **Detailed,
+  for bug reports**, or **Everything (trace), until Hermod next
+  starts**. The log stays on this computer. A detailed log names your
+  conversations, so share it only with someone you trust.
+- **Open the log folder**.
 
 ## Verifying a contact
 

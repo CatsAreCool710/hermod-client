@@ -7,10 +7,20 @@
 //! conversation's own mute, voice, volume and read-aloud switches, and
 //! warnings.
 
+mod lazy;
+#[cfg(test)]
+mod tests;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Instant;
+
+type Apply = Box<dyn Fn() -> bool>;
+
 use hermod_core::audio::Tone;
 use hermod_core::audio_settings::{
-    Duplex, NoiseSuppression, PacketsChoice, QualityChoice, VoxSensitivity, WhenTooSlow,
-    WhileTalking,
+    AudioSettings, Duplex, NoiseSuppression, PacketsChoice, QualityChoice, VoxSensitivity,
+    WhenTooSlow, WhileTalking,
 };
 use hermod_core::engine::{self, Command, Hearer, InvitesFrom};
 use hermod_core::history::Limits;
@@ -41,14 +51,14 @@ const AVAILABILITIES: [Availability; 4] = [
 struct Paged {
     dialog: Dialog,
     tabs: Notebook,
-    pages: Vec<(Panel, BoxSizer)>,
+    pages: Vec<(ScrolledWindow, BoxSizer)>,
     outer: BoxSizer,
+    queries: lazy::Queries,
 }
 
 impl Paged {
     fn new(frame: &Frame, title: &str, names: &[&str]) -> Paged {
-        // Resizable, for large text or a long translation: the pages
-        // grow with it, and it never gets smaller than what fits.
+        // Pages can scroll when large text needs more than the work area.
         let dialog = Dialog::builder(frame, title)
             .with_style(DialogStyle::DefaultDialogStyle | DialogStyle::ResizeBorder)
             .build();
@@ -57,8 +67,14 @@ impl Paged {
         let tabs = Notebook::builder(&dialog).build();
         let mut pages = Vec::new();
         for name in names {
-            let panel = Panel::builder(&tabs).build();
+            let panel = ScrolledWindow::builder(&tabs)
+                .with_style(ScrolledWindowStyle::VScroll | ScrolledWindowStyle::HScroll)
+                .build();
+            let step = panel.from_dip_int(12);
+            panel.set_scroll_rate(step, step);
             let sizer = BoxSizer::builder(Orientation::Vertical).build();
+            // The panel owns its sizer even if this tab is never visited.
+            panel.set_sizer(sizer, true);
             tabs.add_page(&panel, name, pages.is_empty(), None);
             pages.push((panel, sizer));
         }
@@ -68,10 +84,11 @@ impl Paged {
             tabs,
             pages,
             outer,
+            queries: lazy::Queries::default(),
         }
     }
 
-    fn page(&self, i: usize) -> (&Panel, &BoxSizer) {
+    fn page(&self, i: usize) -> (&ScrolledWindow, &BoxSizer) {
         let (p, s) = &self.pages[i];
         (p, s)
     }
@@ -173,10 +190,51 @@ impl Paged {
     /// taken. The tabs start with the focus.
     /// It starts on page `start`.
     fn run_at(self, start: usize, apply: impl Fn() -> bool + 'static) {
-        let gap = self.dialog.from_dip_int(GAP);
-        for (panel, sizer) in self.pages {
-            panel.set_sizer_and_fit(sizer, true);
+        for (panel, _) in &self.pages {
+            panel.layout();
         }
+        self.show(start, apply);
+    }
+
+    fn run_lazy(
+        self,
+        start: usize,
+        build: impl Fn(&Self, usize) -> Apply + 'static,
+        finish: impl Fn() -> bool + 'static,
+    ) {
+        let pages = Rc::new(lazy::Pages::new(self.pages.len()));
+        let paged = Rc::new(self);
+        let visit = {
+            let pages = pages.clone();
+            let paged = paged.clone();
+            move |i| {
+                pages.visit(i, || {
+                    let started = Instant::now();
+                    let apply = build(&paged, i);
+                    paged.page(i).0.layout();
+                    tracing::debug!(
+                        page = i,
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        "Settings controls ready"
+                    );
+                    apply
+                })
+            }
+        };
+        visit(start);
+        paged.tabs.on_page_changing(move |event| {
+            if let Some(index) = event.get_selection().and_then(|n| usize::try_from(n).ok()) {
+                visit(index);
+            }
+            event.base.skip(true);
+        });
+        paged.show(start, move || {
+            pages.visited().all(|apply| apply()) && finish()
+        });
+    }
+
+    fn show(&self, start: usize, apply: impl Fn() -> bool + 'static) {
+        let gap = self.dialog.from_dip_int(GAP);
         let buttons = BoxSizer::builder(Orientation::Horizontal).build();
         let ok = Button::builder(&self.dialog)
             .with_id(ID_OK)
@@ -188,7 +246,7 @@ impl Paged {
             .build();
         let apply_button = Button::builder(&self.dialog)
             .with_id(ID_APPLY)
-            .with_label("&Apply")
+            .with_label("A&pply")
             .build();
         for b in [&ok, &cancel, &apply_button] {
             buttons.add(b, 0, SizerFlag::All, gap / 2);
@@ -196,8 +254,32 @@ impl Paged {
         self.outer
             .add_sizer(&buttons, 0, SizerFlag::AlignRight | SizerFlag::All, gap / 2);
         ok.set_default();
-        self.dialog.set_sizer_and_fit(self.outer, true);
+        // Keep the same viewport when a taller page is first built.
+        self.dialog.set_sizer(self.outer, true);
+        let mut size = self.dialog.from_dip(Size::new(620, 580));
+        if let Some(display) = wxdragon::display::Display::from_window(&self.dialog) {
+            let area = display.client_area();
+            size.width = size.width.min(area.width);
+            size.height = size.height.min(area.height);
+        }
+        self.dialog.set_size(size);
+        self.dialog.layout();
         self.dialog.centre();
+        let tabs = self.tabs;
+        self.dialog.on_char_hook(move |event| {
+            if let WindowEventData::Keyboard(key) = &event
+                && key.control_down()
+                && !key.alt_down()
+                && !key.shift_down()
+                && let Some(code) = key.get_key_code()
+                && let Some(page) = tab_shortcut(code, tabs.get_page_count())
+            {
+                tabs.set_selection(page);
+                tabs.set_focus();
+                return;
+            }
+            event.skip(true);
+        });
         let apply = std::rc::Rc::new(apply);
         {
             let (apply, dialog) = (apply.clone(), self.dialog);
@@ -218,8 +300,14 @@ impl Paged {
         }
         self.tabs.set_focus();
         self.dialog.show_modal();
+        self.queries.close();
         self.dialog.destroy();
     }
+}
+
+fn tab_shortcut(code: i32, count: usize) -> Option<usize> {
+    let index = usize::try_from(code.checked_sub(i32::from(b'1'))?).ok()?;
+    (index < count.min(9)).then_some(index)
 }
 
 /// The Account dialog's pages, in order.
@@ -599,55 +687,100 @@ pub(crate) fn settings_dialog(app: &Shared) {
     settings_dialog_at(app, 0);
 }
 
-/// Starts Hermod at login, or stops it, if that changes anything.
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn set_start_at_login(a: &mut App, login: bool) {
-    if login != crate::autostart::is_on() {
-        match crate::autostart::set(login) {
-            Ok(()) => a.say(if login {
-                "Hermod starts when you log in."
-            } else {
-                "Hermod no longer starts when you log in."
-            }),
-            Err(e) => a.say(&format!("Could not change starting at login: {e}")),
+/// Only a value edited since the last Apply belongs to this dialog.
+/// In particular, an unrelated change in another window is left alone.
+fn changes<T: PartialEq + Clone>(read: impl Fn() -> T) -> impl Fn() -> Option<T> {
+    let baseline = RefCell::new(read());
+    move || {
+        let value = read();
+        if value == *baseline.borrow() {
+            None
+        } else {
+            baseline.replace(value.clone());
+            Some(value)
         }
     }
 }
 
-/// File, Settings, opened on page `start`: 0 is Talking.
+const SETTINGS: [&str; 10] = [
+    "Talking",
+    "Input",
+    "Output",
+    "Sounds",
+    "Speech",
+    "Notifications",
+    "History on this device",
+    "Window",
+    "Scripting",
+    "Diagnostics",
+];
+
+/// File, Settings, opened on page `start`. No provider is required
+/// for the user to focus, navigate, or cancel.
 pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
-    let say_servers = app.borrow().say_servers;
-    let (frame, speak, read, say_listeners, control_socket, limits, talk_mode, tray, global) = {
+    let opened = Instant::now();
+    let paged = Paged::new(&app.borrow().w.frame, "Settings", &SETTINGS);
+    let focused = Cell::new(false);
+    paged.tabs.on_set_focus(move |event| {
+        if !focused.replace(true) {
+            tracing::debug!(
+                elapsed_ms = opened.elapsed().as_millis() as u64,
+                "Settings first focus"
+            );
+        }
+        event.skip(true);
+    });
+    let painted = Cell::new(false);
+    paged.dialog.on_paint(move |event| {
+        if !painted.replace(true) {
+            tracing::debug!(
+                elapsed_ms = opened.elapsed().as_millis() as u64,
+                "Settings first paint"
+            );
+        }
+        event.skip(true);
+    });
+    let app = app.clone();
+    let audio = Rc::new(AudioEdits::default());
+    let pages = audio.clone();
+    let settings = app.clone();
+    paged.run_lazy(
+        start,
+        move |paged, i| build_page(paged, i, &app, &pages),
+        move || audio.apply(&settings),
+    );
+}
+
+fn build_page(paged: &Paged, i: usize, app: &Shared, audio: &AudioEdits) -> Apply {
+    match i {
+        0 => talking_page(paged, app),
+        1 => input_page(paged, i, audio),
+        2 => output_page(paged, i, app, audio),
+        3 => {
+            sounds_page(paged, i, app);
+            Box::new(|| true)
+        }
+        4 => speech_page(paged, app),
+        5 => notification_page(paged, app),
+        6 => history_page(paged, app),
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        7 => window_page(paged, i, app),
+        8 => scripting_page(paged, i, app),
+        9 => diagnostics_page(paged, i, app),
+        _ => unreachable!(),
+    }
+}
+
+fn talking_page(paged: &Paged, app: &Shared) -> Apply {
+    let (talk_mode, global, say_listeners, say_servers) = {
         let a = app.borrow();
         (
-            a.w.frame,
-            a.speech.enabled,
-            a.read_messages,
-            a.say_listeners,
-            a.control_socket,
-            a.history_limits,
             a.talk_mode,
-            a.tray_settings,
             a.global_key_name(),
+            a.say_listeners,
+            a.say_servers,
         )
     };
-    let paged = Paged::new(
-        &frame,
-        "Settings",
-        &[
-            "Talking",
-            "Input",
-            "Output",
-            "Sounds",
-            "Speech",
-            "Notifications",
-            "History on this device",
-            "Scripting",
-            "Diagnostics",
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            "Window",
-        ],
-    );
     paged.command(0, "&Push-to-talk key...", app, crate::ID_TALK_KEY);
     let modes = [
         "Hold to talk; double-tap to lock talking on until the next press",
@@ -703,6 +836,50 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
         "Only while your status is Available; your other devices in use still show you as Available.",
     );
 
+    let listeners = changes(move || listeners.get_value());
+    let servers = changes(move || servers.get_value());
+    let reply_mode = changes(move || reply_mode.get_value());
+
+    let mode = changes(move || mode.get_selection());
+    let away = changes(move || away.get_selection());
+    let app = app.clone();
+    Box::new(move || {
+        if let Some(minutes) = away().flatten().and_then(|n| {
+            hermod_core::audio_settings::AWAY_MINUTES
+                .get(n as usize)
+                .copied()
+        }) {
+            if let Err(e) = hermod_core::audio_settings::update(|s| s.away_minutes = minutes) {
+                app.borrow_mut().say(&format!("Could not save that: {e:#}"));
+            }
+            with_app(&app, App::check_idle);
+        }
+        let mut a = app.borrow_mut();
+        if let Some(on) = reply_mode() {
+            a.set_reply_mode(on);
+        }
+        if let Some(n) = mode().flatten() {
+            a.set_talk_mode(if n == 1 {
+                crate::talk_key::Mode::Toggle
+            } else {
+                crate::talk_key::Mode::Hold
+            });
+        }
+        if let Some(on) = listeners() {
+            a.set_say_listeners(on);
+        }
+        if let Some(on) = servers() {
+            a.set_say_servers(on);
+        }
+        true
+    })
+}
+
+fn speech_page(paged: &Paged, app: &Shared) -> Apply {
+    let (speak, read) = {
+        let a = app.borrow();
+        (a.speech.enabled, a.read_messages)
+    };
     let speak = paged.check(
         4,
         "&Speak announcements through the screen reader (Ctrl+Shift+S)",
@@ -715,6 +892,34 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
         "With VoiceOver off, speak with the s&ystem voice",
         app.borrow().speech.system_voice,
     );
+    paged.text(
+        4,
+        "A conversation can have its own: select it, then Conversations, Conversation settings.",
+    );
+    let speak = changes(move || speak.get_value());
+    let read = changes(move || read.get_value());
+
+    #[cfg(target_os = "macos")]
+    let system_voice = changes(move || system_voice.get_value());
+    let app = app.clone();
+    Box::new(move || {
+        let mut a = app.borrow_mut();
+        if let Some(on) = speak() {
+            a.set_speak(on);
+        }
+        if let Some(on) = read() {
+            a.set_read_messages(on);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(on) = system_voice() {
+            a.speech.system_voice = on;
+            a.keep_bool("system_voice", on);
+        }
+        true
+    })
+}
+
+fn notification_page(paged: &Paged, app: &Shared) -> Apply {
     let notify_now = app.borrow().notifications;
     let notify = paged.check(
         5,
@@ -725,34 +930,32 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
         5,
         "For messages, reactions to your messages, nudges, contact requests and invites. Never for conversations with notifications muted, or while your status is Busy.",
     );
-    if let Some(status) = crate::notifications::status() {
-        paged.text(5, &status);
+
+    #[cfg(target_os = "macos")]
+    {
+        let status = paged.text(5, "Checking notification permission...");
+        let panel = *paged.page(5).0;
+        paged
+            .queries
+            .fetch(5, crate::notifications::status, move |line| {
+                status.set_label(&line);
+                status.wrap(panel.from_dip_int(PAGE_WIDTH));
+                panel.layout();
+                1
+            });
     }
-    paged.text(
-        4,
-        "A conversation can have its own: select it, then Conversations, Conversation settings.",
-    );
+    let notify = changes(move || notify.get_value());
+    let app = app.clone();
+    Box::new(move || {
+        if let Some(on) = notify() {
+            app.borrow_mut().set_notifications(on);
+        }
+        true
+    })
+}
 
-    let audio = audio_page(&paged, 1, 2);
-    // A door to the account's own, on every device.
-    paged.command(
-        2,
-        "Play &missed voice messages, for your account...",
-        app,
-        crate::ID_ACCOUNT_LISTENING,
-    );
-    // This computer's, not the account's.
-    let ahead = paged.check(
-        2,
-        "Download missed voice messages ahead, as Hermod &catches up",
-        app.borrow().voice_ahead,
-    );
-    paged.text(
-        2,
-        "On this computer. Missed voice messages play at once, and your server does not learn which ones you play. Off: each is downloaded when you play it.",
-    );
-    sounds_page(&paged, 3, app);
-
+fn history_page(paged: &Paged, app: &Shared) -> Apply {
+    let limits = app.borrow().history_limits;
     paged.text(
         6,
         "On this device only: how much it saves of your conversations. Older items go first when a limit is reached. There is no time limit: what the server keeps does not change what this device keeps.",
@@ -789,16 +992,47 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
         crate::ID_ACCOUNT_KEEP,
     );
 
+    let texts = changes(move || texts.value().max(1) as u32);
+    let turns = changes(move || turns.value().max(1) as u32);
+    let bytes = changes(move || (megabytes.value().max(1) as u64) << 20);
+    let app = app.clone();
+    Box::new(move || {
+        let mut a = app.borrow_mut();
+        let limits = Limits {
+            texts: texts().unwrap_or(a.history_limits.texts),
+            turns: turns().unwrap_or(a.history_limits.turns),
+            total_bytes: bytes().unwrap_or(a.history_limits.total_bytes),
+        };
+        if limits != a.history_limits {
+            a.set_history_limits(limits);
+        }
+        true
+    })
+}
+
+fn scripting_page(paged: &Paged, i: usize, app: &Shared) -> Apply {
+    let control_socket = app.borrow().control_socket;
     let scripting = paged.check(
-        7,
+        i,
         "&Let scripts and other programs control Hermod",
         control_socket,
     );
     paged.text(
-        7,
+        i,
         "Scripts and other programs of yours can talk, send messages and follow events while you are logged in.",
     );
 
+    let scripting = changes(move || scripting.get_value());
+    let app = app.clone();
+    Box::new(move || {
+        if let Some(on) = scripting() {
+            app.borrow_mut().set_control_socket(on);
+        }
+        true
+    })
+}
+
+fn diagnostics_page(paged: &Paged, i: usize, app: &Shared) -> Apply {
     let level_names = [
         "Off",
         "Normal",
@@ -811,164 +1045,143 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
         logs::Level::Detailed => 2,
         logs::Level::Everything => 3,
     };
-    let level = paged.choice(8, "Diagnostic &log", &level_names, level_at);
+    let level = paged.choice(i, "Diagnostic &log", &level_names, level_at);
     paged.text(
-        8,
+        i,
         "The log stays on this computer. A detailed log names your conversations, so share it only with someone you trust. Everything is for hunting one bug: it logs every step, grows fast, and goes back to Normal when Hermod next starts. To send the logs with a bug report, use Help, Save a diagnostic report.",
     );
-    paged.command(8, "Open the log &folder", app, crate::ID_LOG_FOLDER);
+    paged.command(i, "Open the log &folder", app, crate::ID_LOG_FOLDER);
 
+    let level = changes(move || level.get_selection());
+    let app = app.clone();
+    Box::new(move || {
+        if let Some(n) = level().flatten() {
+            app.borrow_mut().set_log_level(match n {
+                0 => logs::Level::Off,
+                2 => logs::Level::Detailed,
+                3 => logs::Level::Everything,
+                _ => logs::Level::Normal,
+            });
+        }
+        true
+    })
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn window_page(paged: &Paged, i: usize, app: &Shared) -> Apply {
+    let tray = app.borrow().tray_settings;
     #[cfg(any(windows, target_os = "linux"))]
     let tray_checks = {
         paged.text(
-            9,
+            i,
             "Hermod can keep running in the notification area, beside the clock, with its window hidden. Starting Hermod again, or choosing its icon there, brings the window back; File, Quit closes it.",
         );
         (
             paged.check(
-                9,
+                i,
                 "&Closing the window (Alt+F4) puts Hermod in the notification area",
                 tray.close,
             ),
             paged.check(
-                9,
+                i,
                 "&Minimizing puts Hermod in the notification area",
                 tray.minimize,
             ),
             paged.check(
-                9,
+                i,
                 "&Start in the notification area when the login is saved",
                 tray.start,
             ),
             paged.check(
-                9,
+                i,
                 if cfg!(windows) {
                     "Start Hermod when I &log in to Windows"
                 } else {
                     "Start Hermod when I &log in"
                 },
-                crate::autostart::is_on(),
+                false,
             ),
         )
     };
     #[cfg(target_os = "macos")]
     let tray_checks = {
         paged.text(
-            9,
+            i,
             "Closing the window keeps Hermod running and logged in. Click Hermod in the Dock, or open Hermod again, to bring the window back; Hermod, Quit Hermod (Command+Q) closes it.",
         );
         (
-            paged.check(9, "Show Hermod in the &menu bar", tray.menu_bar),
+            paged.check(i, "Show Hermod in the &menu bar", tray.menu_bar),
             paged.check(
-                9,
+                i,
                 "&Start with the window hidden when the login is saved",
                 tray.start,
             ),
-            paged.check(9, "Start Hermod when I &log in", crate::autostart::is_on()),
+            paged.check(i, "Start Hermod when I &log in", false),
         )
     };
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    let _ = tray;
+
+    #[cfg(any(windows, target_os = "linux"))]
+    let (close, minimize, start, login) = tray_checks;
+    #[cfg(target_os = "macos")]
+    let (menu_bar, start, login) = tray_checks;
+    let start = changes(move || start.get_value());
+    #[cfg(any(windows, target_os = "linux"))]
+    let close = changes(move || close.get_value());
+    #[cfg(any(windows, target_os = "linux"))]
+    let minimize = changes(move || minimize.get_value());
+    #[cfg(target_os = "macos")]
+    let menu_bar = changes(move || menu_bar.get_value());
+
+    let status = paged.text(i, "Checking the login setting...");
+    login.enable(false);
+    let previous = Rc::new(Cell::new(None));
+    let loaded = previous.clone();
+    paged
+        .queries
+        .fetch(i, crate::autostart::is_on, move |value| {
+            loaded.set(Some(value));
+            login.set_value(value);
+            login.enable(true);
+            status.set_label("");
+            1
+        });
     let app = app.clone();
-    paged.run_at(start, move || {
-        apply_audio(&app, &audio);
-        if let Some(minutes) = away
-            .get_selection()
-            .and_then(|i| {
-                hermod_core::audio_settings::AWAY_MINUTES
-                    .get(i as usize)
-                    .copied()
-            })
-            .filter(|m| *m != hermod_core::audio_settings::get().away_minutes)
-        {
-            if let Err(e) = hermod_core::audio_settings::update(|s| s.away_minutes = minutes) {
-                app.borrow_mut().say(&format!("Could not save that: {e:#}"));
-            }
-            with_app(&app, App::check_idle);
-        }
-        if reply_mode.get_value() != app.borrow().reply_mode {
-            app.borrow_mut().set_reply_mode(reply_mode.get_value());
-        }
-        if ahead.get_value() != app.borrow().voice_ahead {
-            app.borrow_mut().set_voice_ahead(ahead.get_value());
-        }
+    Box::new(move || {
         let mut a = app.borrow_mut();
+        let mut next = a.tray_settings;
+        next.start = start().unwrap_or(next.start);
         #[cfg(any(windows, target_os = "linux"))]
         {
-            let wanted = crate::TraySettings {
-                close: tray_checks.0.get_value(),
-                minimize: tray_checks.1.get_value(),
-                start: tray_checks.2.get_value(),
-                ..a.tray_settings
-            };
-            if wanted != a.tray_settings {
-                a.set_tray_settings(wanted);
-            }
-            set_start_at_login(&mut a, tray_checks.3.get_value());
+            next.close = close().unwrap_or(next.close);
+            next.minimize = minimize().unwrap_or(next.minimize);
         }
         #[cfg(target_os = "macos")]
         {
-            let wanted = crate::TraySettings {
-                menu_bar: tray_checks.0.get_value(),
-                start: tray_checks.1.get_value(),
-                ..a.tray_settings
-            };
-            if wanted != a.tray_settings {
-                a.set_tray_settings(wanted);
+            next.menu_bar = menu_bar().unwrap_or(next.menu_bar);
+        }
+        if next != a.tray_settings {
+            a.set_tray_settings(next);
+        }
+        let value = login.get_value();
+        if previous.get().is_some_and(|was| was != value) {
+            match crate::autostart::set(value) {
+                Ok(()) => {
+                    previous.set(Some(value));
+                    a.say(if value {
+                        "Hermod starts when you log in."
+                    } else {
+                        "Hermod no longer starts when you log in."
+                    });
+                }
+                Err(e) => {
+                    status.set_label("Could not change the login setting.");
+                    a.say(&format!("Could not change starting at login: {e}"));
+                    return false;
+                }
             }
-            set_start_at_login(&mut a, tray_checks.2.get_value());
-        }
-        let wanted_mode = if mode.get_selection() == Some(1) {
-            crate::talk_key::Mode::Toggle
-        } else {
-            crate::talk_key::Mode::Hold
-        };
-        if wanted_mode != a.talk_mode {
-            a.set_talk_mode(wanted_mode);
-        }
-        if listeners.get_value() != a.say_listeners {
-            a.set_say_listeners(listeners.get_value());
-        }
-        if servers.get_value() != a.say_servers {
-            a.set_say_servers(servers.get_value());
-        }
-        if speak.get_value() != a.speech.enabled {
-            a.set_speak(speak.get_value());
-        }
-        #[cfg(target_os = "macos")]
-        if system_voice.get_value() != a.speech.system_voice {
-            let on = system_voice.get_value();
-            a.speech.system_voice = on;
-            a.keep_bool("system_voice", on);
-        }
-        if read.get_value() != a.read_messages {
-            a.set_read_messages(read.get_value());
-        }
-        if notify.get_value() != a.notifications {
-            a.set_notifications(notify.get_value());
-        }
-        let limits = Limits {
-            texts: texts.value().max(1) as u32,
-            turns: turns.value().max(1) as u32,
-            total_bytes: (megabytes.value().max(1) as u64) << 20,
-        };
-        if limits != a.history_limits {
-            a.set_history_limits(limits);
-        }
-        if scripting.get_value() != a.control_socket {
-            a.set_control_socket(scripting.get_value());
-        }
-        let wanted = match level.get_selection() {
-            Some(0) => logs::Level::Off,
-            Some(2) => logs::Level::Detailed,
-            Some(3) => logs::Level::Everything,
-            _ => logs::Level::Normal,
-        };
-        if wanted != logs::level() {
-            a.set_log_level(wanted);
         }
         true
-    });
+    })
 }
 
 /// The devices as a choice lists them: the system's default first, then
@@ -989,19 +1202,44 @@ fn device_names(all: Vec<String>, chosen: Option<&str>) -> (Vec<String>, Vec<Opt
     (names, values)
 }
 
-/// What the Audio page shows, to apply.
-pub(crate) struct AudioPage {
-    choice: Choice,
-    values: Vec<Option<String>>,
-}
-
-impl AudioPage {
-    fn chosen(&self) -> Option<String> {
-        self.choice
-            .get_selection()
-            .and_then(|n| self.values.get(n as usize).cloned())
-            .flatten()
-    }
+/// Show the current device immediately. Read the selection again when
+/// the list arrives, since the user may have already picked Default.
+fn device(
+    paged: &Paged,
+    i: usize,
+    label: &str,
+    chosen: Option<String>,
+    read: fn() -> Vec<String>,
+) -> impl Fn() -> Option<String> + use<> {
+    let mut names = vec!["The system's default"];
+    names.extend(chosen.as_deref());
+    let choice = paged.choice(i, label, &names, usize::from(chosen.is_some()));
+    let values = Rc::new(RefCell::new(vec![None, chosen]));
+    let selected = {
+        let values = values.clone();
+        move || {
+            choice
+                .get_selection()
+                .and_then(|n| values.borrow().get(n as usize).cloned())
+                .flatten()
+        }
+    };
+    let status = paged.text(i, "Looking for audio devices...");
+    let current = selected.clone();
+    paged.queries.fetch(i, read, move |all| {
+        let count = all.len();
+        let wanted = current();
+        let (labels, loaded) = device_names(all, wanted.as_deref());
+        choice.clear();
+        for label in labels {
+            choice.append(&label);
+        }
+        choice.set_selection(loaded.iter().position(|v| *v == wanted).unwrap_or(0) as u32);
+        *values.borrow_mut() = loaded;
+        status.set_label(&format!("Audio devices found: {count}."));
+        count
+    });
+    selected
 }
 
 /// A volume in steps of 10%, and the one set now if it is between them.
@@ -1026,28 +1264,14 @@ fn volume_choice(paged: &Paged, i: usize, label: &str, now: u16, most: u16) -> (
     (paged.choice(i, label, &names, at), steps)
 }
 
-/// Settings, Input and Output: the microphone and what it goes through,
-/// voice activity and quality on `input`; the speakers, volume, deafening,
-/// duplex and other voices on `output`.
-fn audio_page(paged: &Paged, input: usize, output: usize) -> AudioChoices {
+fn input_page(paged: &Paged, input: usize, audio: &AudioEdits) -> Apply {
     let now = hermod_core::audio_settings::get();
-    let device = |i: usize, label: &str, all: Vec<String>, chosen: Option<&str>| {
-        let (names, values) = device_names(all, chosen);
-        let at = values
-            .iter()
-            .position(|v| v.as_deref() == chosen)
-            .unwrap_or(0);
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        AudioPage {
-            choice: paged.choice(i, label, &names, at),
-            values,
-        }
-    };
     let microphone = device(
+        paged,
         input,
         "&Microphone",
-        hermod_core::audio::input_devices(),
-        now.microphone.as_deref(),
+        now.microphone,
+        hermod_core::audio::input_devices,
     );
     let (mic_volume, mic_volumes) = volume_choice(
         paged,
@@ -1056,20 +1280,6 @@ fn audio_page(paged: &Paged, input: usize, output: usize) -> AudioChoices {
         now.mic_volume,
         hermod_core::audio_settings::MAX_MIC_VOLUME,
     );
-    let speakers = device(
-        output,
-        "S&peakers",
-        hermod_core::audio::output_devices(),
-        now.speakers.as_deref(),
-    );
-    let (output_volume, output_volumes) = volume_choice(
-        paged,
-        output,
-        "V&olume of everything Hermod plays",
-        now.output_volume,
-        hermod_core::audio_settings::MAX_OUTPUT_VOLUME,
-    );
-    let deafen = paged.check(output, "&Deafen: hear no one (Ctrl+Shift+D)", now.deafened);
     let when_too_slow = paged.choice(
         input,
         "If this device is too slo&w for these effects",
@@ -1126,6 +1336,117 @@ fn audio_page(paged: &Paged, input: usize, output: usize) -> AudioChoices {
         "Automatic &gain: evens out how loud your voice is sent",
         now.auto_gain,
     );
+    let quality = paged.choice(
+        input,
+        "Voice &quality I send",
+        &QualityChoice::ALL.map(QualityChoice::describe),
+        QualityChoice::ALL
+            .iter()
+            .position(|q| *q == now.quality)
+            .unwrap_or(0),
+    );
+    let packets = paged.choice(
+        input,
+        "Voice &packets",
+        &PacketsChoice::ALL.map(PacketsChoice::describe),
+        PacketsChoice::ALL
+            .iter()
+            .position(|l| *l == now.packet_ms)
+            .unwrap_or(0),
+    );
+
+    audio.track(microphone, |s, v| s.microphone = v);
+    audio.track(
+        move || {
+            mic_volume
+                .get_selection()
+                .and_then(|n| mic_volumes.get(n as usize).copied())
+                .unwrap_or(now.mic_volume)
+        },
+        |s, v| s.mic_volume = v,
+    );
+    audio.track(
+        move || {
+            when_too_slow
+                .get_selection()
+                .and_then(|n| WhenTooSlow::ALL.get(n as usize).copied())
+                .unwrap_or(now.when_too_slow)
+        },
+        |s, v| s.when_too_slow = v,
+    );
+    audio.track(move || vox.get_value(), |s, v| s.vox = v);
+    audio.track(
+        move || {
+            vox_sensitivity
+                .get_selection()
+                .and_then(|n| VoxSensitivity::ALL.get(n as usize).copied())
+                .unwrap_or(now.vox_sensitivity)
+        },
+        |s, v| s.vox_sensitivity = v,
+    );
+    audio.track(
+        move || {
+            vox_hang
+                .get_selection()
+                .and_then(|n| {
+                    hermod_core::audio_settings::VOX_HANGS
+                        .get(n as usize)
+                        .copied()
+                })
+                .unwrap_or(now.vox_hang_ms)
+        },
+        |s, v| s.vox_hang_ms = v,
+    );
+    audio.track(
+        move || {
+            noise
+                .get_selection()
+                .and_then(|n| NoiseSuppression::ALL.get(n as usize).copied())
+                .unwrap_or(now.noise_suppression)
+        },
+        |s, v| s.noise_suppression = v,
+    );
+    audio.track(move || echo.get_value(), |s, v| s.echo_cancellation = v);
+    audio.track(move || auto_gain.get_value(), |s, v| s.auto_gain = v);
+    audio.track(
+        move || {
+            quality
+                .get_selection()
+                .and_then(|n| QualityChoice::ALL.get(n as usize).copied())
+                .unwrap_or(now.quality)
+        },
+        |s, v| s.quality = v,
+    );
+    audio.track(
+        move || {
+            packets
+                .get_selection()
+                .and_then(|n| PacketsChoice::ALL.get(n as usize).copied())
+                .unwrap_or(now.packet_ms)
+        },
+        |s, v| s.packet_ms = v,
+    );
+
+    Box::new(|| true)
+}
+
+fn output_page(paged: &Paged, output: usize, app: &Shared, audio: &AudioEdits) -> Apply {
+    let now = hermod_core::audio_settings::get();
+    let speakers = device(
+        paged,
+        output,
+        "S&peakers",
+        now.speakers,
+        hermod_core::audio::output_devices,
+    );
+    let (output_volume, output_volumes) = volume_choice(
+        paged,
+        output,
+        "V&olume of everything Hermod plays",
+        now.output_volume,
+        hermod_core::audio_settings::MAX_OUTPUT_VOLUME,
+    );
+    let deafen = paged.check(output, "&Deafen: hear no one (Ctrl+Shift+D)", now.deafened);
     let duplex = paged.choice(
         output,
         "Hear others while talking (d&uplex)",
@@ -1163,210 +1484,176 @@ fn audio_page(paged: &Paged, input: usize, output: usize) -> AudioChoices {
             .position(|s| *s == now.replay_speed)
             .unwrap_or(0),
     );
-    let quality = paged.choice(
-        input,
-        "Voice &quality I send",
-        &QualityChoice::ALL.map(QualityChoice::describe),
-        QualityChoice::ALL
-            .iter()
-            .position(|q| *q == now.quality)
-            .unwrap_or(0),
-    );
-    let packets = paged.choice(
-        input,
-        "Voice &packets",
-        &PacketsChoice::ALL.map(PacketsChoice::describe),
-        PacketsChoice::ALL
-            .iter()
-            .position(|l| *l == now.packet_ms)
-            .unwrap_or(0),
-    );
     paged.text(
         output,
         "These apply to every Hermod app on this computer. A device that is not connected is remembered, and used again when it is back; the default plays meanwhile. Each conversation's own volume and voice mute are in Conversations, Conversation settings.",
     );
-    AudioChoices {
-        microphone,
-        mic_volume,
-        mic_volumes,
-        speakers,
-        output_volume,
-        output_volumes,
-        deafen,
-        when_too_slow,
-        vox,
-        vox_sensitivity,
-        vox_hang,
-        noise,
-        echo,
-        auto_gain,
-        duplex,
-        while_talking,
-        hear_yourself,
-        replay_speed,
-        quality,
-        packets,
-    }
-}
-
-/// What the Audio page shows, to apply.
-struct AudioChoices {
-    microphone: AudioPage,
-    mic_volume: Choice,
-    mic_volumes: Vec<u16>,
-    speakers: AudioPage,
-    output_volume: Choice,
-    output_volumes: Vec<u16>,
-    deafen: CheckBox,
-    when_too_slow: Choice,
-    vox: CheckBox,
-    vox_sensitivity: Choice,
-    vox_hang: Choice,
-    noise: Choice,
-    echo: CheckBox,
-    auto_gain: CheckBox,
-    duplex: Choice,
-    while_talking: Choice,
-    hear_yourself: CheckBox,
-    replay_speed: Choice,
-    quality: Choice,
-    packets: Choice,
-}
-
-/// Takes what the Audio page says: through the engine when logged in, so
-/// the devices change at once; otherwise kept for when it starts.
-fn apply_audio(app: &Shared, audio: &AudioChoices) {
-    let AudioChoices {
-        microphone,
-        speakers,
-        deafen,
-        ..
-    } = audio;
-    let now = hermod_core::audio_settings::get();
-    // Read at each turn's start: kept, and that is all.
-    let noise = audio
-        .noise
-        .get_selection()
-        .and_then(|n| NoiseSuppression::ALL.get(n as usize).copied())
-        .unwrap_or(now.noise_suppression);
-    let while_talking = audio
-        .while_talking
-        .get_selection()
-        .and_then(|n| WhileTalking::ALL.get(n as usize).copied())
-        .unwrap_or(now.while_talking);
-    let quality = audio
-        .quality
-        .get_selection()
-        .and_then(|n| QualityChoice::ALL.get(n as usize).copied())
-        .unwrap_or(now.quality);
-    let mut next = now.clone();
-    next.noise_suppression = noise;
-    next.echo_cancellation = audio.echo.get_value();
-    next.auto_gain = audio.auto_gain.get_value();
-    next.while_talking = while_talking;
-    next.duplex = audio
-        .duplex
-        .get_selection()
-        .and_then(|n| Duplex::ALL.get(n as usize).copied())
-        .unwrap_or(now.duplex);
-    next.hear_yourself = audio.hear_yourself.get_value();
-    next.quality = quality;
-    next.packet_ms = audio
-        .packets
-        .get_selection()
-        .and_then(|n| PacketsChoice::ALL.get(n as usize).copied())
-        .unwrap_or(now.packet_ms);
-    next.replay_speed = audio
-        .replay_speed
-        .get_selection()
-        .and_then(|n| {
-            hermod_core::audio_settings::REPLAY_SPEEDS
-                .get(n as usize)
-                .copied()
-        })
-        .unwrap_or(now.replay_speed);
-    let picked = |c: &Choice, steps: &[u16], was: u16| {
-        c.get_selection()
-            .and_then(|n| steps.get(n as usize).copied())
-            .unwrap_or(was)
-    };
-    next.mic_volume = picked(&audio.mic_volume, &audio.mic_volumes, now.mic_volume);
-    next.output_volume = picked(
-        &audio.output_volume,
-        &audio.output_volumes,
-        now.output_volume,
+    // A door to the account's own, on every device.
+    paged.command(
+        2,
+        "Play &missed voice messages, for your account...",
+        app,
+        crate::ID_ACCOUNT_LISTENING,
     );
-    next.when_too_slow = audio
-        .when_too_slow
-        .get_selection()
-        .and_then(|n| WhenTooSlow::ALL.get(n as usize).copied())
-        .unwrap_or(now.when_too_slow);
-    next.vox_sensitivity = audio
-        .vox_sensitivity
-        .get_selection()
-        .and_then(|n| VoxSensitivity::ALL.get(n as usize).copied())
-        .unwrap_or(now.vox_sensitivity);
-    next.vox_hang_ms = audio
-        .vox_hang
-        .get_selection()
-        .and_then(|n| {
-            hermod_core::audio_settings::VOX_HANGS
-                .get(n as usize)
-                .copied()
-        })
-        .unwrap_or(now.vox_hang_ms);
-    if next != now {
-        let _ = hermod_core::audio_settings::update(|s| {
-            s.noise_suppression = next.noise_suppression;
-            s.echo_cancellation = next.echo_cancellation;
-            s.auto_gain = next.auto_gain;
-            s.while_talking = next.while_talking;
-            s.duplex = next.duplex;
-            s.hear_yourself = next.hear_yourself;
-            s.quality = next.quality;
-            s.packet_ms = next.packet_ms;
-            s.replay_speed = next.replay_speed;
-            s.vox_sensitivity = next.vox_sensitivity;
-            s.when_too_slow = next.when_too_slow;
-            s.vox_hang_ms = next.vox_hang_ms;
-            s.mic_volume = next.mic_volume;
-            s.output_volume = next.output_volume;
-        });
-    }
-    let vox = audio.vox.get_value();
-    if vox != now.vox {
-        set_vox(app, vox);
-    }
-    let (mic, out, deaf) = (microphone.chosen(), speakers.chosen(), deafen.get_value());
-    let a = app.borrow();
-    let online = a.logged_in();
-    if (mic.clone(), out.clone()) != (now.microphone.clone(), now.speakers.clone()) {
-        if online {
-            a.send(Command::UseDevices {
-                microphone: mic,
-                speakers: out,
-            });
-        } else if let Err(e) = hermod_core::audio_settings::update(|s| {
-            s.microphone = mic;
-            s.speakers = out;
-        }) {
-            drop(a);
-            app.borrow_mut()
-                .say(&format!("Could not save the devices: {e:#}."));
-            return;
+    // This computer's, not the account's.
+    let ahead = paged.check(
+        2,
+        "Download missed voice messages ahead, as Hermod &catches up",
+        app.borrow().voice_ahead,
+    );
+    paged.text(
+        2,
+        "On this computer. Missed voice messages play at once, and your server does not learn which ones you play. Off: each is downloaded when you play it.",
+    );
+
+    audio.track(speakers, |s, v| s.speakers = v);
+    audio.track(
+        move || {
+            output_volume
+                .get_selection()
+                .and_then(|n| output_volumes.get(n as usize).copied())
+                .unwrap_or(now.output_volume)
+        },
+        |s, v| s.output_volume = v,
+    );
+    audio.track(move || deafen.get_value(), |s, v| s.deafened = v);
+    audio.track(
+        move || {
+            duplex
+                .get_selection()
+                .and_then(|n| Duplex::ALL.get(n as usize).copied())
+                .unwrap_or(now.duplex)
+        },
+        |s, v| s.duplex = v,
+    );
+    audio.track(
+        move || {
+            while_talking
+                .get_selection()
+                .and_then(|n| WhileTalking::ALL.get(n as usize).copied())
+                .unwrap_or(now.while_talking)
+        },
+        |s, v| s.while_talking = v,
+    );
+    audio.track(
+        move || hear_yourself.get_value(),
+        |s, v| s.hear_yourself = v,
+    );
+    audio.track(
+        move || {
+            replay_speed
+                .get_selection()
+                .and_then(|n| {
+                    hermod_core::audio_settings::REPLAY_SPEEDS
+                        .get(n as usize)
+                        .copied()
+                })
+                .unwrap_or(now.replay_speed)
+        },
+        |s, v| s.replay_speed = v,
+    );
+
+    let ahead = changes(move || ahead.get_value());
+    let app = app.clone();
+    Box::new(move || {
+        if let Some(on) = ahead() {
+            app.borrow_mut().set_voice_ahead(on);
         }
+        true
+    })
+}
+
+type ReadEdit = Box<dyn Fn(&mut AudioSettings)>;
+
+/// The engine switches both devices together. Combine edits from the
+/// pages visited into one update based on the current settings.
+#[derive(Default)]
+struct AudioEdits(RefCell<Vec<ReadEdit>>);
+
+impl AudioEdits {
+    fn track<T: PartialEq + Clone + 'static>(
+        &self,
+        read: impl Fn() -> T + 'static,
+        put: fn(&mut AudioSettings, T),
+    ) {
+        let changed = changes(read);
+        self.0.borrow_mut().push(Box::new(move |draft| {
+            if let Some(value) = changed() {
+                put(draft, value);
+            }
+        }));
     }
-    if deaf != now.deafened {
-        if online {
-            a.send(Command::SetDeafened(deaf));
-        } else {
-            let _ = hermod_core::audio_settings::update(|s| s.deafened = deaf);
-            drop(a);
-            let mut a = app.borrow_mut();
-            a.deafened = deaf;
-            a.refresh_menus();
-            a.show_state();
+
+    fn collect(&self, mut next: AudioSettings) -> AudioSettings {
+        for edit in self.0.borrow().iter() {
+            edit(&mut next);
         }
+        next
+    }
+
+    fn apply(&self, app: &Shared) -> bool {
+        if self.0.borrow().is_empty() {
+            return true;
+        }
+        let now = hermod_core::audio_settings::get();
+        let mut next = self.collect(now.clone());
+        let online = app.borrow().logged_in();
+        if online {
+            let a = app.borrow();
+            if next.vox != now.vox {
+                a.send(Command::SetVox(next.vox));
+                next.vox = now.vox;
+            }
+            if next.deafened != now.deafened {
+                a.send(Command::SetDeafened(next.deafened));
+                next.deafened = now.deafened;
+            }
+            if next.microphone != now.microphone || next.speakers != now.speakers {
+                a.send(Command::UseDevices {
+                    microphone: std::mem::replace(&mut next.microphone, now.microphone.clone()),
+                    speakers: std::mem::replace(&mut next.speakers, now.speakers.clone()),
+                });
+            }
+        }
+        if next != now {
+            if let Err(e) = hermod_core::audio_settings::update(|s| {
+                // Preserve other settings changed while this window was open.
+                macro_rules! update {
+                    ($($field:ident),*) => {$(if next.$field != now.$field { s.$field = next.$field.clone(); })*};
+                }
+                update!(
+                    microphone,
+                    speakers,
+                    deafened,
+                    vox,
+                    noise_suppression,
+                    echo_cancellation,
+                    auto_gain,
+                    while_talking,
+                    duplex,
+                    hear_yourself,
+                    quality,
+                    packet_ms,
+                    replay_speed,
+                    vox_sensitivity,
+                    when_too_slow,
+                    vox_hang_ms,
+                    mic_volume,
+                    output_volume
+                );
+            }) {
+                app.borrow_mut()
+                    .say(&format!("Could not save the audio settings: {e:#}."));
+                return false;
+            }
+            if !online && (next.deafened != now.deafened || next.vox != now.vox) {
+                let mut a = app.borrow_mut();
+                a.deafened = next.deafened;
+                a.refresh_menus();
+                a.show_state();
+            }
+        }
+        true
     }
 }
 
@@ -1389,7 +1676,7 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
     let (panel, sizer) = (*panel, sizer);
     let frame = app.borrow().w.frame;
     let gap = panel.from_dip_int(GAP);
-    let packs_now = sounds::packs();
+    let packs_now: Vec<_> = sounds::current().into_iter().collect();
     let pack_names = |packs: &[String]| {
         let mut names = vec!["Built-in sounds".to_string()];
         names.extend(packs.iter().cloned());
@@ -1419,6 +1706,7 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
     let names = pack_names(&packs_now);
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let pack = paged.choice(i, "Sound &pack", &names, pack_at(&packs_now) as usize);
+    let loading = paged.text(i, "Looking for sound packs...");
     // Steps of 10%, and the volume set now if it is between them.
     let volume_now = hermod_core::audio_settings::get().sounds_volume;
     let mut volumes: Vec<u16> = (0..=hermod_core::audio_settings::MAX_SOUNDS_VOLUME)
@@ -1457,6 +1745,24 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
         1,
     );
     let packs = std::rc::Rc::new(std::cell::RefCell::new(packs_now));
+    let loaded = packs.clone();
+    paged.queries.fetch(i, sounds::packs, move |mut names| {
+        let count = names.len();
+        // The user may have created a pack during the scan.
+        if let Some(name) = sounds::current()
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+        pack.clear();
+        for name in pack_names(&names) {
+            pack.append(&name);
+        }
+        pack.set_selection(pack_at(&names));
+        *loaded.borrow_mut() = names;
+        loading.set_label(&format!("Sound packs found: {count}."));
+        count
+    });
     // Fills the list from what is in use now, keeping the selection.
     let refresh = move || {
         let at = list.get_selection();
@@ -1612,13 +1918,11 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
                 ));
                 return None;
             }
-            let now = sounds::packs();
-            pack.clear();
-            for n in pack_names(&now) {
-                pack.append(&n);
+            if !packs.borrow().contains(&name) {
+                packs.borrow_mut().push(name.clone());
+                pack.append(&name);
             }
-            pack.set_selection(pack_at(&now));
-            *packs.borrow_mut() = now;
+            pack.set_selection(pack_at(&packs.borrow()));
             refresh();
             Some(name)
         }
