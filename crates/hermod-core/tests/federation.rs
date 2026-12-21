@@ -176,7 +176,8 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
     let mut sam = Client::logged_in(&hub.addr, "Sam").await;
     let bo = Client::logged_in(&servers[0], "Bo").await;
     let mut root = Client::logged_in(&hub.addr, "Rae").await;
-    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let local = RogueHub::before(&servers[1]).await;
+    let mut kim = Client::logged_in(&local.addr, "Kim").await;
     let mut near = Client::logged_in(&servers[1], "Sam").await;
 
     // Kim blocks Sam on the other server: he is told nothing of it.
@@ -244,17 +245,24 @@ async fn blocked_and_unwanted_senders_are_dropped_and_not_told() {
         .await;
     kim.send(Command::SetInvitesFrom(InvitesFrom::Contacts));
     kim.wait_say("only from your contacts").await;
-    let mut ana = Client::logged_in(&servers[1], "Bo").await;
-    ana.send(Command::AddContact("Kim".into()));
-    ana.wait_say(&format!("Added Kim@{NET}.")).await;
+    // "Added" precedes delivery. A request still in flight when Kim
+    // chooses Anyone is correctly accepted, so observe her processing
+    // this particular note while Contacts is still in effect.
+    let mut local_bo = Client::logged_in(&servers[1], "Bo").await;
+    let processed = local.next_inbox_ack("Kim");
+    local_bo.send(Command::AddContact("Kim".into()));
+    local_bo.wait_say(&format!("Added Kim@{NET}.")).await;
+    tokio::time::timeout(WAIT, processed)
+        .await
+        .expect("Kim did not acknowledge Bo's request")
+        .unwrap();
     near.send(Command::CreateChannel("#Garden".into()));
     near.wait_say("Created Garden").await;
     near.send(Command::InviteToChannel {
         channel: "Garden".into(),
         who: "Kim".into(),
     });
-    // Notes are looked at in the order they came: Bo's was dropped by
-    // the time Sam's invite shows.
+    // The only invitation that got through is from her contact.
     kim.wait_say("Sam invites you to Garden.").await;
     kim.wait(|e| matches!(e, Event::Invitations { waiting, .. } if waiting.len() == 1))
         .await;
@@ -1185,6 +1193,23 @@ async fn wait_traced_text(
     panic!("message in history: expected {there}");
 }
 
+async fn wait_for_only_listener(client: &mut Client, target: &Target, remaining: String) {
+    let audience = settled!(
+        {
+            client.send(Command::WhoCanHear(target.clone()));
+            let Event::Audience { hearers, .. } =
+                client.wait(|e| matches!(e, Event::Audience { .. })).await
+            else {
+                unreachable!()
+            };
+            hearers
+        },
+        |people| people.len() == 1 && hermod_proto::same_address(&people[0].address, &remaining)
+    );
+    assert_eq!(audience.len(), 1);
+    assert!(hermod_proto::same_address(&audience[0].address, &remaining));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_channels_staff_on_another_server() {
     use hermod_proto::moderation::Level;
@@ -1307,21 +1332,7 @@ async fn a_channels_staff_on_another_server() {
         (&mut sam, &here, at("Kim", NET)),
         (&mut kim, &there, at("Sam", ORG)),
     ] {
-        let audience = settled!(
-            {
-                client.send(Command::WhoCanHear(target.clone()));
-                let Event::Audience { hearers, .. } =
-                    client.wait(|e| matches!(e, Event::Audience { .. })).await
-                else {
-                    unreachable!()
-                };
-                hearers
-            },
-            |people| people.len() == 1
-                && hermod_proto::same_address(&people[0].address, &remaining)
-        );
-        assert_eq!(audience.len(), 1);
-        assert!(hermod_proto::same_address(&audience[0].address, &remaining));
+        wait_for_only_listener(client, target, remaining).await;
     }
     home.trace_text();
     follower.trace_text();
@@ -1358,6 +1369,81 @@ async fn a_channels_staff_on_another_server() {
         .filter(|e| e.contains("can delete that message") || e.contains("cannot name the item"))
         .collect();
     assert!(refused.is_empty(), "{refused:?}");
+}
+
+/// The moderator's home server can deliver the next message before
+/// forwarding the change that lets her read it. Exercise that order
+/// independently of the ordinary delivery test above.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_moderator_gets_text_that_arrives_before_the_ban_update() {
+    use hermod_proto::{RoomEvent, moderation::Level};
+    let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
+    let follower = RogueHub::before(&servers[1]).await;
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let mut kim = Client::logged_in(&follower.addr, "Kim").await;
+    let mut bo = Client::logged_in(&servers[2], "Bo").await;
+    let here = Target::Channel("Lobby".into());
+    let there = Target::Channel(chan("Lobby", ORG));
+    sam.send(Command::CreateChannel("#Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(here.clone())).await;
+    for member in [&mut kim, &mut bo] {
+        member.send(Command::AddChannel(chan("Lobby", ORG)));
+        member.wait(|e| *e == Event::Secured(there.clone())).await;
+    }
+    sam.wait_online("Lobby", 2).await;
+    ask_until_looked_up(
+        &mut sam,
+        || Command::Moderate {
+            channel: "Lobby".into(),
+            what: Moderate::Staff(at("Kim", NET), Some(Level::Admin)),
+        },
+        "is now an Admin",
+    )
+    .await;
+    kim.wait_say(&format!("You are now an Admin of #Lobby@{ORG}"))
+        .await;
+
+    follower.text_before_change("Kim");
+    let delivery = follower.hold_next("Kim", |e| matches!(e, RoomEvent::Message { .. }));
+    kim.send(Command::Moderate {
+        channel: chan("Lobby", ORG),
+        what: Moderate::Ban(format!("@{EDU}")),
+    });
+    bo.wait_say(&format!("You are not allowed in #Lobby@{ORG}: banned"))
+        .await;
+    wait_for_only_listener(&mut sam, &here, at("Kim", NET)).await;
+
+    let text = "after the change";
+    write(&sam, &here, text);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let early = delivery.await.unwrap();
+        let RoomEvent::Message { seq, .. } = &early else {
+            unreachable!()
+        };
+        let seq = *seq;
+        assert!(seq > 0);
+        assert!(follower.commits_held() > 0);
+        // Both use the same queue. The real message reaches Kim first.
+        follower.tell("Kim", early);
+        follower.lets_commits_go();
+        kim.wait(|e| {
+            matches!(e, Event::Item { conversation, item, .. }
+            if *conversation == there && !item.own && item.seq == seq
+            && text_of(e).as_deref() == Some(text))
+        })
+        .await;
+        assert_eq!(
+            texts(&mut kim, &there)
+                .await
+                .iter()
+                .filter(|t| *t == text)
+                .count(),
+            1
+        );
+    })
+    .await
+    .expect("Kim never opened the message after the ban update");
 }
 
 /// The reports a server's staff see, once one of them asks.
@@ -1537,7 +1623,8 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
     use hermod_proto::moderation::Level;
     let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
     servers[0].run(&["user", "make-admin", "Sam"], "");
-    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    let home = RogueHub::before(&servers[0]).await;
+    let mut sam = Client::logged_in(&home.addr, "Sam").await;
     let mut kim = Client::logged_in(&servers[1], "Kim").await;
     let mut bo = Client::logged_in(&servers[2], "Bo").await;
     sam.send(Command::CreateChannel("#Lobby".into()));
@@ -1652,11 +1739,35 @@ async fn a_channel_takes_people_only_from_the_servers_on_its_list() {
         .await;
     bo.wait_say(&format!("You are not allowed in #Lobby@{ORG}"))
         .await;
+    // Kim can be removed before Sam gets his own confirmation.
+    let confirmed = home.hold_next("Sam", |e| {
+        matches!(
+            e,
+            hermod_proto::RoomEvent::ChannelChanged { edit: Some(_), .. }
+        )
+    });
     sam.send(at_home(Moderate::RemoveServer(NET.into())));
     kim.wait_say(&format!("You are not allowed in #Lobby@{ORG}"))
         .await;
     kim.wait_lists(|channels, _| channels.is_empty()).await;
+    let confirmed = tokio::time::timeout(WAIT, confirmed)
+        .await
+        .unwrap()
+        .unwrap();
     sam.send(at_home(Moderate::Show));
+    // A subsequent local command must not find the old summary queued.
+    sam.send(Command::History(here.clone()));
+    sam.wait(|e| {
+        assert!(
+            !matches!(e, Event::Say(t) if t.contains("Takes people only from")),
+            "Show answered before Sam received the new roster"
+        );
+        matches!(e, Event::History { .. })
+    })
+    .await;
+    home.tell("Sam", confirmed);
+    sam.wait_say(&format!("Took {NET} off Lobby's list of servers."))
+        .await;
     let Event::Say(rules) = sam
         .wait(|e| matches!(e, Event::Say(t) if t.contains("Takes people only from")))
         .await

@@ -87,6 +87,13 @@ item acknowledges storage. `leave_voice` waits for both the stop and the
 numbered turn. Use `close` before reopening a store so the engine has
 finished saving and released the file.
 
+A sender's local confirmation does not tell you when another device has
+processed an invitation. For a silent drop, wait for the receiving device's
+`InboxAck` before changing its preferences. To test two possible orders of
+delivery, use `RogueHub::hold_next` and `tell` to delay the real reply
+until the other event has happened. For example, hold the first voice
+download until the listener takes the floor.
+
 ## Measuring first sound
 
 Use a release build of the server in `HERMOD_SERVER`. Run the test

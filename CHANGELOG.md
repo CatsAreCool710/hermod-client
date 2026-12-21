@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Make the contact, moderation and voice tests wait for device events. Check that a remote moderator receives a message delivered before the ban update exactly once.
+
 - Wait for numbered turns and messages, saved read marks and completed shutdown in the client tests. Verify Solo and Deafen against actual playback.
 
 - Record the three tested revisions with CI builds and downloads. Verify the macOS disk image before publication.
