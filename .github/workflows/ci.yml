@@ -62,6 +62,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      server: ${{ steps.pin.outputs.server }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -76,6 +77,27 @@ jobs:
               - '!docs/**'
               - '!LICENSE*'
 
+      - uses: actions/checkout@v4
+        if: steps.filter.outputs.code == 'true'
+        with:
+          repository: ${{ github.repository_owner }}/hermod-server
+          ref: dev
+          path: hermod-server
+          persist-credentials: false
+      - name: Record the tested commits
+        id: pin
+        if: steps.filter.outputs.code == 'true'
+        run: |
+          sh scripts/tested-revisions.sh hermod-server > TESTED-REVISIONS.txt
+          awk '$1 == "server" { print "server=" $2 }' TESTED-REVISIONS.txt >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.filter.outputs.code == 'true'
+        with:
+          name: hermod-tested-revisions
+          path: TESTED-REVISIONS.txt
+          if-no-files-found: error
+          overwrite: true
+
   linux:
     name: Format, lint and test (Linux)
     needs: changes
@@ -88,7 +110,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/hermod-server
-          ref: dev
+          ref: ${{ needs.changes.outputs.server }}
           path: hermod-server
           submodules: recursive
       - run: sudo apt-get update && scripts/install-deps.sh
@@ -98,6 +120,7 @@ jobs:
             .
             hermod-server
       - run: cargo build --locked --manifest-path hermod-server/Cargo.toml --profile test-server -p hermod-server-bin
+      - run: python3 scripts/test-ci.py
       - run: scripts/check.sh
         env:
           HERMOD_SERVER: ${{ github.workspace }}/hermod-server/target/test-server/hermod-server
@@ -114,7 +137,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/hermod-server
-          ref: dev
+          ref: ${{ needs.changes.outputs.server }}
           path: hermod-server
           submodules: recursive
       - uses: Swatinem/rust-cache@v2
@@ -135,8 +158,7 @@ jobs:
           RUST_TEST_THREADS: 4
 
   # The desktop app and the engine on macOS, Apple silicon only. The
-  # terminal clients are Linux only, so only these two crates. Not yet
-  # among the jobs a dev pre-release or a release waits for.
+  # terminal clients are Linux only, so only these two crates.
   macos:
     name: Format, lint and test (macOS)
     needs: changes
@@ -149,7 +171,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/hermod-server
-          ref: dev
+          ref: ${{ needs.changes.outputs.server }}
           path: hermod-server
           submodules: recursive
       - uses: Swatinem/rust-cache@v2
@@ -375,6 +397,7 @@ jobs:
             fi
           } >notes.md
           cat notes.md
+          test -s dist/TESTED-REVISIONS.txt
           cd dist
           rm -f ./*.sha256
           sha256sum ./* | sed 's| \./| |' >SHA256SUMS
@@ -439,6 +462,7 @@ jobs:
       - name: Publish
         run: |
           set -eu
+          test -s dist/TESTED-REVISIONS.txt
           cd dist
           rm -f ./*.sha256
           sha256sum ./* | sed 's| \./| |' >SHA256SUMS

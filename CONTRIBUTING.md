@@ -147,14 +147,17 @@ released versions; everything else happens on `dev`.
 | Dev | `dev` | Every push to `dev` that passes CI publishes a pre-release, `vX.Y.Z-dev.N` (the `dev-build` job in `ci.yml`) |
 | Stable | `main` | A push to `main` with a version not released yet publishes a release, `vX.Y.Z` (the `release` job in `ci.yml`) |
 
-Both have the Windows installer, the portable zip and the Linux download
-for x86_64 and for 64-bit ARM (aarch64), built on GitHub's ARM runner
-(`scripts/package-windows.ps1`, `scripts/package-linux.sh`), with a
-`SHA256SUMS` and a build attestation for each download
-(`actions/attest-build-provenance`). CI builds the Windows downloads on
-every push, to check the packaging. The newest three dev builds are kept,
-each with its own tag, so one that breaks something can be stepped back
-from.
+Both channels publish the Windows installer and portable zip, the Linux
+archives for x86_64 and aarch64, and the Apple silicon macOS disk image.
+Each build includes `SHA256SUMS`. The application downloads have build
+attestations. The newest three dev builds keep their own tags.
+
+CI resolves the server's `dev` commit once per run. Linux, Windows and
+macOS test the same revision. Download `hermod-tested-revisions` from the
+run or `TESTED-REVISIONS.txt` from the release for the exact client,
+server and protocol commits. To reproduce the tests, check out those
+client and server commits in sibling repositories and initialize their
+submodules recursively.
 
 The Arch packages are in
 [hermod-pkgbuilds](https://github.com/CatsAreCool710/hermod-pkgbuilds),
@@ -199,7 +202,22 @@ link to every commit since that release.
    publishes tag `vX.Y.Z` with them and that section as its notes. A push
    to `main` whose version has no tag and no dated section fails, so
    nothing half-ready is published.
-4. Bring `dev` up to `main` (`git switch dev && git merge main`), then
+4. Check the five application downloads and `TESTED-REVISIONS.txt`.
+   For the Apple silicon disk image, verify the checksum against
+   `SHA256SUMS`, the disk image and its build attestation on macOS.
+   Set `VERSION` and `GITHUB_REPOSITORY` for the release and run these
+   checks in the directory containing all release files.
+
+   ```sh
+   image="hermod-$VERSION-macos.dmg"
+   shasum -a 256 -c SHA256SUMS
+   hdiutil verify "$image"
+   gh attestation verify "$image" --repo "$GITHUB_REPOSITORY"
+   ```
+
+   CI also runs `codesign --verify --strict` on the app before creating
+   the disk image. The app has an ad hoc signature and is not notarized.
+5. Bring `dev` up to `main` (`git switch dev && git merge main`), then
    start the next version's notes: `python scripts/release.py --next`
    adds `## [X.Y.Z+1] Unreleased` in a commit of its own. Push `dev`.
 

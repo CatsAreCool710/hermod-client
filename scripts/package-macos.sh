@@ -63,5 +63,6 @@ ln -s /Applications "$stage/Applications"
 mkdir -p dist
 rm -f "dist/$name.dmg"
 hdiutil create -volname Hermod -srcfolder "$stage" -fs HFS+ -format UDZO -ov "dist/$name.dmg"
+hdiutil verify "dist/$name.dmg"
 (cd dist && shasum -a 256 "$name.dmg" >"$name.dmg.sha256")
 echo "Made dist/$name.dmg"
