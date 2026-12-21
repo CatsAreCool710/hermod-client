@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Play and download missed recordings in timestamp order, with the item number breaking ties even when senders' clocks differ.
+
 - Stop a phone turn when its input disappears and wait for the next press before opening another microphone.
 
 - Retry text that beats a channel membership change to this device and keep its place in history until verification.

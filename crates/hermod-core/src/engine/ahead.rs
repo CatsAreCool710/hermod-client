@@ -179,9 +179,9 @@ impl<M: super::Mic, S: super::Speaker> Session<'_, M, S> {
             if muted {
                 continue;
             }
-            let mut after = 0;
+            let mut after = None;
             while let Ok(Some(item)) = self.history.next_missed(&id, after) {
-                after = item.id;
+                after = Some((item.at, item.id));
                 let ItemKind::Voice { millis, .. } = item.kind else {
                     continue;
                 };

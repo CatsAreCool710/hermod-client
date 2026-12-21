@@ -67,6 +67,7 @@ pub(super) const AUTO_PLAY_WAIT: Duration = Duration::from_secs(2);
 pub(super) struct Replay {
     pub(super) room: String,
     item: i64,
+    at: i64,
     frames: VecDeque<Vec<u8>>,
     /// What its audio is encoded with.
     codec: crate::audio::Codec,
@@ -2006,7 +2007,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let Some(id) = self.room_of(&of) else {
             return Vec::new();
         };
-        match self.history.next_missed(&id, 0) {
+        match self.history.next_missed(&id, None) {
             Ok(Some(item)) => self.play(id, item, Then::Room, false),
             _ => {
                 self.say(format!(
@@ -2093,6 +2094,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.replay = Some(Replay {
             room: id,
             item: item.id,
+            at: item.at,
             frames: frames.unwrap_or_default().into(),
             codec: self.history.codec(item.id),
             speed: 100,
@@ -2455,7 +2457,10 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         self.missed_changed();
         match done.then {
             Then::Stop => {}
-            Then::Room => match self.history.next_missed(&done.room, done.item) {
+            Then::Room => match self
+                .history
+                .next_missed(&done.room, Some((done.at, done.item)))
+            {
                 Ok(Some(next)) => return self.play(done.room, next, Then::Room, true),
                 _ => self.say("No more missed voice messages."),
             },

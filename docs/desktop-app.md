@@ -659,7 +659,8 @@ conversation's history settings allow, and the conversation counts it as
 missed.
 
 - **Talk** > **Play missed voice messages** (Ctrl+P) plays the selected
-  conversation's missed voice messages, one after another. Live talking
+  conversation's missed voice messages in time order. At the same
+  time, the one that arrived first plays first. Live talking
   comes first: playing pauses for it.
 - **Talk** > **Play again** (Ctrl+Shift+P) plays the last one again.
 - **Talk** > **Stop playing** (Ctrl+Shift+X) stops.

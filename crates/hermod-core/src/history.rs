@@ -1108,17 +1108,23 @@ impl History {
         Ok(items.into_iter().map(|i| self.resolved(i)).collect())
     }
 
-    /// The first turn not heard yet in a room after item `after`, oldest
-    /// first.
-    pub fn next_missed(&mut self, room: &str, after: i64) -> anyhow::Result<Option<HistoryItem>> {
+    /// Continue in exactly the order shown, even when another sender's
+    /// clock runs behind or a recording just played has been deleted.
+    pub fn next_missed(
+        &mut self,
+        room: &str,
+        after: Option<(i64, i64)>,
+    ) -> anyhow::Result<Option<HistoryItem>> {
+        let (at, id) = after.unwrap_or((i64::MIN, i64::MIN));
         let row = block(
             sqlx::query(&format!(
-                "SELECT {} FROM items WHERE room = ? AND kind = 1 AND heard = 0 AND id > ?
+                "SELECT {} FROM items WHERE room = ? AND kind = 1 AND heard = 0 AND (at,id) > (?,?)
                  ORDER BY at, id LIMIT 1",
                 Self::COLUMNS
             ))
             .bind(room)
-            .bind(after)
+            .bind(at)
+            .bind(id)
             .fetch_optional(&mut self.conn),
         )?;
         Ok(row.and_then(|r| self.row_item(&r)))
@@ -2483,6 +2489,58 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn missed_turns_follow_time_and_id_across_pages_and_clock_skew() {
+        let mut h = open().await;
+        let mut ids = Vec::new();
+        for (index, at) in [5, 2, 5, 1, 2, 9].into_iter().enumerate() {
+            let Kept::New(turn) = h
+                .add(NewItem {
+                    room: "r",
+                    seq: index as u64 + 1,
+                    at,
+                    from: if index % 2 == 0 {
+                        "sam@example.org"
+                    } else {
+                        "kim@example.org"
+                    },
+                    own: false,
+                    uid: &format!("turn-{index}"),
+                    reply_to: None,
+                    content: NewContent::Voice {
+                        millis: 1200,
+                        frames: None,
+                        heard: false,
+                        codec: crate::audio::Codec::Opus,
+                    },
+                })
+                .unwrap()
+            else {
+                panic!()
+            };
+            ids.push(turn.id);
+        }
+        // Prefetch leaves items missed; playback marks them as it goes.
+        for play in [false, true] {
+            let mut cursor = None;
+            for page in [[3, 1], [4, 0], [2, 5]] {
+                for expected in page {
+                    let next = h
+                        .next_missed("r", cursor)
+                        .unwrap()
+                        .expect("missed turn skipped");
+                    assert_eq!(next.id, ids[expected]);
+                    cursor = Some((next.at, next.id));
+                    if play {
+                        h.set_heard(next.id, true).unwrap();
+                    }
+                }
+            }
+            assert!(h.next_missed("r", cursor).unwrap().is_none());
+        }
+        assert!(h.missed_counts().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn turns_are_missed_until_played_and_their_audio_kept() {
         let mut h = open().await;
         let Kept::New(turn) = h
@@ -2507,12 +2565,12 @@ mod tests {
         };
         assert!(turn.is_missed());
         assert_eq!(h.missed_counts().unwrap(), [("r".to_string(), 1)]);
-        assert_eq!(h.next_missed("r", 0).unwrap().unwrap().id, turn.id);
+        assert_eq!(h.next_missed("r", None).unwrap().unwrap().id, turn.id);
         assert_eq!(h.frames(turn.id).unwrap(), None);
         h.set_frames(turn.id, &[vec![1, 2], vec![3]]).unwrap();
         assert_eq!(h.frames(turn.id).unwrap().unwrap(), [vec![1, 2], vec![3]]);
         h.set_heard(turn.id, true).unwrap();
-        assert!(h.next_missed("r", 0).unwrap().is_none());
+        assert!(h.next_missed("r", None).unwrap().is_none());
         assert!(matches!(
             h.item(turn.id).unwrap().unwrap().kind,
             ItemKind::Voice {
