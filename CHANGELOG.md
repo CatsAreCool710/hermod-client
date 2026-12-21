@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Ask to unlock the credential store when access is denied. Never create a replacement key for an existing device database or history.
+
 - Release the previous playback stream when switching to a recording that is still downloading.
 
 - Play and download missed recordings in timestamp order, with the item number breaking ties even when senders' clocks differ.

@@ -42,6 +42,10 @@ Manager, your login keychain on macOS, or the Secret Service keyring on
 Linux), so the files alone, in a
 backup or on a disk taken out of the computer, cannot be read.
 
+If the credential store is locked, unlock it and try again. Hermod
+does not create a replacement key for existing keys or history. If you
+use a separate key file, keep it with the correct backup.
+
 Where there is no credential store, such as a computer without a desktop,
 and in a portable copy, that key is in a file beside the key files that
 only your user can read. That keeps other users of the computer out, but

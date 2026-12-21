@@ -105,10 +105,13 @@ impl From<keyring::Error> for StoreError {
     fn from(e: keyring::Error) -> Self {
         match e {
             keyring::Error::NoEntry => StoreError::NoEntry,
-            keyring::Error::NoDefaultStore
-            | keyring::Error::PlatformFailure(_)
-            | keyring::Error::NoStorageAccess(_) => StoreError::NoStore(e.to_string()),
-            e => StoreError::Broken(e.to_string()),
+            keyring::Error::NoStorageAccess(_) => {
+                StoreError::Broken("please unlock the credential store and try again".into())
+            }
+            keyring::Error::NoDefaultStore | keyring::Error::PlatformFailure(_) => {
+                StoreError::NoStore("credential store unavailable".into())
+            }
+            _ => StoreError::Broken("the credential store could not open the entry".into()),
         }
     }
 }
@@ -131,8 +134,8 @@ fn store_get(name: &str) -> Result<String, StoreError> {
     }
 }
 
-/// Writes an entry. An error from the system's store means there is none
-/// to use, so the caller keeps the value in a file; an app's own store
+/// Writes an entry. Only a missing or unavailable system store allows
+/// the caller to use a file. A locked store must be unlocked. An app's own store
 /// ([`use_key_safe`]) is the only place it keeps secrets.
 fn store_set(name: &str, value: &str) -> Result<(), StoreError> {
     if let Some(safe) = KEY_SAFE.get() {
@@ -142,7 +145,7 @@ fn store_set(name: &str, value: &str) -> Result<(), StoreError> {
     {
         keyring::Entry::new(SERVICE, name)
             .and_then(|e| e.set_password(value))
-            .map_err(|e| StoreError::NoStore(e.to_string()))
+            .map_err(StoreError::from)
     }
     #[cfg(target_os = "android")]
     {
@@ -477,8 +480,25 @@ pub fn store_key(key_store: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>, Strin
             }
         }
     }
-    if let Ok(text) = std::fs::read_to_string(&file) {
-        return read(&text);
+    match std::fs::read_to_string(&file) {
+        Ok(text) => return read(&zeroize::Zeroizing::new(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => {
+            return Err(
+                "the saved key file could not be read. Check its permissions and try again".into(),
+            );
+        }
+    }
+    // Both databases use the same key. Generate one only on the first
+    // open. A missing entry or a temporarily unavailable service never
+    // authorizes replacing the key to an existing database.
+    for path in [key_store, crate::history::path_for(key_store).as_path()] {
+        if path
+            .try_exists()
+            .map_err(|_| "could not check for existing device files")?
+        {
+            return Err("this device already has encrypted files. Unlock the credential store or restore the original key file and try again".into());
+        }
     }
     let key = zeroize::Zeroizing::new(hermod_e2ee::RoomKey::random().to_bytes());
     let text = zeroize::Zeroizing::new(hermod_proto::to_b64(&*key));
@@ -925,6 +945,36 @@ fn is_this_computer(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_locked_credential_store_is_not_an_absent_one() {
+        let e = keyring::Error::NoStorageAccess(Box::new(std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied,
+        )));
+        let blocked = StoreError::from(e);
+        assert!(!file_fallback(&blocked));
+        assert!(blocked.to_string().contains("unlock"));
+    }
+
+    #[test]
+    fn an_existing_encrypted_store_never_gets_a_replacement_key() {
+        let dir = tempfile::tempdir().unwrap();
+        for history_only in [false, true] {
+            let store = dir
+                .path()
+                .join(if history_only { "sam.db" } else { "kim.db" });
+            let existing = if history_only {
+                crate::history::path_for(&store)
+            } else {
+                store.clone()
+            };
+            std::fs::write(&existing, b"existing").unwrap();
+            assert!(store_key(&store).is_err());
+            assert!(!store_key_file(&store).exists());
+            assert_eq!(std::fs::read(existing).unwrap(), b"existing");
+        }
+    }
 
     #[test]
     fn a_key_store_outside_the_data_folder_keeps_its_key_in_a_file_beside_it() {
