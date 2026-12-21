@@ -832,6 +832,10 @@ struct PhoneMic {
 }
 
 impl Mic for PhoneMic {
+    fn echo_reference(&self) -> Option<Arc<hermod_core::audio::EchoReference>> {
+        self.mic.as_ref().map(Capture::echo_reference)
+    }
+
     #[cfg(target_os = "android")]
     fn prepare(&self, waiting: bool) {
         if let Some(m) = &self.mic {

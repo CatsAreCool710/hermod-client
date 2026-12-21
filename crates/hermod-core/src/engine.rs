@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -2057,6 +2058,11 @@ pub fn refusal(message: &str) -> Refusal {
 
 /// The microphone side.
 pub trait Mic {
+    /// Where the paired speakers send their output for echo cancellation.
+    fn echo_reference(&self) -> Option<Arc<crate::audio::EchoReference>> {
+        None
+    }
+
     /// A phone starts its input stream as soon as a press starts waiting.
     /// Starting input is separate from sending any sound.
     fn prepare(&self, _waiting: bool) {}
@@ -2100,6 +2106,9 @@ pub enum ReplayProgress {
 
 /// The speaker side.
 pub trait Speaker {
+    /// Bind to this engine's current input when opening or replacing devices.
+    fn set_echo_reference(&mut self, _reference: Option<Arc<crate::audio::EchoReference>>) {}
+
     /// An incoming turn starts, encoded with `codec`.
     fn voice_started(&mut self, stream: u32, codec: crate::audio::Codec);
     /// Begin playing a recording. Direct outputs can use their ordinary decoder.
@@ -4271,6 +4280,7 @@ pub async fn run<M: Mic, S: Speaker>(
     events: &mut (dyn FnMut(Event) + Send),
 ) {
     use futures_util::FutureExt;
+    speaker.set_echo_reference(mic.echo_reference());
     let mut kept = Kept::new(&login);
     // When the engine last stopped on a fault of its own.
     let mut faults: Vec<std::time::Instant> = Vec::new();
@@ -9173,6 +9183,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return;
         }
         self.reopen_due = false;
+        let devices = self.reopen_devices();
+        self.say(format!("A sound device went away. {devices}"));
+    }
+
+    fn reopen_devices(&mut self) -> String {
         let mic = match self.mic.reopen() {
             Ok(name) => format!("Microphone: {name}."),
             Err(e) => format!("No microphone, so you can listen but not talk: {e}."),
@@ -9181,7 +9196,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             Ok(name) => format!("Speakers: {name}."),
             Err(e) => format!("No speakers: {e}."),
         };
-        self.say(format!("A sound device went away. {mic} {speakers}"));
+        self.speaker.set_echo_reference(self.mic.echo_reference());
+        format!("{mic} {speakers}")
     }
 
     /// Opens the microphone and speakers chosen, for every Hermod app
@@ -9197,15 +9213,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }) {
             tracing::warn!("keeping the audio devices: {e:#}");
         }
-        let mic = match self.mic.reopen() {
-            Ok(name) => format!("Microphone: {name}."),
-            Err(e) => format!("No microphone, so you can listen but not talk: {e}."),
-        };
-        let speakers = match self.speaker.reopen() {
-            Ok(name) => format!("Speakers: {name}."),
-            Err(e) => format!("No speakers: {e}."),
-        };
-        self.say(format!("{mic} {speakers}"));
+        let devices = self.reopen_devices();
+        self.say(devices);
     }
 
     fn emit_talk_targets(&mut self) {
@@ -13165,6 +13174,13 @@ impl OptionalMic {
 }
 
 impl Mic for OptionalMic {
+    fn echo_reference(&self) -> Option<Arc<crate::audio::EchoReference>> {
+        self.mic
+            .borrow()
+            .as_ref()
+            .map(crate::audio::Capture::echo_reference)
+    }
+
     fn begin_turn(
         &self,
         tag: u64,
@@ -13210,6 +13226,12 @@ impl Mic for OptionalMic {
 
 /// Speakers that may be missing, and can change while the app runs.
 impl Speaker for Option<crate::audio::Speakers> {
+    fn set_echo_reference(&mut self, reference: Option<Arc<crate::audio::EchoReference>>) {
+        if let Some(s) = self {
+            s.set_echo_reference(reference);
+        }
+    }
+
     fn replay_started(&mut self, stream: u32, codec: crate::audio::Codec) {
         if let Some(s) = self {
             s.replay_started(stream, codec);

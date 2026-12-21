@@ -741,7 +741,7 @@ pub struct Capture {
     gate: Arc<TurnGate>,
     chunks: std_mpsc::SyncSender<Chunk>,
     pub device_name: String,
-    voice: VoiceHook,
+    links: CaptureLinks,
 }
 
 /// What the microphone has to tell the engine.
@@ -759,19 +759,31 @@ pub enum MicNews {
 /// Where [`MicNews`] goes.
 type VoiceHook = Arc<Mutex<Option<Box<dyn Fn(MicNews) + Send>>>>;
 
+/// Shared between a single open input and its encoder thread.
+#[derive(Clone, Default)]
+struct CaptureLinks {
+    news: VoiceHook,
+    reference: Arc<EchoReference>,
+}
+
 impl Capture {
+    /// The output of this engine alone feeds this microphone's canceller.
+    pub fn echo_reference(&self) -> Arc<EchoReference> {
+        self.links.reference.clone()
+    }
+
     /// Starts the default microphone. Each encoded packet of voice is sent
     /// on `packets`; an empty packet marks the end of a talk turn.
     #[cfg(target_os = "android")]
     pub fn start(packets: tokio::sync::mpsc::UnboundedSender<MicPacket>) -> anyhow::Result<Self> {
         let gate = Arc::new(TurnGate::default());
         let (chunks_tx, chunks_rx) = std_mpsc::sync_channel(MIC_QUEUE);
-        let voice = VoiceHook::default();
+        let links = CaptureLinks::default();
         std::thread::Builder::new()
             .name("opus-encoder".into())
             .spawn({
-                let voice = voice.clone();
-                move || encoder_thread(SAMPLE_RATE, chunks_rx, packets, voice)
+                let links = links.clone();
+                move || encoder_thread(SAMPLE_RATE, chunks_rx, packets, links)
             })
             .context("starting encoder thread")?;
         let (worker, device_name) = aaudio::capture(gate.clone(), chunks_tx.clone())?;
@@ -780,7 +792,7 @@ impl Capture {
             gate,
             chunks: chunks_tx,
             device_name,
-            voice,
+            links,
         })
     }
 
@@ -790,15 +802,15 @@ impl Capture {
         if use_openal() {
             let gate = Arc::new(TurnGate::default());
             let (chunks_tx, chunks_rx) = std_mpsc::sync_channel(MIC_QUEUE);
-            let voice = VoiceHook::default();
+            let links = CaptureLinks::default();
             let wanted = crate::audio_settings::get().microphone;
             match openal::capture(gate.clone(), chunks_tx.clone(), wanted) {
                 Ok((worker, device_name)) => {
                     std::thread::Builder::new()
                         .name("opus-encoder".into())
                         .spawn({
-                            let voice = voice.clone();
-                            move || encoder_thread(SAMPLE_RATE, chunks_rx, packets, voice)
+                            let links = links.clone();
+                            move || encoder_thread(SAMPLE_RATE, chunks_rx, packets, links)
                         })
                         .context("starting encoder thread")?;
                     return Ok(Capture {
@@ -806,7 +818,7 @@ impl Capture {
                         gate,
                         chunks: chunks_tx,
                         device_name,
-                        voice,
+                        links,
                     });
                 }
                 Err(e) => tracing::info!("microphone through OpenAL: {e:#}; trying ALSA"),
@@ -835,13 +847,13 @@ impl Capture {
 
         let gate = Arc::new(TurnGate::default());
         let (chunks_tx, chunks_rx) = std_mpsc::sync_channel(MIC_QUEUE);
-        let voice = VoiceHook::default();
+        let links = CaptureLinks::default();
 
         std::thread::Builder::new()
             .name("opus-encoder".into())
             .spawn({
-                let voice = voice.clone();
-                move || encoder_thread(rate, chunks_rx, packets, voice)
+                let links = links.clone();
+                move || encoder_thread(rate, chunks_rx, packets, links)
             })
             .context("starting encoder thread")?;
 
@@ -867,7 +879,7 @@ impl Capture {
             gate,
             chunks: chunks_tx,
             device_name,
-            voice,
+            links,
         })
     }
 
@@ -875,7 +887,7 @@ impl Capture {
     /// when you start speaking and when you stop, and that this device
     /// could not keep up.
     pub fn on_news(&self, news: impl Fn(MicNews) + Send + 'static) {
-        *self.voice.lock() = Some(Box::new(news));
+        *self.links.news.lock() = Some(Box::new(news));
     }
 
     /// The microphone can warm up while permission to speak is pending.
@@ -1150,6 +1162,8 @@ pub struct MicEncoder {
     /// The loss Opus prepares for, in percent ([`START_LOSS_PERCENT`]
     /// until the connection is measured).
     loss: u8,
+    /// Kept across encoder and settings changes.
+    reference: Arc<EchoReference>,
     /// What the microphone's sound goes through before it is encoded.
     chain: MicChain,
     pending: Vec<f32>,
@@ -1159,14 +1173,19 @@ impl MicEncoder {
     /// For samples at `input_rate` Hz, mono, at the quality and in the
     /// packets the settings say.
     pub fn new(input_rate: u32) -> Self {
+        Self::for_capture(input_rate, Arc::default())
+    }
+
+    fn for_capture(input_rate: u32, reference: Arc<EchoReference>) -> Self {
         let settings = crate::audio_settings::get();
-        Self::with_quality(
+        Self::configured(
             input_rate,
             settings
                 .quality
                 .fixed()
                 .unwrap_or(crate::audio_settings::QualityChoice::AUTO_START),
             settings.packet_ms.fixed().unwrap_or_default(),
+            reference,
         )
     }
 
@@ -1175,6 +1194,15 @@ impl MicEncoder {
     /// 48 kHz: from a slower one it would only send more of the same,
     /// so it is sent at standard.
     pub fn with_quality(input_rate: u32, quality: Quality, length: PacketLength) -> Self {
+        Self::configured(input_rate, quality, length, Arc::default())
+    }
+
+    fn configured(
+        input_rate: u32,
+        quality: Quality,
+        length: PacketLength,
+        reference: Arc<EchoReference>,
+    ) -> Self {
         let quality = if quality == Quality::High && input_rate < 44_100 {
             Quality::Standard
         } else {
@@ -1186,7 +1214,8 @@ impl MicEncoder {
             quality,
             loss: START_LOSS_PERCENT,
             input_rate,
-            chain: MicChain::new(input_rate, ChainConfig::now(false)),
+            chain: MicChain::with_reference(input_rate, ChainConfig::now(false), &reference),
+            reference,
             pending: Vec::with_capacity(MAX_PACKET_SAMPLES),
         }
     }
@@ -1276,7 +1305,7 @@ impl MicEncoder {
         self.pending.clear();
         let wanted = ChainConfig::now(self.chain.config.vox);
         if self.chain.lightened || self.chain.config != wanted {
-            self.chain = MicChain::new(self.input_rate, wanted);
+            self.chain = MicChain::with_reference(self.input_rate, wanted, &self.reference);
         } else if !wanted.vox {
             self.chain.discard();
         }
@@ -1287,7 +1316,7 @@ impl MicEncoder {
     fn follow_settings(&mut self, vox: bool) {
         let wanted = ChainConfig::now(vox);
         if self.chain.config != wanted {
-            self.chain = MicChain::new(self.input_rate, wanted);
+            self.chain = MicChain::with_reference(self.input_rate, wanted, &self.reference);
         }
     }
 
@@ -1342,7 +1371,16 @@ struct MicChain {
 }
 
 impl MicChain {
+    #[cfg(test)]
     fn new(input_rate: u32, config: ChainConfig) -> Self {
+        Self::with_reference(input_rate, config, &Arc::default())
+    }
+
+    fn with_reference(
+        input_rate: u32,
+        config: ChainConfig,
+        reference: &Arc<EchoReference>,
+    ) -> Self {
         use crate::audio_settings::NoiseSuppression;
         let denoiser = if config.noise != NoiseSuppression::Off {
             Denoiser::new(config.noise)
@@ -1354,9 +1392,9 @@ impl MicChain {
         MicChain {
             config,
             resampler: Resampler::new(input_rate, SAMPLE_RATE),
-            echo: Processor::with(config.echo, false),
+            echo: Processor::with(config.echo.then(|| reference.clone()), false),
             denoiser,
-            gain: Processor::with(false, config.gain),
+            gain: Processor::with(None, config.gain),
             lightened: false,
         }
     }
@@ -1484,21 +1522,19 @@ impl Pace {
     }
 }
 
-/// How many echo cancellers want what the speakers play: while any do,
-/// the mixer hands it over.
-static ECHO_REFERENCE: AtomicUsize = AtomicUsize::new(0);
+/// The render queue for one microphone, shared only with its paired mixer.
+/// A preview, a second engine or a closing device cannot write to a new input.
+#[derive(Default)]
+pub struct EchoReference {
+    // A replacement processor can be built before the old one drops.
+    listeners: AtomicUsize,
+    played: Mutex<FarEnd>,
+}
 
-/// What the speakers played lately, at their rate, for echo cancellation
-/// to take out of the microphone: handed over by the mixer once a buffer,
-/// taken by the encoder.
-static FAR_END: Mutex<FarEnd> = Mutex::new(FarEnd {
-    rate: 0,
-    samples: std::collections::VecDeque::new(),
-});
-
+#[derive(Default)]
 struct FarEnd {
     rate: u32,
-    samples: std::collections::VecDeque<f32>,
+    samples: VecDeque<f32>,
 }
 
 /// At most this much of what the speakers played waits, in ms: older is
@@ -1509,7 +1545,7 @@ const FAR_END_MS: usize = 300;
 /// (the sonora crate), on 10 ms of 48 kHz microphone at a time.
 struct Processor {
     apm: sonora::AudioProcessing,
-    echo: bool,
+    echo: Option<Arc<EchoReference>>,
     /// Microphone not yet a whole 10 ms.
     raw: Vec<f32>,
     /// What the speakers played, not yet a whole 10 ms, and their rate.
@@ -1522,17 +1558,20 @@ impl Processor {
 
     #[cfg(test)]
     fn new(settings: &crate::audio_settings::AudioSettings) -> Option<Self> {
-        Self::with(settings.echo_cancellation, settings.auto_gain)
+        Self::with(
+            settings.echo_cancellation.then(Arc::default),
+            settings.auto_gain,
+        )
     }
 
     /// Echo cancellation, automatic gain, both or (`None`) neither.
-    fn with(echo: bool, gain: bool) -> Option<Self> {
+    fn with(echo: Option<Arc<EchoReference>>, gain: bool) -> Option<Self> {
         use sonora::config::{EchoCanceller, GainController2};
-        if !echo && !gain {
+        if echo.is_none() && !gain {
             return None;
         }
         let config = sonora::Config {
-            echo_canceller: echo.then(EchoCanceller::default),
+            echo_canceller: echo.is_some().then(EchoCanceller::default),
             gain_controller2: gain.then(|| GainController2 {
                 adaptive_digital: Some(Default::default()),
                 ..Default::default()
@@ -1545,9 +1584,9 @@ impl Processor {
             .render_config(sonora::StreamConfig::new(SAMPLE_RATE, 1))
             .build();
         // Only what is played from now on counts.
-        FAR_END.lock().samples.clear();
-        if echo {
-            ECHO_REFERENCE.fetch_add(1, Ordering::Relaxed);
+        if let Some(reference) = &echo {
+            reference.played.lock().samples.clear();
+            reference.listeners.fetch_add(1, Ordering::Relaxed);
         }
         Some(Processor {
             apm,
@@ -1565,9 +1604,7 @@ impl Processor {
         let mut out = Vec::with_capacity(self.raw.len());
         let mut frame = [0.0f32; Self::FRAME];
         while self.raw.len() >= Self::FRAME {
-            if self.echo {
-                self.render();
-            }
+            self.render();
             let done = self
                 .apm
                 .process_capture_f32(&[&self.raw[..Self::FRAME]], &mut [&mut frame[..]]);
@@ -1595,18 +1632,20 @@ impl Processor {
 
     /// Gives the echo canceller what the speakers played since last time.
     fn render(&mut self) {
+        let Some(reference) = &self.echo else { return };
         {
-            let mut far = FAR_END.lock();
+            let mut far = reference.played.lock();
             if far.rate != self.far_rate {
                 self.far_rate = far.rate;
                 self.far.clear();
             }
             self.far.extend(far.samples.drain(..));
         }
-        if self.far_rate == 0 {
+        let n = self.far_rate as usize / 100;
+        if n == 0 {
+            self.far.clear();
             return;
         }
-        let n = self.far_rate as usize / 100;
         let config = sonora::StreamConfig::new(self.far_rate, 1);
         let mut dest = vec![0.0f32; n];
         while self.far.len() >= n {
@@ -1623,8 +1662,8 @@ impl Processor {
 
 impl Drop for Processor {
     fn drop(&mut self) {
-        if self.echo {
-            ECHO_REFERENCE.fetch_sub(1, Ordering::Relaxed);
+        if let Some(reference) = &self.echo {
+            reference.listeners.fetch_sub(1, Ordering::Relaxed);
         }
     }
 }
@@ -1833,9 +1872,9 @@ fn encoder_thread(
     device_rate: u32,
     chunks: std_mpsc::Receiver<Chunk>,
     packets: tokio::sync::mpsc::UnboundedSender<MicPacket>,
-    voice: VoiceHook,
+    links: CaptureLinks,
 ) {
-    let mut encoder = MicEncoder::new(device_rate);
+    let mut encoder = MicEncoder::for_capture(device_rate, links.reference);
     let mut turn = 0;
     // Whether a turn's sound is being encoded.
     let mut sending = false;
@@ -1847,7 +1886,7 @@ fn encoder_thread(
     let preroll_most = SAMPLE_RATE as usize * VOX_PREROLL_MS / 1000;
     let mut preroll: std::collections::VecDeque<f32> = std::collections::VecDeque::new();
     let tell = |news: MicNews| {
-        if let Some(heard) = &*voice.lock() {
+        if let Some(heard) = &*links.news.lock() {
             heard(news);
         }
     };
@@ -2543,6 +2582,10 @@ struct Playout {
     ducked: Option<f32>,
     /// Half duplex, while you talk: no sound but your own turn's.
     hushed: bool,
+    /// Only a mixer paired with an input supplies an echo reference.
+    reference: Option<Arc<EchoReference>>,
+    /// Actual device rate. 44.1 kHz cannot be represented in whole samples per ms.
+    rate: u32,
     /// What was played this buffer, for echo cancellation.
     played: Vec<f32>,
     /// How much the output volume takes off, 0 (at full volume) to 1:
@@ -2554,6 +2597,7 @@ impl Playout {
     fn new(rate: u32) -> Self {
         let per_ms = (rate / 1000).max(1) as usize;
         Playout {
+            rate,
             per_ms,
             output_cut: 1.0 - crate::audio_settings::output_gain(),
             ..Default::default()
@@ -2684,7 +2728,11 @@ impl Playout {
         }
         let sample = (self.tones.pop_front().unwrap_or(0.0) + voices * self.ducked.unwrap_or(1.0))
             * (1.0 - self.output_cut);
-        if ECHO_REFERENCE.load(Ordering::Relaxed) > 0 {
+        if self
+            .reference
+            .as_ref()
+            .is_some_and(|r| r.listeners.load(Ordering::Relaxed) > 0)
+        {
             self.played.push(sample);
         }
         sample
@@ -2698,14 +2746,16 @@ impl Playout {
         if self.played.is_empty() {
             return;
         }
-        let rate = (self.per_ms * 1000) as u32;
-        let mut far = FAR_END.lock();
-        if far.rate != rate {
-            far.rate = rate;
+        let Some(reference) = &self.reference else {
+            return;
+        };
+        let mut far = reference.played.lock();
+        if far.rate != self.rate {
+            far.rate = self.rate;
             far.samples.clear();
         }
         far.samples.extend(self.played.drain(..));
-        let most = self.per_ms * FAR_END_MS;
+        let most = self.rate as usize * FAR_END_MS / 1000;
         let over = far.samples.len().saturating_sub(most);
         far.samples.drain(..over);
     }
@@ -3088,6 +3138,12 @@ impl Speakers {
 }
 
 impl crate::engine::Speaker for Speakers {
+    fn set_echo_reference(&mut self, reference: Option<Arc<EchoReference>>) {
+        let mut p = self.playback.shared.lock();
+        p.played.clear();
+        p.reference = reference;
+    }
+
     fn voice_started(&mut self, stream: u32, codec: Codec) {
         self.decoders
             .insert(stream, StreamDecoder::new(self.playback.rate, codec));
@@ -3588,7 +3644,7 @@ mod tests {
             .send(Chunk::Released(4, ms(110), Instant::now(), gate))
             .unwrap();
         drop(sender);
-        encoder_thread(SAMPLE_RATE, rx, packets, VoiceHook::default());
+        encoder_thread(SAMPLE_RATE, rx, packets, CaptureLinks::default());
         let mut sent = Vec::new();
         while let Ok((tag, p)) = out.try_recv() {
             sent.push((tag, p.is_empty()));
@@ -3679,7 +3735,7 @@ mod tests {
         let (chunks, rx) = std_mpsc::channel();
         let (packets, mut out) = tokio::sync::mpsc::unbounded_channel();
         let encoder = std::thread::spawn(move || {
-            encoder_thread(SAMPLE_RATE, rx, packets, VoiceHook::default())
+            encoder_thread(SAMPLE_RATE, rx, packets, CaptureLinks::default())
         });
         let short = PacketLength::Ms10;
         chunks
@@ -4284,7 +4340,7 @@ mod tests {
         let (chunks, rx) = std_mpsc::sync_channel(64);
         let (packets, mut out) = tokio::sync::mpsc::unbounded_channel();
         let encoder = std::thread::spawn(move || {
-            encoder_thread(SAMPLE_RATE, rx, packets, VoiceHook::default());
+            encoder_thread(SAMPLE_RATE, rx, packets, CaptureLinks::default());
         });
         let half_second = || {
             Chunk::Samples(
@@ -4456,6 +4512,95 @@ mod tests {
     }
 
     #[test]
+    fn each_canceller_receives_only_its_paired_mix_at_the_device_rate() {
+        use crate::engine::Speaker;
+
+        let (left, left_pull) = Speakers::pulled(48_000);
+        let (right, right_pull) = Speakers::pulled(44_100);
+        let mut left = Some(left);
+        let mut right = Some(right);
+        let a = Arc::<EchoReference>::default();
+        let b = Arc::<EchoReference>::default();
+        let mut first = Processor::with(Some(a.clone()), false).unwrap();
+        left.set_echo_reference(Some(a.clone()));
+        left_pull.fill(&mut [0.0; 480]);
+
+        // Neither a different canceller nor the gain stage can clear a's queue.
+        let mut second = Processor::with(Some(b.clone()), false).unwrap();
+        let _gain = Processor::with(None, true).unwrap();
+        right.set_echo_reference(Some(b.clone()));
+        right_pull.fill(&mut [0.0; 441]);
+        assert_eq!(a.played.lock().samples.len(), 480);
+        assert_eq!(b.played.lock().samples.len(), 441);
+        second.render();
+        assert_eq!(second.far_rate, 44_100);
+        assert!(second.far.is_empty(), "one whole 10 ms frame");
+        assert_eq!(a.played.lock().samples.len(), 480);
+        first.render();
+        assert_eq!(first.far_rate, 48_000);
+        assert!(a.played.lock().samples.is_empty());
+
+        // Device replacement and disconnection do not leave the old route active.
+        right.set_echo_reference(None);
+        left.set_echo_reference(Some(b.clone()));
+        left_pull.fill(&mut [0.0; 480]);
+        right_pull.fill(&mut [0.0; 441]);
+        assert!(a.played.lock().samples.is_empty());
+        assert_eq!(b.played.lock().samples.len(), 480);
+        second.render();
+        assert_eq!(second.far_rate, 48_000);
+        drop(second);
+        left_pull.fill(&mut [0.0; 480]);
+        assert!(b.played.lock().samples.is_empty());
+    }
+
+    #[test]
+    fn an_unrelated_replay_cannot_suppress_the_quiet_microphone() {
+        use crate::engine::Speaker;
+        use opusic_c::{Application, Channels, Encoder, SampleRate};
+
+        // Reproduce the 120 ms recording from the replay tests while a
+        // separate microphone is measuring gain. No thread timing involved.
+        let (mut other, pull) = Speakers::pulled(SAMPLE_RATE);
+        other.replay_started(1, Codec::Opus);
+        let mut enc = Encoder::new(Channels::Mono, SampleRate::Hz48000, Application::Voip).unwrap();
+        let mut packet = Vec::with_capacity(1275);
+        enc.encode_float_to_vec(&[0.1; 480], &mut packet).unwrap();
+        for seq in 0..12 {
+            other.voice_frame(1, seq, &packet);
+        }
+        other.replay_flush(1);
+        let mut p = Processor::new(&crate::audio_settings::AudioSettings {
+            echo_cancellation: true,
+            auto_gain: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let quiet: Vec<f32> = (0..SAMPLE_RATE as usize * 2)
+            .map(|i| (i as f32 / 48_000.0 * 220.0 * std::f32::consts::TAU).sin() * 0.02)
+            .collect();
+        let mut out = Vec::new();
+        for (index, piece) in quiet.chunks(777).enumerate() {
+            if index == 60 {
+                pull.fill(&mut [0.0; 12 * 480 - 1]);
+                pull.fill(&mut [0.0]);
+            }
+            out.extend(p.run(piece));
+        }
+        let tail = quiet.len() / 2;
+        let power = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32;
+        assert_eq!(out.len(), quiet.len());
+        assert!(
+            power(&out[tail..]) > power(&quiet[tail..]),
+            "automatic gain lifts it"
+        );
+        assert_eq!(
+            p.far_rate, 0,
+            "received another output as the echo reference"
+        );
+    }
+
+    #[test]
     fn echo_cancellation_and_gain_keep_every_sample_and_lift_a_quiet_voice() {
         let settings = crate::audio_settings::AudioSettings {
             echo_cancellation: true,
@@ -4463,8 +4608,8 @@ mod tests {
             ..Default::default()
         };
         let mut p = Processor::new(&settings).expect("on");
-        // Tests run side by side: others may hold their own.
-        assert!(ECHO_REFERENCE.load(Ordering::Relaxed) >= 1);
+        let reference = p.echo.as_ref().unwrap().clone();
+        assert_eq!(reference.listeners.load(Ordering::Relaxed), 1);
         // A quiet voice-like tone, two seconds, in uneven pieces.
         let quiet: Vec<f32> = (0..SAMPLE_RATE as usize * 2)
             .map(|i| (i as f32 / 48_000.0 * 220.0 * std::f32::consts::TAU).sin() * 0.02)
@@ -4481,6 +4626,7 @@ mod tests {
             "automatic gain lifts it"
         );
         drop(p);
+        assert_eq!(reference.listeners.load(Ordering::Relaxed), 0);
         // Both off: nothing is done.
         assert!(Processor::new(&Default::default()).is_none());
     }

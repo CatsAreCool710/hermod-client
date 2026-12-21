@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Keep each microphone's echo reference separate from other sessions and sound previews. Use the speaker's exact sample rate for echo cancellation.
+
 - Measure network timing separately for each live turn. A delayed voice no longer makes other speakers or later turns wait longer.
 
 - Keep quiet passages in recorded voice messages and wait for the speakers to finish. Stopping cuts queued audio immediately. The last-second rule counts only what played.

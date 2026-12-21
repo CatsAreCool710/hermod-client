@@ -271,7 +271,9 @@ speakers and room noise set it off less.
   milliseconds later with it on.
 - **Echo cancellation** (`echo-cancellation`) stops your speakers being
   heard through your microphone, for talking without headphones while
-  others' voices play. Off to start with.
+  others' voices play. Off to start with. Hermod uses only the sound
+  played by this session as its echo reference. A separate sound preview
+  can still be picked up by the microphone.
 - **Automatic gain** (`auto-gain`) evens out how loud your voice is sent,
   for a quiet microphone or a voice that comes and goes. Off to start
   with. With headphones, or a microphone at a steady distance, you need
