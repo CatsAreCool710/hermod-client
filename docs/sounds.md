@@ -100,19 +100,17 @@ arrives" sound at the new volume.
 
 ## The Sounds page in the desktop app
 
-**Settings**, in the **File** menu, has a **Sounds** page. What it changes
-takes effect at once, and holds for every Hermod app on this computer.
+Use **Settings > Sounds** in the File menu. Preview as often as you like.
+**Apply** or **OK** saves the choices and files for Hermod on this computer.
+**Cancel** discards changes since the last Apply. A save error leaves
+the dialog open and shows the current choices.
 See [the Settings dialog](desktop-app.md#the-settings-dialog).
 
 - **Built-in sound style**: each style with what it sounds like, such as
   "Soft: Gentle plucks and tones, with no radio sounds". Dispatch radio to
-  start with. Choosing one says "The built-in sounds are Soft now." and
-  plays its "You can talk" sound.
-- **Sound pack**: **Built-in sounds** (to start with), or a pack by its
-  folder's name. Choosing one says what is in use, such as "Sounds:
-  Lighthouse, with 6 of its own out of 29; the rest are Dispatch radio."
-  If any of the pack's files would not load, it adds "These would not
-  load:" with each file and why.
+  start with. Choose a style to preview the talk permit.
+- **Sound pack** offers the built-in sounds and packs by folder name.
+  Hermod tells you if any of the files could not load.
 - **Sound volume (not voices)**: 0% to 100%, in steps of 10. **50% (the
   default)** to start with.
 - **Sounds (checked ones play)**: a list with a check box for each sound,
@@ -122,8 +120,7 @@ See [the Settings dialog](desktop-app.md#the-settings-dialog).
   does.
 - **Play**: plays the selected sound, even when it is off.
 - **Change...**: choose a WAV, OGG, FLAC or MP3 file for the selected
-  sound. It is copied into the pack in use and played, and Hermod says,
-  for example, "You can talk plays your sound now." The built-in sounds
+  sound. You can hear it before you save. The built-in sounds
   cannot change, so while they are in use, Change first asks for a name
   for a pack of your own, "My sounds" to start with, and makes it as with
   **New pack...**.
@@ -132,8 +129,7 @@ See [the Settings dialog](desktop-app.md#the-settings-dialog).
   talk: built in again."
 - **Play all**: plays every sound, one after another.
 - **New pack...**: asks for a name, "My sounds" to start with, and makes a
-  pack from the built-in sounds of the style in use, then uses it.
-  Hermod says "Created the sound pack My sounds, and it is in use."
+  pack from the selected style when you save.
 - **Open the packs folder**: opens the folder sound packs are in. If it
   cannot be opened, Hermod says where it is, as "Sound packs are in"
   and the folder.

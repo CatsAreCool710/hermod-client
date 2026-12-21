@@ -2303,7 +2303,8 @@ back; the system's default plays meanwhile.
 
 The built-in sound style (**Dispatch radio** to start with), the sound
 pack (**Built-in sounds** to start with), the sound volume (50% to start
-with), and each sound, every one on to start with. See [the Sounds
+with), and each sound, every one on to start with. Play previews your
+choices. Apply or OK saves them, including changes to pack files. See [the Sounds
 page](sounds.md#the-sounds-page-in-the-desktop-app).
 
 ### Speech

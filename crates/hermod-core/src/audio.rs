@@ -2319,6 +2319,18 @@ impl Tone {
 /// Plays sounds one after another on speakers of their own, to try out a
 /// sound pack. Returns at once.
 pub fn preview(tones: Vec<Tone>) {
+    preview_with(
+        tones,
+        crate::audio_settings::get().sounds_gain(),
+        crate::sounds::samples,
+    );
+}
+
+pub(crate) fn preview_with(
+    tones: Vec<Tone>,
+    gain: f32,
+    render: impl Fn(Tone, u32) -> Vec<f32> + Send + 'static,
+) {
     let spawned = std::thread::Builder::new()
         .name("sound preview".into())
         .spawn(move || {
@@ -2331,9 +2343,9 @@ pub fn preview(tones: Vec<Tone>) {
             };
             for tone in tones {
                 // Played even when turned off, to hear what it is.
-                let samples = crate::sounds::samples(tone, playback.rate);
+                let samples = render(tone, playback.rate);
                 let len = samples.len() as u64;
-                playback.play(samples);
+                playback.play_at(samples, gain);
                 let ms = len * 1000 / u64::from(playback.rate.max(1));
                 std::thread::sleep(std::time::Duration::from_millis(ms + 400));
             }
@@ -2778,7 +2790,10 @@ impl Playback {
     /// Plays sound samples at the speakers' rate right away, mixed over
     /// any voice, as loud as the sounds volume says.
     fn play(&self, samples: Vec<f32>) {
-        let gain = crate::audio_settings::get().sounds_gain();
+        self.play_at(samples, crate::audio_settings::get().sounds_gain());
+    }
+
+    fn play_at(&self, samples: Vec<f32>, gain: f32) {
         let mut p = self.shared.lock();
         // A flood of turns starting cannot queue tones without end: past
         // a couple of seconds of them, more are skipped.

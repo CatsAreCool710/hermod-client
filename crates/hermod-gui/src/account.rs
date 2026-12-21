@@ -1370,8 +1370,6 @@ struct SecurityView {
 
 thread_local! {
     static SECURITY: RefCell<Option<SecurityView>> = const { RefCell::new(None) };
-    /// The About this server dialog's text, while it is open.
-    static ABOUT_SERVER: RefCell<Option<TextCtrl>> = const { RefCell::new(None) };
 }
 
 /// Help > About this server, and About this server in the sign-up
@@ -1379,7 +1377,8 @@ thread_local! {
 /// read-only text with a label, which a screen reader reads as text,
 /// never as a picture. The server's logo is never shown.
 pub(crate) fn about_server_dialog(parent: &dyn WxWidget, address: String) {
-    let dialog = Dialog::builder(parent, "About this server").build();
+    let domain = hermod_core::about::domain_of(&address).unwrap_or_default();
+    let dialog = Dialog::builder(parent, &format!("About this server {domain}")).build();
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
     let info = field(
         &dialog,
@@ -1388,40 +1387,27 @@ pub(crate) fn about_server_dialog(parent: &dyn WxWidget, address: String) {
         TextCtrlStyle::MultiLine | TextCtrlStyle::ReadOnly,
     );
     info.set_min_size(dialog.from_dip(Size::new(TEXT_WIDTH, 220)));
-    info.change_value(&format!(
-        "Reading what the server for {address} says about itself..."
-    ));
+    info.change_value(&format!("Reading what {domain} says about itself..."));
     let row = button_row(&dialog, &sizer);
     let close = cancel_button(&dialog, &row, "Close");
     close.set_default();
     finish(&dialog, sizer);
-    ABOUT_SERVER.with(|a| *a.borrow_mut() = Some(info));
-    std::thread::spawn(move || {
-        let (shown, said) = match hermod_core::about::fetch_blocking(&address) {
-            Ok(doc) => (
-                hermod_core::about::text(&doc),
-                "Read what the server says about itself.".to_string(),
-            ),
-            Err(e) => {
-                let why = format!("{e:#}");
-                (why.clone(), why)
-            }
-        };
-        soon(move |app| {
-            let open = ABOUT_SERVER.with(|a| {
-                a.borrow().as_ref().map(|info| {
-                    info.change_value(&shown);
-                    info.set_insertion_point(0);
-                })
-            });
-            if open.is_some() {
-                tell(app, said, false);
-            }
-        });
-    });
+    let queries = crate::settings::lazy::Queries::default();
+    queries.fetch(
+        0,
+        move || match hermod_core::about::fetch_blocking(&address) {
+            Ok(doc) => hermod_core::about::text(&doc),
+            Err(e) => format!("{e:#}"),
+        },
+        move |shown| {
+            info.change_value(&shown);
+            info.set_insertion_point(0);
+            1
+        },
+    );
     info.set_focus();
     dialog.show_modal();
-    ABOUT_SERVER.with(|a| *a.borrow_mut() = None);
+    queries.close();
     dialog.destroy();
 }
 

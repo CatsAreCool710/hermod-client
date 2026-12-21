@@ -43,11 +43,14 @@ struct Clip {
     samples: Vec<f32>,
 }
 
+mod draft;
+pub use draft::Draft;
+
 /// A loaded pack.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct SoundPack {
     name: String,
-    clips: HashMap<Tone, Clip>,
+    clips: HashMap<Tone, Arc<Clip>>,
 }
 
 impl SoundPack {
@@ -83,7 +86,7 @@ impl SoundPack {
             };
             match decode(path) {
                 Ok(clip) => {
-                    pack.clips.insert(tone, clip);
+                    pack.clips.insert(tone, Arc::new(clip));
                 }
                 Err(e) => {
                     let file = path.file_name().unwrap_or_default().to_string_lossy();
@@ -419,6 +422,10 @@ pub fn write_default_pack(name: &str) -> anyhow::Result<PathBuf> {
 /// [`write_default_pack`] into a folder of your choosing, which must not
 /// exist yet.
 pub fn write_default_pack_to(dir: &Path) -> anyhow::Result<()> {
+    write_style(dir, crate::sound_styles::current())
+}
+
+fn write_style(dir: &Path, style: SoundStyle) -> anyhow::Result<()> {
     if dir.exists() {
         bail!("there is a sound pack called that already");
     }
@@ -440,7 +447,7 @@ pub fn write_default_pack_to(dir: &Path) -> anyhow::Result<()> {
         let path = dir.join(format!("{}.wav", tone.name()));
         let mut w = hound::WavWriter::create(&path, spec)
             .with_context(|| format!("writing {}", path.display()))?;
-        for s in crate::sound_styles::samples(tone, DEFAULT_RATE) {
+        for s in crate::sound_styles::samples_in(style, tone, DEFAULT_RATE) {
             w.write_sample((s.clamp(-1.0, 1.0) * crate::audio::I16_SCALE) as i16)?;
         }
         w.finalize()?;

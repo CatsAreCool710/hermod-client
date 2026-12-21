@@ -7,7 +7,7 @@
 //! conversation's own mute, voice, volume and read-aloud switches, and
 //! warnings.
 
-mod lazy;
+pub(crate) mod lazy;
 pub(crate) mod mail;
 #[cfg(test)]
 mod tests;
@@ -56,7 +56,7 @@ struct Paged {
     tabs: Notebook,
     pages: Vec<(ScrolledWindow, BoxSizer)>,
     outer: BoxSizer,
-    queries: lazy::Queries,
+    queries: Rc<lazy::Queries>,
 }
 
 #[derive(Clone)]
@@ -113,7 +113,7 @@ impl Paged {
             tabs,
             pages,
             outer,
-            queries: lazy::Queries::default(),
+            queries: Rc::default(),
         }
     }
 
@@ -924,10 +924,7 @@ fn build_page(paged: &Paged, i: usize, app: &Shared, audio: &AudioEdits) -> Appl
         0 => talking_page(paged, app),
         1 => input_page(paged, i, audio),
         2 => output_page(paged, i, app, audio),
-        3 => {
-            sounds_page(paged, i, app);
-            Box::new(|| true)
-        }
+        3 => sounds_page(paged, i, app),
         4 => speech_page(paged, app),
         5 => notification_page(paged, app),
         6 => history_page(paged, app),
@@ -1834,8 +1831,19 @@ pub(crate) fn set_vox(app: &Shared, on: bool) {
 }
 
 /// Settings, Sounds: the pack in use, and each sound, to play, turn on or
-/// off, or give a file of your own. These take effect at once.
-fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
+/// off, or give a file of your own. The preview owns the unsaved choices.
+fn sounds_page(paged: &Paged, i: usize, app: &Shared) -> Apply {
+    let draft = Rc::new(RefCell::new(sounds::Draft::default()));
+    let index = {
+        let draft = draft.clone();
+        move |packs: &[String]| {
+            draft
+                .borrow()
+                .selected()
+                .and_then(|n| packs.iter().position(|p| p == n))
+                .map_or(0, |n| n as u32 + 1)
+        }
+    };
     let (panel, sizer) = paged.page(i);
     let (panel, sizer) = (*panel, sizer);
     let frame = app.borrow().w.frame;
@@ -1845,11 +1853,6 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
         let mut names = vec!["Built-in sounds".to_string()];
         names.extend(packs.iter().cloned());
         names
-    };
-    let pack_at = |packs: &[String]| {
-        sounds::current()
-            .and_then(|c| packs.iter().position(|p| *p == c))
-            .map_or(0, |n| n as u32 + 1)
     };
     // The style of the built-in sounds, each with what it sounds like.
     let style_names: Vec<String> = SoundStyle::ALL
@@ -1869,7 +1872,7 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
     );
     let names = pack_names(&packs_now);
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let pack = paged.choice(i, "Sound &pack", &names, pack_at(&packs_now) as usize);
+    let pack = paged.choice(i, "Sound &pack", &names, index(&packs_now) as usize);
     let loading = paged.text(i, "Looking for sound packs...");
     // Steps of 10%, and the volume set now if it is between them.
     let volume_now = hermod_core::audio_settings::get().sounds_volume;
@@ -1910,44 +1913,51 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
     );
     let packs = std::rc::Rc::new(std::cell::RefCell::new(packs_now));
     let loaded = packs.clone();
+    let selected_pack = index.clone();
+    // A selection loads a pack through this page's worker slot. Keep
+    // the opening enumeration alive until all choices are available.
+    pack.enable(false);
     paged.queries.fetch(i, sounds::packs, move |mut names| {
         let count = names.len();
         // The user may have created a pack during the scan.
-        if let Some(name) = sounds::current()
-            && !names.contains(&name)
-        {
-            names.push(name);
+        for name in loaded.borrow().iter() {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
         }
         pack.clear();
         for name in pack_names(&names) {
             pack.append(&name);
         }
-        pack.set_selection(pack_at(&names));
+        pack.set_selection(selected_pack(&names));
         *loaded.borrow_mut() = names;
+        pack.enable(true);
         loading.set_label(&format!("Sound packs found: {count}."));
         count
     });
-    // Fills the list from what is in use now, keeping the selection.
-    let refresh = move || {
-        let at = list.get_selection();
-        list.clear();
-        for (n, row) in sounds::rows().iter().enumerate() {
-            list.append(&format!(
-                "{} ({})",
-                row.tone.describe(),
-                if row.own {
-                    "the pack's own"
-                } else {
-                    "built in"
-                }
-            ));
-            list.check(n as u32, row.on);
-        }
-        if let Some(at) = at {
-            list.set_selection(at, true);
-        } else if list.get_count() > 0 {
-            list.set_selection(0, true);
-        }
+    let refresh = {
+        let draft = draft.clone();
+        Rc::new(move || {
+            let at = list.get_selection();
+            list.clear();
+            for (n, row) in draft.borrow().rows().iter().enumerate() {
+                list.append(&format!(
+                    "{} ({})",
+                    row.tone.describe(),
+                    if row.own {
+                        "the pack's own"
+                    } else {
+                        "built in"
+                    }
+                ));
+                list.check(n as u32, row.on);
+            }
+            if let Some(at) = at {
+                list.set_selection(at, true);
+            } else if list.get_count() > 0 {
+                list.set_selection(0, true);
+            }
+        })
     };
     refresh();
     let selected = move || {
@@ -1959,64 +1969,109 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
         move |text: String| app.borrow_mut().say(&text)
     };
 
+    let preview = {
+        let draft = draft.clone();
+        move |tone| draft.borrow().preview(vec![tone])
+    };
     {
-        let say = say.clone();
+        let draft = draft.clone();
         style.on_selection_changed(move |_| {
-            let Some(chosen) = style
+            if let Some(chosen) = style
                 .get_selection()
                 .and_then(|n| SoundStyle::ALL.get(n as usize).copied())
-            else {
-                return;
-            };
-            // Choosing it plays its talk permit, to hear it.
-            match sound_styles::choose(chosen) {
-                Ok(()) => say(format!("The built-in sounds are {} now.", chosen.label())),
-                Err(e) => say(format!("Could not change the sounds: {e:#}.")),
+            {
+                draft.borrow_mut().style = chosen;
+                draft.borrow().preview(vec![Tone::Granted]);
             }
         });
     }
+    let busy = Rc::new(Cell::new(false));
     {
-        let (say, refresh, packs) = (say.clone(), refresh, packs.clone());
+        let (draft, say, refresh, packs, index) = (
+            draft.clone(),
+            say.clone(),
+            refresh.clone(),
+            packs.clone(),
+            index.clone(),
+        );
+        let queries = paged.queries.clone();
+        let busy = busy.clone();
         pack.on_selection_changed(move |_| {
+            if busy.replace(true) {
+                return;
+            }
             let name = pack
                 .get_selection()
-                .and_then(|n| (n as usize).checked_sub(1))
-                .and_then(|n| packs.borrow().get(n).cloned());
-            let said = match sounds::choose(name.as_deref()) {
-                Ok(problems) => sounds::chosen_text(name.as_deref(), &problems),
-                Err(e) => format!("Could not change the sounds: {e:#}."),
-            };
-            refresh();
-            say(said);
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|n| packs.borrow().get(n as usize).cloned());
+            let mut edit = std::mem::take(&mut *draft.borrow_mut());
+            loading.set_label("Loading sound pack...");
+            panel.enable(false);
+            let (draft, refresh, packs, index, busy, say) = (
+                draft.clone(),
+                refresh.clone(),
+                packs.clone(),
+                index.clone(),
+                busy.clone(),
+                say.clone(),
+            );
+            queries.fetch(
+                i,
+                move || {
+                    let result = edit.select(name);
+                    (edit, result)
+                },
+                move |(edit, result)| {
+                    let count = edit.rows().len();
+                    *draft.borrow_mut() = edit;
+                    busy.set(false);
+                    panel.enable(true);
+                    pack.set_selection(index(&packs.borrow()));
+                    refresh();
+                    let text = match result {
+                        Ok(warnings) if warnings.is_empty() => {
+                            "Sound pack ready for preview.".to_string()
+                        }
+                        Ok(warnings) => warnings.join("\n"),
+                        Err(e) => format!("Could not load that pack: {e:#}."),
+                    };
+                    loading.set_label(&text);
+                    say(text);
+                    count
+                },
+            );
         });
     }
+    let levels = volumes.clone();
     {
-        let say = say.clone();
+        let draft = draft.clone();
         volume.on_selection_changed(move |_| {
             if let Some(v) = volume
                 .get_selection()
                 .and_then(|n| volumes.get(n as usize).copied())
-                && let Err(e) = sounds::set_volume(v)
             {
-                say(format!("Could not change the sounds volume: {e:#}."));
+                draft.borrow_mut().volume = v;
+                draft.borrow().preview(vec![Tone::Granted]);
             }
         });
     }
-    list.on_toggled(move |e| {
-        if let Some(n) = e.get_selection()
-            && let Some(tone) = Tone::ALL.get(n as usize).copied()
-        {
-            let on = list.is_checked(n);
-            if let Err(e) = sounds::set_on(tone, on) {
-                tracing::warn!("turning a sound on or off: {e:#}");
+    {
+        let draft = draft.clone();
+        list.on_toggled(move |e| {
+            if let Some(n) = e.get_selection()
+                && let Some(tone) = Tone::ALL.get(n as usize).copied()
+            {
+                draft.borrow_mut().set_on(tone, list.is_checked(n));
             }
-        }
-    });
+        });
+    }
+    let double = preview.clone();
     list.on_double_clicked(move |_| {
         if let Some(tone) = selected() {
-            sounds::preview(tone);
+            double(tone);
         }
     });
+    let enter = preview.clone();
     // Enter on the list plays the selected sound, as Play does, instead
     // of pressing the dialog's OK. The dialog sees keys before the list.
     paged.dialog.on_char_hook(move |event| {
@@ -2028,7 +2083,7 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
             && list.has_focus()
             && let Some(tone) = selected()
         {
-            sounds::preview(tone);
+            enter(tone);
             return;
         }
         event.skip(true);
@@ -2055,38 +2110,35 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
     sizer.add_sizer(&row2, 0, SizerFlag::All, gap / 2);
     paged.text(
         i,
-        "Space on a sound turns it on or off; Enter or Play plays it, even when off. Change gives it a WAV, OGG, FLAC or MP3 file of yours, up to three seconds; it goes into the pack in use, so the built-in sounds need a pack of your own first, which Change offers to create.",
+        "Apply or OK saves changes, including new files. Cancel discards previews. Space turns a sound on or off. Enter or Play plays it, even when off. Change gives it a WAV, OGG, FLAC or MP3 file of yours, up to three seconds; it goes into the pack in use, so the built-in sounds need a pack of your own first, which Change offers to create.",
     );
 
+    let play_one = preview.clone();
     play.on_click(move |_| {
         if let Some(tone) = selected() {
-            sounds::preview(tone);
+            play_one(tone);
         }
     });
-    play_all.on_click(move |_| sounds::preview_all());
+    let all = draft.clone();
+    play_all.on_click(move |_| all.borrow().preview(Tone::ALL.to_vec()));
 
-    // Makes a pack from the built-in sounds and uses it; its name, if made.
     let make_pack = {
-        let (say, refresh, packs) = (say.clone(), refresh, packs.clone());
+        let draft = draft.clone();
+        let (say, refresh, packs, index) =
+            (say.clone(), refresh.clone(), packs.clone(), index.clone());
         move |why: &str| -> Option<String> {
             let name = crate::ask_with(&frame, why, "New sound pack", "My sounds")
                 .filter(|n| !n.trim().is_empty())?;
             let name = name.trim().to_string();
-            if let Err(e) = sounds::write_default_pack(&name) {
-                say(format!("Could not create the sound pack: {e:#}."));
-                return None;
-            }
-            if let Err(e) = sounds::choose(Some(&name)) {
-                say(format!(
-                    "Created {name}, but it could not be loaded: {e:#}."
-                ));
+            if let Err(e) = draft.borrow_mut().create(name.clone()) {
+                say(format!("Could not start a new sound pack: {e:#}."));
                 return None;
             }
             if !packs.borrow().contains(&name) {
                 packs.borrow_mut().push(name.clone());
                 pack.append(&name);
             }
-            pack.set_selection(pack_at(&packs.borrow()));
+            pack.set_selection(index(&packs.borrow()));
             refresh();
             Some(name)
         }
@@ -2097,17 +2149,18 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
             if let Some(name) = make_pack(
                 "A name for the new sound pack. It starts as a copy of the built-in sounds, for you to change one by one.",
             ) {
-                say(format!("Created the sound pack {name}, and it is in use."));
+                say(format!("{name} will be created when you apply changes."));
             }
         });
     }
     {
-        let (say, refresh) = (say.clone(), refresh);
+        let (say, refresh) = (say.clone(), refresh.clone());
+        let draft = draft.clone();
         change.on_click(move |_| {
             let Some(tone) = selected() else {
                 return;
             };
-            if sounds::current().is_none()
+            let built_in=draft.borrow().selected().is_none(); if built_in
                 && make_pack(
                     "The built-in sounds cannot change, so your sound goes into a pack of your own: a copy of the built-in sounds. A name for it:",
                 )
@@ -2128,23 +2181,25 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
             let Some(path) = dialog.get_path() else {
                 return;
             };
-            match sounds::set_file(tone, std::path::Path::new(&path)) {
+            let result = draft.borrow_mut().change(tone, Some(path.into()));
+            match result {
                 Ok(()) => {
                     refresh();
-                    sounds::preview(tone);
-                    say(format!("{} plays your sound now.", tone.describe()));
+                    preview(tone);
+                    say(format!("{} will play your sound.", tone.describe()));
                 }
                 Err(e) => say(format!("Could not use it: {e:#}.")),
             }
         });
     }
     {
-        let (say, refresh) = (say.clone(), refresh);
+        let (say, refresh, draft) = (say.clone(), refresh.clone(), draft.clone());
         built_in.on_click(move |_| {
             let Some(tone) = selected() else {
                 return;
             };
-            match sounds::use_built_in(tone) {
+            let result = draft.borrow_mut().change(tone, None);
+            match result {
                 Ok(()) => {
                     refresh();
                     say(format!("{}: built in again.", tone.describe()));
@@ -2153,14 +2208,46 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) {
             }
         });
     }
+    let folder_say = say.clone();
     folder.on_click(move |_| {
         if let Some(dir) = sounds::sounds_dir() {
             let _ = hermod_core::links::create_private_dir(&dir);
             if !wxdragon::utils::launch_default_application(&dir.to_string_lossy()) {
-                say(format!("Sound packs are in {}.", dir.display()));
+                folder_say(format!("Sound packs are in {}.", dir.display()));
             }
         }
     });
+    Box::new(move || {
+        if busy.get() {
+            say("The sound pack is still loading. Wait for the preview or cancel.".into());
+            return false;
+        }
+        let result = draft.borrow_mut().apply();
+        if let Err(error) = result {
+            let current = sounds::Draft::default();
+            style.set_selection(
+                SoundStyle::ALL
+                    .iter()
+                    .position(|s| *s == current.style)
+                    .unwrap_or_default() as u32,
+            );
+            volume.set_selection(
+                levels
+                    .iter()
+                    .position(|v| *v == current.volume)
+                    .unwrap_or_default() as u32,
+            );
+            *draft.borrow_mut() = current;
+            pack.set_selection(index(&packs.borrow()));
+            refresh();
+            let message =
+                format!("Could not save all sound changes. Showing the sounds in use. {error:#}");
+            loading.set_label(&message);
+            say(message);
+            return false;
+        }
+        true
+    })
 }
 
 /// A group of controls with a name, which screen readers say on
@@ -2610,15 +2697,19 @@ impl App {
     /// switch if it has one, else the app's; never when muted.
     pub(crate) fn reads_aloud(&self, conversation: &Target) -> bool {
         let found = self
-            .items
+            .all_items
             .iter()
             .flatten()
             .find(|i| &i.target() == conversation);
-        let (muted, own) = match found {
-            Some(Item::Channel(c)) => (c.muted, c.read_aloud),
-            Some(Item::Contact(c)) => (c.muted, c.read_aloud),
-            None => (false, None),
-        };
-        !muted && own.unwrap_or(self.read_messages)
+        should_speak(found, self.read_messages)
     }
+}
+
+fn should_speak(found: Option<&Item>, default: bool) -> bool {
+    let (muted, own) = match found {
+        Some(Item::Channel(c)) => (c.muted, c.read_aloud),
+        Some(Item::Contact(c)) => (c.muted, c.read_aloud),
+        None => (false, None),
+    };
+    !muted && own.unwrap_or(default)
 }

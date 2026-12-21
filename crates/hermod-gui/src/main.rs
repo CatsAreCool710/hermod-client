@@ -931,7 +931,7 @@ impl App {
     /// it may delete anyone's message there for everyone.
     fn history_staff(&self) -> bool {
         matches!(&self.history_of, Some(Target::Channel(name))
-            if self.items.iter().flatten().any(|i| matches!(i, Item::Channel(c) if &c.name == name && c.level.is_some())))
+            if self.all_items.iter().flatten().any(|i| matches!(i, Item::Channel(c) if &c.name == name && c.level.is_some())))
     }
 
     fn selected_channel_level(&self) -> Option<Level> {
@@ -1125,7 +1125,7 @@ impl App {
     /// and the channels where people ask to join.
     fn fill_requests(&mut self) {
         let channels: Vec<ChannelInfo> = self
-            .items
+            .all_items
             .iter()
             .flatten()
             .filter_map(|i| match i {
@@ -2447,6 +2447,7 @@ impl App {
         self.last_unread = None;
         self.solo_on = None;
         self.show_talking();
+        self.all_items = Default::default();
         for (items, list) in self.items.iter_mut().zip(self.w.lists) {
             items.clear();
             list.clear();
@@ -3373,12 +3374,9 @@ fn action(app: &Shared, id: i32) {
                     .say("Only the server's staff can create channels like that here.");
                 return;
             }
-            let contacts: Vec<String> = app.borrow().items[CONTACTS]
+            let contacts: Vec<String> = app.borrow().all_items[CONTACTS]
                 .iter()
-                .filter_map(|i| match i {
-                    Item::Contact(c) if !is_echo(&c.name) => Some(c.name.clone()),
-                    _ => None,
-                })
+                .filter_map(invitable)
                 .collect();
             let server_talk = app.borrow().server_talk;
             if let Some(new) = new_channel::ask(
@@ -3687,7 +3685,7 @@ fn action(app: &Shared, id: i32) {
         ID_DISCONNECT_ALL => {
             let connected = app
                 .borrow()
-                .items
+                .all_items
                 .iter()
                 .flatten()
                 .filter(|i| matches!(i, Item::Channel(c) if !c.disconnected))
@@ -4194,6 +4192,13 @@ enum Show {
     Online,
 }
 
+fn invitable(item: &Item) -> Option<String> {
+    match item {
+        Item::Contact(c) if !is_echo(&c.name) => Some(c.name.clone()),
+        _ => None,
+    }
+}
+
 /// Whether a conversation counts as online for Show online only: a
 /// contact who is, or a channel with anyone else online in it.
 fn item_online(item: &Item) -> bool {
@@ -4358,14 +4363,20 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
     let person = |question: &str, title: &str| ask(frame, question, title);
     if id == ID_CH_NEWCOMERS {
         // Only what changed goes into the rules.
-        let now = app.borrow().items.iter().flatten().find_map(|i| match i {
-            Item::Channel(c)
-                if hermod_proto::channel_key(&c.name) == hermod_proto::channel_key(&channel) =>
-            {
-                Some((c.newcomer_history, c.guest_history))
-            }
-            _ => None,
-        });
+        let now = app
+            .borrow()
+            .all_items
+            .iter()
+            .flatten()
+            .find_map(|i| match i {
+                Item::Channel(c)
+                    if hermod_proto::channel_key(&c.name)
+                        == hermod_proto::channel_key(&channel) =>
+                {
+                    Some((c.newcomer_history, c.guest_history))
+                }
+                _ => None,
+            });
         let (was, guests) = now.unwrap_or_default();
         let was = was.unwrap_or(NewcomerHistory::None);
         if let Some((chosen, guest)) = newcomers::ask(frame, &channel, was, guests) {
@@ -4495,7 +4506,7 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             // Only the qualities the channel's server allows are offered.
             let most = app
                 .borrow()
-                .items
+                .all_items
                 .iter()
                 .flatten()
                 .find_map(|i| match i {
@@ -4576,7 +4587,7 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
         }
         ID_CH_OPEN_SERVERS => {
             // The server it is on, which its new address names.
-            let domain = app.borrow().items.iter().flatten().find_map(|i| match i {
+            let domain = app.borrow().all_items.iter().flatten().find_map(|i| match i {
                 Item::Channel(c)
                     if hermod_proto::channel_key(&c.name)
                         == hermod_proto::channel_key(&channel) =>

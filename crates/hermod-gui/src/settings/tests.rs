@@ -110,3 +110,98 @@ fn invalid_profile_prevents_retention_and_remote_updates_survive() {
     assert_eq!(keep(), Some(3));
     assert_eq!(keep(), None);
 }
+
+#[test]
+fn settings_sources_do_not_follow_a_visible_filter() {
+    let main = include_str!("../main.rs");
+    let invite = main
+        .split_once("let contacts: Vec<String> = app.borrow().")
+        .unwrap()
+        .1;
+    assert!(invite.starts_with("all_items[CONTACTS]"));
+    let spoken = include_str!("../settings.rs")
+        .split_once("fn reads_aloud(")
+        .unwrap()
+        .1;
+    assert!(
+        spoken
+            .split_once(".flatten()")
+            .unwrap()
+            .0
+            .contains(".all_items")
+    );
+    assert!(main.contains("self.all_items = Default::default();"));
+}
+
+#[test]
+fn settings_sources_scope_server_replies_to_each_opening() {
+    let source = include_str!("../account.rs");
+    assert!(!source.contains("static ABOUT_SERVER:"));
+    let dialog = source
+        .split_once("fn about_server_dialog(")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    assert!(dialog.contains("domain_of(") && dialog.contains("queries.close()"));
+}
+
+#[test]
+fn settings_sources_do_not_save_sounds_from_control_events() {
+    let gui = include_str!("../settings.rs")
+        .split_once("fn sounds_page(")
+        .unwrap()
+        .1;
+    let body = gui.split_once("\n}").unwrap().0;
+    for immediate in [
+        "sounds::set_on(",
+        "sounds::choose(",
+        "sounds::set_volume(",
+        "sound_styles::choose(",
+        "sounds::set_file(",
+        "sounds::write_default_pack(",
+    ] {
+        assert!(!body.contains(immediate), "{immediate} runs before Apply");
+    }
+}
+
+#[test]
+fn settings_sources_include_an_offline_contact_without_unread_items() {
+    let make = |name: &str, online| {
+        Item::Contact(hermod_proto::ContactInfo {
+            name: name.into(),
+            online,
+            read_aloud: Some(true),
+            ..Default::default()
+        })
+    };
+    let contacts = [make("Kim", true), make("Sam", false), make("echo", false)];
+    let target = contacts[1].target();
+    for show in [crate::Show::Online, crate::Show::Unread] {
+        let visible = contacts.iter().filter(|i| match show {
+            crate::Show::Online => crate::item_online(i),
+            crate::Show::Unread => i.name() == "Kim",
+            crate::Show::All => true,
+        });
+        assert!(!should_speak(
+            visible.clone().find(|i| i.target() == target),
+            false
+        ));
+        assert_eq!(
+            visible.filter_map(crate::invitable).collect::<Vec<_>>(),
+            ["Kim"]
+        );
+        assert!(should_speak(
+            contacts.iter().find(|i| i.target() == target),
+            false
+        ));
+        assert_eq!(
+            contacts
+                .iter()
+                .filter_map(crate::invitable)
+                .collect::<Vec<_>>(),
+            ["Kim", "Sam"]
+        );
+    }
+}

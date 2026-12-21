@@ -34,7 +34,7 @@ fn deliver(id: u64) {
 }
 
 #[derive(Default)]
-pub(super) struct Queries(RefCell<HashMap<usize, u64>>);
+pub(crate) struct Queries(RefCell<HashMap<usize, u64>>);
 
 impl Queries {
     fn register(&self, page: usize, finish: Finish) -> u64 {

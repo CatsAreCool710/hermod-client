@@ -747,6 +747,25 @@ pub fn get() -> AudioSettings {
     CURRENT.read().clone()
 }
 
+/// Commit a settings draft only after its file was saved. A failed save
+/// must leave both the running mixer and the visible checkboxes unchanged.
+pub(crate) fn save_sounds(change: impl FnOnce(&mut AudioSettings)) -> anyhow::Result<()> {
+    let mut now = CURRENT.write();
+    let mut next = now.clone();
+    change(&mut next);
+    next = next.checked();
+    if *now == next {
+        return Ok(());
+    }
+    if !IN_MEMORY.load(Ordering::Relaxed)
+        && let Some(dir) = crate::links::data_dir()
+    {
+        crate::links::write_private(&dir.join(FILE), &serde_json::to_string_pretty(&next)?)?;
+    }
+    *now = next;
+    Ok(())
+}
+
 /// Changes the choices and keeps them for next time.
 pub fn update(change: impl FnOnce(&mut AudioSettings)) -> anyhow::Result<()> {
     let saved = {
