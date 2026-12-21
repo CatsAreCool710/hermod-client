@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Show dialog feedback in Activity and password errors in the form. Moving focus no longer replays speech. File > Repeat last announcement repeats one announcement on request.
+
 - Keep filtered contacts available for invitations and read-aloud preferences. Scope server information to the open dialog and preview sounds without changing the saved pack or mixer until Apply or OK.
 
 - Group Account into nine tabs. Change and verify email on one page, view devices and scan settings in place, and cancel a pending web deletion. Validate Profile before applying other edits and preserve changes from other windows.

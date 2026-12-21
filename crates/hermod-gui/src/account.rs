@@ -6,9 +6,8 @@
 //!
 //! The dialogs are made like the rest of the app: each label just before
 //! its control, so screen readers pair them and Tab follows reading order.
-//! What a button does is said aloud, even with spoken announcements off,
-//! as it answers a key press. The checks behind them are small functions
-//! with tests at the end.
+//! Dialog feedback goes to Activity and follows the speech preference.
+//! The checks behind the forms have tests at the end.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -47,9 +46,7 @@ pub(crate) fn pasted_link(text: &str) -> bool {
     links::parse_link(text).is_some() || links::holds_secret_link(text)
 }
 
-/// Says `text` in answer to what the user just did, even with spoken
-/// announcements off; `moved` when the focus was just moved, so the screen
-/// reader announcing it does not cut it off.
+/// Put a dialog response in Activity, and speak it once if enabled.
 pub(crate) fn tell(app: &Shared, text: impl Into<String>, moved: bool) {
     let text = text.into();
     with_app(app, move |a| a.answer(&text, moved));
@@ -759,7 +756,6 @@ pub(crate) fn browser_login(app: &Shared) {
         if !hermod_core::commands::is_address(address.trim()) {
             a.w.username.set_focus();
             a.status_line("Type your full address first, such as name@example.org, then choose Log in with your browser.");
-            a.speech.focus_moved();
             return;
         }
     }
@@ -1750,7 +1746,7 @@ fn backup_codes_dialog(app: &Shared, codes: &[String]) {
 // ---------------------------------------------------------------------
 // Changing the password.
 
-/// File, Account, Security, Change password: the current one and the new
+/// File, Account, Sign-in and security, Change password: the current one and the new
 /// one twice, unseen.
 /// The server answers with a new login for this device, or says why not.
 pub(crate) fn change_password_dialog(app: &Shared) {
@@ -1782,43 +1778,44 @@ pub(crate) fn change_password_dialog(app: &Shared) {
         "Confirm new pass&word",
         TextCtrlStyle::Password,
     );
+    let error = text(&dialog, &sizer, "");
     let row = button_row(&dialog, &sizer);
     let ok = button(&dialog, &row, "C&hange password");
     ok.set_default();
     cancel_button(&dialog, &row, "Cancel");
     finish(&dialog, sizer);
-    {
-        let app = app.clone();
-        ok.on_click(move |_| {
-            if current.get_value().is_empty() {
-                current.set_focus();
-                tell(&app, "Type your current password.", true);
-                return;
+    ok.on_click(move |_| {
+        let fields = [
+            (current, "Current password"),
+            (new, "New password"),
+            (again, "Confirm new password"),
+        ];
+        let (which, why) = if current.get_value().is_empty() {
+            (0, "Type your current password.")
+        } else if let Some((repeat, why)) =
+            new_password_problem(&new.get_value(), &again.get_value())
+        {
+            if repeat {
+                again.change_value("");
             }
-            if let Some((in_again, why)) =
-                new_password_problem(&new.get_value(), &again.get_value())
-            {
-                if in_again {
-                    again.change_value("");
-                    again.set_focus();
-                } else {
-                    new.set_focus();
-                }
-                tell(&app, why, true);
-                return;
-            }
-            if new.get_value() == current.get_value() {
-                new.set_focus();
-                tell(
-                    &app,
-                    "The new password is the same as the current one.",
-                    true,
-                );
-                return;
-            }
+            (if repeat { 2 } else { 1 }, why)
+        } else if new.get_value() == current.get_value() {
+            (1, "The new password is the same as the current one.")
+        } else {
             dialog.end_modal(ID_OK);
-        });
-    }
+            return;
+        };
+        for (control, name) in fields {
+            control.set_name(name);
+        }
+        let (control, name) = fields[which];
+        error.set_label(why);
+        error.wrap(dialog.from_dip_int(TEXT_WIDTH));
+        control.set_name(&format!("{name}. {why}"));
+        dialog.layout();
+        dialog.fit();
+        control.set_focus();
+    });
     current.set_focus();
     let ok = dialog.show_modal() == ID_OK;
     let (old, new) = (current.get_value(), new.get_value());

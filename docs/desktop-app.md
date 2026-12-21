@@ -797,6 +797,9 @@ Every shortcut works from anywhere in the main window. **Help** >
   [the Account dialog](#the-account-dialog).
 - **Settings...** (Ctrl+,): what this computer does. See [the Settings
   dialog](#the-settings-dialog).
+- **Repeat last announcement** speaks the latest announcement on request.
+  Moving focus never repeats earlier speech. Dialog feedback also appears
+  in Activity. A password error stays in the form with the field to fix.
 - **Speak announcements** (Ctrl+Shift+S): whether announcements are
   spoken, through your screen reader on Windows and through Speech
   Dispatcher on Linux. On to start with when a screen reader is running.

@@ -4,8 +4,6 @@
 //! announcements; without VoiceOver the system voice does, only if the
 //! person turned that on.
 
-use std::time::{Duration, Instant};
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use tts::{Tts, UtteranceId};
@@ -61,14 +59,10 @@ pub struct Speech {
     pub enabled: bool,
     /// On macOS, with VoiceOver off: speak with the system voice.
     pub system_voice: bool,
-    /// What was said lately, to say again if the focus moves over it.
-    recent: Vec<(Instant, String)>,
+    /// Only a deliberately repeated announcement needs to survive its delivery.
+    /// Reading a message aloud never puts its contents here.
+    recent: Option<String>,
 }
-
-/// How far back [`Speech::focus_moved`] looks.
-const RECENT: Duration = Duration::from_secs(3);
-/// How long to wait for the screen reader to announce the new focus.
-const SETTLE: Duration = Duration::from_millis(600);
 
 impl Speech {
     pub fn new(enabled: bool) -> Self {
@@ -78,7 +72,7 @@ impl Speech {
             tts,
             enabled,
             system_voice: false,
-            recent: Vec::new(),
+            recent: None,
         }
     }
 
@@ -100,7 +94,22 @@ impl Speech {
     /// Queues `text` after anything already being said, so it does not cut
     /// off the screen reader reading the list.
     pub fn say(&mut self, text: &str) {
+        if self.enabled {
+            self.recent = Some(crate::keys::text(text).into_owned());
+        }
         self.queue(text);
+    }
+
+    pub fn clear(&mut self) {
+        self.recent = None;
+    }
+
+    pub fn repeat(&mut self) {
+        let text = self
+            .recent
+            .as_deref()
+            .unwrap_or("No previous announcement.");
+        speak(&mut self.tts, self.system_voice, text);
     }
 
     pub fn read_aloud(&mut self, text: &str, done: impl FnOnce() + Send + 'static) {
@@ -116,30 +125,8 @@ impl Speech {
         }
         let text = crate::keys::text(text);
         let text: &str = &text;
-        self.recent.push((Instant::now(), text.to_string()));
-        speak(&mut self.tts, self.system_voice, text)
-    }
 
-    /// The app moved the focus, and the screen reader announcing it cuts
-    /// off what was being said: once it has, say the last few messages
-    /// again, so none is lost.
-    pub fn focus_moved(&mut self) {
-        self.recent.retain(|(at, _)| at.elapsed() < RECENT);
-        if !self.enabled || self.recent.is_empty() {
-            return;
-        }
-        let texts: Vec<String> = self.recent.drain(..).map(|(_, t)| t).collect();
-        let system_voice = self.system_voice;
-        std::thread::spawn(move || {
-            std::thread::sleep(SETTLE);
-            wxdragon::app::call_after(Box::new(move || {
-                let mut tts = Tts::default().ok();
-                for text in &texts {
-                    speak(&mut tts, system_voice, text);
-                }
-            }));
-            wxdragon::app::wake_up_idle();
-        });
+        speak(&mut self.tts, self.system_voice, text)
     }
 }
 
@@ -189,16 +176,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn feedback_retains_one_announcement_and_no_message() {
+        let mut speech = Speech {
+            tts: None,
+            pending: None,
+            enabled: true,
+            system_voice: false,
+            recent: None,
+        };
+        for i in 0..1024 {
+            speech.say(&format!("Update {i}"));
+        }
+        speech.read_aloud("Hello", || panic!("no reader"));
+        assert_eq!(speech.recent.as_deref(), Some("Update 1023"));
+        speech.clear();
+        assert!(speech.recent.is_none());
+    }
+
+    #[test]
     fn read_aloud_needs_completion_of_that_line() {
         let mut silent = Speech {
             tts: None,
             pending: Some(Arc::new(Receipts::default())),
             enabled: false,
             system_voice: false,
-            recent: Vec::new(),
+            recent: None,
         };
         silent.read_aloud("hello", || panic!("disabled speech marked an item read"));
-        assert!(silent.recent.is_empty());
+        assert!(silent.recent.is_none());
         assert!(
             silent
                 .pending

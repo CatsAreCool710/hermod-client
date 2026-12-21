@@ -205,3 +205,33 @@ fn settings_sources_include_an_offline_contact_without_unread_items() {
         );
     }
 }
+
+#[test]
+fn feedback_survives_with_speech_off_without_a_focus_replay() {
+    let main = include_str!("../main.rs");
+    let answer = main
+        .split_once("fn answer(")
+        .unwrap()
+        .1
+        .split_once("\n    }")
+        .unwrap()
+        .0;
+    assert!(answer.contains("self.say("));
+    assert!(!answer.contains("enabled = true"));
+    assert!(!include_str!("../speech.rs").contains("focus_moved"));
+    assert!(main.contains("Repeat last announcement"));
+}
+
+#[test]
+fn feedback_is_attached_to_the_password_field() {
+    let change = include_str!("../account.rs")
+        .split_once("fn change_password_dialog(")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    assert!(change.contains("set_name("));
+    assert!(change.contains("set_label("));
+    assert!(!change.contains("tell(&app"));
+}

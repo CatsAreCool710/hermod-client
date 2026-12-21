@@ -56,15 +56,14 @@ pub fn voiceover_running() -> bool {
     NSWorkspace::sharedWorkspace().isVoiceOverEnabled()
 }
 
-/// Has VoiceOver say `text`, at high priority, so it is not dropped for
-/// what it reads next. False if this is not the main thread.
+/// Queue routine announcements at normal priority so navigation can finish.
 pub fn announce(text: &str) -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
     let app = NSApplication::sharedApplication(mtm);
     let message = NSString::from_str(text);
-    let priority = NSNumber::new_isize(NSAccessibilityPriorityLevel::High.0);
+    let priority = NSNumber::new_isize(NSAccessibilityPriorityLevel::Medium.0);
     // SAFETY: AppKit's constant strings, there for the app's lifetime.
     let (key_text, key_priority, notification) = unsafe {
         (

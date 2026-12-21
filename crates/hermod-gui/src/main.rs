@@ -75,6 +75,7 @@ const ID_LOG_OUT: i32 = 1008;
 const ID_QUIT: i32 = 1009;
 #[cfg(target_os = "macos")]
 const ID_QUIT: i32 = 5006; // wxID_EXIT
+const ID_REPEAT: i32 = 1399;
 const ID_SPEAK: i32 = 1010;
 const ID_KEYS: i32 = 1011;
 const ID_CLEAR: i32 = 1012;
@@ -784,18 +785,9 @@ impl App {
         self.speech.say(&text);
     }
 
-    /// Says `text` in answer to a key press or button in a dialog, even
-    /// with spoken announcements off, as the talk key dialog does. `moved`
-    /// when the focus was just moved: the screen reader announcing it cuts
-    /// the text off, so it is said again after.
-    fn answer(&mut self, text: &str, moved: bool) {
-        let on = self.speech.enabled;
-        self.speech.enabled = true;
-        self.speech.say(text);
-        if moved {
-            self.speech.focus_moved();
-        }
-        self.speech.enabled = on;
+    /// Dialog feedback stays in Activity even with announcements off.
+    fn answer(&mut self, text: &str, _moved: bool) {
+        self.say(text);
     }
 
     /// Builds the menu bar for what this account may do now.
@@ -1118,7 +1110,6 @@ impl App {
             Pane::List => self.w.lists[self.section.index()].set_focus(),
             Pane::Conversation => self.w.history.set_focus(),
         }
-        self.speech.focus_moved();
     }
 
     /// The Requests section's rows: contact requests, channel invites,
@@ -1974,7 +1965,6 @@ impl App {
                 if let Some(link) = self.pending_link.take() {
                     self.send(Command::AskJoinLink(link));
                 }
-                self.speech.focus_moved();
             }
             // A saved login that no longer works is forgotten by the
             // tokens, after a lost connection too; one turned down for now
@@ -2403,9 +2393,6 @@ impl App {
                 }
                 self.status_line(&reason);
                 self.w.password.set_focus();
-                // The screen reader announcing the password field cuts off
-                // why the session ended; say it again after.
-                self.speech.focus_moved();
             }
         }
         None
@@ -2413,6 +2400,7 @@ impl App {
 
     /// Ends the session, if there is one, and goes back to the login page.
     fn reset_session(&mut self) {
+        self.speech.clear();
         settings::end_account();
         self.give_back_browser_login();
         self.engine = None;
@@ -2745,7 +2733,6 @@ impl App {
             list.set_selection(i as u32, true);
             self.selection_changed();
             list.set_focus();
-            self.speech.focus_moved();
         } else {
             self.say("Echo, the test contact, is not in your contacts. Adding a contact named echo brings it back.");
         }
@@ -3850,6 +3837,7 @@ Your other devices are unlinked, your contacts see that your keys changed, and y
                 .borrow_mut()
                 .say("There is no log folder on this computer."),
         },
+        ID_REPEAT => app.borrow_mut().speech.repeat(),
         ID_SPEAK => {
             let mut a = app.borrow_mut();
             let on = !a.speech.enabled;
@@ -5836,6 +5824,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "Spea&k announcements through the screen reader\tCtrl+Shift+S",
             "Also in Settings, Speech: speak events through the screen reader",
         )
+        .append_item(ID_REPEAT, "Repeat last announcement", "Say the last announcement again")
         .append_separator()
         .append_item(
             ID_PASTE_LINK,
