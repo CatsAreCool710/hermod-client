@@ -86,6 +86,22 @@ pub(super) struct Replay {
     asked: Option<Instant>,
 }
 
+impl Replay {
+    // Taking over an ahead download preserves the transfer but
+    // relinquishes the previous recording's speaker stream now.
+    fn install(slot: &mut Option<Self>, next: Self, speaker: &mut impl Speaker) -> Option<Self> {
+        let previous = Self::end(slot, speaker);
+        *slot = Some(next);
+        previous
+    }
+
+    fn end(slot: &mut Option<Self>, speaker: &mut impl Speaker) -> Option<Self> {
+        let old = slot.take().filter(|r| r.started)?;
+        speaker.voice_ended(REPLAY_STREAM);
+        Some(old)
+    }
+}
+
 /// What plays when a stored turn is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Then {
@@ -2091,20 +2107,27 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         } else {
             Duration::ZERO
         };
-        self.replay = Some(Replay {
-            room: id,
-            item: item.id,
-            at: item.at,
-            frames: frames.unwrap_or_default().into(),
-            codec: self.history.codec(item.id),
-            speed: 100,
-            pushed: 0,
-            next: asked.unwrap_or_else(Instant::now) + wait + LEAD,
-            started: false,
-            announcement: format!("{who}, {}, {}.", ago(item.at), seconds(millis)),
-            then,
-            asked,
-        });
+        let previous = Replay::install(
+            &mut self.replay,
+            Replay {
+                room: id,
+                item: item.id,
+                at: item.at,
+                frames: frames.unwrap_or_default().into(),
+                codec: self.history.codec(item.id),
+                speed: 100,
+                pushed: 0,
+                next: asked.unwrap_or_else(Instant::now) + wait + LEAD,
+                started: false,
+                announcement: format!("{who}, {}, {}.", ago(item.at), seconds(millis)),
+                then,
+                asked,
+            },
+            self.speaker,
+        );
+        if let Some(old) = previous {
+            self.replay_stopped(old);
+        }
         out
     }
 
@@ -2204,28 +2227,29 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     pub(super) fn stop_replay(&mut self) {
-        if let Some(r) = self.replay.take()
-            && r.started
-        {
-            self.speaker.voice_ended(REPLAY_STREAM);
-            // Stopped within its last second: heard.
-            let left: Duration = r
-                .frames
-                .iter()
-                .map(|f| crate::audio::packet_duration(r.codec, f))
-                .sum();
-            if left <= HEARD_WITHIN {
-                let _ = self.history.set_heard(r.item, true);
-                self.heard_here(&r.room, r.item);
-                if let Ok(Some(item)) = self.history.item(r.item) {
-                    self.item_changed(&r.room, item, false);
-                }
-                self.missed_changed();
-            }
+        if let Some(r) = Replay::end(&mut self.replay, self.speaker) {
+            self.replay_stopped(r);
         }
         self.ahead_interrupted();
         self.downloading = None;
         self.downloaded.clear();
+    }
+
+    fn replay_stopped(&mut self, r: Replay) {
+        // Stopped within its last second: heard.
+        let left: Duration = r
+            .frames
+            .iter()
+            .map(|f| crate::audio::packet_duration(r.codec, f))
+            .sum();
+        if left <= HEARD_WITHIN {
+            let _ = self.history.set_heard(r.item, true);
+            self.heard_here(&r.room, r.item);
+            if let Ok(Some(item)) = self.history.item(r.item) {
+                self.item_changed(&r.room, item, false);
+            }
+            self.missed_changed();
+        }
     }
 
     /// The voice message that plays, or is being downloaded to play,
@@ -2515,6 +2539,44 @@ mod tests {
         assert_eq!(waiting.0[0].room, "third");
         waiting.forget("third");
         assert!(waiting.0.is_empty());
+    }
+
+    #[test]
+    fn stop_during_a_replacement_download_ends_the_first_stream_once() {
+        use crate::audio::Codec;
+        #[derive(Default)]
+        struct Output(Vec<(u32, bool)>);
+        impl Speaker for Output {
+            fn voice_started(&mut self, stream: u32, _: Codec) {
+                self.0.push((stream, true));
+            }
+            fn voice_ended(&mut self, stream: u32) {
+                self.0.push((stream, false));
+            }
+            fn voice_frame(&mut self, _: u32, _: u32, _: &[u8]) {}
+            fn tone(&mut self, _: Tone) {}
+        }
+        let replay = |item, started: bool| Replay {
+            room: "Lobby".into(),
+            item,
+            at: 1,
+            frames: VecDeque::new(),
+            codec: Codec::Opus,
+            speed: 100,
+            pushed: 0,
+            next: Instant::now(),
+            started,
+            announcement: String::new(),
+            then: Then::Stop,
+            asked: (!started).then(Instant::now),
+        };
+        let mut output = Output::default();
+        let mut slot = Some(replay(1, true));
+        output.voice_started(REPLAY_STREAM, Codec::Opus);
+        Replay::install(&mut slot, replay(2, false), &mut output);
+        assert!(slot.as_ref().unwrap().asked.is_some());
+        assert!(Replay::end(&mut slot, &mut output).is_none());
+        assert_eq!(output.0, [(REPLAY_STREAM, true), (REPLAY_STREAM, false)]);
     }
 
     #[test]

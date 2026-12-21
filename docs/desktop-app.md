@@ -663,7 +663,8 @@ missed.
   time, the one that arrived first plays first. Live talking
   comes first: playing pauses for it.
 - **Talk** > **Play again** (Ctrl+Shift+P) plays the last one again.
-- **Talk** > **Stop playing** (Ctrl+Shift+X) stops.
+- **Talk** > **Stop playing** (Ctrl+Shift+X) stops. Choosing another
+  recording ends the first immediately, even while the next downloads.
 - With **Account** > **Listening** > **Play missed voice messages from
   contacts when you come back** on, the voice messages from contacts that
   you missed play by themselves when Hermod connects, oldest first. It is
