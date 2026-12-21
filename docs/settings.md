@@ -558,13 +558,13 @@ server takes voice up to low quality." The server cannot hear what you
 say, so it holds each talker to the amount of data and the number of
 packets its limits allow, and drops what is over.
 
-A voice waits a moment before it plays, to ride out packets that come
-unevenly. The app measures how unevenly they come and waits that long
-and a little more: 20 milliseconds on a steady connection, and up to 0.8
-seconds on one that needs it. When a voice runs dry, the wait grows; it
-comes back down while voice plays smoothly. When more of a voice is
-waiting than needed, as at the start of talking, the app shortens the
-pauses in it until it has caught up. There is no setting for this.
+Each live turn starts with a short wait for the speakers, usually
+20 milliseconds on a steady connection. If packets arrive unevenly or
+the voice runs dry, the wait can grow to 0.8 seconds. It comes back
+down as that voice plays smoothly. Other voices and later turns keep
+their own timing, even in the same conversation. When more of a live
+voice is waiting than needed, the app shortens pauses to catch up.
+There is no setting for this.
 
 Recorded voice messages keep quiet speech and pauses at your chosen
 playback speed. If the speakers fall behind, playback waits for them.

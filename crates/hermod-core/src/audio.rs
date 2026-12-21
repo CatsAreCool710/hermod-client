@@ -188,7 +188,7 @@ const MAX_PACKET_SAMPLES: usize = (SAMPLE_RATE / 1000 * 120) as usize;
 
 /// How much of a voice is kept waiting to play, to ride out the
 /// network's unevenness: the least and the most. Between them it follows
-/// how unevenly sound has been arriving ([`Playout::margin`]).
+/// how unevenly sound has been arriving ([`Arrival::margin`]).
 const LEAST_MARGIN_MS: usize = 20;
 const MOST_MARGIN_MS: usize = 800;
 /// Kept waiting on top of what the unevenness asks for.
@@ -2497,6 +2497,9 @@ enum VoiceSource {
 /// How a voice's sound has been arriving.
 #[derive(Default)]
 struct Arrival {
+    /// How unevenly this turn has been arriving, in samples: how much later
+    /// than the earliest a piece is expected to come.
+    spread: f32,
     /// When its first piece came.
     first: Option<std::time::Instant>,
     /// Samples that have come.
@@ -2513,14 +2516,21 @@ struct Arrival {
     pause: usize,
 }
 
+impl Arrival {
+    /// How much of a voice is kept waiting when its next piece is due,
+    /// in samples: what the device takes at once, and how much later
+    /// than expected a piece may come, with a little over.
+    fn margin(&self, block: usize, ms: usize) -> usize {
+        (block + ms * SAFETY_MS + (self.spread * 1.25) as usize)
+            .clamp(ms * LEAST_MARGIN_MS, ms * MOST_MARGIN_MS)
+    }
+}
+
 #[derive(Default)]
 struct Playout {
     /// Incoming turns by stream id. Several can play at once (a channel and
     /// a contact talking together); they are mixed.
     voices: HashMap<u32, VoiceStream>,
-    /// How unevenly sound has been arriving, in samples: how much later
-    /// than the earliest a piece is expected to come.
-    spread: f32,
     /// Samples the device has asked for since its last buffer ended, and
     /// the most it lately asked for in one buffer.
     asked: usize,
@@ -2550,17 +2560,8 @@ impl Playout {
         }
     }
 
-    /// How much of a voice is kept waiting when its next piece is due,
-    /// in samples: what the device takes at once, and how much later
-    /// than expected a piece may come, with a little over.
-    fn margin(&self) -> usize {
-        let ms = self.per_ms;
-        (self.block + ms * SAFETY_MS + (self.spread * 1.25) as usize)
-            .clamp(ms * LEAST_MARGIN_MS, ms * MOST_MARGIN_MS)
-    }
-
     /// Sound of a voice arrived at `now`. How late it is against the
-    /// voice's earlier pieces is measured, for [`Playout::margin`]; and
+    /// voice's earlier pieces is measured, for [`Arrival::margin`]; and
     /// when more of the voice waits than the margin, as after the start
     /// of a talk, whose first sound waited for the floor, its pauses
     /// are shortened until no more does.
@@ -2568,7 +2569,7 @@ impl Playout {
         if samples.is_empty() {
             return;
         }
-        let (margin, per_ms) = (self.margin(), self.per_ms.max(1));
+        let per_ms = self.per_ms.max(1);
         let rate = (per_ms * 1000) as f64;
         let Some(v) = self.voices.get_mut(&stream) else {
             return;
@@ -2583,6 +2584,7 @@ impl Playout {
             }
             VoiceSource::Live(a) => a,
         };
+        let margin = a.margin(self.block, per_ms);
         let first = *a.first.get_or_insert(now);
         let begun = a.media > 0;
         // A turn may play out before its end signal arrives. Only more
@@ -2590,7 +2592,7 @@ impl Playout {
         // playback resumes, without penalizing the next talker for a
         // clean finish. Initial buffering already holds the first piece.
         if begun && v.buffering && v.samples.is_empty() && !v.ended {
-            self.spread = (self.spread * 1.5)
+            a.spread = (a.spread * 1.5)
                 .max((per_ms * DRY_MS) as f32)
                 .min((per_ms * MOST_MARGIN_MS) as f32);
         }
@@ -2609,7 +2611,7 @@ impl Playout {
         // or sound was lost for that long. It makes no voice wait, and
         // the voice is measured afresh from here. Counted as
         // unevenness, one packet sent 14 seconds after another would
-        // make every voice on this device wait the longest there is,
+        // make this voice wait the longest there is,
         // for minutes.
         let most = (per_ms * MOST_MARGIN_MS) as f32;
         let mut behind = (late - a.earliest) as f32;
@@ -2617,11 +2619,11 @@ impl Playout {
             a.earliest = late;
             behind = 0.0;
         }
-        self.spread *= 0.5f32.powf(seconds as f32 / SPREAD_HALVES_S);
-        if behind > self.spread {
-            self.spread += (behind - self.spread) * SPREAD_RISE;
+        a.spread *= 0.5f32.powf(seconds as f32 / SPREAD_HALVES_S);
+        if behind > a.spread {
+            a.spread += (behind - a.spread) * SPREAD_RISE;
         }
-        self.spread = self.spread.min(most);
+        a.spread = a.spread.min(most);
         // How much more waits than needs to: known only while it plays.
         let mut over = match v.buffering {
             true => 0,
@@ -2652,7 +2654,6 @@ impl Playout {
     /// Next output sample: tones plus every playing voice.
     fn next_sample(&mut self) -> f32 {
         let mut voices = 0.0;
-        let margin = self.margin();
         self.asked += 1;
         for v in self.voices.values_mut() {
             // A voice begins once its sound has waited for the margin:
@@ -2663,6 +2664,7 @@ impl Playout {
             if v.buffering
                 && let VoiceSource::Live(a) = &v.source
             {
+                let margin = a.margin(self.block, self.per_ms);
                 v.waited += usize::from(!v.samples.is_empty());
                 if v.waited > margin || v.samples.len() >= a.piece + margin || v.ended {
                     v.buffering = false;
@@ -2993,7 +2995,12 @@ impl Pull {
                 let VoiceSource::Live(a) = &v.source else {
                     return None;
                 };
-                Some((a.first?, v.samples.len(), v.buffering, p.margin()))
+                Some((
+                    a.first?,
+                    v.samples.len(),
+                    v.buffering,
+                    a.margin(p.block, p.per_ms),
+                ))
             });
         for sample in out.iter_mut() {
             *sample = p.next_sample().clamp(-1.0, 1.0);
@@ -4668,6 +4675,13 @@ mod tests {
 
     /// A playout at 1,000 samples a second, a sample a millisecond, with
     /// voice 1 started, and the time its first piece comes.
+    fn live_margin(p: &Playout, stream: u32) -> usize {
+        let VoiceSource::Live(a) = &p.voices[&stream].source else {
+            panic!("expected a live turn");
+        };
+        a.margin(p.block, p.per_ms)
+    }
+
     fn playout() -> (Playout, std::time::Instant) {
         let mut p = Playout::new(1000);
         p.voices.insert(
@@ -4712,7 +4726,7 @@ mod tests {
     #[test]
     fn a_voice_plays_once_a_little_more_than_one_piece_of_it_waits() {
         let (mut p, start) = playout();
-        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+        assert_eq!(live_margin(&p, 1), LEAST_MARGIN_MS);
         p.push(1, &[0.5; 20], start);
         // One piece alone: the next would come just as it ran out.
         assert_eq!(p.next_sample(), 0.0);
@@ -4774,10 +4788,86 @@ mod tests {
             for _ in 0..3 {
                 p.push(2, &[0.5; 10], start + ms(40));
             }
-            assert_eq!(p.margin(), LEAST_MARGIN_MS, "{end}");
+            assert_eq!(live_margin(&p, 2), LEAST_MARGIN_MS, "{end}");
             p.next_sample();
             assert_eq!(p.voices[&2].samples.len(), 29, "{end}");
         }
+    }
+
+    // One sample per ms and 10 ms hardware pulls. A persistent 300 ms
+    // arrival shift makes the first turn need a large jitter allowance.
+    fn delayed_turn() -> (Playback, Pull, Instant) {
+        let (device, pull) = Playback::pulled(1000);
+        let start = Instant::now();
+        device.voice_started(1);
+        {
+            let mut p = device.shared.lock();
+            for n in 0..50 {
+                let late = if n < 3 { 0 } else { 300 };
+                p.push(1, &[0.2; 20], start + ms(n * 20 + late));
+            }
+        }
+        let first = pull.fill_measured(&mut [0.0; 10]).unwrap();
+        assert!(first.margin > 300);
+        (device, pull, start + ms(1300))
+    }
+
+    fn steady_turn_starts_on_time(device: &Playback, stream: u32, start: Instant) {
+        device.voice_started(stream);
+        let mut p = device.shared.lock();
+        p.push(stream, &[0.4; 20], start);
+        for _ in 0..LEAST_MARGIN_MS {
+            p.next_sample();
+        }
+        assert_eq!(p.voices[&stream].samples.len(), 20);
+        p.push(stream, &[0.4; 20], start + ms(20));
+        p.next_sample();
+        assert_eq!(
+            p.voices[&stream].samples.len(),
+            39,
+            "steady speaker waited for another turn"
+        );
+    }
+
+    #[test]
+    fn replay_lookahead_and_pauses_do_not_train_a_live_turn() {
+        let (device, _, now) = delayed_turn();
+        device.start_voice(2, VoiceSource::Replay { submitted: 0 });
+        let mut p = device.shared.lock();
+        let before = live_margin(&p, 1);
+        p.push(2, &[0.25; 300], now);
+        p.push(2, &[0.01; 300], now + ms(600));
+        assert_eq!(live_margin(&p, 1), before);
+        assert_eq!(p.voices[&2].samples.len(), 600);
+    }
+
+    #[test]
+    fn concurrent_live_voices_keep_independent_margins() {
+        let (device, pull, now) = delayed_turn();
+        steady_turn_starts_on_time(&device, 2, now);
+        device.voice_cut(2);
+        let remaining = pull.fill_measured(&mut [0.0; 10]).unwrap();
+        assert!(
+            remaining.margin > 300,
+            "the late speaker still needs protection"
+        );
+    }
+
+    #[test]
+    fn a_new_turn_starts_fresh_even_if_the_stream_number_is_reused() {
+        let (device, _, now) = delayed_turn();
+        device.voice_cut(1);
+        steady_turn_starts_on_time(&device, 1, now);
+    }
+
+    #[test]
+    fn a_steady_turn_after_idle_does_not_inherit_jitter() {
+        let (device, pull, now) = delayed_turn();
+        device.voice_cut(1);
+        for _ in 0..10_000 {
+            pull.fill(&mut [0.0; 10]);
+        }
+        steady_turn_starts_on_time(&device, 2, now + ms(100_000));
     }
 
     #[test]
@@ -4794,7 +4884,7 @@ mod tests {
         // More audio on this same turn confirms the gap. The first
         // returning piece already gets the longer wait.
         p.push(1, &[0.5; 20], start + ms(40));
-        let after = p.margin();
+        let after = live_margin(&p, 1);
         assert!(after > LEAST_MARGIN_MS, "{after}");
         for _ in 0..=LEAST_MARGIN_MS {
             assert_eq!(p.next_sample(), 0.0);
@@ -4807,7 +4897,7 @@ mod tests {
                 p.next_sample();
             }
         }
-        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+        assert_eq!(live_margin(&p, 1), LEAST_MARGIN_MS);
     }
 
     #[test]
@@ -4818,21 +4908,21 @@ mod tests {
             let late = if n == 25 { 300 } else { 0 };
             p.push(1, &[0.5; 20], start + ms(20 * n + late));
         }
-        let once = p.margin();
+        let once = live_margin(&p, 1);
         assert!(once < 150, "{once}");
         // Every fifth piece 100 ms late: the wait covers it.
         for n in 50..150u64 {
             let late = if n % 5 == 0 { 100 } else { 0 };
             p.push(1, &[0.5; 20], start + ms(20 * n + late));
         }
-        let often = p.margin();
+        let often = live_margin(&p, 1);
         assert!((100..=160).contains(&often), "{often}");
         // What a device takes at once waits too.
         for _ in 0..40 {
             p.next_sample();
         }
         p.drop_finished();
-        assert!(p.margin() >= often + 40);
+        assert!(live_margin(&p, 1) >= often + 40);
     }
 
     #[test]
@@ -4844,16 +4934,16 @@ mod tests {
         for n in 0..50u64 {
             p.push(1, &[0.5; 20], start + ms(14_000 + 20 * n));
         }
-        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+        assert_eq!(live_margin(&p, 1), LEAST_MARGIN_MS);
         // A piece 300 ms late after the break still counts, as before.
         p.push(1, &[0.5; 20], start + ms(14_000 + 20 * 50 + 300));
-        let late = p.margin();
+        let late = live_margin(&p, 1);
         assert!((LEAST_MARGIN_MS + 50..150).contains(&late), "{late}");
         // Breaks again and again do not add up.
         for n in 1..20u64 {
             p.push(1, &[0.5; 20], start + ms(20_000 + 2_000 * n));
         }
-        assert!(p.margin() <= late, "{}", p.margin());
+        assert!(live_margin(&p, 1) <= late, "{}", live_margin(&p, 1));
     }
 
     #[test]
@@ -4866,7 +4956,7 @@ mod tests {
         for n in 1..100 {
             p.push(1, &[0.5; 20], start + ms(20 * n));
         }
-        assert_eq!(p.margin(), LEAST_MARGIN_MS);
+        assert_eq!(live_margin(&p, 1), LEAST_MARGIN_MS);
     }
 
     #[test]

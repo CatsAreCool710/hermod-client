@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Measure network timing separately for each live turn. A delayed voice no longer makes other speakers or later turns wait longer.
+
 - Keep quiet passages in recorded voice messages and wait for the speakers to finish. Stopping cuts queued audio immediately. The last-second rule counts only what played.
 
 - Keep voice and Echo working when a microphone clock differs from the system clock or wraps during a turn. Check Android timestamps against the input queue. Explain an empty recording.
