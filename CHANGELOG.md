@@ -50,7 +50,7 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 - Keep the report draft when its retention periods change during review, so a closed dialog does not lose the reporter's selections.
 
-- Restore double-tap to lock the push-to-talk key when the first tap ends before permission arrives. Cancel the first request immediately and announce the lock only after a fresh grant.
+- Make double-tap locking optional in hold mode. Set the desktop slider or `talk-lock-ms` from 0 (off, the default) to 1,000 milliseconds between presses. Only a granted turn can lock. Releasing before permission cancels the request on desktop, in the terminal and on Android.
 
 - Use the shared freeze rule for protocol version changes.
 

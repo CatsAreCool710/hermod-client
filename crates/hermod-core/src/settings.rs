@@ -176,6 +176,12 @@ pub const SETTINGS: &[Setting] = &[
         account: false,
     },
     Setting {
+        name: "talk-lock-ms",
+        about: "Time between two presses to keep a granted turn on, in milliseconds. Zero turns double-tap locking off.",
+        values: "0 to 1000",
+        account: false,
+    },
+    Setting {
         name: "voice-activity-silence",
         about: "How long voice activity waits after you stop speaking before it stops talking, in milliseconds.",
         values: "500, 1000, 1500, 2000 or 3000",
@@ -492,6 +498,7 @@ impl Values {
             "voice-activity-sensitivity" => {
                 crate::audio_settings::get().vox_sensitivity.name().into()
             }
+            "talk-lock-ms" => crate::audio_settings::get().talk_lock_ms.to_string(),
             "voice-activity-silence" => crate::audio_settings::get().vox_hang_ms.to_string(),
             "echo-cancellation" => shown(crate::audio_settings::get().echo_cancellation).into(),
             "auto-gain" => shown(crate::audio_settings::get().auto_gain).into(),
@@ -684,6 +691,19 @@ impl Values {
             "voice-activity-sensitivity" => {
                 let level = crate::audio_settings::VoxSensitivity::named(value).ok_or_else(bad)?;
                 crate::audio_settings::update(|s| s.vox_sensitivity = level)
+                    .map_err(|e| e.to_string())?;
+                Change::Local(None)
+            }
+            "talk-lock-ms" => {
+                let ms = value
+                    .trim()
+                    .trim_end_matches("ms")
+                    .trim()
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|ms| *ms <= crate::talk_latch::MAX_LOCK_MS)
+                    .ok_or_else(bad)?;
+                crate::audio_settings::update(|s| s.talk_lock_ms = ms)
                     .map_err(|e| e.to_string())?;
                 Change::Local(None)
             }
@@ -916,6 +936,15 @@ mod tests {
         assert_eq!(v.get("voice-ahead").unwrap(), "off");
         // Other tests play and record meanwhile: set only what they expect.
         crate::audio_settings::in_memory_only();
+        assert_eq!(v.get("talk-lock-ms").unwrap(), "0");
+        assert!(v.set("talk-lock-ms", "1001").is_err());
+        assert!(v.set("talk-lock-ms", "-1").is_err());
+        assert_eq!(
+            v.set("talk-lock-ms", "350 ms").unwrap(),
+            Change::Local(None)
+        );
+        assert_eq!(v.get("talk-lock-ms").unwrap(), "350");
+        v.set("talk-lock-ms", "0").unwrap();
         v.set("mic-volume", "100%").unwrap();
         assert_eq!(v.get("mic-volume").unwrap(), "100");
         assert!(v.set("mic-volume", "250").is_err());

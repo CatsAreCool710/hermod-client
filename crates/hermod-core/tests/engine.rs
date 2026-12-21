@@ -1010,7 +1010,35 @@ async fn nobody_sends_shorter_voice_packets_than_the_server_allows() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn double_tap_locks_the_second_request_across_a_late_first_grant() {
+async fn desktop_lock_keeps_the_same_echo_grant_until_the_stop_press() {
+    use hermod_core::talk_latch::{Do, Latch, Mode};
+    let server = start_server().await;
+    let mut kim = Client::logged_in(&server, "Kim").await;
+    let mut key = Latch::default();
+    let ms = Duration::from_millis;
+    let t = std::time::Instant::now();
+    let press =
+        |key: &mut Latch, live, at| key.key_down(Mode::Hold, live, t + ms(at), false, Some(echo()));
+
+    assert_eq!(press(&mut key, false, 0), Do::Start);
+    kim.send(Command::TalkStart(echo()));
+    assert_eq!(kim.wait(is_talking).await, talking(true, &echo()));
+    assert!(key.accepts_turn(true));
+    assert_eq!(key.up(Mode::Hold, true, t + ms(70), ms(200)), Do::Wait);
+    assert_eq!(press(&mut key, true, 150), Do::Lock);
+    assert_eq!(key.up(Mode::Hold, true, t + ms(180), ms(200)), Do::Nothing);
+    assert_eq!(key.wait_over(), Do::Nothing);
+    assert_eq!(press(&mut key, true, 900), Do::Stop);
+    kim.send(Command::TalkStop);
+    assert_eq!(kim.wait(is_talking).await, talking(false, &echo()));
+    assert!(key.accepts_turn(false));
+    kim.wait_say("Echo done").await;
+    assert_eq!(kim.encoder_turns(), 1);
+    assert_eq!(frames_played(&kim), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_granted_request_can_lock_across_a_late_first_grant() {
     use hermod_core::talk_latch::{Do, Latch, Mode};
     let server = start_server_for_public_creation().await;
     let hub = RogueHub::before(&server).await;
@@ -1027,19 +1055,24 @@ async fn double_tap_locks_the_second_request_across_a_late_first_grant() {
     );
     kim.send(Command::TalkStart(lobby.clone()));
     hub_reaches("first request", || hub.held_press()).await;
-    assert_eq!(key.up(Mode::Hold, false, t + ms(40)), Do::Stop);
+    assert_eq!(key.up(Mode::Hold, false, t + ms(40), ms(200)), Do::Stop);
     kim.send(Command::TalkStop);
     assert_eq!(
         key.key_down(Mode::Hold, false, t + ms(130), false, Some(lobby.clone())),
         Do::Start
     );
     kim.send(Command::TalkStart(lobby.clone()));
-    assert_eq!(key.up(Mode::Hold, false, t + ms(165)), Do::Nothing);
     assert_eq!(kim.wait(is_talking).await, talking(false, &lobby));
     assert!(!key.accepts_turn(false));
-    assert!(key.locked());
+    assert!(!key.locked());
     assert_eq!(kim.wait(is_talking).await, talking(true, &lobby));
     assert!(key.accepts_turn(true));
+    assert_eq!(key.up(Mode::Hold, true, t + ms(165), ms(200)), Do::Wait);
+    assert_eq!(
+        key.key_down(Mode::Hold, true, t + ms(220), false, Some(lobby.clone())),
+        Do::Lock
+    );
+    assert!(key.locked());
     hub_reaches("old grant returned", || hub.returned_crossed_grant()).await;
     assert_eq!(kim.encoder_turns(), 1);
     assert_eq!(key.wait_over(), Do::Nothing);

@@ -446,10 +446,10 @@ new turn.
 
 - **The push-to-talk key**: hold it anywhere in the main window to talk
   to the selected conversation, and let it go to stop. It is the backtick
-  (`` ` ``), left of 1, to start with. Press it twice quickly (within 200
-  milliseconds of letting go) to lock talking on; the app says "Talk lock
-  on. Press backtick (`) to stop.", naming your key, and the next press
-  stops.
+  (`` ` ``), left of 1, to start with. Double-tap locking is off by
+  default. To turn it on, move **Settings** > **Talking** >
+  **Push-to-talk lock time** above zero. When a second press locks a
+  live turn, the app announces it and names the key to press to stop.
   **Settings** > **Talking** > **Push-to-talk key mode** can make it a
   toggle instead: press to start, press again to stop.
 - **While a conversation checks a change**, such as new rules, a press
@@ -2212,14 +2212,19 @@ only durations, page numbers and counts.
   Home, End, Page Up, Page Down, letters and digits, F1, F10, lock keys,
   and Shift, Control, Alt or Windows on their own. Escape cancels. The
   backtick (`` ` ``) to start with.
-- **Push-to-talk key mode**: **Hold to talk; double-tap to lock talking on
-  until the next press** (to start with), or **Press to start talking,
-  press again to stop**. Letting go while the app is waiting for
-  membership checks or permission to speak cancels the request at
-  once. If you tap again within 200 milliseconds on the same key and
-  conversation, the second tap asks for a new turn and locks it when
-  permission arrives. The app announces the lock then. A single quick
-  tap cannot start talking after you let go.
+- **Push-to-talk key mode**: **Hold to talk** (to start with), or
+  **Press to start talking, press again to stop**. In hold mode, letting
+  go while the app is waiting for membership checks or permission to
+  speak cancels the request at once. A late grant cannot start the
+  microphone.
+- **Push-to-talk lock time in milliseconds** sets the time between the
+  two key presses, from 0 (off, the default) to 1,000. Arrow keys
+  change it by 10 milliseconds and Page Up and Page Down by 100.
+  In hold mode, once you have permission to talk, a quick release keeps
+  the turn open for the remainder of this interval. Press the same key
+  again in the same conversation before the interval ends to lock that
+  turn. Press once more to stop. Holding past the interval and letting
+  go stops at once. This also applies to the global talk key.
   Start speaking at the talk-permit tone. Hermod uses the microphone's
   capture time to keep what you say from the grant up to release, even
   when the final sound reaches the app a little later. On Linux, OpenAL

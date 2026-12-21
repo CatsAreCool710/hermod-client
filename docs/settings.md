@@ -78,6 +78,7 @@ clients](terminal-clients.md#settings).
 | `when-too-slow` | on this device | `turn-off` (to start with), `warn` or `nothing` |
 | `voice-activity` | on this device | `on` or `off` (to start with) |
 | `voice-activity-sensitivity` | on this device | `lowest`, `very-low`, `low`, `medium` (to start with), `high` or `very-high` |
+| `talk-lock-ms` | on this device | `0` (off, the default) to `1000` milliseconds between presses to lock a live turn in hold mode. Shared by the desktop and terminal clients. |
 | `voice-activity-silence` | on this device | `500`, `1000` (to start with), `1500`, `2000` or `3000` milliseconds |
 | `mic-volume` | on this device | `0` to `200` percent; `100` to start with |
 | `output-volume` | on this device | `0` to `100` percent; `100` to start with |

@@ -937,10 +937,11 @@ fn build_page(paged: &Paged, i: usize, app: &Shared, audio: &AudioEdits) -> Appl
 }
 
 fn talking_page(paged: &Paged, app: &Shared) -> Apply {
-    let (talk_mode, global, say_listeners, say_servers) = {
+    let (talk_mode, lock_ms, global, say_listeners, say_servers) = {
         let a = app.borrow();
         (
             a.talk_mode,
+            i32::from(hermod_core::audio_settings::get().talk_lock_ms),
             a.global_key_name(),
             a.say_listeners,
             a.say_servers,
@@ -948,7 +949,7 @@ fn talking_page(paged: &Paged, app: &Shared) -> Apply {
     };
     paged.command(0, "&Push-to-talk key...", app, crate::ID_TALK_KEY);
     let modes = [
-        "Hold to talk; double-tap to lock talking on until the next press",
+        "Hold to talk",
         "Press to start talking, press again to stop",
     ];
     let mode = paged.choice(
@@ -957,6 +958,48 @@ fn talking_page(paged: &Paged, app: &Shared) -> Apply {
         &modes,
         usize::from(talk_mode == crate::talk_key::Mode::Toggle),
     );
+    let (page, sizer) = paged.page(0);
+    let lock = crate::labelled(
+        page,
+        sizer,
+        "Push-to-talk &lock time in milliseconds (0 turns off locking)",
+        |p| {
+            Slider::builder(p)
+                .with_style(SliderStyle::Default | SliderStyle::Labels)
+                .with_min_value(0)
+                .with_max_value(crate::talk_key::MAX_LOCK_MS)
+                .with_value(lock_ms)
+                .build()
+        },
+        0,
+    );
+    lock.enable(mode.get_selection() == Some(0));
+    mode.on_selection_changed(move |_| {
+        lock.enable(mode.get_selection() == Some(0));
+    });
+    // Keep the native value in milliseconds for screen readers.
+    lock.on_key_down(move |event| {
+        if let WindowEventData::Keyboard(key) = &event
+            && !key.control_down()
+            && !key.alt_down()
+            && !key.shift_down()
+        {
+            let step = match key.get_key_code() {
+                Some(WXK_RIGHT | WXK_UP) => 10,
+                Some(WXK_LEFT | WXK_DOWN) => -10,
+                Some(WXK_PAGEUP) => 100,
+                Some(WXK_PAGEDOWN) => -100,
+                _ => 0,
+            };
+            if step != 0 {
+                lock.set_value((lock.value() + step).clamp(0, crate::talk_key::MAX_LOCK_MS));
+                return;
+            }
+        }
+        event.skip(true);
+    });
+    paged.text(0, "Locking is off by default. With a lock time set, press the same key twice within that time to lock a live turn. Press once more to stop.");
+    let lock = changes(move || lock.value());
     paged.text(
         0,
         &match global {
@@ -1022,6 +1065,11 @@ fn talking_page(paged: &Paged, app: &Shared) -> Apply {
         let mut a = app.borrow_mut();
         if let Some(on) = reply_mode() {
             a.set_reply_mode(on);
+        }
+        if let Some(ms) = lock()
+            && let Err(e) = hermod_core::audio_settings::update(|s| s.talk_lock_ms = ms as u16)
+        {
+            a.say(&format!("Could not save that: {e:#}"));
         }
         if let Some(n) = mode().flatten() {
             a.set_talk_mode(if n == 1 {

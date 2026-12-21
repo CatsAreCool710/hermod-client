@@ -37,7 +37,7 @@ Keys: Tab and Shift+Tab move between the conversation list, the history, the act
 In a list, the Up and Down arrows, Home, End, Page Up and Page Down move. Up, Down and the page keys scroll inside long entries first. In the conversation list, a letter moves to the next conversation starting with it.
 Enter on a conversation selects it: talking goes there, and its history is shown.
 Enter on a voice message in the history plays it; on a message, it starts a reply to that message on the command line (history reply and its number; type your answer after it). Control+O on a reply goes to the message it answers. Control+R on an item starts a report of whoever sent it to your server's Admins: the report is shown in the activity log, and yes on the command line sends it.
-F1 talks to the selected conversation. In a terminal that reports when a key is let go (one that supports the kitty keyboard protocol), hold it to talk and let go to stop; double-tap to lock talking on, and press again to stop. In other terminals, and with Control+T, press to start and again to stop.
+F1 talks to the selected conversation. In a terminal that reports when a key is let go (one that supports the kitty keyboard protocol), hold it to talk and let go to stop. Double-tap locking is off by default. Use settings set talk-lock-ms 200 to allow 200 milliseconds between presses. Once talking, press F1 again in time to lock the turn, then once more to stop. In other terminals, and with Control+T, press to start and again to stop.
 F2 goes to the command line. Up and Down there bring back commands typed before. Enter on an empty command line starts or stops talking, as F1 does.
 Escape stops playback, or closes this help or the settings. F12 shows or hides this help. F9 shows or hides the settings: Up and Down move, and Enter on one puts settings set and its name on the command line, to type its new value.
 F8 deafens you, so nobody's voice plays, and again hears everyone.
@@ -427,7 +427,7 @@ pub enum Action {
     Forgot(String),
     /// A quick tap of F1 was let go: call [`Model::tap_over`] after
     /// the double-tap wait, in case a second tap keeps talking on.
-    TapWait,
+    TapWait(std::time::Duration),
     /// Make an account, then log in.
     Signup {
         address: String,
@@ -507,7 +507,7 @@ pub struct Model {
     /// Talking as the engine last told it, for `talk status`.
     pub talk: commands::TalkState,
     /// The terminal says when a key is let go (the kitty keyboard
-    /// protocol): F1 is held to talk, and a double tap keeps talking.
+    /// protocol): hold F1 to talk, with optional double-tap locking.
     pub releases: bool,
     latch: Latch,
     pub connected: bool,
@@ -1578,19 +1578,29 @@ impl Model {
 
     /// F1 let go.
     fn f1_up(&mut self) -> Vec<Action> {
-        self.f1_up_at(Instant::now())
+        self.f1_up_at(
+            Instant::now(),
+            hermod_core::audio_settings::talk_lock_interval(),
+        )
     }
 
-    fn f1_up_at(&mut self, now: Instant) -> Vec<Action> {
-        match self.latch.up(Mode::Hold, self.engine_talking, now) {
+    fn f1_up_at(&mut self, now: Instant, interval: std::time::Duration) -> Vec<Action> {
+        match self
+            .latch
+            .up(Mode::Hold, self.engine_talking, now, interval)
+        {
             Do::Stop => self.stop_now(),
-            Do::Wait => vec![Action::TapWait],
+            Do::Wait => vec![Action::TapWait(self.latch.wait_left(now))],
             _ => Vec::new(),
         }
     }
 
     /// The wait for a second tap is over.
     pub fn tap_over(&mut self) -> Vec<Action> {
+        // An older timer can fire during a later press's wait.
+        if !self.latch.wait_left(Instant::now()).is_zero() {
+            return Vec::new();
+        }
         match self.latch.wait_over() {
             Do::Stop if self.talking => self.stop_now(),
             _ => Vec::new(),
@@ -2278,9 +2288,6 @@ impl Model {
                 if (!scripted || self.attached) && !self.latch.accepts_turn(on) {
                     return;
                 }
-                if on && !self.engine_talking && self.latch.locked() {
-                    self.say("Talk lock on. F1 stops.");
-                }
                 let was = std::mem::replace(&mut self.engine_talking, on);
                 // Our own key press already set it off; otherwise the
                 // engine ended the turn and says why itself.
@@ -2591,7 +2598,7 @@ mod tests {
     }
 
     #[test]
-    fn two_fast_f1_taps_lock_only_when_the_second_turn_is_granted() {
+    fn a_new_f1_press_can_only_lock_after_its_own_grant() {
         let mut m = connected();
         let now = Instant::now();
         let at = |ms| now + std::time::Duration::from_millis(ms);
@@ -2600,23 +2607,44 @@ mod tests {
             [Action::Engine(Command::TalkStart(_))]
         ));
         assert!(matches!(
-            &m.f1_up_at(at(40))[..],
+            &m.f1_up_at(at(40), std::time::Duration::from_millis(200))[..],
             [Action::Engine(Command::TalkStop)]
         ));
         assert!(matches!(
             &m.f1_down_at(at(90))[..],
             [Action::Engine(Command::TalkStart(_))]
         ));
-        assert!(m.f1_up_at(at(120)).is_empty());
         m.event(talking(false, Some(echo())));
         assert!(m.talking);
         assert!(!m.engine_talking);
         assert!(!m.log.iter().any(|line| line.contains("Talk lock on")));
         m.event(talking(true, Some(echo())));
+        assert!(!m.log.iter().any(|line| line.contains("Talk lock on")));
+        assert!(
+            matches!(&m.f1_up_at(at(120), std::time::Duration::from_millis(200))[..],
+            [Action::TapWait(left)] if left.as_millis() == 170)
+        );
+        assert!(m.f1_down_at(at(150)).is_empty());
         assert!(m.log.iter().any(|line| line.contains("Talk lock on")));
         assert!(m.tap_over().is_empty());
         assert!(matches!(
             &m.f1_down_at(at(500))[..],
+            [Action::Engine(Command::TalkStop)]
+        ));
+        assert!(!m.talking);
+    }
+
+    #[test]
+    fn f1_releases_a_granted_turn_immediately_by_default() {
+        let mut m = connected();
+        let t = Instant::now();
+        assert!(matches!(
+            &m.f1_down_at(t)[..],
+            [Action::Engine(Command::TalkStart(_))]
+        ));
+        m.event(talking(true, Some(echo())));
+        assert!(matches!(
+            &m.f1_up_at(t, std::time::Duration::ZERO)[..],
             [Action::Engine(Command::TalkStop)]
         ));
         assert!(!m.talking);

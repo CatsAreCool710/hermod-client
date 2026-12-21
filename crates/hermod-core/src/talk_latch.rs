@@ -1,6 +1,6 @@
 //! The talk key's presses and releases, turned into starting, stopping
-//! and locking a turn: holding it talks, a double tap keeps talking after
-//! it is let go, or each press starts or stops. Shared by the desktop app
+//! and locking a turn. Holding talks, with optional double-tap locking,
+//! or each press starts or stops. Shared by desktop, Android
 //! and the terminal UI, and kept apart from them so it can be tested.
 
 use hermod_proto::Target;
@@ -9,8 +9,7 @@ use std::time::{Duration, Instant};
 /// What pressing the talk key does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
-    /// Talk while it is held; a double tap keeps the turn on until the
-    /// next press.
+    /// Talk while held. If enabled, a double tap keeps the turn on.
     #[default]
     Hold,
     /// Press to start, press again to stop.
@@ -34,9 +33,16 @@ impl Mode {
     }
 }
 
-/// How quick a double tap is: the first press let go within this, and
-/// the second pressed within this of letting go.
-pub const DOUBLE_TAP: Duration = Duration::from_millis(200);
+/// A longer interval would keep the microphone open too long after release.
+pub const MAX_LOCK_MS: u16 = 1000;
+
+pub fn lock_interval(ms: u16) -> Duration {
+    if ms <= MAX_LOCK_MS {
+        Duration::from_millis(ms.into())
+    } else {
+        Duration::ZERO
+    }
+}
 
 /// What the app does about a talk key press or release.
 #[derive(Debug, PartialEq, Eq)]
@@ -45,8 +51,7 @@ pub enum Do {
     Stop,
     /// A double tap: the turn stays on after the key is let go.
     Lock,
-    /// A quick tap let go: keep talking for [`DOUBLE_TAP`], then call
-    /// [`Latch::wait_over`], in case a second tap locks the turn.
+    /// Keep the live turn until the lock window closes or a second tap locks it.
     Wait,
     Nothing,
 }
@@ -56,13 +61,11 @@ pub enum Do {
 #[derive(Debug, Default)]
 pub struct Latch {
     down_at: Option<Instant>,
-    /// A released, ungranted press is over. Only its gesture survives.
-    canceled_at: Option<Instant>,
     /// Commands and their final Talking events have the same order. An
     /// earlier release may still be on its way back when the next key goes down.
     canceled_turns: usize,
     key: Option<(bool, Option<Target>)>,
-    waiting: bool,
+    waiting_until: Option<Instant>,
     locked: bool,
 }
 
@@ -88,8 +91,7 @@ impl Latch {
     ) -> Do {
         let key = (global, target);
         if self.key.as_ref() != Some(&key) {
-            self.canceled_at = None;
-            self.waiting = false;
+            self.waiting_until = None;
         }
         let action = self.down(mode, talking, now);
         self.key = Some(key);
@@ -116,57 +118,56 @@ impl Latch {
             self.reset();
             return if talking { Do::Stop } else { Do::Start };
         }
-        if self.waiting && talking {
-            self.waiting = false;
-            self.locked = true;
-            return Do::Lock;
+        if self.waiting_until.take().is_some_and(|end| now < end) && talking {
+            return self.lock_turn(true);
         }
-        let second = self
-            .canceled_at
-            .take()
-            .is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_TAP);
         self.down_at = None;
-        self.waiting = false;
         self.locked = false;
         if talking {
-            // Locked, or on from Ctrl+T: this press ends it.
             return Do::Stop;
         }
-        // This is a new request. No old grant is reused, and the app
-        // announces the lock only when the new grant arrives.
-        self.locked = second;
-        if !second {
-            self.down_at = Some(now);
-        }
+        self.down_at = Some(now);
         Do::Start
     }
 
-    /// Only an already live turn may run through a double tap. Release
-    /// while waiting for membership or the floor must cancel at once.
-    pub fn up(&mut self, mode: Mode, live: bool, now: Instant) -> Do {
+    /// An explicit gesture may keep a live turn, even when timed locking is off.
+    pub fn lock_turn(&mut self, live: bool) -> Do {
+        if !live || self.locked {
+            return Do::Nothing;
+        }
+        self.down_at = None;
+        self.waiting_until = None;
+        self.locked = true;
+        Do::Lock
+    }
+
+    /// Only a granted turn can wait for a second press. Measure from key down.
+    pub fn up(&mut self, mode: Mode, live: bool, now: Instant, interval: Duration) -> Do {
         if mode == Mode::Toggle || self.locked {
             return Do::Nothing;
         }
-        match self.down_at.take() {
-            Some(at) if live && now.saturating_duration_since(at) < DOUBLE_TAP => {
-                self.waiting = true;
-                Do::Wait
-            }
-            Some(at) if !live => {
-                if now.saturating_duration_since(at) < DOUBLE_TAP {
-                    self.canceled_at = Some(now);
-                }
-                self.canceled_turns += 1;
-                Do::Stop
-            }
-            Some(_) => Do::Stop,
-            None => Do::Nothing,
+        let Some(start) = self.down_at.take() else {
+            return Do::Nothing;
+        };
+        if !live {
+            self.canceled_turns += 1;
+            return Do::Stop;
         }
+        if now.saturating_duration_since(start) >= interval {
+            return Do::Stop;
+        }
+        self.waiting_until = Some(start + interval);
+        Do::Wait
+    }
+
+    pub fn wait_left(&self, now: Instant) -> Duration {
+        self.waiting_until
+            .map_or(Duration::ZERO, |end| end.saturating_duration_since(now))
     }
 
     /// The wait after a quick tap is over with no second tap.
     pub fn wait_over(&mut self) -> Do {
-        if std::mem::take(&mut self.waiting) {
+        if self.waiting_until.take().is_some() {
             Do::Stop
         } else {
             Do::Nothing
@@ -183,25 +184,78 @@ mod tests {
     }
 
     #[test]
+    fn desktop_lock_times_the_two_presses_and_keeps_one_grant() {
+        let t = Instant::now();
+        for (interval, up, second) in [(200, 80, 199), (450, 220, 380)] {
+            let mut key = Latch::default();
+            assert_eq!(key.down(Mode::Hold, false, t), Do::Start);
+            assert!(key.accepts_turn(true));
+            assert_eq!(key.up(Mode::Hold, true, t + ms(up), ms(interval)), Do::Wait);
+            assert_eq!(key.wait_left(t + ms(up)), ms(interval - up));
+            assert_eq!(key.down(Mode::Hold, true, t + ms(second)), Do::Lock);
+            assert_eq!(
+                key.up(Mode::Hold, true, t + ms(second + 10), ms(interval)),
+                Do::Nothing
+            );
+            assert_eq!(key.wait_over(), Do::Nothing);
+            assert!(key.locked());
+            assert_eq!(key.down(Mode::Hold, true, t + ms(second + 50)), Do::Stop);
+        }
+    }
+
+    #[test]
+    fn desktop_release_without_a_grant_never_locks_a_later_request() {
+        let t = Instant::now();
+        let mut key = Latch::default();
+        assert_eq!(key.down(Mode::Hold, false, t), Do::Start);
+        assert_eq!(key.up(Mode::Hold, false, t + ms(40), ms(200)), Do::Stop);
+        assert_eq!(key.down(Mode::Hold, false, t + ms(120)), Do::Start);
+        assert!(!key.locked());
+        assert!(!key.accepts_turn(true)); // first press, already canceled
+        assert!(!key.accepts_turn(false));
+        assert!(key.accepts_turn(true));
+        assert!(!key.locked());
+        assert_eq!(key.up(Mode::Hold, true, t + ms(350), ms(200)), Do::Stop);
+    }
+
+    #[test]
+    fn desktop_zero_disables_lock_and_a_late_timer_does_not_extend_it() {
+        let t = Instant::now();
+        let mut key = Latch::default();
+        key.down(Mode::Hold, false, t);
+        assert_eq!(key.up(Mode::Hold, true, t, Duration::ZERO), Do::Stop);
+        assert_eq!(key.wait_over(), Do::Nothing);
+        key.down(Mode::Hold, false, t);
+        assert_eq!(key.up(Mode::Hold, true, t + ms(180), ms(200)), Do::Wait);
+        assert_eq!(key.wait_left(t + ms(200)), Duration::ZERO);
+        assert_eq!(key.down(Mode::Hold, true, t + ms(200)), Do::Stop);
+        assert!(!key.locked());
+    }
+
+    #[test]
     fn a_quick_release_before_the_floor_cancels_without_waiting_for_a_second_tap() {
         let t = Instant::now();
         let mut l = Latch::default();
         assert_eq!(l.down(Mode::Hold, false, t), Do::Start);
-        assert_eq!(l.up(Mode::Hold, false, t + ms(20)), Do::Stop);
+        assert_eq!(l.up(Mode::Hold, false, t + ms(20), ms(200)), Do::Stop);
         assert_eq!(l.wait_over(), Do::Nothing);
         assert!(!l.locked());
     }
 
     #[test]
-    fn double_tap_before_the_first_grant_starts_a_fresh_locked_turn() {
+    fn two_ungranted_taps_cancel_both_requests() {
         let mut key = Latch::default();
         let t = Instant::now();
         assert_eq!(key.down(Mode::Hold, false, t), Do::Start);
-        assert_eq!(key.up(Mode::Hold, false, t + ms(40)), Do::Stop);
+        assert_eq!(key.up(Mode::Hold, false, t + ms(40), ms(200)), Do::Stop);
         assert!(!key.locked());
         assert_eq!(key.down(Mode::Hold, false, t + ms(130)), Do::Start);
-        assert!(key.locked());
-        assert_eq!(key.up(Mode::Hold, false, t + ms(165)), Do::Nothing);
+        assert!(!key.locked());
+        assert_eq!(key.up(Mode::Hold, false, t + ms(165), ms(200)), Do::Stop);
+        for _ in 0..2 {
+            assert!(!key.accepts_turn(true));
+            assert!(!key.accepts_turn(false));
+        }
         assert_eq!(key.wait_over(), Do::Nothing);
         assert_eq!(key.down(Mode::Hold, true, t + ms(500)), Do::Stop);
         assert!(!key.locked());
@@ -213,7 +267,7 @@ mod tests {
             let mut key = Latch::default();
             let t = Instant::now();
             assert_eq!(key.down(Mode::Hold, false, t), Do::Start);
-            assert_eq!(key.up(Mode::Hold, false, t + ms(35)), Do::Stop);
+            assert_eq!(key.up(Mode::Hold, false, t + ms(35), ms(200)), Do::Stop);
             if first_finished {
                 assert!(!key.accepts_turn(false));
             }
@@ -222,9 +276,11 @@ mod tests {
                 assert!(!key.accepts_turn(true));
                 assert!(!key.accepts_turn(false));
             }
-            assert!(key.locked());
+            assert!(!key.locked());
             assert!(key.accepts_turn(true));
-            assert_eq!(key.up(Mode::Hold, true, t + ms(100)), Do::Nothing);
+            assert_eq!(key.up(Mode::Hold, true, t + ms(100), ms(200)), Do::Wait);
+            assert_eq!(key.down(Mode::Hold, true, t + ms(150)), Do::Lock);
+            assert!(key.locked());
             assert!(key.accepts_turn(false));
             assert!(!key.locked());
         }
@@ -238,11 +294,10 @@ mod tests {
             let mut key = Latch::default();
             let room = |name: &str| Some(Target::Channel(name.into()));
             key.key_down(Mode::Hold, false, t, false, room("Den"));
-            assert_eq!(key.up(Mode::Hold, false, t + ms(20)), Do::Stop);
-            assert!(!key.accepts_turn(false));
+            assert_eq!(key.up(Mode::Hold, true, t + ms(20), ms(200)), Do::Wait);
             assert_eq!(
-                key.key_down(Mode::Hold, false, t + ms(20 + gap), global, room(channel)),
-                Do::Start
+                key.key_down(Mode::Hold, true, t + ms(20 + gap), global, room(channel)),
+                Do::Stop
             );
             assert!(!key.locked());
         }
@@ -250,7 +305,7 @@ mod tests {
         let mut key = Latch::default();
         key.down(Mode::Hold, false, t);
         assert!(key.accepts_turn(false));
-        assert_eq!(key.up(Mode::Hold, false, t + ms(10)), Do::Nothing);
+        assert_eq!(key.up(Mode::Hold, false, t + ms(10), ms(200)), Do::Nothing);
         assert_eq!(key.down(Mode::Hold, false, t + ms(20)), Do::Start);
         assert!(!key.locked());
     }
@@ -260,7 +315,7 @@ mod tests {
         let t = Instant::now();
         let mut l = Latch::default();
         assert_eq!(l.down(Mode::Hold, false, t), Do::Start);
-        assert_eq!(l.up(Mode::Hold, true, t + ms(900)), Do::Stop);
+        assert_eq!(l.up(Mode::Hold, true, t + ms(900), ms(200)), Do::Stop);
     }
 
     #[test]
@@ -268,13 +323,13 @@ mod tests {
         let t = Instant::now();
         let mut l = Latch::default();
         assert_eq!(l.down(Mode::Hold, false, t), Do::Start);
-        assert_eq!(l.up(Mode::Hold, true, t + ms(80)), Do::Wait);
+        assert_eq!(l.up(Mode::Hold, true, t + ms(80), ms(200)), Do::Wait);
         assert_eq!(l.down(Mode::Hold, true, t + ms(150)), Do::Lock);
-        assert_eq!(l.up(Mode::Hold, true, t + ms(220)), Do::Nothing);
+        assert_eq!(l.up(Mode::Hold, true, t + ms(220), ms(200)), Do::Nothing);
         assert_eq!(l.wait_over(), Do::Nothing);
         assert!(l.locked());
         assert_eq!(l.down(Mode::Hold, true, t + ms(5000)), Do::Stop);
-        assert_eq!(l.up(Mode::Hold, true, t + ms(5100)), Do::Nothing);
+        assert_eq!(l.up(Mode::Hold, true, t + ms(5100), ms(200)), Do::Nothing);
         assert!(!l.locked());
     }
 
@@ -283,7 +338,7 @@ mod tests {
         let t = Instant::now();
         let mut l = Latch::default();
         l.down(Mode::Hold, false, t);
-        assert_eq!(l.up(Mode::Hold, true, t + ms(80)), Do::Wait);
+        assert_eq!(l.up(Mode::Hold, true, t + ms(80), ms(200)), Do::Wait);
         assert_eq!(l.wait_over(), Do::Stop);
         assert_eq!(l.down(Mode::Hold, false, t + ms(600)), Do::Start);
     }
@@ -293,7 +348,7 @@ mod tests {
         let t = Instant::now();
         let mut l = Latch::default();
         l.down(Mode::Hold, false, t);
-        l.up(Mode::Hold, true, t + ms(50));
+        l.up(Mode::Hold, true, t + ms(50), ms(200));
         l.down(Mode::Hold, true, t + ms(100));
         assert_eq!(l.down(Mode::Hold, false, t + ms(9000)), Do::Start);
     }
@@ -303,9 +358,9 @@ mod tests {
         let t = Instant::now();
         let mut l = Latch::default();
         assert_eq!(l.down(Mode::Toggle, false, t), Do::Start);
-        assert_eq!(l.up(Mode::Toggle, true, t + ms(50)), Do::Nothing);
+        assert_eq!(l.up(Mode::Toggle, true, t + ms(50), ms(200)), Do::Nothing);
         assert_eq!(l.down(Mode::Toggle, true, t + ms(3000)), Do::Stop);
-        assert_eq!(l.up(Mode::Toggle, true, t + ms(3050)), Do::Nothing);
+        assert_eq!(l.up(Mode::Toggle, true, t + ms(3050), ms(200)), Do::Nothing);
         assert_eq!(Mode::from_saved(Mode::Toggle.saved()), Mode::Toggle);
         assert_eq!(Mode::from_saved("anything else"), Mode::Hold);
     }

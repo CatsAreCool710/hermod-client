@@ -100,7 +100,9 @@ pub fn from_saved(code: i64) -> i32 {
         .unwrap_or(DEFAULT)
 }
 
-pub use hermod_core::talk_latch::{DOUBLE_TAP, Do, Latch, Mode};
+pub use hermod_core::talk_latch::{Do, Latch, Mode};
+
+pub const MAX_LOCK_MS: i32 = hermod_core::talk_latch::MAX_LOCK_MS as i32;
 
 #[cfg(test)]
 mod tests {

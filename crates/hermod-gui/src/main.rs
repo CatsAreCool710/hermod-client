@@ -1275,8 +1275,7 @@ impl App {
         self.end_key_turn();
     }
 
-    /// Key-up stops the turn immediately. Keep the latch's gesture and
-    /// pending stop receipt until the engine answers.
+    /// Stop now and keep the pending stop receipt until the engine answers.
     fn end_key_turn(&mut self) {
         self.tap_timer.stop();
         self.talk_global = false;
@@ -1335,15 +1334,15 @@ impl App {
 
     /// A talk key, the app's or the global one, was let go.
     fn latch_up(&mut self) {
-        match self
-            .latch
-            .up(self.talk_mode, self.engine_talking, Instant::now())
-        {
+        let interval = hermod_core::audio_settings::talk_lock_interval();
+        match self.latch.up(
+            self.talk_mode,
+            self.engine_talking,
+            Instant::now(),
+            interval,
+        ) {
             talk_key::Do::Stop => self.end_key_turn(),
-            talk_key::Do::Wait => {
-                self.tap_timer
-                    .start(talk_key::DOUBLE_TAP.as_millis() as i32, true);
-            }
+            talk_key::Do::Wait => self.tap_over(),
             _ => {}
         }
     }
@@ -1558,8 +1557,13 @@ impl App {
         }
     }
 
-    /// The wait after a quick tap ended with no second tap.
+    /// Both key-up and the timer use the original press's deadline.
     fn tap_over(&mut self) {
+        let left = self.latch.wait_left(Instant::now());
+        let ms = left.as_nanos().div_ceil(1_000_000) as i32;
+        if ms > 0 && self.tap_timer.start(ms, true) {
+            return;
+        }
         if self.latch.wait_over() == talk_key::Do::Stop {
             self.talk_stop();
         }
@@ -2254,9 +2258,6 @@ impl App {
                         self.show_talking();
                     }
                     return None;
-                }
-                if on && !scripted && !self.engine_talking && self.latch.locked() {
-                    self.say_talk_lock(self.talk_global);
                 }
                 // Follows the engine, so a turn a script starts or stops
                 // shows here too, with where it talks.

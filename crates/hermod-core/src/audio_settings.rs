@@ -583,6 +583,9 @@ pub struct AudioSettings {
     /// How long VOX waits after you stop, in ms, one of [`VOX_HANGS`].
     #[serde(skip_serializing_if = "is_u16::<1000>")]
     pub vox_hang_ms: u16,
+    /// Maximum time between two hold-to-talk presses. Zero disables locking by time.
+    #[serde(skip_serializing_if = "is_default")]
+    pub talk_lock_ms: u16,
     /// Half duplex cuts off every voice and sound while you talk.
     #[serde(skip_serializing_if = "is_default")]
     pub duplex: Duplex,
@@ -638,6 +641,7 @@ impl Default for AudioSettings {
             vox: false,
             vox_sensitivity: VoxSensitivity::default(),
             vox_hang_ms: 1000,
+            talk_lock_ms: 0,
             sounds_off: BTreeSet::new(),
             sounds_volume: DEFAULT_SOUNDS_VOLUME,
             mic_volume: 100,
@@ -742,6 +746,11 @@ pub(crate) fn output_gain() -> f32 {
     volume(&OUTPUT_VOLUME, |s| s.output_volume, MAX_OUTPUT_VOLUME)
 }
 
+/// Read only the timer on key up, without copying devices and volumes.
+pub fn talk_lock_interval() -> std::time::Duration {
+    crate::talk_latch::lock_interval(CURRENT.read().talk_lock_ms)
+}
+
 /// The choices as they stand.
 pub fn get() -> AudioSettings {
     CURRENT.read().clone()
@@ -799,6 +808,9 @@ impl AudioSettings {
         let start = AudioSettings::default();
         if !REPLAY_SPEEDS.contains(&self.replay_speed) {
             self.replay_speed = start.replay_speed;
+        }
+        if self.talk_lock_ms > crate::talk_latch::MAX_LOCK_MS {
+            self.talk_lock_ms = 0;
         }
         if !VOX_HANGS.contains(&self.vox_hang_ms) {
             self.vox_hang_ms = start.vox_hang_ms;
@@ -922,6 +934,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn lock_time_is_off_by_default_and_preserves_the_selected_interval() {
+        for (saved, ms) in [
+            ("{}", 0),
+            (r#"{"talk_lock_ms":200}"#, 200),
+            (r#"{"talk_lock_ms":1000}"#, 1000),
+            (r#"{"talk_lock_ms":1001}"#, 0),
+        ] {
+            let settings = serde_json::from_str::<AudioSettings>(saved)
+                .unwrap()
+                .checked();
+            assert_eq!(settings.talk_lock_ms, ms);
+            let encoded = serde_json::to_string(&settings).unwrap();
+            assert_eq!(encoded.contains("talk_lock_ms"), ms != 0);
+        }
+    }
 
     #[test]
     fn reads_what_it_writes_and_leaves_out_defaults() {

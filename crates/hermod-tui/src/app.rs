@@ -16,7 +16,6 @@ use crossterm::execute;
 use hermod_core::control::{self, Hub, Remote};
 use hermod_core::engine::{self, Command, CommandSender, Event, Handle, Login, Refusal, Secret};
 use hermod_core::oauth::{self, DeviceLogin};
-use hermod_core::talk_latch::DOUBLE_TAP;
 use hermod_core::terminal::Saved;
 use hermod_core::{links, logs, sounds};
 use hermod_proto::ClientMessage;
@@ -606,10 +605,10 @@ impl App {
                     let _ = tx.send(Msg::About(hermod_core::about::terminal_lines(&address)));
                 });
             }
-            Action::TapWait => {
+            Action::TapWait(left) => {
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(DOUBLE_TAP);
+                    std::thread::sleep(left);
                     let _ = tx.send(Msg::TapOver);
                 });
             }
