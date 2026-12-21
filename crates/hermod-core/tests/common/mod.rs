@@ -1376,6 +1376,9 @@ struct Rogue {
     /// The account whose devices it tells of others' changes to groups
     /// only later, in lower case, and the changes held
     /// ([`RogueHub::holds_commits_to`]).
+    capture_item: Option<tokio::sync::oneshot::Sender<hermod_proto::HistoryItem>>,
+    trace: Option<TextTrace>,
+    text_first: bool,
     holds_commits_to: Option<String>,
     held_commits: Vec<tokio_tungstenite::tungstenite::Message>,
     /// Stream and frames already forwarded while its commit waits.
@@ -1414,6 +1417,15 @@ impl Drop for RogueHub {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+/// Metadata for one phase of a delivery test. No message contents,
+/// account identifiers, room identifiers or free-form errors.
+#[derive(Clone, Debug, Default)]
+pub struct TextTrace {
+    pub sent_epochs: Vec<u64>,
+    pub delivery_seqs: Vec<u64>,
+    refusals: Vec<&'static str>,
 }
 
 impl RogueHub {
@@ -1881,6 +1893,28 @@ impl RogueHub {
         state.hold_snapshot = true;
     }
 
+    pub fn next_stored_text(&self) -> tokio::sync::oneshot::Receiver<hermod_proto::HistoryItem> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.state.lock().unwrap().capture_item = Some(tx);
+        rx
+    }
+
+    pub fn trace_text(&self) {
+        self.state.lock().unwrap().trace = Some(TextTrace::default());
+    }
+
+    pub fn text_trace(&self) -> TextTrace {
+        self.state.lock().unwrap().trace.clone().unwrap()
+    }
+
+    /// Deliver live text on the old view of the group. Hold every
+    /// room notification that would tell the reader about the change.
+    pub fn text_before_change(&self, account: &str) {
+        self.holds_commits_to(account);
+        self.trace_text();
+        self.state.lock().unwrap().text_first = true;
+    }
+
     /// Delay authenticated state and commit delivery on one link.
     pub fn holds_commits_to(&self, account: &str) {
         let mut state = self.state.lock().unwrap();
@@ -1947,6 +1981,7 @@ impl RogueHub {
             return;
         };
         state.hold_snapshot = false;
+        state.text_first = false;
         let held = std::mem::take(&mut state.held_commits);
         for (name, device) in &state.devices {
             if *name == account {
@@ -2133,6 +2168,15 @@ async fn rogue_connection(
                                 .entry(account.clone())
                                 .or_default()
                                 .push((room, data));
+                        }
+                        Ok(ClientMessage::Room{request: RoomRequest::Message{item,..}}) => {
+                            let mut state=state.lock().unwrap();
+                            if let Some(trace) = &mut state.trace {
+                                trace.sent_epochs.push(item.epoch);
+                            }
+                            if let Some(tx)=state.capture_item.take() {
+                                let _=tx.send(item);
+                            }
                         }
                         Ok(ClientMessage::PushSubscribe{..})=>state.lock().unwrap().push[0]+=1,
                         Ok(ClientMessage::Room{request:RoomRequest::Open{watch:Some(_),..}})=>state.lock().unwrap().push[1]+=1,
@@ -2765,7 +2809,25 @@ async fn rogue_connection(
                     && let Ok(ServerMessage::Room { event }) = ServerMessage::from_json(text.as_str())
                 {
                     let mut state = state.lock().unwrap();
-                    let log = matches!(event, RoomEvent::LogConsistency { .. });
+                        if let Some(trace) = &mut state.trace {
+                            match &event {
+                                RoomEvent::Message{seq,..} => trace.delivery_seqs.push(*seq),
+                                RoomEvent::Error{message,edit,press,..} => trace.refusals.push(
+                                    if message == hermod_proto::MESSAGE_EPOCH_LEFT {"epoch left"}
+                                    else if edit.is_some() {"edit"}
+                                    else if press.is_some() {"talk"}
+                                    else {"other room request"}
+                                ),
+                                _ => {}
+                            }
+                        }
+                        if state.text_first && state.holds_commits_to.as_deref() == Some(account.as_str())
+                            && !matches!(event, RoomEvent::Message{..})
+                        {
+                            state.held_commits.push(message);
+                            continue;
+                        }
+                        let log = matches!(event, RoomEvent::LogConsistency { .. });
                     let holds = match event {
                         RoomEvent::DirectoryEntry { ref name, .. }
                             if state.held_address.as_ref().is_none_or(|a| hermod_proto::same_address(a,name)) => &state.holds_lookups_to,

@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Retry text that beats a channel membership change to this device and keep its place in history until verification.
+
 - Say which rules, welcome message or invitations still need attention when a new channel loses its connection. Stop waiting for an unconfirmed invitation or link after 30 seconds.
 
 - Keep device settings through the login code prompt. Renew push and room watches on reconnect and honor a request to turn push off while offline.

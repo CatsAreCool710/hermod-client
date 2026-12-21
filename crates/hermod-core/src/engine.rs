@@ -2945,6 +2945,8 @@ struct Room {
     /// Asked the server for what was said since this device last caught
     /// up.
     caught_up: bool,
+    /// First unverified stored text row, its epoch and original wait.
+    text_gap: Option<messages::TextGap>,
     /// Highest stored turn announced while opening or paging through
     /// missed turns. Some(0) starts a page with no newer notice yet.
     pending_voice: Option<u64>,
@@ -6616,6 +6618,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     retention: Retention::NONE,
                     last: 0,
                     caught_up: false,
+                    text_gap: None,
                     pending_voice: None,
                     voice_due: None,
                     welcome: Vec::new(),
@@ -6960,6 +6963,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     /// whole attempt and submission can settle a durable change.
     fn changes_due(&mut self) -> Vec<Out> {
         self.expire_incoming_text();
+        let mut retry = Vec::new();
         let now = Instant::now();
         let longest = Duration::from_secs(hermod_proto::MOST_TALK_SECONDS + 10);
         self.talks_in.retain(|_, (_, at)| at.elapsed() < longest);
@@ -6984,6 +6988,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             .granting
             .retain(|id, s| s.current() && self.rooms.contains_key(id));
         for id in &open {
+            if self.rooms[id]
+                .text_gap
+                .as_ref()
+                .is_some_and(messages::TextGap::retry_due)
+                && !self.rooms[id].caught_up
+            {
+                retry.push(id.clone());
+            }
             out.extend(self.poll_grant(id));
             if let Some(next) = self.rooms[id].group.contact_poll() {
                 out.push(next);
@@ -7034,6 +7046,11 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         }
         self.changes_check =
             (!open.is_empty()).then(|| tokio::time::Instant::now() + CHANGES_CHECK);
+        for id in retry {
+            if self.room_clean(&id) {
+                out.extend(self.catch_up(&id));
+            }
+        }
         out
     }
 

@@ -178,6 +178,21 @@ pub(super) struct SentNote {
 #[derive(Default)]
 pub(super) struct IncomingText(VecDeque<Envelope>);
 
+pub(super) struct TextGap {
+    seq: u64,
+    epoch: u64,
+    since: Instant,
+}
+
+impl TextGap {
+    pub(super) fn retry_due(&self) -> bool {
+        self.epoch == 0 || self.expired()
+    }
+    fn expired(&self) -> bool {
+        self.since.elapsed() >= Duration::from_secs(NOTE_FRESH_SECONDS)
+    }
+}
+
 struct Envelope {
     room: String,
     arrived: Instant,
@@ -189,6 +204,12 @@ struct Envelope {
 impl IncomingText {
     pub(super) fn forget(&mut self, room: &str) {
         self.0.retain(|m| m.room != room);
+    }
+
+    fn blocks(&self, id: &str, seq: u64) -> bool {
+        self.0
+            .iter()
+            .any(|m| m.room == id && m.seq != 0 && m.seq <= seq)
     }
 
     fn pop_expired(&mut self) -> Option<Envelope> {
@@ -386,20 +407,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         })
     }
 
-    /// Opens a message heard live, an MLS message. It opens only once: a
-    /// copy that comes again, and this device's own messages, give
-    /// nothing.
-    fn open_live(&mut self, id: &str, data: &[u8]) -> Option<Opened> {
-        let opened = match self.keys.open_text(id, data) {
-            Ok(opened) => opened,
-            Err(hermod_e2ee::OpenError::Own | hermod_e2ee::OpenError::Replayed) => {
-                return None;
-            }
-            Err(e) => {
-                tracing::debug!("a message that does not open: {e}");
-                return None;
-            }
-        };
+    fn live_note(&mut self, id: &str, opened: hermod_e2ee::Opened) -> Option<Opened> {
         // MLS checked the sender's signature: this is who sealed it.
         let member = opened.sender?;
         let stamped: Stamped = serde_json::from_slice(&opened.payload).ok()?;
@@ -804,12 +812,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             });
         }
         let mut out = Vec::new();
+        if reset {
+            self.rooms.get_mut(id).unwrap().text_gap = None;
+        }
         if retention.keeps_text() && last > text {
-            out.push(room(RoomRequest::History {
-                room: id.to_string(),
-                after: text,
-                limit: MAX_HISTORY_BATCH,
-            }));
+            if let Some(gap) = self.rooms[id].text_gap.as_ref()
+                && !gap.expired()
+                && self.keys.epoch(id).is_none_or(|e| e < gap.epoch)
+            {
+                self.rooms.get_mut(id).unwrap().caught_up = false;
+            } else {
+                out.push(room(RoomRequest::History {
+                    room: id.to_string(),
+                    after: text,
+                    limit: MAX_HISTORY_BATCH,
+                }));
+            }
         }
         if ask_voice {
             out.push(room(RoomRequest::Missed {
@@ -830,9 +848,43 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         let (before, _) = self.history.cursor(&id);
         let mut new = 0;
         let mut last = None;
+        // History keys can open earlier groups even when their epoch
+        // number is higher. Try them first. Stop at a gap and request
+        // that same range once verification has caught up.
+        let gap = self.rooms.get_mut(&id).and_then(|r| r.text_gap.take());
+        let mut waiting = false;
+        let mut missing = gap
+            .as_ref()
+            .is_some_and(|g| !messages.iter().any(|m| m.seq == g.seq));
         for m in messages {
+            let opened = self.open_stored(&id, &m.item);
+            if opened.is_none()
+                && let Some(r) = self.rooms.get_mut(&id)
+                && r.opened
+                && r.retention.keeps_text()
+                && self.keys.epoch(&id).is_none_or(|e| m.item.epoch > e)
+            {
+                let since = gap
+                    .as_ref()
+                    .filter(|g| g.seq == m.seq)
+                    .map_or_else(Instant::now, |g| g.since);
+                let pending = TextGap {
+                    seq: m.seq,
+                    epoch: m.item.epoch,
+                    since,
+                };
+                if !pending.expired() {
+                    r.text_gap = Some(pending);
+                    r.caught_up = false;
+                    r.last = r.last.max(m.seq);
+                    waiting = true;
+                    break;
+                }
+                missing = true;
+            }
             last = Some(m.seq);
-            let Some(opened) = self.open_stored(&id, &m.item) else {
+            let Some(opened) = opened else {
+                missing |= gap.as_ref().is_some_and(|g| g.seq == m.seq);
                 continue;
             };
             let kept = hermod_proto::keys::item_hash(&m.item.data);
@@ -849,10 +901,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         // Only forward: a server sending the same page again gets no more
         // requests for it.
         let last = last.filter(|l| *l > before);
-        if let Some(last) = last {
+        if let Some(last) = last
+            && !self.incoming_text.blocks(&id, last)
+        {
             let _ = self.history.advance(&id, last, 0);
         }
         self.caught_up_with(&id, 0, new);
+        if missing {
+            self.say("A stored message is unavailable.");
+        }
+        if waiting {
+            return Vec::new();
+        }
         match (more, last) {
             (true, Some(after)) => vec![room(RoomRequest::History {
                 room: id,
@@ -977,10 +1037,22 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     fn recover_envelope(&mut self, m: Envelope) {
         if m.seq > 0
             && let Some(r) = self.rooms.get_mut(&m.room)
+            && r.retention.keeps_text()
         {
             r.caught_up = false;
             r.last = r.last.max(m.seq);
+            // Track a missing row even when the next history page is
+            // empty. Prefer the earliest unresolved sequence.
+            if r.text_gap.as_ref().is_none_or(|gap| m.seq < gap.seq) {
+                r.text_gap = Some(TextGap {
+                    seq: m.seq,
+                    epoch: 0,
+                    since: m.arrived,
+                });
+            }
+            return;
         }
+        self.say("A message is unavailable.");
     }
 
     pub(super) fn expire_incoming_text(&mut self) {
@@ -990,12 +1062,14 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     }
 
     pub(super) fn text_caught_up(&mut self, id: &str) {
-        self.expire_incoming_text();
-        for m in std::mem::take(&mut self.incoming_text.0) {
-            if m.room == id {
-                self.message(m.room, m.seq, m.data, m.kept);
-            } else {
+        // Rotate through once. Preserve arrival time and keep any
+        // unresolved earlier rows visible to the cursor check.
+        for _ in 0..self.incoming_text.0.len() {
+            let m = self.incoming_text.0.pop_front().unwrap();
+            if m.room != id {
                 self.incoming_text.0.push_back(m);
+            } else if self.rooms.get(id).is_some_and(|r| r.opened) {
+                self.deliver_text(m, true);
             }
         }
     }
@@ -1006,31 +1080,58 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if !self.rooms.get(&id).is_some_and(|r| r.opened) {
             return;
         }
-        if !self.room_clean(&id) {
-            self.expire_incoming_text();
-            if let Some(m) = self.incoming_text.push(Envelope {
+        self.deliver_text(
+            Envelope {
                 room: id,
                 arrived: Instant::now(),
                 seq,
                 data,
                 kept,
-            }) {
-                self.recover_envelope(m);
-            }
-            return;
+            },
+            false,
+        );
+    }
+
+    fn defer_text(&mut self, m: Envelope) {
+        if let Some(m) = self.incoming_text.push(m) {
+            self.recover_envelope(m);
         }
-        let item = match self.open_live(&id, &data) {
-            Some(opened) => self.stored_message(&id, seq, opened, kept.as_deref(), true),
-            None => {
-                // One of this device's own, coming back with its number:
-                // found by the hash of its sealed bytes, as it cannot be
-                // opened here.
-                self.note_answered(&id, &data);
-                self.number_own(&id, seq, &data);
+    }
+
+    fn deliver_text(&mut self, m: Envelope, delayed: bool) {
+        use hermod_e2ee::OpenError;
+        let opened = self
+            .room_clean(&m.room)
+            .then(|| self.keys.open_text(&m.room, &m.data));
+        let item = match opened {
+            None => return self.defer_text(m),
+            Some(Err(OpenError::Own)) => {
+                self.note_answered(&m.room, &m.data);
+                self.number_own(&m.room, m.seq, &m.data);
                 None
             }
+            Some(Err(OpenError::Replayed)) => None,
+            Some(Err(_)) if self.keys.text_ahead(&m.room, &m.data) => return self.defer_text(m),
+            Some(Err(_)) if delayed => {
+                self.recover_envelope(m);
+                return;
+            }
+            Some(Err(_)) => {
+                tracing::debug!("a live message could not be verified");
+                None
+            }
+            Some(Ok(opened)) => self.live_note(&m.room, opened).and_then(|note| {
+                self.stored_message(&m.room, m.seq, note, m.kept.as_deref(), true)
+            }),
         };
-        if seq > 0 && self.rooms.get(&id).is_some_and(|r| r.caught_up) {
+        let Envelope { room: id, seq, .. } = m;
+        if seq > 0
+            && self
+                .rooms
+                .get(&id)
+                .is_some_and(|r| r.caught_up && r.text_gap.is_none())
+            && !self.incoming_text.blocks(&id, seq)
+        {
             let _ = self.history.advance(&id, seq, 0);
         }
         if let Some(item) =
@@ -2397,6 +2498,10 @@ mod tests {
             assert!(waiting.push(make("second")).is_none());
         }
         assert_eq!(waiting.push(make("third")).unwrap().seq, 7);
+        assert!(!waiting.blocks("second", 6));
+        assert!(waiting.blocks("second", 7));
+        assert!(waiting.blocks("second", 8));
+        assert!(!waiting.blocks("other", 8));
         assert_eq!(waiting.pop_expired().unwrap().room, "first");
         assert!(waiting.pop_expired().is_none());
         assert!(waiting.push(make("third")).is_none());

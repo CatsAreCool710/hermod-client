@@ -9690,6 +9690,95 @@ async fn an_unanswered_request_for_the_floor_costs_one_press() {
     wait_frames_past(&sam, 0).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_delivered_before_the_ban_commit_opens_once_on_verification() {
+    text_before_ban_commit(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_page_before_the_ban_commit_is_fetched_again() {
+    text_before_ban_commit(true).await;
+}
+
+async fn text_before_ban_commit(stored: bool) {
+    use hermod_proto::{RoomEvent, StoredMessage};
+    let server = start_server().await;
+    server.run(&["user", "make-admin", "Sam"], "");
+    let link = RogueHub::before(&server).await;
+    let writer = RogueHub::before(&server).await;
+    let mut sam = Client::logged_in(&writer.addr, "Sam").await;
+    let mut kim = Client::logged_in(&link.addr, "Kim").await;
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    let lobby = share_channel(&mut sam, &mut kim, "Lobby").await;
+    bo.send(Command::AddChannel("lobby".into()));
+    bo.wait(|e| *e == Event::Secured(lobby.clone())).await;
+    for client in [&mut sam, &mut kim, &mut bo] {
+        client.wait_online("Lobby", 2).await;
+        hearers_until(client, &lobby, |h| h.len() == 2).await;
+    }
+    link.text_before_change("Kim");
+    sam.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::Ban("Bo".into()),
+    });
+    bo.wait_say("You are not allowed in Lobby").await;
+    hears(&mut sam, &lobby, "bo@example.org", false).await;
+    let page = stored.then(|| {
+        (
+            writer.next_stored_text(),
+            link.hold_next("Kim", |e| matches!(e, RoomEvent::Message { .. })),
+        )
+    });
+    sam.send(Command::SendMessage {
+        to: lobby.clone(),
+        text: "ban applied".into(),
+        reply_to: None,
+    });
+    hub_reaches("Kim's early text", || {
+        !link.text_trace().delivery_seqs.is_empty()
+    })
+    .await;
+    if let Some((item, delivery)) = page {
+        let RoomEvent::Message { room, seq, at, .. } = delivery.await.unwrap() else {
+            unreachable!()
+        };
+        assert!(seq > 0);
+        link.tell(
+            "Kim",
+            RoomEvent::History {
+                room,
+                messages: vec![StoredMessage {
+                    seq,
+                    at,
+                    item: item.await.unwrap(),
+                }],
+                more: false,
+            },
+        );
+    }
+    assert!(link.commits_held() > 0);
+    assert!(
+        !texts_of(&mut kim, &lobby)
+            .await
+            .iter()
+            .any(|t| t == "ban applied")
+    );
+    link.lets_commits_go();
+    kim.wait(|e| {
+        matches!(e, Event::Item {live,..} if *live!=stored)
+            && text_of(e).as_deref() == Some("ban applied")
+    })
+    .await;
+    assert_eq!(
+        texts_of(&mut kim, &lobby)
+            .await
+            .iter()
+            .filter(|t| *t == "ban applied")
+            .count(),
+        1
+    );
+}
+
 /// While Kim is waiting for the authenticated update after a ban,
 /// the outbox survives a reconnect. Delay only what she sees.
 /// Neither the host's nomination nor any submission is changed.

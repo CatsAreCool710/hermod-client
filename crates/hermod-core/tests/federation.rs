@@ -1155,13 +1155,37 @@ async fn a_contact_on_a_blocked_server_is_not_heard() {
 
 /// Waits until `client`'s history of `of` has, or no longer has, `text`.
 async fn wait_text(client: &mut Client, of: &Target, text: &str, there: bool) {
+    wait_traced_text(client, of, text, there, None).await;
+}
+
+async fn wait_traced_text(
+    client: &mut Client,
+    of: &Target,
+    text: &str,
+    there: bool,
+    trace: Option<(&RogueHub, &RogueHub)>,
+) {
     for _ in 0..100 {
         if texts(client, of).await.iter().any(|t| t == text) == there {
             return;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("{text:?} in the history: expected {there}");
+    if let Some((home, follower)) = trace {
+        let sam = home.text_trace();
+        let kim = follower.text_trace();
+        let stage = if sam.sent_epochs.is_empty() {
+            "Sam has not sent"
+        } else if sam.delivery_seqs.is_empty() {
+            "no home acceptance"
+        } else if kim.delivery_seqs.is_empty() {
+            "no follower delivery"
+        } else {
+            "Kim has no local item after delivery"
+        };
+        panic!("{stage} after both audiences settled. Sam {sam:?}, Kim {kim:?}");
+    }
+    panic!("message in history: expected {there}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1169,8 +1193,10 @@ async fn a_channels_staff_on_another_server() {
     use hermod_proto::moderation::Level;
     let servers = start_federated(&[ORG, NET, EDU], |_| String::new()).await;
     servers[0].run(&["user", "make-admin", "Sam"], "");
-    let mut sam = Client::logged_in(&servers[0], "Sam").await;
-    let mut kim = Client::logged_in(&servers[1], "Kim").await;
+    let home = RogueHub::before(&servers[0]).await;
+    let follower = RogueHub::before(&servers[1]).await;
+    let mut sam = Client::logged_in(&home.addr, "Sam").await;
+    let mut kim = Client::logged_in(&follower.addr, "Kim").await;
     let mut bo = Client::logged_in(&servers[2], "Bo").await;
     // Another Sam, on the third server.
     let mut other = Client::logged_in(&servers[2], "Sam").await;
@@ -1300,8 +1326,27 @@ async fn a_channels_staff_on_another_server() {
         assert_eq!(audience.len(), 1);
         assert!(hermod_proto::same_address(&audience[0].address, &remaining));
     }
+    home.trace_text();
+    follower.trace_text();
     write(&sam, &here, "ban applied");
-    wait_text(&mut kim, &there, "ban applied", true).await;
+    wait_traced_text(
+        &mut kim,
+        &there,
+        "ban applied",
+        true,
+        Some((&home, &follower)),
+    )
+    .await;
+    assert_eq!(
+        texts(&mut kim, &there)
+            .await
+            .iter()
+            .filter(|t| *t == "ban applied")
+            .count(),
+        1
+    );
+    assert!(!home.text_trace().sent_epochs.is_empty());
+    assert!(!follower.text_trace().delivery_seqs.is_empty());
     // The local Owner deletes it for everyone.
     sam.send(at_home(Moderate::Close));
     sam.wait_say("Lobby was deleted.").await;

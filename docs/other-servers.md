@@ -6,6 +6,11 @@ on, and choose which servers it talks to. While it is off, you reach only
 people on your own server, and everything on this page answers "your
 server does not talk to" the other one.
 
+After someone leaves a channel, a message can arrive before the
+change to who can hear it. Hermod holds encrypted messages briefly
+and checks them once the change is verified. If the server keeps
+history, the app can also ask again for missing messages.
+
 What works across servers so far:
 
 - Adding someone on another server as a contact, and answering their
