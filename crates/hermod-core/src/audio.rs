@@ -3299,24 +3299,31 @@ mod tests {
     #[test]
     fn windows_microphone_blocks_with_a_different_clock_still_reach_the_encoder() {
         let ms = Duration::from_millis;
-        // The grant and release are on the stream clock, about an hour
-        // after startup. A driver can return an unrelated or missing time.
-        for offset in [Some(0), Some(3_600_000), Some(7_200_000), None] {
+        // A Windows input delivered regular 10 ms blocks about 19 days
+        // behind the grant clock. Both clocks advanced at the same rate.
+        // Exercise that offset as well as aligned, future and missing times.
+        for (base, offset) in [
+            (3_600_000, Some(0)),
+            (3_600_000, Some(3_600_000)),
+            (3_600_000, Some(7_200_000)),
+            (3_600_000, None),
+            (1_750_206_957, Some(90_000_000)),
+        ] {
             let mut times = InputTimeline::default();
-            let mut window = CaptureWindow::granted(ms(3_600_015));
+            let mut window = CaptureWindow::granted(ms(base + 15));
             let mut mic = MicEncoder::new(48_000);
             let mut packets = Vec::new();
             let mut heard = Vec::new();
             let mut finished = false;
             for block in 0..=12 {
-                let now = ms(3_600_000 + (block + 1) * 10);
+                let now = ms(base + (block + 1) * 10);
                 let capture = offset.map_or(Duration::ZERO, |start| ms(start + block * 10));
                 let first = times.first(capture, now, ms(10), block != 0);
                 if block == 0 {
                     continue; // the gate is still closed
                 }
                 if block == 11 {
-                    window.release(ms(3_600_115));
+                    window.release(ms(base + 115));
                 }
                 let data: Vec<_> = (0..480)
                     .map(|i| (block * 480 + i) as f32 / 8192.0)
