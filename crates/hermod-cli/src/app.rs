@@ -312,7 +312,8 @@ pub(crate) fn settings(
         }
     };
     match ask {
-        Ask::List => values.list(),
+        Ask::List => values.list_for(Some(false)),
+        Ask::Account => values.list_for(Some(true)),
         Ask::Get(name) => match values.get(&name) {
             Ok(value) => format!("{} = {value}.", name.trim().to_lowercase()),
             Err(e) => e,

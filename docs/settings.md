@@ -4,7 +4,7 @@ This guide explains what Hermod's settings do, in every app on this
 computer. [The desktop app](desktop-app.md#the-settings-dialog) lists
 each control in its **Account** and **Settings** dialogs.
 
-## Your account's settings and this computer's
+## Your account and settings on this device
 
 Hermod keeps two kinds of settings:
 
@@ -47,11 +47,10 @@ talked to you last. In the terminal clients it is `talk mode reply`, and
 
 ## In the terminal clients
 
-`settings list` shows every setting, its value, whose it is and what it
-takes. `settings` alone, `settings ls` and `settings show` do the same.
+`settings list` shows settings on this device, their values and what they take.
+`account settings` lists the settings that apply across devices. `settings` alone, `settings ls` and `settings show` do the same.
 `settings get NAME` shows one, and `settings set NAME VALUE` changes it.
-`setting` and `set` work in place of `settings`. In `hermod-tui`, F9, or
-`settings` on its own, shows them in a pane, and Enter on one puts
+`setting` and `set` work in place of `settings`. In `hermod-tui`, F9 shows both groups in a pane, and Enter on one puts
 `settings set NAME ` on the command line. See [the terminal
 clients](terminal-clients.md#settings).
 
@@ -68,33 +67,33 @@ clients](terminal-clients.md#settings).
 | `local-account` | account | `on` or `off`: make the account local to your server. `off` to start with, unless the server starts new accounts as local. Review affected channels first. Those you own stay out of reach and you leave the others. If the server's Admins set it, only they can change it. See [an account that is local to your server](other-servers.md#an-account-that-is-local-to-your-server) |
 | `sort` | account | `added` (to start with), `name`, `online` or `recent` |
 | `unread-first` | account | `on` or `off` (to start with): after the pinned ones, the conversations with anything unread or missed come first. It changes this device's own while it keeps its own order |
-| `sort-here` | this computer | `added`, `name`, `online` or `recent`, or `account` (to start with) |
-| `say-listeners` | this computer | `on` (to start with) or `off`: announce how many can hear when you start talking |
-| `voice-ahead` | this computer | `on` (to start with) or `off`: download missed voice messages as the app catches up, one at a time, so they play at once and your server does not learn which ones you play. Voice in conversations whose voice is muted is left for when you play it, and nothing is downloaded past what the history keeps (`history-megabytes`). `off` downloads each when you play it |
-| `say-servers` | this computer | `on` or `off` (to start with): always say which server someone on another server is on when they talk, write or nudge. When it is off, the server is said the first time in each conversation, and whenever two people there share a name. See [people on other servers](other-servers.md#addresses) |
-| `noise-suppression` | this computer | `off` (to start with), `low`, `medium` or `high` |
-| `echo-cancellation` | this computer | `on` or `off` (to start with) |
-| `auto-gain` | this computer | `on` or `off` (to start with) |
-| `duplex` | this computer | `full` (to start with) or `half` |
-| `when-too-slow` | this computer | `turn-off` (to start with), `warn` or `nothing` |
-| `voice-activity` | this computer | `on` or `off` (to start with) |
-| `voice-activity-sensitivity` | this computer | `lowest`, `very-low`, `low`, `medium` (to start with), `high` or `very-high` |
-| `voice-activity-silence` | this computer | `500`, `1000` (to start with), `1500`, `2000` or `3000` milliseconds |
-| `mic-volume` | this computer | `0` to `200` percent; `100` to start with |
-| `output-volume` | this computer | `0` to `100` percent; `100` to start with |
-| `sound-style` | this computer | `dispatch` (to start with), `handheld`, `digital`, `soft` or `classic`, or the start of a style's name as `sounds style` lists them |
-| `sounds-volume` | this computer | `0` to `100` percent; `50` to start with |
-| `replay-speed` | this computer | `100` (to start with), `125`, `150`, `175` or `200` percent |
-| `away-when-idle` | this computer | `never`, `5`, `10` (to start with), `15`, `30` or `60` minutes; the desktop app shows you as away after that long unused |
-| `while-talking` | this computer | `play`, `quieter` (to start with) or `silent` |
-| `hear-yourself` | this computer | `on` or `off` (to start with) |
-| `quality` | this computer | `auto` (to start with), `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high` |
-| `voice-packets` | this computer | `auto` (to start with), `10`, `20` or `40` milliseconds |
-| `sounds` | this computer | a pack's name, or `built-in` (to start with) |
-| `history-messages` | this computer | a number: the most messages kept per conversation; `10000` to start with |
-| `history-voice-messages` | this computer | a number: the most voice messages kept per conversation; `1000` to start with |
-| `history-megabytes` | this computer | a number: the most space the history takes in all, in megabytes; `200` to start with |
-| `log` | this computer | `off`, `normal` (to start with), `detailed` or `everything` |
+| `sort-here` | on this device | `added`, `name`, `online` or `recent`, or `account` (to start with) |
+| `say-listeners` | on this device | `on` (to start with) or `off`: announce how many can hear when you start talking |
+| `voice-ahead` | on this device | `on` (to start with) or `off`: download missed voice messages as the app catches up, one at a time, so they play at once and your server does not learn which ones you play. Voice in conversations whose voice is muted is left for when you play it, and nothing is downloaded past what the history keeps (`history-megabytes`). `off` downloads each when you play it |
+| `say-servers` | on this device | `on` or `off` (to start with): always say which server someone on another server is on when they talk, write or nudge. When it is off, the server is said the first time in each conversation, and whenever two people there share a name. See [people on other servers](other-servers.md#addresses) |
+| `noise-suppression` | on this device | `off` (to start with), `low`, `medium` or `high` |
+| `echo-cancellation` | on this device | `on` or `off` (to start with) |
+| `auto-gain` | on this device | `on` or `off` (to start with) |
+| `duplex` | on this device | `full` (to start with) or `half` |
+| `when-too-slow` | on this device | `turn-off` (to start with), `warn` or `nothing` |
+| `voice-activity` | on this device | `on` or `off` (to start with) |
+| `voice-activity-sensitivity` | on this device | `lowest`, `very-low`, `low`, `medium` (to start with), `high` or `very-high` |
+| `voice-activity-silence` | on this device | `500`, `1000` (to start with), `1500`, `2000` or `3000` milliseconds |
+| `mic-volume` | on this device | `0` to `200` percent; `100` to start with |
+| `output-volume` | on this device | `0` to `100` percent; `100` to start with |
+| `sound-style` | on this device | `dispatch` (to start with), `handheld`, `digital`, `soft` or `classic`, or the start of a style's name as `sounds style` lists them |
+| `sounds-volume` | on this device | `0` to `100` percent; `50` to start with |
+| `replay-speed` | on this device | `100` (to start with), `125`, `150`, `175` or `200` percent |
+| `away-when-idle` | on this device | `never`, `5`, `10` (to start with), `15`, `30` or `60` minutes; the desktop app shows you as away after that long unused |
+| `while-talking` | on this device | `play`, `quieter` (to start with) or `silent` |
+| `hear-yourself` | on this device | `on` or `off` (to start with) |
+| `quality` | on this device | `auto` (to start with), `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high` |
+| `voice-packets` | on this device | `auto` (to start with), `10`, `20` or `40` milliseconds |
+| `sounds` | on this device | a pack's name, or `built-in` (to start with) |
+| `history-messages` | on this device | a number: the most messages kept per conversation; `10000` to start with |
+| `history-voice-messages` | on this device | a number: the most voice messages kept per conversation; `1000` to start with |
+| `history-megabytes` | on this device | a number: the most space the history takes in all, in megabytes; `200` to start with |
+| `log` | on this device | `off`, `normal` (to start with), `detailed` or `everything` |
 
 A name may be typed with `_` in place of `-`. Where a setting takes `on`
 or `off`, `yes`, `true` and `1` work in place of `on`, and `no`, `false`

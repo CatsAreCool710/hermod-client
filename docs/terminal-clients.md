@@ -230,7 +230,7 @@ panes while they are shown.
 | Key | Action |
 |-----|--------|
 | Tab, Shift+Tab | Move between the conversation list, the history, the activity log and the command line. |
-| Up, Down, Home, End, Page Up, Page Down | Move in a list. Page Up and Page Down move ten rows. |
+| Up, Down, Home, End, Page Up, Page Down | Scroll within a long entry first, then move between entries. Home and End go to the start and end of the list. |
 | A letter, in the conversation list | Moves to the next conversation starting with it. |
 | A letter, in the history or the activity log | Starts typing a command on the command line. |
 | Enter, on a conversation | Selects it: talking goes there, and its history is shown. |
@@ -247,7 +247,7 @@ panes while they are shown.
 | Control+U | Clears the command line. |
 | Escape | Closes the help or the settings; leaves a question or a hidden answer, saying "Nothing changed."; otherwise stops playing. |
 | F12 | Shows or hides the keys and commands. `help` shows them too. |
-| F9 | Shows or hides the settings. Enter on one puts `settings set` and its name on the command line, to type the new value. `settings` and `settings list` show them too. See [settings](settings.md). |
+| F9 | Shows or hides the settings. Enter on one puts `settings set` and its name on the command line, to type the new value. F9 includes both account and device choices. See [settings](settings.md). |
 | F8 | Deafens you, so nobody's voice plays, or hears everyone again. |
 | F7 | Turns voice activity on or off: talking starts when the app hears your voice and stops when you go quiet. |
 | F10, Control+Q or Control+C | Quits. |
@@ -909,7 +909,8 @@ staff](channels-and-staff.md) and [reporting](reporting.md#for-server-staff).
 
 | Command | What it does |
 |---------|--------------|
-| `settings list` (or `settings`, `settings ls`, `settings show`) | Shows every setting, its value and what it does. In `hermod-tui`, it opens the settings pane. |
+| `settings list` (or `settings`, `settings ls`, `settings show`) | Shows settings on this device. In `hermod-tui`, it opens the settings pane. |
+| `account settings` | Shows settings that apply to your account on every device. |
 | `settings get NAME` | Says one setting's value. |
 | `settings set NAME VALUE` | Changes it, as in `settings set display-name Sam Jones` or `settings set say-listeners off`. |
 | `settings report FILE` | Saves a diagnostic report to that file, to attach to a bug report: a zip file with the version, the system, this computer's settings, the log level, the last two log files and the newest crash report. Nothing is sent anywhere. |
@@ -1182,6 +1183,6 @@ terminal program that asked for it.
 
 Use `hermod-cli account forgot-password kim@example.org` or press **F4** on the text login screen after entering your Hermod address. Type the email address and codes at the hidden prompts. During sign-up, type `agree` to accept the displayed rules. On either code prompt press Enter with no digits for **Send again**.
 
-In the interactive terminal running Hermod, use `account email` to check verification and pending requests. Use `account email change`, then `account email verify`, or `account email remove`. To cancel, use `account email stop reset` or `account email stop deletion`. Only a reset can be approved early with `account email approve`.
+On a narrow terminal the TUI wraps the hidden prompt above your masked input. In the interactive terminal running Hermod, use `account email` to check verification and pending requests. Use `account email change`, then `account email verify`, or `account email remove`. To cancel, use `account email stop reset` or `account email stop deletion`. Only a reset can be approved early with `account email approve`.
 
 Owners can inspect `server email`, send a test with `server email test`, and set `server email require on`, `server email reset on`, `server email wait 3600`, `server email limit 1` or `server rules Be kind.`. Use `off` to turn off a switch or clear the rules.

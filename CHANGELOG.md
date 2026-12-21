@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Scroll within wrapped entries in the terminal UI, keep hidden email labels readable, and list device and account settings separately with `settings list` and `account settings`.
+
 - Choose members or contacts when inviting, reporting or moderating. Review sign-ups in one list, filter staff account actions and edit personal choices directly in Channel settings. Add distinct keyboard access keys.
 
 - Show dialog feedback in Activity and password errors in the form. Moving focus no longer replays speech. File > Repeat last announcement repeats one announcement on request.

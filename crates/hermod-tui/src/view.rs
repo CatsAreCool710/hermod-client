@@ -63,7 +63,39 @@ pub fn list_rows(
     // one: back from the selection, entry by entry, while they fit. At
     // most a screenful of entries is wrapped, however far the selection
     // jumped.
-    let mut used = rows_of(pane.selected).len().min(height);
+    let mut selected_rows = rows_of(pane.selected);
+    let limit = selected_rows.len().saturating_sub(height);
+    if pane.wrapped != pane.selected {
+        pane.within = 0;
+    } else if pane.within > 0 && pane.within >= pane.limit {
+        // Stay at the end through changes to either dimension.
+        pane.within = limit;
+    } else if pane.width != inner && pane.width != 0 && pane.within > 0 {
+        // Anchor the first visible text, even if a wide character wraps differently.
+        let count = |s: &String| s.chars().filter(|c| !c.is_whitespace()).count();
+        let mut before: usize = wrap(&entries[pane.selected], pane.width)
+            .iter()
+            .take(pane.within)
+            .map(count)
+            .sum();
+        pane.within = selected_rows
+            .iter()
+            .take_while(|s| {
+                let size = count(s);
+                if size > before {
+                    return false;
+                }
+                before -= size;
+                true
+            })
+            .count();
+    }
+    pane.wrapped = pane.selected;
+    pane.width = inner;
+    pane.height = height;
+    pane.limit = limit;
+    pane.within = pane.within.min(limit);
+    let mut used = selected_rows.len().min(height);
     let mut top = pane.selected;
     while top > pane.top {
         let above = rows_of(top - 1).len();
@@ -84,7 +116,16 @@ pub fn list_rows(
         if selected {
             cursor = rows.len();
         }
-        for (n, row) in rows_of(i).into_iter().enumerate() {
+        let wrapped = if selected {
+            std::mem::take(&mut selected_rows)
+        } else {
+            rows_of(i)
+        };
+        for (n, row) in wrapped
+            .into_iter()
+            .skip(if selected { pane.within } else { 0 })
+            .enumerate()
+        {
             if rows.len() >= height {
                 break;
             }
@@ -207,12 +248,26 @@ fn set_cursor(frame: &mut Frame, area: Rect, x: usize, y: usize) {
 
 fn draw_main(frame: &mut Frame, model: &mut Model) {
     let area = frame.area();
-    let [status, body, command] = Layout::vertical([
+    let prompt = model.prompt();
+    let width = usize::from(area.width);
+    let hidden = model.hides_input();
+    let separate = hidden && text_width(&prompt) + model.input.text().chars().count() + 1 > width;
+    let labels = if separate {
+        wrap(prompt.trim_end(), width)
+    } else {
+        Vec::new()
+    };
+    let label_rows = labels.len().min(usize::from(area.height.saturating_sub(2)));
+    let [status, body, label, command] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
+        Constraint::Length(label_rows as u16),
         Constraint::Length(1),
     ])
     .areas(area);
+    if separate {
+        frame.render_widget(Paragraph::new(labels.join("\n")), label);
+    }
     frame.render_widget(
         Paragraph::new(Line::styled(
             bar(&model.status_line(), usize::from(status.width)),
@@ -243,7 +298,11 @@ fn draw_main(frame: &mut Frame, model: &mut Model) {
             frame,
             body,
             model,
-            "Settings. Enter changes the selected one; Escape or F9 closes them.",
+            match model.settings_account {
+                Some(true) => "Account settings. Enter changes the selected one.",
+                Some(false) => "On this device. Enter changes the selected setting.",
+                None => "Settings. Enter changes the selected one; Escape or F9 closes them.",
+            },
             &lines,
             &mut pane,
             true,
@@ -324,8 +383,7 @@ fn draw_main(frame: &mut Frame, model: &mut Model) {
     }
 
     // The command line, scrolled sideways to keep the cursor in sight.
-    let prompt = model.prompt();
-    let width = usize::from(command.width);
+    let prompt = if separate { "" } else { prompt.as_str() };
     // A hidden answer, or a link that works like a password, shows as
     // stars.
     let (text, before_cursor) = if model.hides_input() {
@@ -430,7 +488,7 @@ mod tests {
         let entries: Vec<String> = (0..10).map(|i| format!("row {i}")).collect();
         let mut pane = Pane {
             selected: 6,
-            top: 0,
+            ..Pane::default()
         };
         let (rows, at) = list_rows(&entries, &mut pane, 20, 3, true);
         assert_eq!(pane.top, 4);
@@ -454,7 +512,7 @@ mod tests {
             .collect();
         let mut pane = Pane {
             selected: 1999,
-            top: 0,
+            ..Pane::default()
         };
         let started = std::time::Instant::now();
         let (rows, at) = list_rows(&entries, &mut pane, 40, 10, true);
@@ -592,5 +650,26 @@ mod tests {
         // Scrolled sideways, as it is longer than the row.
         assert!(rows[19].ends_with("********"), "{}", rows[19]);
         assert!(!rows[19].contains("hermod") && !rows[19].contains("abc"));
+    }
+
+    #[test]
+    fn terminal_scope_hidden_email_keeps_the_label_at_narrow_widths() {
+        use hermod_core::engine::email::EmailPrompt;
+        let mut model = Model::new(true);
+        model.new_session(false);
+        model.event(Event::EmailPrompt(EmailPrompt::Address));
+        model.paste("a");
+        let (rows, _) = screen(&mut model);
+        assert_eq!(rows[19], "Email address, not shown: *");
+        let mut terminal = Terminal::new(TestBackend::new(12, 12)).unwrap();
+        terminal.draw(|f| draw(f, &mut model)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let text = buffer
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("Email") && text.contains("address") && text.contains("shown:"));
+        assert_eq!(terminal.get_cursor_position().unwrap().y, 11);
     }
 }

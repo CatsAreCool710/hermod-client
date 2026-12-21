@@ -34,7 +34,7 @@ pub const PAGE: usize = 10;
 /// The keys, for the help pane. The commands follow them.
 pub const KEYS: &str = "\
 Keys: Tab and Shift+Tab move between the conversation list, the history, the activity log and the command line.
-In a list, the Up and Down arrows, Home, End, Page Up and Page Down move. In the conversation list, a letter moves to the next conversation starting with it.
+In a list, the Up and Down arrows, Home, End, Page Up and Page Down move. Up, Down and the page keys scroll inside long entries first. In the conversation list, a letter moves to the next conversation starting with it.
 Enter on a conversation selects it: talking goes there, and its history is shown.
 Enter on a voice message in the history plays it; on a message, it starts a reply to that message on the command line (history reply and its number; type your answer after it). Control+O on a reply goes to the message it answers. Control+R on an item starts a report of whoever sent it to your server's Admins: the report is shown in the activity log, and yes on the command line sends it.
 F1 talks to the selected conversation. In a terminal that reports when a key is let go (one that supports the kitty keyboard protocol), hold it to talk and let go to stop; double-tap to lock talking on, and press again to stop. In other terminals, and with Control+T, press to start and again to stop.
@@ -130,12 +130,36 @@ impl Field {
 pub struct Pane {
     pub selected: usize,
     pub top: usize,
+    // Scrolling within the selected entry, in rows at the last layout.
+    pub within: usize,
+    pub limit: usize,
+    pub height: usize,
+    pub width: usize,
+    pub wrapped: usize,
 }
 
 impl Pane {
     /// Moves the selection by a key. True if the key was one of them.
     fn navigate(&mut self, key: &KeyEvent, len: usize) -> bool {
         let last = len.saturating_sub(1);
+        if self.wrapped == self.selected {
+            let page = self.height.max(1);
+            match key.code {
+                KeyCode::Up | KeyCode::PageUp if self.within > 0 => {
+                    self.within =
+                        self.within
+                            .saturating_sub(if key.code == KeyCode::Up { 1 } else { page });
+                    return true;
+                }
+                KeyCode::Down | KeyCode::PageDown if self.within < self.limit => {
+                    self.within = (self.within + if key.code == KeyCode::Down { 1 } else { page })
+                        .min(self.limit);
+                    return true;
+                }
+                KeyCode::Down | KeyCode::PageDown if self.selected == last => return true,
+                _ => {}
+            }
+        }
         self.selected = match key.code {
             KeyCode::Up => self.selected.saturating_sub(1),
             KeyCode::Down => self.selected + 1,
@@ -146,11 +170,18 @@ impl Pane {
             _ => return false,
         }
         .min(last);
+        self.within = if key.code == KeyCode::End {
+            usize::MAX
+        } else {
+            0
+        };
+        self.limit = 0;
+        self.wrapped = self.selected;
         true
     }
 
     fn at_end(&self, len: usize) -> bool {
-        len == 0 || self.selected + 1 >= len
+        len == 0 || (self.selected + 1 >= len && self.within >= self.limit)
     }
 }
 
@@ -454,6 +485,7 @@ pub struct Model {
     pub log_pane: Pane,
     pub help_pane: Pane,
     pub settings_pane: Pane,
+    pub settings_account: Option<bool>,
     /// What the settings are: this computer's from where they are kept,
     /// the account's as the engine last said.
     pub settings: hermod_core::settings::Values,
@@ -537,6 +569,7 @@ impl Model {
             log_pane: Pane::default(),
             help_pane: Pane::default(),
             settings_pane: Pane::default(),
+            settings_account: None,
             settings: hermod_core::settings::Values::default(),
             input: Field::default(),
             typed: Vec::new(),
@@ -670,7 +703,11 @@ impl Model {
     /// The settings pane's rows: each setting, its value, whose it is
     /// and what it does.
     pub fn settings_lines(&self) -> Vec<String> {
-        self.settings.list().lines().map(printable).collect()
+        self.settings
+            .list_for(self.settings_account)
+            .lines()
+            .map(printable)
+            .collect()
     }
 
     fn toggle_settings(&mut self) {
@@ -686,7 +723,14 @@ impl Model {
 
     /// Enter on a setting: its `settings set` line, to finish typing.
     fn settings_enter(&mut self) {
-        let Some(setting) = hermod_core::settings::SETTINGS.get(self.settings_pane.selected) else {
+        let Some(setting) = hermod_core::settings::SETTINGS
+            .iter()
+            .filter(|s| {
+                self.settings_account
+                    .is_none_or(|account| account == s.account)
+            })
+            .nth(self.settings_pane.selected)
+        else {
             return;
         };
         self.input.set(&format!("settings set {} ", setting.name));
@@ -697,7 +741,12 @@ impl Model {
     fn settings_ask(&mut self, ask: hermod_core::settings::Ask) -> Vec<Action> {
         use hermod_core::settings::{Ask, Change};
         match ask {
-            Ask::List => {
+            Ask::List | Ask::Account => {
+                let scope = Some(matches!(ask, Ask::Account));
+                if self.settings_account != scope {
+                    self.settings_pane = Pane::default();
+                }
+                self.settings_account = scope;
                 if self.focus != Focus::Settings {
                     self.toggle_settings();
                 }
@@ -814,18 +863,23 @@ impl Model {
     }
 
     /// The prompt before the command line.
-    pub fn prompt(&self) -> &'static str {
+    pub fn prompt(&self) -> String {
         match &self.pending {
             Some(Pending::Hidden(Hidden::OldPassword)) => "Current password, not shown: ",
             Some(Pending::Hidden(Hidden::NewPassword { .. })) => "New password, not shown: ",
             Some(Pending::Hidden(Hidden::NewAgain { .. })) => "Confirm new password: ",
             Some(Pending::Hidden(Hidden::Link)) => "Paste the link, not shown: ",
-            Some(Pending::Hidden(Hidden::Email(p))) => p.label(),
-            Some(Pending::Hidden(Hidden::Mail(action))) => action.prompt().unwrap_or("Email"),
+            Some(Pending::Hidden(Hidden::Email(p))) => {
+                return format!("{}, not shown: ", p.label());
+            }
+            Some(Pending::Hidden(Hidden::Mail(action))) => {
+                return format!("{}, not shown: ", action.prompt().unwrap_or("Email"));
+            }
             Some(Pending::Hidden(Hidden::SecondFactor)) => "Code, not shown: ",
             Some(_) => "Type yes to go ahead: ",
             None => "Command: ",
         }
+        .to_owned()
     }
 
     /// Whether the command line shows as stars: a hidden answer is being
@@ -1184,6 +1238,9 @@ impl Model {
                 return Vec::new();
             }
             KeyCode::F(9) => {
+                if self.focus != Focus::Settings && self.settings_account.take().is_some() {
+                    self.settings_pane = Pane::default();
+                }
                 self.toggle_settings();
                 return Vec::new();
             }
@@ -2197,7 +2254,7 @@ impl Model {
                 }
                 self.history_pane = Pane {
                     selected: items.len().saturating_sub(1),
-                    top: 0,
+                    ..Pane::default()
                 };
                 self.history = items;
                 self.history_of = Some(conversation);
@@ -3804,5 +3861,48 @@ mod tests {
             problem: Some("That code is not right.".into()),
         });
         assert!(matches!(&m.escape()[..], [Action::Engine(Command::Quit)]));
+    }
+
+    #[test]
+    fn terminal_scope_keeps_command_lists_disjoint_and_edits_the_shown_row() {
+        let mut model = connected();
+        model.submit("settings list");
+        let device = model.settings_lines();
+        assert!(!device.is_empty() && device.iter().all(|s| !s.contains("account, every device")));
+        let first = device[0].split_whitespace().next().unwrap();
+        enter(&mut model);
+        assert_eq!(model.input.text(), format!("settings set {first} "));
+        model.input.take();
+        model.submit("account settings");
+        let account = model.settings_lines();
+        assert!(account.iter().any(|s| s.starts_with("display-name ")));
+        assert!(account.iter().all(|s| s.contains("account, every device")));
+        assert_eq!(
+            device.len() + account.len(),
+            hermod_core::settings::SETTINGS.len()
+        );
+    }
+
+    #[test]
+    fn terminal_scope_reaches_the_last_wrapped_line_and_can_return() {
+        let mut model = connected();
+        model.focus = Focus::Log;
+        model.log = vec![String::from("界界 界界 界界 界界 界界 界界 END")];
+        model.log_pane = Pane::default();
+        let render =
+            |m: &mut Model, w| crate::view::list_rows(&m.log, &mut m.log_pane, w, 3, true).0;
+        assert!(!render(&mut model, 7).iter().any(|(s, _)| s.contains("END")));
+        model.key(key(KeyCode::PageDown));
+        render(&mut model, 7);
+        model.key(key(KeyCode::Down));
+        assert!(render(&mut model, 7).iter().any(|(s, _)| s.contains("END")));
+        model.key(key(KeyCode::Down));
+        assert!(render(&mut model, 7).iter().any(|(s, _)| s.contains("END")));
+        assert!(render(&mut model, 8).iter().any(|(s, _)| s.contains("END")));
+        assert_eq!(model.log_pane.selected, 0);
+        let shorter = crate::view::list_rows(&model.log, &mut model.log_pane, 8, 2, true).0;
+        assert!(shorter.iter().any(|(s, _)| s.contains("END")));
+        model.key(key(KeyCode::Home));
+        assert!(!render(&mut model, 7).iter().any(|(s, _)| s.contains("END")));
     }
 }

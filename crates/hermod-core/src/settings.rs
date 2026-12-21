@@ -402,6 +402,7 @@ pub fn availability(word: &str) -> Option<Availability> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ask {
     List,
+    Account,
     Get(String),
     Set(String, String),
     /// `settings report FILE`: save a diagnostic report
@@ -515,8 +516,13 @@ impl Values {
     /// Every setting, one a line: its name, value, whose it is and what
     /// it does.
     pub fn list(&self) -> String {
+        self.list_for(None)
+    }
+
+    pub fn list_for(&self, account: Option<bool>) -> String {
         SETTINGS
             .iter()
+            .filter(|s| account.is_none_or(|a| a == s.account))
             .map(|s| {
                 format!(
                     "{} = {} ({}). {} Takes {}.",
@@ -525,7 +531,7 @@ impl Values {
                     if s.account {
                         "account, every device"
                     } else {
-                        "this computer"
+                        "on this device"
                     },
                     s.about,
                     s.values
