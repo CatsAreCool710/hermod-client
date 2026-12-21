@@ -11075,8 +11075,9 @@ async fn talking_or_stop_playing_ends_the_run_of_missed_voice_messages() {
     let server = start_server().await;
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("sam.db");
+    let link = RogueHub::before(&server).await;
     let mut kim = Client::logged_in(&server, "Kim").await;
-    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    let mut sam = Client::with_keys(&link.addr, "Sam", &store).await;
     befriend(&mut kim, &mut sam).await;
     let to_sam = Target::Contact("Sam".into());
     let to_kim = Target::Contact("Kim".into());
@@ -11089,17 +11090,25 @@ async fn talking_or_stop_playing_ends_the_run_of_missed_voice_messages() {
 
     // Two wait for Sam. The run starts with the first, and he talks.
     close(&mut sam).await;
+    let first = leave_voice(&mut kim, &to_sam).await;
     leave_voice(&mut kim, &to_sam).await;
-    leave_voice(&mut kim, &to_sam).await;
-    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    // Seeing "Downloading" does not suspend the engine. Keep the real
+    // answer in flight until Sam has taken the floor, even on busy CI.
+    let download = link.hold_next("Sam", |e| matches!(e, hermod_proto::RoomEvent::Turn { .. }));
+    let mut sam = Client::with_keys(&link.addr, "Sam", &store).await;
     sam.wait(missed(2)).await;
     sam.wait_say("Downloading the voice message.").await;
+    let turn = tokio::time::timeout(WAIT, download).await.unwrap().unwrap();
+    assert!(
+        matches!(&turn, hermod_proto::RoomEvent::Turn { seq, more: false, .. } if *seq == first)
+    );
     sam.send(Command::TalkStart(to_kim.clone()));
     sam.wait(|e| {
         assert!(!plays_from(e, "kim"), "it played on: {e:?}");
         *e == talking(true, &to_kim)
     })
     .await;
+    link.tell("Sam", turn);
     tokio::time::sleep(Duration::from_secs(3)).await;
     sam.send(Command::TalkStop);
     sam.wait(|e| {
@@ -11117,7 +11126,7 @@ async fn talking_or_stop_playing_ends_the_run_of_missed_voice_messages() {
     // Stop playing while the run plays its first.
     close(&mut sam).await;
     leave_voice(&mut kim, &to_sam).await;
-    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    let mut sam = Client::with_keys(&link.addr, "Sam", &store).await;
     sam.wait(missed(2)).await;
     sam.wait(|e| plays_from(e, "kim")).await;
     sam.send(Command::StopPlaying);
@@ -11128,7 +11137,7 @@ async fn talking_or_stop_playing_ends_the_run_of_missed_voice_messages() {
     // Stop playing before the run has started: it does not start.
     close(&mut sam).await;
     leave_voice(&mut kim, &to_sam).await;
-    let mut sam = Client::with_keys(&server, "Sam", &store).await;
+    let mut sam = Client::with_keys(&link.addr, "Sam", &store).await;
     sam.wait_say("1 missed voice message in Kim.").await;
     sam.send(Command::StopPlaying);
     tokio::time::sleep(Duration::from_secs(4)).await;

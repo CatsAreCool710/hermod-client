@@ -1284,6 +1284,14 @@ pub enum RemovalResponse {
     Refused(hermod_proto::proposed::Reason),
 }
 
+/// Track a single note through the recipient's real inbox. Only its
+/// sequence crosses the fixture, never its contents.
+struct InboxWatch {
+    account: String,
+    item: Option<i64>,
+    ack: tokio::sync::oneshot::Sender<()>,
+}
+
 struct HeldEvent {
     account: String,
     matches: fn(&hermod_proto::RoomEvent) -> bool,
@@ -1303,6 +1311,7 @@ struct Rogue {
     /// in lower case, and whether it has.
     limits_once_to: Option<(String, bool)>,
     held_event: Option<HeldEvent>,
+    inbox_watch: Option<InboxWatch>,
     /// Just the revision, never the read state.
     marks: Option<(String, tokio::sync::mpsc::UnboundedSender<MarkRevision>)>,
     /// The account it never hands a channel's rules, in lower case.
@@ -1497,6 +1506,26 @@ impl RogueHub {
         self.hold_next(account, |e| {
             matches!(e, hermod_proto::RoomEvent::TalkGranted { .. })
         })
+    }
+
+    /// Wait for the recipient to process the next inbox item, including
+    /// one silently dropped by that device's invitation preference.
+    pub fn next_inbox_ack(&self, account: &str) -> tokio::sync::oneshot::Receiver<()> {
+        let (ack, received) = tokio::sync::oneshot::channel();
+        let watch = InboxWatch {
+            account: account.to_lowercase(),
+            item: None,
+            ack,
+        };
+        assert!(
+            self.state
+                .lock()
+                .unwrap()
+                .inbox_watch
+                .replace(watch)
+                .is_none()
+        );
+        received
     }
 
     /// Deliver one real event later with `tell`, independently of other replies.
@@ -2160,6 +2189,14 @@ async fn rogue_connection(
         tokio::select! {
             sent = from_device.next() => {
                 let Some(Ok(message)) = sent else { break };
+                if let Message::Text(text) = &message
+                    && let Some(watch) = state.lock().unwrap().inbox_watch.take_if(|w|
+                        w.account == account && w.item.is_some()
+                        && matches!(ClientMessage::from_json(text.as_str()),
+                            Ok(ClientMessage::InboxAck { id }) if Some(id) == w.item))
+                {
+                    let _ = watch.ack.send(());
+                }
                 let favored = state.lock().unwrap().floor_to.as_deref() == Some(account.as_str());
                 // To the devices of the other accounts behind the hub.
                 let talker = account.clone();
@@ -2432,6 +2469,13 @@ async fn rogue_connection(
             }
             sent = from_server.next() => {
                 let Some(Ok(mut message)) = sent else { break };
+                if let Message::Text(text) = &message
+                    && let Some(watch) = &mut state.lock().unwrap().inbox_watch
+                    && watch.account == account && watch.item.is_none()
+                    && let Ok(ServerMessage::Inbox { items }) = ServerMessage::from_json(text.as_str())
+                {
+                    watch.item = items.first().map(|item| item.id);
+                }
                 if let Message::Text(text) = &message
                     && let Some((who, observed)) = &state.lock().unwrap().marks
                     && *who == account
