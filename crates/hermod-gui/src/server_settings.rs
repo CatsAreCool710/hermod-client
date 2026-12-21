@@ -209,7 +209,7 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
     let voice_hours = number(
         &dialog,
         &sizer,
-        "Hours &voice messages are kept",
+        "&Hours voice messages are kept",
         h.voice_hours,
         0,
         hermod_proto::MOST_VOICE_HOURS,
@@ -230,7 +230,7 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
     let invite_days = number(
         &dialog,
         &sizer,
-        "&Days an invite lasts",
+        "An invite e&xpires after this many days",
         now.invites.days,
         1,
         hermod_proto::MAX_INVITE_DAYS,
@@ -246,7 +246,7 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
     let announcement_days = number(
         &dialog,
         &sizer,
-        "Days &announcements are kept for offline people",
+        "Days ann&ouncements are kept for offline people",
         now.announcement_days,
         1,
         365,
@@ -254,7 +254,7 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
     let refresh_hours = number(
         &dialog,
         &sizer,
-        "Hours between fresh &keys in conversations where something was said",
+        "Hours between &fresh keys in conversations where something was said",
         now.refresh_hours,
         hermod_proto::due::LEAST_REFRESH_HOURS,
         hermod_proto::due::MOST_REFRESH_HOURS,
@@ -277,14 +277,14 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
         })
     };
     let public = makers(
-        "Who can list private channels in the &public directory",
+        "Who can list private channels in the public director&y",
         rules.public,
     );
-    let private = makers("Who can create invite-&only channels", rules.private);
+    let private = makers("&Who can create invite-only channels", rules.private);
     let private_per_account = number(
         &dialog,
         &sizer,
-        "Most invite-onl&y channels one account can have (0 for no limit; staff have none)",
+        "Most invite-only channels one acco&unt can have (0 for no limit; staff have none)",
         rules.private_per_account,
         0,
         hermod_proto::MOST_CHANNEL_LIMIT,
@@ -320,7 +320,7 @@ pub fn ask(parent: &Frame, now: &ServerSettings) -> Option<SettingsChange> {
     let row = button_row(&dialog, &sizer);
     let save = Button::builder(&dialog)
         .with_id(ID_OK)
-        .with_label("Save")
+        .with_label("Sa&ve")
         .build();
     row.add(&save, 0, SizerFlag::All, gap / 2);
     save.set_default();

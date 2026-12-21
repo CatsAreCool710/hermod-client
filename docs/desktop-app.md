@@ -1171,13 +1171,15 @@ you. You can act only on those below you." An Owner who wants another
 Owner out first changes that person's level in the staff list. See also
 [channels and staff](channels-and-staff.md#channel-settings).
 
-**Channel settings...** shows what your level allows and nothing else.
-It has a line saying what you may do. It has a tab for each subject, which Ctrl+Tab and Ctrl+Shift+Tab move
-between, and the tabs have the focus when it opens:
+Every member can open **Channel settings...**. The personal switches
+also appear in **Conversation settings...** (Ctrl+Shift+G). Staff have
+tabs for their role. Ctrl+Tab and Ctrl+Shift+Tab move between them.
+Pick a member for moderation or a report, or enter a name or address.
+An invitation offers the contact list as well as manual entry.
 
-- **For you**: your own settings for the channel, kept where they are
-  for every conversation: **Conversation settings...** (Ctrl+Shift+G
-  from the list) and **Nickname...**.
+- **For you** contains personal pins, volume, notifications, history and
+  **Nickname...**. Save personal settings to keep your edits. A staff
+  action has its own confirmation and does not wait for that button.
 - **Members and staff**: the summary, the staff list, **Add to
   staff...**, **Change level...**, **Remove from staff...**, and the
   kicks, bans, Listeners and guests.
@@ -1866,12 +1868,12 @@ See also [server staff](channels-and-staff.md#server-staff).
   suspension**. **Delete channel...** permanently removes the channel,
   its settings and stored history. Both ask first. A change to the
   channel may require **Refresh** before you can act again.
-- **Sign-up requests...** (Admins): approve or reject sign-up requests.
+- **Sign-up requests...** (Admins): review requests in one list. Approve or reject the selected request and continue with the next one.
 - **Bot requests...** (Admins): lists accounts asking for the bot label,
   with what each says it does and who runs it; approve or reject one.
 - **Accounts...** (Admins): the accounts, each with its role and whether
   it is a bot, disabled, suspended, kept out of public channels or local
-  to this server. Choose one, then what to do with it: **Warn...**,
+  to this server. Filter accounts, select a row and choose an available action. Actions include **Warn...**,
   **Suspend...** or **End the suspension**, **Keep out of public
   channels...** or **Let back into public channels**, **Disable...** or
   **Enable...**, **Make local to this server...** or **Let reach other

@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Choose members or contacts when inviting, reporting or moderating. Review sign-ups in one list, filter staff account actions and edit personal choices directly in Channel settings. Add distinct keyboard access keys.
+
 - Show dialog feedback in Activity and password errors in the form. Moving focus no longer replays speech. File > Repeat last announcement repeats one announcement on request.
 
 - Keep filtered contacts available for invitations and read-aloud preferences. Scope server information to the open dialog and preview sounds without changing the saved pack or mixer until Apply or OK.

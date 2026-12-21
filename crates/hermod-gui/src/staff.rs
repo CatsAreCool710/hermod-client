@@ -21,6 +21,352 @@ use wxdragon::prelude::*;
 use crate::account::{button, button_row, cancel_button, finish, tell, text};
 use crate::{App, Shared, ask, ask_with, choose, confirm, with_app};
 
+fn matches(rows: &[String], filter: &str) -> Vec<usize> {
+    let filter = filter.trim().to_lowercase();
+    rows.iter()
+        .enumerate()
+        .filter_map(|(i, row)| row.to_lowercase().contains(&filter).then_some(i))
+        .collect()
+}
+
+pub(crate) fn accounts_dialog(app: &Shared, frame: &Frame, accounts: Vec<AccountInfo>, me: String) {
+    use std::rc::Rc;
+    let dialog = Dialog::builder(frame, "Accounts").build();
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    let filter = crate::account::field(&dialog, &sizer, "Filter &accounts", TextCtrlStyle::empty());
+    let list = labelled_list(&dialog, &sizer, "Accounts on this &server", 200);
+    let detail = text(&dialog, &sizer, "");
+    let actions = labelled_list(&dialog, &sizer, "&Actions for the selected account", 130);
+    let row = button_row(&dialog, &sizer);
+    let act = button(&dialog, &row, "&Use selected action");
+    act.set_default();
+    cancel_button(&dialog, &row, "Close");
+    let rows: Vec<_> = accounts.iter().map(account_row).collect();
+    let accounts = Rc::new(accounts);
+    let shown = Rc::new(std::cell::RefCell::new(Vec::<usize>::new()));
+    let pick = {
+        let accounts = accounts.clone();
+        let shown = shown.clone();
+        let role = app.borrow().role;
+        move || {
+            let i = *shown.borrow().get(list.get_selection()? as usize)?;
+            let account = &accounts[i];
+            let choices = if account.role == Some(ServerRole::Owner)
+                || account.name.eq_ignore_ascii_case(&me)
+            {
+                vec![]
+            } else {
+                account_choices(Some(account), role)
+            };
+            Some((account.name.clone(), choices))
+        }
+    };
+    let update = {
+        let pick = pick.clone();
+        move || {
+            let (name, choices) = pick().unwrap_or_default();
+            detail.set_label(&if name.is_empty() {
+                "No match".into()
+            } else {
+                format!("Actions for {name}")
+            });
+            act.enable(!choices.is_empty());
+            actions.clear();
+            if choices.is_empty() {
+                actions.append("No actions available");
+            }
+            for choice in choices {
+                actions.append(choice.label());
+            }
+            actions.set_selection(0, true);
+        }
+    };
+    let redraw = {
+        let update = update.clone();
+        move || {
+            let indices = matches(&rows, &filter.get_value());
+            let labels = indices.iter().map(|&i| rows[i].clone()).collect::<Vec<_>>();
+            *shown.borrow_mut() = indices;
+            fill(&list, &labels, "No matching accounts");
+            update();
+        }
+    };
+    redraw();
+    filter.on_text_changed(move |_| redraw());
+    list.on_selection_changed(move |_| update());
+    let app = app.clone();
+    act.on_click(move |_| {
+        let Some((name, choices)) = pick() else {
+            return;
+        };
+        let Some(action) = actions
+            .get_selection()
+            .and_then(|i| choices.get(i as usize))
+            .copied()
+        else {
+            return;
+        };
+        // A refreshed role or restriction must not turn the selected action into another.
+        let allowed = {
+            let a = app.borrow();
+            a.admin
+                .as_ref()
+                .and_then(|admin| admin.accounts.iter().find(|p| p.name == name))
+                .is_some_and(|p| {
+                    p.role != Some(ServerRole::Owner)
+                        && account_choices(Some(p), a.role).contains(&action)
+                })
+        };
+        if !allowed {
+            detail.set_label("This account changed. Reopen Accounts for its latest actions.");
+            return;
+        }
+        act_on_account(&app, &dialog, &name, &name, action);
+    });
+    finish(&dialog, sizer);
+    filter.set_focus();
+    dialog.show_modal();
+    dialog.destroy();
+}
+
+pub(crate) fn review_signups(
+    app: &Shared,
+    frame: &Frame,
+    pending: Vec<hermod_proto::PendingSignup>,
+    rows: Vec<String>,
+) {
+    use std::rc::Rc;
+    let dialog = Dialog::builder(frame, "Sign-up requests").build();
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    let list = labelled_list(&dialog, &sizer, "&Sign-ups waiting for approval", 250);
+    fill(&list, &rows, "No sign-ups are waiting.");
+    let state = text(&dialog, &sizer, "Select a request.");
+    let row = button_row(&dialog, &sizer);
+    let pending = Rc::new(pending);
+    let sent = Rc::new(std::cell::RefCell::new(HashSet::new()));
+    for (label, approve) in [("&Approve", true), ("&Reject...", false)] {
+        let (app, pending, sent) = (app.clone(), pending.clone(), sent.clone());
+        button(&dialog, &row, label).on_click(move |_| {
+            let Some(index) = list.get_selection().map(|i| i as usize) else {
+                return;
+            };
+            let Some(request) = pending.get(index) else {
+                return;
+            };
+            let name = request.name.clone();
+            if sent.borrow().contains(&name) {
+                state.set_label("Already sent. Reopen Sign-up requests for the latest list.");
+                return;
+            }
+            if !app.borrow().admin.as_ref().is_some_and(|a| {
+                a.pending.iter().any(|p| {
+                    p.name == name && p.note == request.note && p.verified_at == request.verified_at
+                })
+            }) {
+                state.set_label("This request changed. Reopen Sign-up requests.");
+                return;
+            }
+            if !approve
+                && !confirm(
+                    &dialog,
+                    &format!("Reject {name}? Their request is deleted."),
+                    "Reject",
+                )
+            {
+                return;
+            }
+            sent.borrow_mut().insert(name.clone());
+            state.set_label(&format!(
+                "Decision sent for {name}. Check Activity for the result."
+            ));
+            app.borrow().send_msg(ClientMessage::Admin(if approve {
+                AdminRequest::Approve { name }
+            } else {
+                AdminRequest::Reject { name }
+            }));
+            if let Some(next) = (index + 1..pending.len())
+                .chain(0..index)
+                .find(|i| !sent.borrow().contains(&pending[*i].name))
+            {
+                list.set_selection(next as u32, true);
+            }
+            list.set_focus();
+        });
+    }
+    cancel_button(&dialog, &row, "Close");
+    finish(&dialog, sizer);
+    list.set_focus();
+    dialog.show_modal();
+    dialog.destroy();
+}
+
+#[cfg(test)]
+#[test]
+fn account_filter_keeps_original_row_indices() {
+    let names = ["Ana".into(), "Sam".into(), "Kim".into()];
+    assert_eq!(matches(&names, " kIM "), vec![2]);
+    assert_eq!(matches(&names, "a"), vec![0, 1]);
+    assert!(matches(&names, "no match").is_empty());
+}
+
+struct People {
+    channel: String,
+    list: ListBox,
+    names: Vec<String>,
+}
+
+thread_local! {
+    static PEOPLE:std::cell::RefCell<Option<People>>= const {std::cell::RefCell::new(None)};
+}
+
+fn unique_names(names: impl IntoIterator<Item = String>, me: &str) -> Vec<String> {
+    let mut names: Vec<_> = names
+        .into_iter()
+        .filter(|n| !n.eq_ignore_ascii_case(me) && !hermod_proto::is_echo(n))
+        .collect();
+    names.sort_by_cached_key(|s| s.to_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names
+}
+
+/// A picker consumes only the audience requested for this channel.
+pub(crate) fn offer_members(
+    target: &Target,
+    hearers: &[engine::Hearer],
+    away: &[String],
+    elsewhere: &[String],
+    me: &str,
+) -> bool {
+    PEOPLE.with(|current| {
+        let mut current = current.borrow_mut();
+        let Some(view) = current.as_mut() else {
+            return false;
+        };
+        if target != &Target::Channel(view.channel.clone()) {
+            return false;
+        }
+        let people = hearers
+            .iter()
+            .map(|p| p.address.clone())
+            .chain(away.iter().cloned())
+            .chain(elsewhere.iter().cloned());
+        view.names = unique_names(people, me);
+        fill(&view.list, &view.names, "No other members listed");
+        true
+    })
+}
+
+/// A typed address (including a whole domain for Ban) is still available
+/// for someone who has already left or is outside the contact list.
+pub(crate) fn pick_person(
+    app: &Shared,
+    parent: &dyn WxWidget,
+    channel: Option<&str>,
+    question: &str,
+    title: &str,
+) -> Option<String> {
+    let dialog = Dialog::builder(parent, title).build();
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    text(&dialog, &sizer, question);
+    let list = labelled_list(
+        &dialog,
+        &sizer,
+        if channel.is_some() {
+            "&Members"
+        } else {
+            "&Contacts"
+        },
+        200,
+    );
+    let other = crate::account::field(
+        &dialog,
+        &sizer,
+        "Or type a &name or address instead",
+        TextCtrlStyle::empty(),
+    );
+    let status = text(&dialog, &sizer, "");
+    let row = button_row(&dialog, &sizer);
+    let ok = button(&dialog, &row, title);
+    ok.set_default();
+    cancel_button(&dialog, &row, "Cancel");
+    let names = if channel.is_some() {
+        Vec::new()
+    } else {
+        let a = app.borrow();
+        unique_names(
+            a.all_items[crate::CONTACTS]
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Contact(c) => Some(c.name.clone()),
+                    _ => None,
+                }),
+            &a.address,
+        )
+    };
+    fill(
+        &list,
+        &names,
+        if channel.is_some() {
+            "Reading members..."
+        } else {
+            "No contacts"
+        },
+    );
+    PEOPLE.with(|current| {
+        current.replace(Some(People {
+            channel: channel.unwrap_or_default().into(),
+            list,
+            names,
+        }))
+    });
+    if let Some(channel) = channel {
+        app.borrow()
+            .send(Command::WhoCanHear(Target::Channel(channel.to_string())));
+    }
+    let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let result = answer.clone();
+    ok.on_click(move |_| {
+        let typed = other.get_value();
+        let chosen = if typed.trim().is_empty() {
+            PEOPLE.with(|current| {
+                current
+                    .borrow()
+                    .as_ref()?
+                    .names
+                    .get(list.get_selection()? as usize)
+                    .cloned()
+            })
+        } else {
+            Some(typed.trim().to_string())
+        };
+        if let Some(name) = chosen {
+            result.replace(Some(name));
+            dialog.end_modal(ID_OK);
+        } else {
+            status.set_label("Select a person or type an address.");
+            other.set_focus();
+        }
+    });
+    finish(&dialog, sizer);
+    list.set_focus();
+    dialog.show_modal();
+    PEOPLE.with(|current| current.replace(None));
+    dialog.destroy();
+    answer.take()
+}
+
+#[cfg(test)]
+#[test]
+fn picker_lists_each_other_person_once() {
+    assert_eq!(
+        unique_names(
+            ["Kim@example.org", "Sam@example.org", "kim@example.org"].map(String::from),
+            "sam@example.org"
+        ),
+        ["Kim@example.org"]
+    );
+}
+
 /// How wide the staff tools' lists are, in DIPs.
 const LIST_WIDTH: i32 = 520;
 
@@ -892,8 +1238,10 @@ pub(crate) fn report_from_selection(app: &Shared) {
             report_person(app, &c.name, Some(Target::Contact(c.name.clone())));
         }
         Some(Item::Channel(c)) => {
-            let Some(who) = ask(
+            let Some(who) = pick_person(
+                app,
                 &frame,
+                Some(&c.name),
                 &format!("Who in {} to report? Their name, or name@server.", c.name),
                 "Report",
             ) else {
@@ -1581,11 +1929,7 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         return;
     };
     let Some(mine) = c.level else {
-        app.borrow_mut().say(&format!(
-            "You are not on the staff of {}. Channel info says who is.",
-            c.name
-        ));
-        return;
+        return crate::settings::conversation_dialog(app);
     };
     let channel = c.name.clone();
     // Resizable, a tab for each subject: For you, then what the staff
@@ -1626,24 +1970,14 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         row.add(&b, 0, SizerFlag::All, gap / 2);
         b
     };
-    let text_on = |i: usize, label: &str| {
-        let (panel, sizer) = &pages[i];
-        let t = StaticText::builder(panel).with_label(label).build();
-        t.wrap(panel.from_dip_int(LIST_WIDTH));
-        sizer.add(&t, 0, SizerFlag::Expand | SizerFlag::All, gap);
-    };
-
-    // For you: your own settings for the channel, kept with them.
-    text_on(
-        for_you,
-        "Your own settings for this channel, its pin, notifications, voice, volume and nickname, are where you keep them for every conversation:",
+    let (_, save) = crate::settings::personal_controls(
+        app,
+        &pages[for_you].0,
+        &pages[for_you].1,
+        Item::Channel(c.clone()),
     );
     let mut doors: Vec<(Button, i32)> = Vec::new();
     let row = row_on(for_you);
-    doors.push((
-        button_on(for_you, &row, "Conversation &settings..."),
-        crate::ID_CONVERSATION_SWITCHES,
-    ));
     doors.push((
         button_on(for_you, &row, "Nic&kname..."),
         crate::ID_CH_NICKNAME,
@@ -1808,7 +2142,9 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         panel.set_sizer_and_fit(psizer, true);
     }
     let row = button_row(&dialog, &sizer);
-    cancel_button(&dialog, &row, "Done");
+    let ok = button(&dialog, &row, "&Save personal settings");
+    ok.on_click(move |_| dialog.end_modal(ID_OK));
+    cancel_button(&dialog, &row, "Close without saving personal settings");
     finish(&dialog, sizer);
 
     let private = c.private;
@@ -1849,8 +2185,10 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         let channel = channel.clone();
         let public_home = public_home.clone();
         add.on_click(move |_| {
-            let Some(who) = ask(
+            let Some(who) = pick_person(
+                &app,
                 &dialog,
+                Some(&channel),
                 &format!("Who to add to the staff of {channel}? Their name, or name@server."),
                 "Add to staff",
             ) else {
@@ -1945,7 +2283,9 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
     // The tabs first, so the dialog reads its subjects before anything
     // on them.
     tabs.set_focus();
-    dialog.show_modal();
+    if dialog.show_modal() == ID_OK {
+        save();
+    }
     app.borrow_mut().channel_view = None;
     app.borrow_mut().welcome_request = None;
     dialog.destroy();
@@ -2167,7 +2507,7 @@ pub(crate) fn reports_dialog(app: &Shared) {
     let field = text_box(
         &dialog,
         &sizer,
-        "R&eport details",
+        "Report de&tails",
         REVIEW_HEIGHT,
         TextCtrlStyle::ReadOnly,
     );
@@ -3282,5 +3622,22 @@ mod tests {
             more_reports_words(2),
             "2 more did not fit here. Read them on the staff web page."
         );
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    #[test]
+    fn review_people_and_accounts_without_an_address_prompt() {
+        let main = include_str!("main.rs");
+        assert!(main.contains("staff::pick_person("));
+        let code = include_str!("staff.rs")
+            .split_once("mod review_tests")
+            .unwrap()
+            .0;
+        assert!(code.contains("Command::WhoCanHear"));
+        assert!(code.contains("Filter &accounts"));
+        assert!(code.contains("personal_controls("));
+        assert!(main.contains("staff::review_signups("));
     }
 }

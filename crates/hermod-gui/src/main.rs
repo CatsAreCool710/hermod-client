@@ -1591,9 +1591,11 @@ impl App {
     }
 
     fn show_talking(&mut self) {
-        self.w
-            .talk_button
-            .set_label(if self.talking { "Stop talking" } else { "Talk" });
+        self.w.talk_button.set_label(if self.talking {
+            "Stop tal&king"
+        } else {
+            "Tal&k"
+        });
         if !self.talking {
             self.talk_to = None;
         }
@@ -1988,6 +1990,15 @@ impl App {
                 disconnected,
                 elsewhere,
             } => account::soon(move |app| {
+                if staff::offer_members(
+                    &conversation,
+                    &hearers,
+                    &disconnected,
+                    &elsewhere,
+                    &app.borrow().address,
+                ) {
+                    return;
+                }
                 settings::audience_dialog(
                     app,
                     conversation,
@@ -2719,7 +2730,7 @@ impl App {
     /// Names each Sort and show button with what is in force.
     fn show_sort_state(&self) {
         for (section, b) in &self.w.sort_buttons {
-            b.set_label(&self.sort_show_words(*section));
+            b.set_label(&self.sort_show_words(*section).replacen("Sort", "S&ort", 1));
         }
     }
 
@@ -3201,39 +3212,7 @@ fn admin_action(app: &Shared, id: i32) {
                     row
                 })
                 .collect();
-            let Some(i) = choose(
-                &frame,
-                "Sign-ups waiting for approval:",
-                "Sign-up requests",
-                &rows,
-                0,
-            ) else {
-                return;
-            };
-            let name = pending[i].name.clone();
-            let actions = [format!("Approve {name}"), format!("Reject {name}")];
-            match choose(
-                &frame,
-                &format!("What to do with {name}'s request?"),
-                "Sign-up request",
-                &actions,
-                0,
-            ) {
-                Some(0) => app
-                    .borrow()
-                    .send_msg(ClientMessage::Admin(AdminRequest::Approve { name })),
-                Some(1)
-                    if confirm(
-                        &frame,
-                        &format!("Reject {name}? Their request is deleted."),
-                        "Reject",
-                    ) =>
-                {
-                    app.borrow()
-                        .send_msg(ClientMessage::Admin(AdminRequest::Reject { name }));
-                }
-                _ => {}
-            }
+            staff::review_signups(app, &frame, pending, rows);
         }
         ID_ADMIN_BOTS => {
             if bots.is_empty() {
@@ -3285,23 +3264,7 @@ fn admin_action(app: &Shared, id: i32) {
                     .send_msg(ClientMessage::Admin(AdminRequest::SetSettings { change }));
             }
         }
-        ID_ADMIN_ACCOUNTS => {
-            let rows: Vec<String> = accounts.iter().map(staff::account_row).collect();
-            let Some(i) = choose(&frame, "Accounts on this server:", "Accounts", &rows, 0) else {
-                return;
-            };
-            let account = &accounts[i];
-            let name = account.name.clone();
-            if name.eq_ignore_ascii_case(&me) {
-                app.borrow_mut().say("You cannot act on your own account.");
-            } else if account.role == Some(ServerRole::Owner) {
-                app.borrow_mut().say(&format!(
-                    "{name} is a server Owner. Owners are acted on only from the server's command line."
-                ));
-            } else {
-                staff::account_actions(app, &frame, &name, &name, Some(account));
-            }
-        }
+        ID_ADMIN_ACCOUNTS => staff::accounts_dialog(app, &frame, accounts, me),
         ID_ADMIN_ADMINS => staff::staff_dialog(app, &accounts, &me),
         ID_ADMIN_PAGE => app.borrow_mut().open_web("/admin"),
         _ => {}
@@ -3387,7 +3350,7 @@ fn action(app: &Shared, id: i32) {
                 "Who to invite to {}? A contact's name, or name@server.",
                 c.name
             );
-            if let Some(who) = ask(&frame, &question, "Invite") {
+            if let Some(who) = staff::pick_person(app, &frame, None, &question, "Invite") {
                 app.borrow().send(Command::InviteToChannel {
                     channel: c.name,
                     who,
@@ -4348,7 +4311,13 @@ fn edit_welcome(app: &Shared, session: u64, channel: &str, current: Option<Strin
 fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32) {
     let channel = channel.to_string();
     let frame = parent;
-    let person = |question: &str, title: &str| ask(frame, question, title);
+    let person = |question: &str, title: &str| {
+        if id == ID_CH_UNBAN {
+            ask(frame, question, title)
+        } else {
+            staff::pick_person(app, frame, Some(&channel), question, title)
+        }
+    };
     if id == ID_CH_NEWCOMERS {
         // Only what changed goes into the rules.
         let now = app
@@ -5192,40 +5161,40 @@ fn set_rows(list: &ListBox, labels: &[String]) {
 fn buttons_of(section: Section) -> &'static [(&'static str, i32)] {
     match section {
         Section::Contacts => &[
-            ("Add contact...", ID_ADD_CONTACT),
-            ("Share a contact link...", ID_CONTACT_LINK),
-            ("Remove contact", ID_REMOVE),
-            ("Sort and show...", ID_SORT_SHOW),
+            ("Add &contact...", ID_ADD_CONTACT),
+            ("Share a contact &link...", ID_CONTACT_LINK),
+            ("Re&move contact...", ID_REMOVE),
+            ("S&ort and show...", ID_SORT_SHOW),
         ],
         Section::Private => &[
-            ("New private channel...", ID_NEW_PRIVATE),
-            ("Join channel...", ID_ADD_CHANNEL),
-            ("Invite someone...", ID_CH_INVITE),
-            ("Who is online", ID_WHO),
-            ("Leave channel", ID_REMOVE),
-            ("Sort and show...", ID_SORT_SHOW),
+            ("New &private channel...", ID_NEW_PRIVATE),
+            ("&Join channel...", ID_ADD_CHANNEL),
+            ("In&vite someone...", ID_CH_INVITE),
+            ("Who is o&nline", ID_WHO),
+            ("Leave c&hannel...", ID_REMOVE),
+            ("S&ort and show...", ID_SORT_SHOW),
         ],
         Section::Public => &[
-            ("Find public channels...", ID_PUBLIC_CHANNELS),
-            ("Join channel...", ID_ADD_CHANNEL),
-            ("New public channel...", ID_NEW_PUBLIC),
-            ("Who is online", ID_WHO),
-            ("Leave channel", ID_REMOVE),
-            ("Sort and show...", ID_SORT_SHOW),
+            ("Fin&d public channels...", ID_PUBLIC_CHANNELS),
+            ("&Join channel...", ID_ADD_CHANNEL),
+            ("New &public channel...", ID_NEW_PUBLIC),
+            ("Who is o&nline", ID_WHO),
+            ("Leave c&hannel...", ID_REMOVE),
+            ("S&ort and show...", ID_SORT_SHOW),
         ],
         Section::Local => &[
-            ("Find local channels...", ID_PUBLIC_CHANNELS),
-            ("Join channel...", ID_ADD_CHANNEL),
-            ("New local channel...", ID_NEW_LOCAL),
-            ("Who is online", ID_WHO),
-            ("Leave channel", ID_REMOVE),
-            ("Sort and show...", ID_SORT_SHOW),
+            ("Fin&d local channels...", ID_PUBLIC_CHANNELS),
+            ("&Join channel...", ID_ADD_CHANNEL),
+            ("New loca&l channel...", ID_NEW_LOCAL),
+            ("Who is o&nline", ID_WHO),
+            ("Leave c&hannel...", ID_REMOVE),
+            ("S&ort and show...", ID_SORT_SHOW),
         ],
         Section::Requests => &[
-            ("Answer...", ID_REQUEST_ANSWER),
-            ("Blocked people and servers...", ID_BLOCKED),
+            ("Answe&r...", ID_REQUEST_ANSWER),
+            ("Blocke&d people and servers...", ID_BLOCKED),
         ],
-        Section::Reports => &[("Open reports...", ID_ADMIN_REPORTS)],
+        Section::Reports => &[("Open re&ports...", ID_ADMIN_REPORTS)],
     }
 }
 
@@ -6029,19 +5998,17 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
             "Report this c&hannel...",
             "Show the server's Admins what the selected channel is",
         );
+    channel = channel.append_separator().append_item(
+        ID_CH_SETTINGS,
+        "Channel &settings...",
+        "Your personal settings and any staff actions you can take",
+    );
     if channel_level.is_some() {
-        channel = channel
-            .append_separator()
-            .append_item(
-                ID_CH_SETTINGS,
-                "Channel &settings...",
-                "Its staff, and what your level lets you do: kick, ban, settings, deleting it",
-            )
-            .append_item(
-                ID_CH_REPORTS,
-                "Re&ports about this channel...",
-                "The reports members sent to the selected channel's Admins",
-            );
+        channel = channel.append_item(
+            ID_CH_REPORTS,
+            "Re&ports about this channel...",
+            "The reports members sent to the selected channel's Admins",
+        );
     }
     if can_edit_welcome(channel_level) {
         channel = channel.append_item(
@@ -6064,7 +6031,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_item(
             ID_PUBLIC_CHANNELS,
-            "&Public channels...",
+            "&Find public channels...",
             "The channels on your server's public list, or another server's, to join or ask to join",
         )
         .append_item(
@@ -6074,7 +6041,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_item(
             ID_CONTACT_LINK,
-            "Sh&are a contact link...",
+            "Share a con&tact link...",
             "Make a link that lets its holder send you a contact request",
         )
         .append_item(
@@ -6084,7 +6051,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_item(
             ID_INVITATIONS,
-            "&Invites and requests...\tCtrl+Shift+J",
+            "Invites and re&quests...\tCtrl+Shift+J",
             "Answer contact requests and channel invites",
         )
         .append_item(
@@ -6099,7 +6066,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_item(
             ID_VERIFY,
-            "&Verify contact...\tCtrl+Shift+V",
+            "Verif&y contact...\tCtrl+Shift+V",
             "Compare safety words with the selected contact",
         )
         .append_item(
@@ -6115,17 +6082,17 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_item(
             ID_MARK_READ,
-            "Mark a&s read and heard",
+            "Mark as rea&d and heard",
             "Everything waiting in the selected conversation is read and heard, on all your devices",
         )
         .append_item(
             ID_MARK_UNREAD,
-            "Mark as unrea&d",
+            "Mark as &unread",
             "The newest message of the selected conversation waits to be read again, on all your devices",
         )
         .append_item(
             ID_UNDO_MARK,
-            "&Undo marking\tCtrl+Shift+Z",
+            "Undo mark&ing\tCtrl+Shift+Z",
             "Within 10 seconds of marking as read and heard, what waited waits again",
         )
         .append_separator()
@@ -6146,22 +6113,22 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         )
         .append_check_item(
             ID_MUTE_VOICE,
-            "Mute v&oice",
+            "Mute &voice",
             "Nobody in the selected conversation is heard: a contact anywhere, a channel's members in that channel",
         )
         .append_item(
             ID_SORT_SHOW,
-            "Sort and show...\tCtrl+J",
+            "S&ort and show...\tCtrl+J",
             "How the lists are sorted, on every device or this one, unread first, and what the section shown shows",
         )
         .append_item(
             ID_TOGGLE_UNREAD,
-            "Show unread only, or everyone\tCtrl+U",
+            "Show unread only, or everyone (&1)\tCtrl+U",
             "Only the conversations with anything unread or missed in the section shown, or all of them again",
         )
         .append_check_item(
             ID_PIN,
-            "Pin to the &top\tCtrl+Shift+T",
+            "&Pin to the top\tCtrl+Shift+T",
             "Keep the selected conversation at the top of the list",
         )
         .append_item(
@@ -6178,7 +6145,18 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .fold(Menu::builder(), |menu, section| {
             menu.append_item(
                 ID_SECTION + section.index() as i32,
-                &format!("{}\tCtrl+{}", section.title(), section.index() + 1),
+                &format!(
+                    "{}\tCtrl+{}",
+                    [
+                        "&Contacts",
+                        "Pri&vate channels",
+                        "P&ublic channels",
+                        "&Local channels",
+                        "&Requests",
+                        "R&eports"
+                    ][section.index()],
+                    section.index() + 1
+                ),
                 &format!("Go to the {} section", section.title()),
             )
         })
@@ -6190,7 +6168,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
         .fold(sections_menu, |menu, section| {
             menu.append_check_item(
                 ID_SECTION_ON + section.index() as i32,
-                &format!("Show {}", section.title()),
+                &format!("Show {} (&{})", section.title(),section.index()+1),
                 &format!(
                     "Show the {} section in the sidebar on this computer",
                     section.title()
@@ -6379,7 +6357,7 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
                 )
                 .append_item(
                     ID_ADMIN_RESTART,
-                    "Schedule a r&estart...",
+                    "Sche&dule a restart...",
                     "Restart the server later, warning everyone now and as it gets closer",
                 )
                 .append_item(
@@ -6901,7 +6879,7 @@ fn main() {
             .build();
         ls.add(&signup_button, 0, SizerFlag::All, gap);
         let forgot = Button::builder(&login_page)
-            .with_label("&Forgot password...")
+            .with_label("F&orgot password...")
             .build();
         ls.add(&forgot, 0, SizerFlag::All, gap);
         let login_status = StaticText::builder(&login_page).with_label("").build();
@@ -7031,8 +7009,8 @@ fn main() {
             message_row.add(&b, 0, SizerFlag::All, gap / 2);
             (b, id)
         };
-        let emoji_button = message_button("Emoji...", ID_MESSAGE_EMOJI);
-        let send_button = message_button("Send", ID_SEND_MESSAGE);
+        let emoji_button = message_button("&Emoji...", ID_MESSAGE_EMOJI);
+        let send_button = message_button("&Send", ID_SEND_MESSAGE);
         right.add_sizer(
             &message_row,
             0,
@@ -7048,7 +7026,7 @@ fn main() {
             buttons.add(&b, 0, SizerFlag::All, gap / 2);
             (b, id)
         };
-        let talk_button = button("Talk", ID_TALK);
+        let talk_button = button("Tal&k", ID_TALK);
         // Talk is the main thing to do here: bold, and set apart.
         if let Some(mut font) = talk_button.0.get_font() {
             font.make_bold();
@@ -7056,8 +7034,8 @@ fn main() {
         }
         buttons.add_spacer(gap);
         let mut others = vec![
-            button("Nudge", ID_NUDGE),
-            button("Conversation settings...", ID_CONVERSATION_SWITCHES),
+            button("N&udge", ID_NUDGE),
+            button("Conversation settin&gs...", ID_CONVERSATION_SWITCHES),
             emoji_button,
             send_button,
         ];
@@ -7954,5 +7932,24 @@ mod tests {
         assert_eq!(ipc_text(b" show \0\0junk", IPCFormat::Text), "show");
         assert_eq!(ipc_text("Bjørn".as_bytes(), IPCFormat::Utf8Text), "Bjørn");
         assert_eq!(ipc_text(&[], IPCFormat::UnicodeText), "");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn review_section_keys_are_present_and_distinct_from_main_buttons() {
+    for section in Section::ALL {
+        let mut used =
+            std::collections::HashSet::from(['a', 'i', 'y', 'w', 'e', 's', 'k', 'u', 'g']);
+        for (label, _) in buttons_of(section) {
+            let access = label
+                .split_once('&')
+                .and_then(|(_, after)| after.chars().next())
+                .unwrap_or_else(|| panic!("no access key on {label}"));
+            assert!(
+                used.insert(access.to_ascii_lowercase()),
+                "duplicate access key on {label}"
+            );
+        }
     }
 }

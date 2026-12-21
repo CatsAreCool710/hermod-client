@@ -282,7 +282,7 @@ impl Paged {
             .build();
         let apply_button = Button::builder(&self.dialog)
             .with_id(ID_APPLY)
-            .with_label("A&pply")
+            .with_label("Appl&y")
             .build();
         for b in [&ok, &cancel, &apply_button] {
             buttons.add(b, 0, SizerFlag::All, gap / 2);
@@ -452,7 +452,7 @@ fn account_controls(paged: &Paged, page: usize, app: &Shared) -> Apply {
             if app.borrow().web {
                 paged.command(
                     account_page::SECURITY,
-                    "Open my account &page",
+                    "Open my acco&unt page",
                     app,
                     crate::ID_ACCOUNT_PAGE,
                 );
@@ -1054,7 +1054,7 @@ fn speech_page(paged: &Paged, app: &Shared) -> Apply {
     #[cfg(target_os = "macos")]
     let system_voice = paged.check(
         4,
-        "With VoiceOver off, speak with the s&ystem voice",
+        "With VoiceOver off, speak with the syst&em voice",
         app.borrow().speech.system_voice,
     );
     paged.text(
@@ -1863,7 +1863,7 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) -> Apply {
     let style_now = sound_styles::current();
     let style = paged.choice(
         i,
-        "Built-in sound st&yle",
+        "Built-in sound s&tyle",
         &style_names,
         SoundStyle::ALL
             .iter()
@@ -2252,7 +2252,7 @@ fn sounds_page(paged: &Paged, i: usize, app: &Shared) -> Apply {
 
 /// A group of controls with a name, which screen readers say on
 /// entering it: a box on `parent`, its controls made on the box.
-fn group(parent: &Dialog, sizer: &BoxSizer, label: &str) -> (StaticBox, StaticBoxSizer) {
+fn group(parent: &impl WxWidget, sizer: &BoxSizer, label: &str) -> (StaticBox, StaticBoxSizer) {
     let gap = parent.from_dip_int(GAP);
     let boxed = StaticBoxSizerBuilder::new_with_label(Orientation::Vertical, parent, label).build();
     sizer.add_sizer(&boxed, 0, SizerFlag::Expand | SizerFlag::All, gap / 2);
@@ -2310,14 +2310,58 @@ fn grouped_text(parent: &StaticBox, sizer: &StaticBoxSizer, label: &str) {
 /// conversation's own, in groups. Where this device can have its own,
 /// it is under the account's: Your account, then On this device.
 pub(crate) fn conversation_dialog(app: &Shared) {
-    let (frame, item, global) = {
+    let (frame, item) = {
         let a = app.borrow();
-        (a.w.frame, a.selected().cloned(), a.read_messages)
+        (a.w.frame, a.selected().cloned())
     };
     let Some(item) = item else {
         app.borrow_mut().say("Select a conversation first.");
         return;
     };
+    let target = item.target();
+    let name = engine::target_name(&target).to_string();
+    let title = match &item {
+        Item::Channel(_) => format!("Channel settings: {name}, For you"),
+        Item::Contact(_) => format!("{name}: conversation settings"),
+    };
+    let dialog = Dialog::builder(&frame, &title)
+        .with_style(DialogStyle::DefaultDialogStyle | DialogStyle::ResizeBorder)
+        .build();
+    let gap = dialog.from_dip_int(GAP);
+    let sizer = BoxSizer::builder(Orientation::Vertical).build();
+
+    let (pin, save) = personal_controls(app, &dialog, &sizer, item);
+    let row = BoxSizer::builder(Orientation::Horizontal).build();
+    let ok = Button::builder(&dialog)
+        .with_id(ID_OK)
+        .with_label("OK")
+        .build();
+    let cancel = Button::builder(&dialog)
+        .with_id(ID_CANCEL)
+        .with_label("Cancel")
+        .build();
+    row.add(&ok, 0, SizerFlag::All, gap / 2);
+    row.add(&cancel, 0, SizerFlag::All, gap / 2);
+    sizer.add_sizer(&row, 0, SizerFlag::AlignRight | SizerFlag::All, gap / 2);
+    ok.set_default();
+    dialog.set_sizer_and_fit(sizer, true);
+    dialog.centre();
+    pin.set_focus();
+    if dialog.show_modal() == ID_OK {
+        save();
+    }
+    dialog.destroy();
+}
+
+/// The same switches in a conversation window or the channel's For you tab.
+pub(crate) fn personal_controls<T: WxWidget>(
+    app: &Shared,
+    dialog: &T,
+    sizer: &BoxSizer,
+    item: Item,
+) -> (CheckBox, impl FnOnce() + use<T>) {
+    let global = app.borrow().read_messages;
+    let gap = dialog.from_dip_int(GAP);
     let (muted, voice_muted, read_aloud, volume, local_volume, pinned, local_pinned) = match &item {
         Item::Channel(c) => (
             c.muted,
@@ -2347,15 +2391,8 @@ pub(crate) fn conversation_dialog(app: &Shared) {
         Item::Contact(_) => ("their", "Their voice, here and in channels"),
     };
     let target = item.target();
-    let name = engine::target_name(&target).to_string();
-    let dialog = Dialog::builder(&frame, &format!("{name}: conversation settings"))
-        .with_style(DialogStyle::DefaultDialogStyle | DialogStyle::ResizeBorder)
-        .build();
-    let gap = dialog.from_dip_int(GAP);
-    let sizer = BoxSizer::builder(Orientation::Vertical).build();
-
     // On the list: the account's pin, and this device's.
-    let (list_box, list) = group(&dialog, &sizer, "On the list");
+    let (list_box, list) = group(dialog, sizer, "On the list");
     let pin = grouped_check(&list_box, &list, "&Pinned to the top, your account", pinned);
     let pin_here = grouped_choice(
         &list_box,
@@ -2377,7 +2414,7 @@ pub(crate) fn conversation_dialog(app: &Shared) {
     );
 
     // Notifications.
-    let (notify_box, notify) = group(&dialog, &sizer, "Notifications");
+    let (notify_box, notify) = group(dialog, sizer, "Notifications");
     let mute = grouped_check(
         &notify_box,
         &notify,
@@ -2408,7 +2445,7 @@ pub(crate) fn conversation_dialog(app: &Shared) {
     );
 
     // Voice: mute, and the volume of the account and of this device.
-    let (voice_box, voice_group) = group(&dialog, &sizer, "Voice");
+    let (voice_box, voice_group) = group(dialog, sizer, "Voice");
     let voice = grouped_check(
         &voice_box,
         &voice_group,
@@ -2472,7 +2509,7 @@ pub(crate) fn conversation_dialog(app: &Shared) {
 
     // History: Keep on the server for, a contact's own, or a channel's,
     // which its Admins set and everyone sees.
-    let (history_box, history) = group(&dialog, &sizer, "History");
+    let (history_box, history) = group(dialog, sizer, "History");
     let (keep_now, keep_most) = {
         let a = app.borrow();
         let now = a.retention.get(&target).copied().unwrap_or(Retention::ANY);
@@ -2520,23 +2557,8 @@ pub(crate) fn conversation_dialog(app: &Shared) {
         clear.on_click(move |_| action(&app, crate::ID_CLEAR_HISTORY));
     }
 
-    let row = BoxSizer::builder(Orientation::Horizontal).build();
-    let ok = Button::builder(&dialog)
-        .with_id(ID_OK)
-        .with_label("OK")
-        .build();
-    let cancel = Button::builder(&dialog)
-        .with_id(ID_CANCEL)
-        .with_label("Cancel")
-        .build();
-    row.add(&ok, 0, SizerFlag::All, gap / 2);
-    row.add(&cancel, 0, SizerFlag::All, gap / 2);
-    sizer.add_sizer(&row, 0, SizerFlag::AlignRight | SizerFlag::All, gap / 2);
-    ok.set_default();
-    dialog.set_sizer_and_fit(sizer, true);
-    dialog.centre();
-    pin.set_focus();
-    if dialog.show_modal() == ID_OK {
+    let app = app.clone();
+    (pin, move || {
         let a = app.borrow();
         if pin.get_value() != pinned {
             a.send(Command::SetPinned(target.clone(), pin.get_value()));
@@ -2581,8 +2603,7 @@ pub(crate) fn conversation_dialog(app: &Shared) {
         if here != local_volume {
             a.send(Command::SetLocalVolume(target, here));
         }
-    }
-    dialog.destroy();
+    })
 }
 
 /// Who can hear a conversation: a list to read at leisure.
