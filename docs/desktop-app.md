@@ -618,8 +618,11 @@ reply from any other message.
 What you read or hear on one device is read or heard on all of them. A
 message shown in the conversation in front of you counts as read.
 Reading aloud counts only when the speech service confirms it finished
-the message. An interrupted line or a screen reader announcement without
-a completion signal leaves a closed conversation unread. A voice message played to within its last second is heard. Your
+that particular message. Finishing a later message does not confirm an
+earlier one. An interrupted line or a screen reader announcement without
+a completion signal leaves a closed conversation unread.
+
+A voice message played to within its last second is heard. Your
 other devices stop counting it, and say nothing of it when they connect.
 
 When Hermod connects and something new waits that you did not read or

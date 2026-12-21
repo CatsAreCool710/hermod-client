@@ -10,18 +10,32 @@ use tts::{Tts, UtteranceId};
 
 type Receipt = Box<dyn FnOnce() + Send>;
 
-/// Only a successful end for a line we queued can mark it read.
-/// If a backend stops answering, drop old receipts conservatively.
-struct Receipts<K>(Mutex<VecDeque<(K, Receipt)>>);
+/// A key local to one synthesizer. The backend's ID is opaque on
+/// Apple platforms. Compare the identity of the utterance returned by
+/// speak with the one in its callback, without retaining the object.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ReceiptId(u64);
 
-impl<K> Default for Receipts<K> {
-    fn default() -> Self {
-        Self(Mutex::default())
+impl From<UtteranceId> for ReceiptId {
+    fn from(id: UtteranceId) -> Self {
+        match id {
+            #[cfg(target_os = "macos")]
+            UtteranceId::AvFoundation(utterance) => Self(utterance.addr() as u64),
+            #[cfg(windows)]
+            UtteranceId::WinRt(value) => Self(value),
+            #[cfg(target_os = "linux")]
+            UtteranceId::SpeechDispatcher(value) => Self(value),
+        }
     }
 }
 
-impl<K: PartialEq> Receipts<K> {
-    fn watch(&self, id: Option<K>, done: impl FnOnce() + Send + 'static) {
+/// Only a successful end for a line we queued can mark it read.
+/// If a backend stops answering, drop old receipts conservatively.
+#[derive(Default)]
+struct Receipts(Mutex<VecDeque<(ReceiptId, Receipt)>>);
+
+impl Receipts {
+    fn watch(&self, id: Option<ReceiptId>, done: impl FnOnce() + Send + 'static) {
         let Some(id) = id else { return };
         let mut pending = self.0.lock().unwrap();
         if pending.len() >= 256 {
@@ -30,7 +44,7 @@ impl<K: PartialEq> Receipts<K> {
         pending.push_back((id, Box::new(done)));
     }
 
-    fn finish(&self, id: K, completed: bool) {
+    fn finish(&self, id: ReceiptId, completed: bool) {
         let mut pending = self.0.lock().unwrap();
         if let Some(at) = pending.iter().position(|(key, _)| *key == id)
             && let Some((_, done)) = pending.remove(at)
@@ -42,20 +56,20 @@ impl<K: PartialEq> Receipts<K> {
     }
 }
 
-fn receipts(tts: &Tts) -> Option<Arc<Receipts<UtteranceId>>> {
+fn receipts(tts: &Tts) -> Option<Arc<Receipts>> {
     let pending = Arc::new(Receipts::default());
     let stopped = pending.clone();
     let ended = pending.clone();
-    tts.on_utterance_stop(Some(Box::new(move |id| stopped.finish(id, false))))
+    tts.on_utterance_stop(Some(Box::new(move |id| stopped.finish(id.into(), false))))
         .ok()?;
-    tts.on_utterance_end(Some(Box::new(move |id| ended.finish(id, true))))
+    tts.on_utterance_end(Some(Box::new(move |id| ended.finish(id.into(), true))))
         .ok()?;
     Some(pending)
 }
 
 pub struct Speech {
     tts: Option<Tts>,
-    pending: Option<Arc<Receipts<UtteranceId>>>,
+    pending: Option<Arc<Receipts>>,
     pub enabled: bool,
     /// On macOS, with VoiceOver off: speak with the system voice.
     pub system_voice: bool,
@@ -115,7 +129,7 @@ impl Speech {
     pub fn read_aloud(&mut self, text: &str, done: impl FnOnce() + Send + 'static) {
         let id = self.queue(text);
         if let Some(pending) = &self.pending {
-            pending.watch(id, done);
+            pending.watch(id.map(ReceiptId::from), done);
         }
     }
 
@@ -194,6 +208,33 @@ mod tests {
     }
 
     #[test]
+    fn callbacks_match_their_own_line_even_when_they_arrive_out_of_order() {
+        // Different callbacks can carry fresh wrappers for the same utterance.
+        let backend = |line: &u8| {
+            #[cfg(target_os = "macos")]
+            let id = UtteranceId::AvFoundation(std::ptr::from_ref(line).cast_mut().cast());
+            #[cfg(windows)]
+            let id = UtteranceId::WinRt(u64::from(*line));
+            #[cfg(target_os = "linux")]
+            let id = UtteranceId::SpeechDispatcher(u64::from(*line));
+            ReceiptId::from(id)
+        };
+        let lines = [1, 2, 3];
+        let pending = Receipts::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        for line in &lines {
+            let tx = tx.clone();
+            let n = *line;
+            pending.watch(Some(backend(line)), move || tx.send(n).unwrap());
+        }
+        pending.finish(backend(&lines[2]), true);
+        pending.finish(backend(&lines[1]), false);
+        pending.finish(backend(&lines[1]), true);
+        pending.finish(backend(&lines[0]), true);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [3, 1]);
+    }
+
+    #[test]
     fn read_aloud_needs_completion_of_that_line() {
         let mut silent = Speech {
             tts: None,
@@ -214,20 +255,20 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        let pending = Receipts::<u64>::default();
+        let pending = Receipts::default();
         let (tx, rx) = std::sync::mpsc::channel();
         for (id, item) in [(None, 1), (Some(2), 2), (Some(3), 3)] {
             let tx = tx.clone();
-            pending.watch(id, move || tx.send(item).unwrap());
+            pending.watch(id.map(ReceiptId), move || tx.send(item).unwrap());
         }
         // Disabled output, a failed handoff and screen readers that
         // give no ID cannot produce receipts. Neither can interruption.
-        pending.finish(2, false);
-        pending.finish(2, true);
-        pending.finish(1, true);
+        pending.finish(ReceiptId(2), false);
+        pending.finish(ReceiptId(2), true);
+        pending.finish(ReceiptId(1), true);
         assert!(rx.try_recv().is_err());
-        pending.finish(3, true);
-        pending.finish(3, true);
+        pending.finish(ReceiptId(3), true);
+        pending.finish(ReceiptId(3), true);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [3]);
     }
 }

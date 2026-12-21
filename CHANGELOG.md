@@ -26,7 +26,7 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 - Keep spoken announcements, channel welcomes and the message of the day out of diagnostic logs, even with detailed tracing.
 
-- Count a spoken message as read on other devices only when the speech service confirms the whole line finished.
+- Count a spoken message as read on other devices only when the speech service confirms the whole line finished. This now builds on macOS and matches each callback to its message even when replies arrive out of order.
 
 - Ask to unlock the credential store when access is denied. Never create a replacement key for an existing device database or history.
 
