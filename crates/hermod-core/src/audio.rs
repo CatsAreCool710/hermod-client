@@ -458,8 +458,10 @@ enum Chunk {
 struct TurnGate {
     /// The turn being sent, or 0 for none.
     active: AtomicU64,
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", test))]
     preparing: std::sync::atomic::AtomicBool,
+    #[cfg(any(target_os = "android", test))]
+    press_id: AtomicU64,
 }
 
 impl TurnGate {
@@ -476,11 +478,38 @@ impl TurnGate {
         self.active.load(Ordering::Relaxed) != 0
     }
 
+    #[cfg(any(target_os = "android", test))]
+    fn prepare(&self, on: bool) {
+        if on && !self.preparing.load(Ordering::Acquire) {
+            self.press_id.fetch_add(1, Ordering::AcqRel);
+        }
+        self.preparing.store(on, Ordering::Release);
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    fn lost_press(&self) -> Option<u64> {
+        self.pressed()
+            .then(|| self.press_id.load(Ordering::Acquire))
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    fn pressed(&self) -> bool {
+        self.preparing.load(Ordering::Acquire) || self.current() != 0
+    }
+
     #[cfg(target_os = "android")]
     fn wanted(&self) -> bool {
-        self.preparing.load(Ordering::Acquire)
-            || self.current() != 0
-            || crate::audio_settings::vox_on()
+        self.pressed() || crate::audio_settings::vox_on()
+    }
+
+    /// Once a phone input is lost, never fall back to a different
+    /// microphone during that press, even if the grant is still on its way.
+    #[cfg(any(target_os = "android", test))]
+    fn may_open(&self, lost_during_press: &mut Option<u64>) -> bool {
+        if *lost_during_press != self.lost_press() {
+            *lost_during_press = None;
+        }
+        lost_during_press.is_none()
     }
 
     /// Ends `turn` if it is still the one being sent.
@@ -762,7 +791,7 @@ impl Capture {
     /// Its samples are still gated on the grant.
     #[cfg(target_os = "android")]
     pub fn prepare(&self, on: bool) {
-        self.gate.preparing.store(on, Ordering::Release);
+        self.gate.prepare(on);
     }
 
     fn now(&self) -> Duration {
@@ -3264,6 +3293,31 @@ mod tests {
                 (4, true)
             ]
         );
+    }
+
+    #[test]
+    fn an_input_lost_while_waiting_or_live_never_switches_mid_turn() {
+        for waiting in [false, true] {
+            let gate = TurnGate::default();
+            gate.prepare(true);
+            if !waiting {
+                gate.open(1);
+                gate.prepare(false);
+            }
+            let mut lost = gate.lost_press();
+            assert!(!gate.may_open(&mut lost));
+            if waiting {
+                gate.open(1);
+                gate.prepare(false);
+            }
+            assert!(!gate.may_open(&mut lost));
+            gate.close(1);
+            // The input thread never observed the idle interval.
+            gate.prepare(true);
+            assert!(gate.may_open(&mut lost));
+            gate.open(2);
+            assert!(gate.may_open(&mut lost));
+        }
     }
 
     #[test]

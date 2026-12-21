@@ -94,6 +94,10 @@ pub trait AndroidAudio: Send + Sync {
     fn output_active(&self, active: bool);
     /// The microphone is about to open, or has closed.
     fn input_active(&self, active: bool);
+    /// The input the stream actually opened, including a system default.
+    fn input_device(&self, device_id: i32);
+    /// The input disconnected. End any waiting or live turn.
+    fn input_lost(&self);
     /// Your voice starts going out (`true`: a turn began, by the talk
     /// key or VOX) or stops. Listening alone, as VOX does while it
     /// waits, needs the microphone ([`AndroidAudio::input_active`]) but
@@ -314,14 +318,21 @@ pub(super) fn capture(
         // The callback only reads the timeline. AAudio's timestamp query
         // belongs on this worker, never on the real-time audio thread.
         let origin = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        // Set by AAudio when the microphone went away (a headset
-        // unplugged): opened again, on the one there is now.
+        // A disconnected microphone ends a press even if the headset
+        // cannot deliver a final button-up event.
+        let mut lost_during_press = None;
         let lost = Arc::new(AtomicBool::new(false));
         while !stop.load(Ordering::Relaxed) {
             if lost.swap(false, Ordering::Relaxed) && stream.take().is_some() {
-                tracing::info!("the microphone went away; opening it again");
+                lost_during_press = gate.lost_press();
+                if let Some(app) = app() {
+                    if lost_during_press.is_some() {
+                        app.input_lost();
+                    }
+                    app.input_active(false);
+                }
             }
-            let open = gate.wanted();
+            let open = gate.may_open(&mut lost_during_press) && gate.wanted();
             if open && stream.is_none() {
                 if let Some(app) = app() {
                     app.input_active(true);
@@ -329,6 +340,9 @@ pub(super) fn capture(
                 origin.store(0, Ordering::Release);
                 match open_input(&gate, &chunks, &lost, origin.clone()) {
                     Ok(s) => {
+                        if let Some(app) = app() {
+                            app.input_device(s.device_id());
+                        }
                         tracing::info!("microphone open: {}", describe(&s));
                         stream = Some(s);
                     }
@@ -336,6 +350,11 @@ pub(super) fn capture(
                         tracing::warn!("the microphone would not open: {e:#}");
                         if let Some(app) = app() {
                             app.input_active(false);
+                        }
+                        if gate.pressed()
+                            && let Some(app) = app()
+                        {
+                            app.input_lost();
                         }
                         // Not again until the next turn.
                         while gate.wanted() && !stop.load(Ordering::Relaxed) {

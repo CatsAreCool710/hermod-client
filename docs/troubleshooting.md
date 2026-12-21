@@ -328,6 +328,11 @@ operators can change it.
 Their server did not answer. Check the domain for typing mistakes, then
 try again later.
 
+### My headset disconnected while I was talking
+
+On Android, losing the microphone ends the turn. Check the microphone
+you want to use and press again to talk.
+
 ### "Waiting for example.org."
 
 You pressed the push-to-talk key in a conversation that another server

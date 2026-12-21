@@ -531,6 +531,10 @@ pub trait AudioRouting: Send + Sync {
     /// The microphone is about to open, or has closed: including while
     /// VOX only listens. For the foreground service's microphone type.
     fn input_active(&self, active: bool);
+    /// The input the stream actually opened, including a system default.
+    fn input_device(&self, device_id: i32);
+    /// The input disconnected. End any waiting or live turn.
+    fn input_lost(&self);
     /// Your voice starts going out (`true`: a turn began, by the talk key
     /// or VOX) or stops. Take audio focus and the call audio mode only
     /// for this, not for listening alone.
@@ -778,6 +782,12 @@ impl hermod_core::audio::AndroidAudio for RoutingBridge {
     }
     fn input_active(&self, active: bool) {
         self.0.input_active(active);
+    }
+    fn input_device(&self, device_id: i32) {
+        self.0.input_device(device_id);
+    }
+    fn input_lost(&self) {
+        self.0.input_lost();
     }
     fn input_sending(&self, sending: bool) {
         self.0.input_sending(sending);
