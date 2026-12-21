@@ -46,7 +46,8 @@ pub enum Level {
 /// `HERMOD_LOG`: below it the WebSocket library prints each message it
 /// carries, login tokens among them, and the database library prints
 /// each statement, the one that gives a file its key among them.
-pub const QUIET: [&str; 3] = ["tungstenite", "tokio_tungstenite", "sqlx"];
+/// Speech backends also trace the text of utterances.
+pub const QUIET: [&str; 4] = ["tungstenite", "tokio_tungstenite", "sqlx", "tts"];
 
 /// `filter` as tracing reads it, with the libraries in [`QUIET`] held at
 /// `info`. None if it is not a filter.

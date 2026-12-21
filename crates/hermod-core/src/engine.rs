@@ -5757,7 +5757,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
 
     fn say(&mut self, text: impl Into<String>) {
         let text = text.into();
-        tracing::debug!("said: {text}");
+        tracing::debug!("queued an announcement");
         (self.events)(Event::Say(text));
     }
 

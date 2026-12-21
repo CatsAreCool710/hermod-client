@@ -125,6 +125,25 @@ async fn nothing_secret_is_logged_even_at_trace() {
 
     // Talk, a message, a nudge, history.
     let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
+    // Exercise real speech, including the channel welcome, which is
+    // encrypted on the wire and becomes plaintext only at the member.
+    let welcome = "Welcome marker for this test";
+    kim.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: engine::Moderate::Welcome(welcome.into()),
+    });
+    sam.wait_say(&format!("Welcome to Lobby: {welcome}")).await;
+    secrets.push(("a spoken welcome".into(), welcome.into()));
+    let motd = "Announcement marker for this test";
+    kim.send(Command::Send(hermod_proto::ClientMessage::Admin(
+        hermod_proto::AdminRequest::SetMotd {
+            motd: Some(motd.into()),
+        },
+    )));
+    sam.wait_say(&format!("New message of the day: {motd}"))
+        .await;
+    secrets.push(("a spoken announcement".into(), motd.into()));
+    tracing::trace!(target: "tts::backends::test", "{}", welcome);
     befriend(&mut kim, &mut sam).await;
     kim.send(Command::TalkStart(lobby.clone()));
     sam.wait_say("Kim talking in Lobby").await;
@@ -300,15 +319,7 @@ async fn nothing_secret_is_logged_even_at_trace() {
         for (what, secret) in &secrets {
             if let Some(at) = text.find(secret.as_str()) {
                 let line = text[..at].lines().count();
-                let shown: String = text
-                    .lines()
-                    .nth(line.saturating_sub(1))
-                    .unwrap_or_default()
-                    .replace(secret.as_str(), "<<the secret>>")
-                    .chars()
-                    .take(400)
-                    .collect();
-                panic!("{what} is in {log}, line {line}: {shown}");
+                panic!("{what} is in {log}, line {line}");
             }
         }
         assert!(

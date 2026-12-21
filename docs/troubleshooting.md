@@ -612,7 +612,9 @@ The files are named `hermod.`, then the date, then `.log`. In the
 desktop app, **Help** > **Open the log folder** opens it.
 
 The log never holds keys, passwords, logins, login links, recovery key
-words, audio, or what was said or written, at any level. From
+words, audio, or what was said or written, at any level. Detailed logs
+can say an announcement was queued. They omit the words, including
+channel welcomes and the message of the day. From
 **Detailed** up, it does name conversations and contacts, so it stays on
 your computer unless you send it to someone. Read it before you do.
 Nothing is ever sent anywhere by itself.
