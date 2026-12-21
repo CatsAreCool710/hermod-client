@@ -1115,20 +1115,18 @@ async fn a_contact_on_a_blocked_server_is_not_heard() {
     sam.send(Command::Nudge(to_kim.clone()));
     sam.wait_say("Nudged").await;
     write(&sam, &to_kim, "can you hear me");
-    sam.send(Command::TalkStart(to_kim.clone()));
-    sam.wait(|e| matches!(e, Event::Talking { on: true, .. }))
-        .await;
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    sam.send(Command::TalkStop);
-    sam.wait(|e| matches!(e, Event::Talking { on: false, .. }))
-        .await;
+    let turn = leave_voice(&mut sam, &to_kim).await;
 
-    // What Kim sends still goes: a block hides, it does not cut off.
+    // Kim can still write. Wait for her own room stream to bring back
+    // the server's receipt, after Sam's traffic in the same conversation.
     write(&kim, &to_sam, "I blocked your server");
     assert_eq!(next_message(&mut sam).await.2, "I blocked your server");
-    // By now all of Sam's has reached Kim's device, and none of it
-    // shows: no sound, nothing said, nothing kept, nothing missed.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    kim.wait(|e| {
+        matches!(e, Event::Item { conversation, item, .. }
+        if conversation == &to_sam && item.own && item.seq > turn
+        && matches!(&item.kind, ItemKind::Text { text } if text == "I blocked your server"))
+    })
+    .await;
     // The one sound is that of her own message going out.
     assert_eq!(kim.played()[before..], ["tone MessageSent".to_string()]);
     assert_eq!(
@@ -1145,10 +1143,9 @@ async fn a_contact_on_a_blocked_server_is_not_heard() {
     assert!(!seen.contains("Nudged {"), "{seen}");
     assert!(!seen.contains("talking to you"), "{seen}");
 
-    // Unblocked: the next nudge is heard.
+    // Unblocked: the next message is heard.
     kim.send(Command::Unblock(BlockTarget::Domain(ORG.into())));
     kim.wait_say(&format!("Unblocked everyone at {ORG}.")).await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
     write(&sam, &to_kim, "and now");
     assert_eq!(next_message(&mut kim).await.2, "and now");
 }

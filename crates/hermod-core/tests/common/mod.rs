@@ -1179,37 +1179,59 @@ pub async fn frames_once_played(client: &Client) -> usize {
     panic!("the voice never stopped playing: {:?}", client.played());
 }
 
-/// Talks for a moment in a conversation whose other member is away, so
-/// that the server keeps it for them as a voice message.
-pub async fn leave_voice(from: &mut Client, to: &Target) {
-    from.send(Command::TalkStart(to.clone()));
-    from.wait(|e| *e == talking(true, to)).await;
-    // Longer than the shortest talking the server keeps.
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-    from.send(Command::TalkStop);
-    from.wait(|e| *e == talking(false, to)).await;
-    // Until the server has stored it.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+/// Leaves a voice message and returns the sequence the server assigned it.
+pub async fn leave_voice(from: &mut Client, to: &Target) -> u64 {
+    record_turn(from, to, 0).await
 }
 
-/// As [`leave_voice`], with a voice message that takes about four
-/// seconds to play.
+/// As [`leave_voice`], with about four seconds of audio.
 pub async fn leave_long_voice(from: &mut Client, to: &Target) {
-    from.send(Command::TalkStart(to.clone()));
-    from.wait(|e| *e == talking(true, to)).await;
-    from.say_longer(30);
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-    from.send(Command::TalkStop);
-    from.wait(|e| *e == talking(false, to)).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    record_turn(from, to, 30).await;
 }
 
-/// Closes an app, so that its account is away.
+async fn record_turn(from: &mut Client, to: &Target, extra: usize) -> u64 {
+    from.send(Command::TalkStart(to.clone()));
+    from.wait(|e| *e == talking(true, to)).await;
+    if extra > 0 {
+        from.say_longer(extra);
+    }
+    // Hold the floor longer than the shortest turn the server keeps.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    from.send(Command::TalkStop);
+    // The local stop and the numbered item can arrive in either order.
+    let stopped = std::cell::Cell::new(false);
+    let seq = std::cell::Cell::new(0);
+    from.wait(|e| {
+        if *e == talking(false, to) {
+            stopped.set(true);
+        }
+        if let Event::Item {
+            conversation, item, ..
+        } = e
+            && conversation == to
+            && item.own
+            && item.seq > 0
+            && matches!(item.kind, hermod_core::history::ItemKind::Voice { .. })
+        {
+            seq.set(item.seq);
+        }
+        stopped.get() && seq.get() > 0
+    })
+    .await;
+    seq.get()
+}
+
+/// Quit must finish saving and let go of the key store before it is reopened.
 pub async fn close(client: &mut Client) {
-    // What it changed last is saved first.
-    tokio::time::sleep(Duration::from_millis(300)).await;
     client.send(Command::Quit);
-    client.wait(|e| matches!(e, Event::Closed(_))).await;
+    let closed = client.wait(|e| matches!(e, Event::Closed(_))).await;
+    assert_eq!(closed, Event::Closed("Logged out.".into()));
+    if let Some((_, finished)) = client.store.take() {
+        // The engine drops its sender when its task returns.
+        let _ = tokio::time::timeout(WAIT, finished)
+            .await
+            .expect("engine still holds the store");
+    }
 }
 
 /// Whether the app says that a stored voice message of `name`'s plays.
@@ -1281,6 +1303,8 @@ struct Rogue {
     /// in lower case, and whether it has.
     limits_once_to: Option<(String, bool)>,
     held_event: Option<HeldEvent>,
+    /// Just the revision, never the read state.
+    marks: Option<(String, tokio::sync::mpsc::UnboundedSender<MarkRevision>)>,
     /// The account it never hands a channel's rules, in lower case.
     hides_rules_from: Option<String>,
     /// The account whose join tickets it signs itself, in lower case.
@@ -1428,7 +1452,23 @@ pub struct TextTrace {
     refusals: Vec<&'static str>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MarkRevision {
+    Saved(u64),
+    Loaded(u64),
+}
+
 impl RogueHub {
+    /// Observe the read-state acknowledgments and downloads on this link.
+    pub fn mark_revisions(
+        &self,
+        account: &str,
+    ) -> tokio::sync::mpsc::UnboundedReceiver<MarkRevision> {
+        let (send, receive) = tokio::sync::mpsc::unbounded_channel();
+        self.state.lock().unwrap().marks = Some((account.to_lowercase(), send));
+        receive
+    }
+
     /// Starts one in front of the server at `server`.
     pub async fn before(server: &str) -> RogueHub {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2392,6 +2432,20 @@ async fn rogue_connection(
             }
             sent = from_server.next() => {
                 let Some(Ok(mut message)) = sent else { break };
+                if let Message::Text(text) = &message
+                    && let Some((who, observed)) = &state.lock().unwrap().marks
+                    && *who == account
+                {
+                    match ServerMessage::from_json(text.as_str()) {
+                        Ok(ServerMessage::MarksSaved { version }) => {
+                            let _ = observed.send(MarkRevision::Saved(version));
+                        }
+                        Ok(ServerMessage::Marks { version, .. }) => {
+                            let _ = observed.send(MarkRevision::Loaded(version));
+                        }
+                        _ => {}
+                    }
+                }
                 // A device that comes back logs in with its token, not
                 // its name: the server names the account.
                 if let Message::Text(text) = &message

@@ -1475,22 +1475,46 @@ async fn channel_admins_take_over_set_limits_and_ban() {
         .await;
 
     delivered(&mut kim, &mut sam, &general, "normal quality").await;
-    // Solo on another conversation: General is not heard.
+    // Bo hears the same turn that Solo must hide from Sam.
+    let mut bo = Client::logged_in(&server, "Bo").await;
+    bo.send(Command::AddChannel("General".into()));
+    bo.wait(|e| *e == Event::Secured(general.clone())).await;
+    for client in [&mut kim, &mut sam, &mut bo] {
+        client
+            .wait_lists(|channels, _| {
+                channels
+                    .iter()
+                    .any(|ch| ch.name == "General" && ch.online == 2)
+            })
+            .await;
+    }
     sam.send(Command::Solo(Some(echo())));
     sam.wait_say("Solo: only Echo").await;
+    let before = frames_played(&sam);
     kim.send(Command::TalkStart(general.clone()));
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    kim.wait(|e| *e == talking(true, &general)).await;
+    bo.wait_say("Kim talking in General").await;
+    wait_frames_past(&bo, 0).await;
     kim.send(Command::TalkStop);
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    sam.send(Command::Solo(None));
+    kim.wait(|e| *e == talking(false, &general)).await;
+    bo.wait_say("Kim done").await;
+    // Keep Solo on until a later event on Sam's own room stream.
+    kim.send(Command::SendMessage {
+        to: general.clone(),
+        text: "turn finished".into(),
+        reply_to: None,
+    });
     sam.wait(|e| {
         assert!(
             !matches!(e, Event::Say(t) if t.contains("Kim talking")),
             "heard while solo on Echo"
         );
-        matches!(e, Event::Say(t) if t.contains("Solo off"))
+        text_of(e).as_deref() == Some("turn finished")
     })
     .await;
+    assert_eq!(frames_played(&sam), before);
+    sam.send(Command::Solo(None));
+    sam.wait_say("Solo off").await;
 
     // A ban puts Sam out and keeps him out.
     kim.send(moderate(Moderate::Ban("Sam".into())));
@@ -4092,19 +4116,24 @@ async fn messages_and_nudges_between_contacts_and_catching_up() {
     sam.send(Command::Nudge(to_kim.clone()));
     kim.wait_say("Sam nudged you").await;
     sam.send(Command::Nudge(to_kim.clone()));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    sam.wait_say("You just sent a nudge. Wait a few seconds.")
+        .await;
     let nudges = kim.played().iter().filter(|p| *p == "tone Nudge").count();
     assert_eq!(nudges, 1);
 
     // Sam is away while Kim writes; back on the same device, it catches up.
-    sam.send(Command::Quit);
-    sam.wait(|e| matches!(e, Event::Closed(_))).await;
+    close(&mut sam).await;
     kim.send(Command::SendMessage {
         to: to_sam.clone(),
         text: "where are you".into(),
         reply_to: None,
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    kim.wait(|e| {
+        matches!(e, Event::Item { conversation, item, .. }
+        if *conversation == to_sam && item.own && item.seq > 0
+        && text_of(e).as_deref() == Some("where are you"))
+    })
+    .await;
     let mut sam = Client::start_with(sam_login());
     sam.wait_say("1 new message in Kim").await;
     sam.send(Command::History(to_kim.clone()));
@@ -4486,35 +4515,46 @@ async fn caught_up(
 async fn a_turn_heard_on_another_device_is_not_missed_on_this_one() {
     let server = start_server().await;
     let dir = tempfile::tempdir().unwrap();
+    let hub = RogueHub::before(&server).await;
     let (mut kim, mut laptop, phone_store) =
-        sam_on_a_laptop_and_a_closed_phone(&server, dir.path()).await;
+        sam_on_a_laptop_and_a_closed_phone(&hub.addr, dir.path()).await;
     let to_kim = Target::Contact("Kim".into());
 
-    // Kim talks; Sam hears it on the laptop, live.
-    leave_voice(&mut kim, &Target::Contact("Sam".into())).await;
-    let heard_live = to_kim.clone();
+    // Kim talks. Sam hears this numbered turn on the laptop, live.
+    let seq = leave_voice(&mut kim, &Target::Contact("Sam".into())).await;
     laptop
-        .wait(move |e| {
+        .wait(|e| {
             matches!(e, Event::Item { conversation, item, .. }
-                if *conversation == heard_live
-                    && matches!(item.kind, hermod_core::history::ItemKind::Voice { heard: true, .. }))
+            if *conversation == to_kim && item.seq == seq
+                && matches!(item.kind, hermod_core::history::ItemKind::Voice { heard: true, .. }))
         })
         .await;
     assert!(laptop.played().iter().any(|p| p == "frame 1"));
-    // The laptop goes to the background: what it heard is saved at once,
-    // not after the 10 seconds it otherwise gathers changes for.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Observe the committed revision before letting the phone connect.
+    let mut revisions = hub.mark_revisions("Sam");
     laptop.send(Command::Background(true));
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let Some(MarkRevision::Saved(version)) = tokio::time::timeout(WAIT, revisions.recv())
+        .await
+        .expect("the laptop did not save its read marks")
+    else {
+        panic!("expected the server to acknowledge the laptop's read marks")
+    };
+    assert!(version > 0);
 
-    // The phone connects: Kim's turn comes from the server's store.
-    let mut phone = Client::with_keys(&server, "Sam", &phone_store).await;
+    // On a separate connection, the phone loads exactly that revision.
+    let phone_link = RogueHub::before(&server).await;
+    let mut loaded = phone_link.mark_revisions("Sam");
+    let mut phone = Client::with_keys(&phone_link.addr, "Sam", &phone_store).await;
+    assert_eq!(
+        tokio::time::timeout(WAIT, loaded.recv()).await.unwrap(),
+        Some(MarkRevision::Loaded(version))
+    );
     let stored = to_kim.clone();
     let (item, after) = caught_up(
         &mut phone,
         move |e| {
             matches!(e, Event::Item { conversation, item, .. }
-                if *conversation == stored
+                if *conversation == stored && item.seq == seq
                     && matches!(item.kind, hermod_core::history::ItemKind::Voice { .. }))
         },
         Duration::from_secs(2),
@@ -9958,13 +9998,30 @@ async fn whom_a_device_turned_down_stays_out_when_it_connects_again() {
         *e == Event::Secured(den.clone())
     })
     .await;
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    kim.send(Command::WhoCanHear(den.clone()));
+    let Event::Audience {
+        hearers,
+        disconnected,
+        ..
+    } = kim.wait(|e| matches!(e, Event::Audience { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(
+        hearers.is_empty() && disconnected.is_empty(),
+        "Kim should be alone in Den"
+    );
     kim.send(Command::SendMessage {
         to: den.clone(),
         text: "for members".into(),
         reply_to: None,
     });
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    kim.wait(|e| {
+        matches!(e, Event::Item { conversation, item, .. }
+        if *conversation == den && item.own && item.seq > 0
+        && text_of(e).as_deref() == Some("for members"))
+    })
+    .await;
     bo.send(Command::History(den.clone()));
     let Event::History { items, .. } = bo.wait(|e| matches!(e, Event::History { .. })).await else {
         unreachable!()

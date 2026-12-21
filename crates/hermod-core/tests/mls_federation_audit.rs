@@ -113,11 +113,7 @@ async fn a_join_lost_when_a_hub_restarts_is_not_waited_on_forever() {
     link.drops_changes_of(None);
     tokio::time::sleep(Duration::from_secs(1)).await;
     servers[0].start_again().await;
-    sam.send(Command::Quit);
-    let _ = within(&mut sam, Duration::from_secs(30), |e| {
-        matches!(e, Event::Closed(_))
-    })
-    .await;
+    close(&mut sam).await;
     let mut sam = Client::with_keys(&servers[0], "Sam", &sam_store).await;
     sam.wait_up_to(Duration::from_secs(30), |e| {
         *e == Event::Secured(here.clone())
@@ -169,11 +165,7 @@ async fn a_ban_while_the_banned_accounts_server_is_down_holds_when_it_returns() 
 
     // Kim's server goes down; Sam bans her meanwhile.
     servers[1].kill();
-    kim.send(Command::Quit);
-    let _ = within(&mut kim, Duration::from_secs(30), |e| {
-        matches!(e, Event::Closed(_))
-    })
-    .await;
+    close(&mut kim).await;
     sam.wait_online("Lobby", 1).await;
     sam.send(Command::Moderate {
         channel: "Lobby".into(),
@@ -464,11 +456,7 @@ async fn a_group_the_server_put_back_is_said_once() {
     let mut kim = Client::with_keys(&server, "Kim", &kim_store).await;
     share_channel(&mut rae, &mut kim, "Lobby").await;
     for client in [&mut rae, &mut kim] {
-        client.send(Command::Quit);
-        let _ = within(client, Duration::from_secs(30), |e| {
-            matches!(e, Event::Closed(_))
-        })
-        .await;
+        close(client).await;
     }
     server.kill();
     let before = server.database_copy();
@@ -482,11 +470,7 @@ async fn a_group_the_server_put_back_is_said_once() {
     bo.wait(|e| *e == Event::Secured(lobby.clone())).await;
     kim.wait_online("Lobby", 1).await;
     for client in [&mut kim, &mut bo] {
-        client.send(Command::Quit);
-        let _ = within(client, Duration::from_secs(30), |e| {
-            matches!(e, Event::Closed(_))
-        })
-        .await;
+        close(client).await;
     }
 
     // The server goes back to before it.

@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Wait for numbered turns and messages, saved read marks and completed shutdown in the client tests. Verify Solo and Deafen against actual playback.
+
 - Record the three tested revisions with CI builds and downloads. Verify the macOS disk image before publication.
 
 - Use private channel, Join channel, Find public channels, Ask to join and On this device consistently in desktop and terminal text.

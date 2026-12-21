@@ -103,16 +103,64 @@ async fn deafening_ends_the_run_of_missed_voice_messages() {
     let to_kim = Target::Contact("Kim".into());
 
     close(&mut sam).await;
+    leave_long_voice(&mut kim, &to_sam).await;
     leave_voice(&mut kim, &to_sam).await;
-    leave_voice(&mut kim, &to_sam).await;
+    // Both server acknowledgments must have been observed before reconnect.
+    kim.send(Command::History(to_sam.clone()));
+    let Event::History { items, .. } = kim
+        .wait(|e| {
+            assert!(
+                !matches!(e, Event::Item { conversation, item, .. }
+            if conversation == &to_sam && item.own && item.seq > 0
+                && matches!(item.kind, ItemKind::Voice { .. })),
+                "left a stored turn unconfirmed"
+            );
+            matches!(e, Event::History { .. })
+        })
+        .await
+    else {
+        unreachable!()
+    };
+    let turns: Vec<_> = items
+        .iter()
+        .filter(|item| item.own && matches!(item.kind, ItemKind::Voice { .. }))
+        .map(|item| item.seq)
+        .collect();
+    assert_eq!(turns.len(), 2);
+    assert!(turns[0] > 0 && turns[1] > turns[0]);
     let mut sam = Client::with_keys(&server, "Sam", &store).await;
     sam.wait(missed(&to_kim, 2)).await;
     sam.wait(|e| plays_from(e, "kim")).await;
+    wait_frames_past(&sam, 0).await;
     sam.send(Command::SetDeafened(true));
     sam.wait(|e| *e == Event::Deafened(true)).await;
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert!(frames_played(&sam) <= 3, "{:?}", sam.played());
-    assert!(not_heard(&mut sam, &to_kim).await >= 1);
+    // The first turn has a long tail. Count frames already handed to the
+    // speaker separately, and identify the second by its server sequence.
+    let at_deafen = frames_played(&sam);
+    sam.send(Command::History(to_kim.clone()));
+    let Event::History { items, .. } = sam
+        .wait(|e| {
+            assert!(!plays_from(e, "kim"), "a second turn started");
+            matches!(e, Event::History { .. })
+        })
+        .await
+    else {
+        unreachable!()
+    };
+    let missed: Vec<_> = items
+        .iter()
+        .filter(|i| matches!(i.kind, ItemKind::Voice { heard: false, .. }))
+        .map(|i| i.seq)
+        .collect();
+    assert_eq!(missed, turns, "the interrupted turn and its successor");
+    assert_eq!(frames_played(&sam), at_deafen);
+    assert_eq!(
+        sam.played()
+            .iter()
+            .filter(|s| s.starts_with("start"))
+            .count(),
+        1
+    );
     sam.send(Command::SetDeafened(false));
     sam.wait(|e| *e == Event::Deafened(false)).await;
 }

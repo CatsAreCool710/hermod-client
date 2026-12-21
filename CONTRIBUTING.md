@@ -81,6 +81,12 @@ three places:
 
 `git push --no-verify` skips the hook, for emergencies only: CI still runs.
 
+In engine tests, wait for the event on the device being checked. Posting a
+message locally gives it sequence zero. A positive sequence on the same
+item acknowledges storage. `leave_voice` waits for both the stop and the
+numbered turn. Use `close` before reopening a store so the engine has
+finished saving and released the file.
+
 ## Measuring first sound
 
 Use a release build of the server in `HERMOD_SERVER`. Run the test
