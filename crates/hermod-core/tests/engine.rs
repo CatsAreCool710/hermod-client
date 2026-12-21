@@ -4699,6 +4699,37 @@ async fn read_and_heard_follow_from_one_device_to_the_other() {
         device.wait(move |e| unread_is(e, &of, 1)).await;
     }
 
+    // A second message finishes reading on the phone while the
+    // first was interrupted. Both devices keep the first unread.
+    kim.send(Command::SendMessage {
+        to: to_sam.clone(),
+        text: "second line".into(),
+        reply_to: None,
+    });
+    let mut finished = None;
+    for device in [&mut laptop, &mut phone] {
+        let Event::Item { item, .. } = device
+            .wait_up_to(LOGIN_WAIT, |e| text_of(e).as_deref() == Some("second line"))
+            .await
+        else {
+            unreachable!()
+        };
+        finished = Some(item.id);
+        let of = to_kim.clone();
+        device.wait(move |e| unread_is(e, &of, 2)).await;
+    }
+    phone.send(Command::ReadItem {
+        conversation: to_kim.clone(),
+        id: finished.unwrap(),
+    });
+    let of = to_kim.clone();
+    phone.wait(move |e| unread_is(e, &of, 1)).await;
+    phone.send(Command::Background(true));
+    let of = to_kim.clone();
+    laptop
+        .wait_up_to(LOGIN_WAIT, move |e| unread_is(e, &of, 1))
+        .await;
+
     // Read on the phone, it is read on the laptop.
     phone.send(Command::Viewing(Some(to_kim.clone())));
     let of = to_kim.clone();

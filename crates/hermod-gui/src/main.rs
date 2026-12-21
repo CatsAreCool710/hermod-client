@@ -2548,14 +2548,20 @@ impl App {
             .solo_on
             .as_ref()
             .is_some_and(|solo| solo != conversation);
-        if quiet || !self.reads_aloud(conversation) {
+        if quiet || !self.speech.enabled || !self.reads_aloud(conversation) {
             self.w.activity.append_text(&format!("{line}\n"));
             self.last_unread = Some(line);
         } else {
-            self.say(&line);
-            self.send(Command::ReadItem {
-                conversation: conversation.clone(),
-                id: item.id,
+            let line = keys::text(&line);
+            self.w.activity.append_text(&format!("{line}\n"));
+            // A late completion belongs only to this engine session.
+            let sender = self.engine.as_ref().map(|e| e.sender());
+            let conversation = conversation.clone();
+            let id = item.id;
+            self.speech.read_aloud(&line, move || {
+                if let Some(sender) = sender {
+                    sender.send(Command::ReadItem { conversation, id });
+                }
             });
         }
     }

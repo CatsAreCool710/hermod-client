@@ -605,7 +605,7 @@ reply from any other message.
   `:thumbsup:` is sent as 👍.
 - An incoming message plays a sound, is read aloud, as in "Kim in
   Testers: on my way", and is written in **Activity** and the history.
-  The conversation counts it as unread until it is read aloud or you
+  The conversation counts it as unread until speech confirms it finished or you
   select the conversation, on this computer or another of your devices.
 - **Settings** > **Speech** > **Read messages aloud as they arrive**, on
   to start with, reads messages in every conversation. A conversation can
@@ -616,8 +616,10 @@ reply from any other message.
 ### Read and heard on all your devices
 
 What you read or hear on one device is read or heard on all of them. A
-message read aloud, or shown in the conversation in front of you, is
-read. A voice message played to within its last second is heard. Your
+message shown in the conversation in front of you counts as read.
+Reading aloud counts only when the speech service confirms it finished
+the message. An interrupted line or a screen reader announcement without
+a completion signal leaves a closed conversation unread. A voice message played to within its last second is heard. Your
 other devices stop counting it, and say nothing of it when they connect.
 
 When Hermod connects and something new waits that you did not read or
