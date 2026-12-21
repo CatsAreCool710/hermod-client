@@ -2133,8 +2133,18 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             return Vec::new();
         }
         let (staff, summary) = self.rules_summary(channel, &id);
+        let welcome = if self.my_level(channel) >= Some(Level::Admin) {
+            match self.channel_rules(&id) {
+                Some(rules) if rules.welcome.is_some() => self.welcome_text(&id),
+                Some(_) => Some(String::new()),
+                None => None,
+            }
+        } else {
+            None
+        };
         self.emit(super::Event::ChannelStaff {
             channel: channel.to_string(),
+            welcome,
             staff,
             summary,
         });

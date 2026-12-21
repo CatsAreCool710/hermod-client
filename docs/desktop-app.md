@@ -1180,7 +1180,7 @@ between, and the tabs have the focus when it opens:
   kicks, bans, Listeners and guests.
 - **Rules** (Admins): **Talk time limit...**, **Keep on the server
   for...**, **History for newcomers...**, **Voice quality...**,
-  **Welcome message...** and **Reports to the Admins...**.
+  **Edit welcome message...** and **Reports to the Admins...**.
 - **Joining and servers** (Admins): **Who can invite...** and
   **Requests to join...** for an invite-only channel, and the servers
   it takes people from.
@@ -1252,9 +1252,11 @@ the buttons, each for the level named and those above it:
   the qualities up to it are offered, and the first choice reads **Any
   quality the server allows: each member's own choice**. A channel has
   no limit to start with.
-- **Welcome message...** (Admins): what people joining are told. It is
-  encrypted, for members only. A channel has no welcome message to start
-  with.
+- **Edit welcome message...** is also on the **Channel** menu for
+  a channel's Admins and Owners. Select the channel and open the editor
+  to read the current message. Replace the text or clear it and choose
+  **OK** to remove it. **Cancel** leaves it alone. The message is
+  encrypted for members. New channels start without one.
 - **Reports to the Admins...** (Admins): whether a member who reports
   someone in the channel can send the same words to the channel's Admins
   too. Members can, to start with.

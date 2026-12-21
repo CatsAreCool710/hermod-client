@@ -1862,6 +1862,7 @@ mod tests {
                 level: Level::Owner,
             }],
             summary: "Lobby: Owners: Kim.".into(),
+            welcome: None,
         });
         assert_eq!(staff["ChannelStaff"]["staff"][0]["level"], "owner");
         assert_eq!(staff["ChannelStaff"]["summary"], "Lobby: Owners: Kim.");

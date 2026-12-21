@@ -615,6 +615,7 @@ struct App {
     channel_level: Option<Level>,
     /// The staff tools' dialogs, while open.
     channel_view: Option<staff::ChannelView>,
+    welcome_request: Option<(String, bool)>,
     reports_view: Option<staff::ReportView>,
     channels_view: Option<staff::ToolView>,
     blocked_view: Option<staff::ToolView>,
@@ -2070,7 +2071,22 @@ impl App {
                 channel,
                 staff,
                 summary,
-            } => self.channel_staff_came(channel, staff, summary),
+                welcome,
+            } => {
+                let requested = self.welcome_request.as_ref().is_some_and(|(name, _)| {
+                    hermod_proto::channel_key(name) == hermod_proto::channel_key(&channel)
+                });
+                if requested {
+                    self.channel_staff_came(channel.clone(), staff.clone(), summary.clone());
+                    return Some(Event::ChannelStaff {
+                        channel,
+                        staff,
+                        summary,
+                        welcome,
+                    });
+                }
+                self.channel_staff_came(channel, staff, summary);
+            }
             Event::ServerTalkLimit(seconds) => self.server_talk = seconds,
             Event::ServerName(name) => {
                 self.server_name = name;
@@ -2403,6 +2419,7 @@ impl App {
         self.give_back_browser_login();
         self.engine = None;
         self.channel_limits = None;
+        self.welcome_request = None;
         self.replying = None;
         self.w.message.clear();
         self.refresh_conversation_controls();
@@ -3717,7 +3734,7 @@ fn action(app: &Shared, id: i32) {
                 app.borrow_mut().say("Nothing changed.");
             }
         }
-        ID_CH_INFO => channel_command(app, id),
+        ID_CH_INFO | ID_CH_WELCOME => channel_command(app, id),
         ID_CH_CONNECT => {
             let selected = app.borrow().selected().cloned();
             let Some(Item::Channel(c)) = selected else {
@@ -4298,6 +4315,68 @@ fn channel_command(app: &Shared, id: i32) {
     moderate_command(app, &frame, &c.name, id);
 }
 
+fn can_edit_welcome(level: Option<Level>) -> bool {
+    level >= Some(Level::Admin)
+}
+
+fn welcome_change(current: &str, answer: Option<String>) -> Option<Moderate> {
+    answer.filter(|text| text != current).map(Moderate::Welcome)
+}
+
+fn edit_welcome(app: &Shared, session: u64, channel: &str, current: Option<String>) {
+    let (frame, dialog) = {
+        let mut a = app.borrow_mut();
+        if a.session != session {
+            return;
+        }
+        let Some((name, from_settings)) = a.welcome_request.as_ref() else {
+            return;
+        };
+        if hermod_proto::channel_key(name) != hermod_proto::channel_key(channel) {
+            return;
+        }
+        let from_settings = *from_settings;
+        a.welcome_request = None;
+        let parent = if from_settings {
+            let Some(view) = a.channel_view.as_ref().filter(|v| {
+                hermod_proto::channel_key(&v.channel) == hermod_proto::channel_key(channel)
+            }) else {
+                return;
+            };
+            Some(view.dialog)
+        } else {
+            if !matches!(a.selected(),Some(Item::Channel(c)) if hermod_proto::channel_key(&c.name)==hermod_proto::channel_key(channel) && can_edit_welcome(c.level))
+            {
+                return;
+            }
+            None
+        };
+        (a.w.frame, parent)
+    };
+    let Some(text) = current else {
+        app.borrow_mut().say("The welcome message is not ready to edit. Check your channel role and connection, then try again.");
+        return;
+    };
+    let parent: &dyn WxWidget = match &dialog {
+        Some(d) => d,
+        None => &frame,
+    };
+    let answer = ask_with(
+        parent,
+        &format!("What people joining {channel} are shown. Clear the text to remove the message."),
+        "Edit welcome message",
+        &text,
+    );
+    if let Some(what) = welcome_change(&text, answer)
+        && app.borrow().session == session
+    {
+        app.borrow().send(Command::Moderate {
+            channel: channel.into(),
+            what,
+        });
+    }
+}
+
 /// A channel staff command for `channel`, asking over `parent` for what
 /// it needs: from the Channel menu, or the Channel settings dialog.
 fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32) {
@@ -4513,13 +4592,15 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
             "Take off the public list",
         )
         .then_some(Moderate::Unlist),
-        ID_CH_WELCOME => ask_with(
-            frame,
-            &format!("What people joining {channel} are shown. Leave it empty for none:"),
-            "Welcome message",
-            "",
-        )
-        .map(Moderate::Welcome),
+        ID_CH_WELCOME => {
+            // Refresh the verified text for every edit, including a
+            // second edit while the settings dialog is still open.
+            let mut a=app.borrow_mut();
+            let from_settings=a.channel_view.is_some();
+            a.welcome_request=Some((channel.clone(),from_settings));
+            a.send(Command::ChannelStaff(channel));
+            return;
+        }
         ID_CH_OPEN_SERVERS => {
             // The server it is on, which its new address names.
             let domain = app.borrow().items.iter().flatten().find_map(|i| match i {
@@ -5989,6 +6070,13 @@ fn build_menus(frame: &Frame, menus: Menus<'_>) {
                 "The reports members sent to the selected channel's Admins",
             );
     }
+    if can_edit_welcome(channel_level) {
+        channel = channel.append_item(
+            ID_CH_WELCOME,
+            "Edit &welcome message...",
+            "Read, change or clear what people see when they join",
+        );
+    }
     let channel = channel.build();
     let lists = Menu::builder()
         .append_item(
@@ -7121,6 +7209,7 @@ fn main() {
             phone_login_asked: false,
             channel_level: None,
             channel_view: None,
+            welcome_request: None,
             reports_view: None,
             channels_view: None,
             blocked_view: None,
@@ -7252,6 +7341,12 @@ fn main() {
                         let dialog = app.borrow_mut().handle(event);
                         let app = app.clone();
                         match dialog {
+                            Some(Event::ChannelStaff {
+                                channel, welcome, ..
+                            }) => {
+                                let session = app.borrow().session;
+                                show_soon(move || edit_welcome(&app, session, &channel, welcome));
+                            }
                             Some(Event::SafetyWords { contact, words, .. }) => {
                                 show_soon(move || safety_words_dialog(&app, &contact, &words))
                             }
@@ -7711,6 +7806,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_channel_admins_and_owners_can_edit_the_welcome() {
+        assert!(!can_edit_welcome(None));
+        assert!(!can_edit_welcome(Some(Level::Moderator)));
+        assert!(can_edit_welcome(Some(Level::Admin)));
+        assert!(can_edit_welcome(Some(Level::Owner)));
+        assert!(welcome_change("Hi", None).is_none());
+        assert!(welcome_change("Hi", Some("Hi".into())).is_none());
+        assert!(
+            matches!(welcome_change("Hi",Some("Hello".into())),Some(Moderate::Welcome(s)) if s=="Hello")
+        );
+        assert!(
+            matches!(welcome_change("Hi",Some(String::new())),Some(Moderate::Welcome(s)) if s.is_empty())
+        );
+    }
 
     /// The keys of the section shown's own menu.
     fn section_keys(section: Section, new_public: bool, new_local: bool) -> Vec<&'static str> {

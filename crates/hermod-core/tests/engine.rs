@@ -1951,6 +1951,28 @@ async fn invite_only_channels_and_their_sealed_welcome() {
     });
     sam.wait_say("New welcome message in Book club: Two chapters this week.")
         .await;
+
+    // The editor needs the verified text by itself, without parsing
+    // the staff summary or exposing an edit to an ordinary member.
+    for (client, expected) in [
+        (&mut kim, Some("Two chapters this week.")),
+        (&mut sam, None),
+    ] {
+        client.send(Command::ChannelStaff("Book club".into()));
+        client
+            .wait(|e| {
+                matches!(e, Event::ChannelStaff{channel,welcome,..}
+            if channel=="Book club" && welcome.as_deref()==expected)
+            })
+            .await;
+    }
+    kim.send(Command::Moderate {
+        channel: "Book club".into(),
+        what: Moderate::Welcome(String::new()),
+    });
+    kim.wait_say("Book club has no welcome message now.").await;
+    kim.send(Command::ChannelStaff("Book club".into()));
+    kim.wait(|e|matches!(e,Event::ChannelStaff{channel,welcome:Some(text),..} if channel=="Book club" && text.is_empty())).await;
 }
 
 /// A welcome message set right after another rule waits on the device

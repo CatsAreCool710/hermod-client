@@ -1485,6 +1485,10 @@ pub enum Event {
         channel: String,
         staff: Vec<StaffMember>,
         summary: String,
+        /// Desktop editing only. An empty value means no welcome is
+        /// set. None means the editor must not offer an empty replacement.
+        #[serde(skip)]
+        welcome: Option<String>,
     },
     /// The server's name as its owners set it, if they did: at login and
     /// when it changes.

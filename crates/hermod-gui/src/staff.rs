@@ -1517,7 +1517,8 @@ pub(crate) fn channel_reports_dialog(app: &Shared) {
 /// The Channel settings dialog, while it is open.
 #[derive(Clone)]
 pub(crate) struct ChannelView {
-    channel: String,
+    pub(crate) dialog: Dialog,
+    pub(crate) channel: String,
     mine: Level,
     private: bool,
     summary: TextCtrl,
@@ -1738,7 +1739,7 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
         let row = row_on(rules);
         for (label, id) in [
             ("Voice &quality...", crate::ID_CH_QUALITY),
-            ("&Welcome message...", crate::ID_CH_WELCOME),
+            ("Edit &welcome message...", crate::ID_CH_WELCOME),
             ("R&eports to the Admins...", crate::ID_CH_TAKE_REPORTS),
         ] {
             actions.push((button_on(rules, &row, label), id));
@@ -1813,6 +1814,7 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
     let private = c.private;
     let public_home = c.on.clone().filter(|_| !private);
     let view = ChannelView {
+        dialog,
         channel: channel.clone(),
         mine,
         private,
@@ -1945,6 +1947,7 @@ pub(crate) fn channel_settings_dialog(app: &Shared) {
     tabs.set_focus();
     dialog.show_modal();
     app.borrow_mut().channel_view = None;
+    app.borrow_mut().welcome_request = None;
     dialog.destroy();
 }
 
