@@ -291,6 +291,9 @@ pub struct Discovery {
     /// Whether its web pages, and with them logging in through the
     /// browser, are there.
     pub web_login: bool,
+    /// Public origin for shared links, when the server publishes one.
+    #[serde(default)]
+    pub web: Option<String>,
     /// What its Owners call it.
     #[serde(default)]
     pub name: Option<String>,
@@ -367,11 +370,26 @@ pub async fn discover_at(url: &str) -> anyhow::Result<Discovery> {
     Ok(doc)
 }
 
-/// Where to connect for this login: the WebSocket, and QUIC if the server
-/// offers it.
+/// A missing discovery response need not prevent browser login. For
+/// sharing, require an explicit origin even when login might be available.
+struct WebPages {
+    login: bool,
+    share: Option<String>,
+}
+
+impl WebPages {
+    fn from_discovery(doc: Option<&Discovery>) -> Self {
+        Self {
+            login: doc.is_none_or(|d| d.web_login),
+            share: doc.filter(|d| d.web_login).and_then(|d| d.web.clone()),
+        }
+    }
+}
+
+/// Where to connect for this login, and which web pages it offers.
 async fn connect_route(
     login: &Login,
-) -> anyhow::Result<(String, Option<QuicDoc>, bool, Option<String>)> {
+) -> anyhow::Result<(String, Option<QuicDoc>, WebPages, Option<String>)> {
     if !login.server.trim().is_empty() {
         // A server typed in: ask it about QUIC, briefly. Without an answer,
         // the WebSocket alone.
@@ -390,12 +408,12 @@ async fn connect_route(
                 .and_then(Result::ok),
             None => None,
         };
-        // Without an answer, the web pages are taken to be there.
-        let web = doc.as_ref().is_none_or(|d| d.web_login);
+        let web = WebPages::from_discovery(doc.as_ref());
         return Ok((ws, doc.and_then(|d| d.quic), web, None));
     }
     let (doc, found) = discover_address(&login.username).await?;
-    Ok((doc.websocket, doc.quic, doc.web_login, Some(found)))
+    let web = WebPages::from_discovery(Some(&doc));
+    Ok((doc.websocket, doc.quic, web, Some(found)))
 }
 
 /// Whether what a server's web pages at `base` say can be trusted for how
@@ -1563,6 +1581,9 @@ pub enum Event {
     ChannelLink {
         channel: String,
         link: String,
+        /// Same ticket, directly in the app. Only present alongside a private web link.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app_link: Option<String>,
         private: bool,
         about: String,
     },
@@ -3223,7 +3244,7 @@ struct Session<'a, M: Mic, S: Speaker> {
     quic: bool,
     /// Whether the server's web pages are there, as its discovery
     /// document said (yes when it did not say).
-    web: bool,
+    web: WebPages,
     /// The address, or bare name, the login was for, as typed. Empty for
     /// a token alone.
     login_as: String,
@@ -4521,7 +4542,7 @@ async fn run_kept<M: Mic, S: Speaker>(
 struct Route {
     terms: (Option<String>, Option<u64>),
     url: String,
-    web: bool,
+    web: WebPages,
     link: transport::Link,
 }
 
@@ -11699,7 +11720,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     server: self.url.clone(),
                     role,
                     quic: self.quic,
-                    web: self.web,
+                    web: self.web.login,
                     resumed: self.resumed,
                 });
                 self.emit(Event::ServerName(server_name));
@@ -12124,10 +12145,19 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             }
             ServerMessage::InviteCreated { invite, code, link } => {
                 let scripted = std::mem::take(&mut self.invite_scripted);
+                let Some(invitation) = link
+                    .parse::<hermod_proto::InviteLink>()
+                    .ok()
+                    .filter(|i| i.code == code && i.domain.eq_ignore_ascii_case(&self.domain))
+                else {
+                    self.say("The server sent an invalid invitation link.");
+                    return Ok(out);
+                };
+                let link = invitation.share(self.web.share.as_deref());
                 self.emit(Event::InviteCreated {
                     invite: clean_invite(invite),
                     code: one_line(&code, MAX_SERVER_TEXT),
-                    link: one_line(&link, MAX_SERVER_TEXT),
+                    link,
                     scripted,
                 });
             }
@@ -13916,6 +13946,34 @@ mod tests {
         for not_lists in [&b"not lists"[..], br#"{"channels": "Lobby"}"#] {
             let sealed = secret.seal_vault(not_lists);
             assert!(matches!(read_vault(&secret, &sealed), Lists::Unread(_)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod share_pages {
+    use super::*;
+
+    #[test]
+    fn share_only_through_the_published_home_page() {
+        let mut doc: Discovery = serde_json::from_value(serde_json::json!({
+            "domain":"example.org", "websocket":"wss://example.org/ws",
+            "protocol":1, "web_login":true, "web":"https://ptt.example.org"
+        }))
+        .unwrap();
+        let channel: hermod_proto::ChannelLink =
+            "hermod://channel/example.net/Book%20club".parse().unwrap();
+        let pages = WebPages::from_discovery(Some(&doc));
+        assert_eq!(
+            channel.share(pages.share.as_deref()),
+            "https://ptt.example.org/open#channel/example.net/Book%20club"
+        );
+        doc.web_login = false;
+        for d in [Some(&doc), None] {
+            assert_eq!(
+                channel.share(WebPages::from_discovery(d).share.as_deref()),
+                channel.to_string()
+            );
         }
     }
 }

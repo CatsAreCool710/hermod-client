@@ -237,7 +237,10 @@ pub fn event_lines(event: &Event, attached: bool) -> Vec<String> {
             link,
             private,
             about,
-        } => vec![if *private {
+            app_link,
+        } => vec![if let Some(app) = app_link {
+            format!("Invite link to {channel}. {about} Whoever runs your server could change the page and use this link to join. Copy web link: {link}\nCopy app link: {app}\nPaste the app link into Hermod.")
+        } else if *private {
             format!("Invite link to {channel}: {link} {about}")
         } else {
             format!("Link to {channel}: {link}")
@@ -3145,7 +3148,7 @@ fn channel_command(rest: &str, ctx: &Context) -> Input {
         }
         "ask" => Input::Engine(Command::AskToJoin(args.to_string())),
         // The app says what the channel is and asks before joining.
-        "join" | "add" if args.to_lowercase().starts_with("hermod:") => {
+        "join" | "add" if crate::links::looks_like_link(args) => {
             Input::Engine(Command::AskJoinLink(args.to_string()))
         }
         "join" | "add" if !args.is_empty() => Input::Engine(Command::AddChannel(args.to_string())),

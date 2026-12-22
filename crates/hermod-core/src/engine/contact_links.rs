@@ -118,7 +118,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 };
                 // Kept only until the server has the hash.
                 self.pending_contact_links
-                    .insert(hash, (link.to_string(), terms));
+                    .insert(hash, (link.share(self.web.share.as_deref()), terms));
                 ask(request)
             }
             ContactLinkAct::List => ask(ContactTicketRequest::List),

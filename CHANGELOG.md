@@ -15,6 +15,10 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 - On Windows, Ctrl+A selects text in single-line fields and read-only boxes are reachable by Tab. Linux adds one-step Undo for ordinary text fields. The message field keeps Backspace and Delete even as talk keys.
 - The desktop title names your server once. Contact lists, requests and invitations use short local names, keeping the server for people elsewhere and full addresses for identity checks.
 
+- Start desktop and phone login with the server. Continue to browser sign-up or login, keep device codes available and use the app forms when discovery reports no web pages.
+
+- Open and share HTTPS invites, contact links and channel links. Private channels also offer an app-only link with the same ticket. Login links stay app-only.
+
 - Keep each microphone's echo reference separate from other sessions and sound previews. Use the speaker's exact sample rate for echo cancellation.
 
 - Measure network timing separately for each live turn. A delayed voice no longer makes other speakers or later turns wait longer.

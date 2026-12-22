@@ -1194,3 +1194,14 @@ Use `hermod-cli account forgot-password kim@example.org` or press **F4** on the 
 On a narrow terminal the TUI wraps the hidden prompt above your masked input. In the interactive terminal running Hermod, use `account email` to check verification and pending requests. Use `account email change`, then `account email verify`, or `account email remove`. To cancel, use `account email stop reset` or `account email stop deletion`. Only a reset can be approved early with `account email approve`.
 
 Owners can inspect `server email`, send a test with `server email test`, and set `server email require on`, `server email reset on`, `server email wait 3600`, `server email limit 1` or `server rules Be kind.`. Use `off` to turn off a switch or clear the rules.
+
+## Web links
+
+The app reads shared HTTPS links without opening the page. When the
+server does not publish its web pages, it creates app links instead.
+Login links always use `hermod://`.
+
+A private channel offers both forms. **Copy web link** is first.
+Whoever runs your server could change the page and use this link to join.
+To avoid that, use **Copy app link** and paste it into Hermod.
+Keep invitations, contact tickets and private links off the shell command line.\n

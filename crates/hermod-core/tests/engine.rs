@@ -723,6 +723,43 @@ async fn quic_first_and_the_websocket_without_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn android_callback_opens_the_approved_profile_and_token_works_once() {
+    use hermod_core::oauth::{BrowserLogin, approved_address};
+    let server = start_server().await;
+    let addr = server.to_string();
+    let (login, receiver) = tokio::task::spawn_blocking(move || {
+        BrowserLogin::android(&addr, "sam@example.org", "Test phone", false)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let back = approve_in_browser(&server, &login.url, "Kim").await;
+    assert!(receiver.receive(&back));
+    assert!(!receiver.receive(&back));
+    let (address, token) = tokio::task::spawn_blocking(move || {
+        let socket = login.websocket.clone();
+        let token = login
+            .finish(&AtomicBool::new(false), Duration::from_secs(10))
+            .unwrap();
+        (approved_address(&socket, &token).unwrap(), token)
+    })
+    .await
+    .unwrap();
+    assert!(address.to_lowercase().starts_with("kim@"));
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Client::start_with(Login {
+        server: server.to_string(),
+        username: address,
+        secret: Secret::Token(token),
+        remember_as: None,
+        key_store: Some(dir.path().join("kim.db")),
+        keep_trying: false,
+    });
+    let connected = c.wait(|e| matches!(e, Event::Connected { .. })).await;
+    assert!(matches!(&connected,Event::Connected{name,..} if name=="Kim"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn logging_in_through_the_web_page() {
     use hermod_core::oauth::BrowserLogin;
     let server = start_server().await;
@@ -735,7 +772,7 @@ async fn logging_in_through_the_web_page() {
     .unwrap();
     assert!(login.url.contains("/oauth/authorize?"), "{}", login.url);
     let back = approve_in_browser(&server, &login.url, "Kim").await;
-    assert!(back.starts_with("http://127.0.0.1:"), "{back}");
+    assert!(back.starts_with("http://127.0.0.1:"));
     let waiting = tokio::task::spawn_blocking(move || {
         login.finish(&AtomicBool::new(false), Duration::from_secs(10))
     });
@@ -7658,9 +7695,18 @@ async fn an_invite_link_lets_in_as_many_people_as_it_says() {
     .await;
     assert_eq!(about, "It lasts 1 hour and lets 1 person in.");
     // The key and the ticket are after the #, which no server is sent.
-    let (address, secret) = link.split_once('#').unwrap();
-    let (key, ticket) = secret.split_once('.').expect("a ticket after the key");
-    assert!(!ticket.is_empty());
+    let (address, fragment) = link.split_once('#').unwrap();
+    let origin = format!("https://{}", server.addr);
+    assert_eq!(address, format!("{origin}/open"));
+    let mut key_only = link.parse::<hermod_proto::ChannelLink>().unwrap();
+    let key = key_only.key.unwrap();
+    let ticket = key_only.ticket.take().expect("a ticket after the key");
+    assert!(key_only.pin.take().is_some());
+    assert!(fragment.contains(&format!(
+        "k={}.{}.",
+        hermod_proto::to_b64(&key),
+        ticket.to_text()
+    )));
     let links = invite_links(&mut kim, "Den").await;
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].label.as_deref(), Some("Choir"));
@@ -7676,7 +7722,7 @@ async fn an_invite_link_lets_in_as_many_people_as_it_says() {
         .await;
 
     // The key alone, with no ticket, lets nobody in either.
-    bo.send(Command::JoinLink(format!("{address}#{key}")));
+    bo.send(Command::JoinLink(key_only.share(Some(&origin))));
     bo.wait_say("This invite link is not complete, and lets nobody in. Ask one of the Admins of Den for a new one.")
         .await;
 
@@ -8317,10 +8363,12 @@ async fn a_new_channel_is_on_its_server_only() {
     else {
         unreachable!()
     };
-    assert!(
-        link.starts_with("hermod://local-channel/example.org/Lobby"),
-        "{link}"
-    );
+    assert!(link.starts_with(&format!(
+        "https://{}/open#local-channel/example.org/Lobby",
+        server.addr
+    )));
+    let opened = link.parse::<hermod_proto::ChannelLink>().unwrap();
+    assert!(opened.local && opened.key.is_none() && opened.name == "Lobby");
 
     // Found by its bare name or with &, and not with #: no channel of
     // that name is open to other servers.

@@ -280,7 +280,7 @@ enum Then {
     /// The link is given to the person who asked for it.
     Link {
         channel: String,
-        link: String,
+        link: ChannelLink,
         terms: LinkTerms,
     },
     /// The sealed invitation that carries the ticket is sent.
@@ -390,7 +390,8 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             self.emit(super::Event::ChannelLink {
                 channel: channel.to_string(),
                 private: false,
-                link: link.to_string(),
+                link: link.share(self.web.share.as_deref()),
+                app_link: None,
                 about: String::new(),
             });
             return Vec::new();
@@ -445,7 +446,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 room: id,
                 then: Then::Link {
                     channel: channel.to_string(),
-                    link: link.to_string(),
+                    link,
                     terms,
                 },
             },
@@ -545,10 +546,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 link,
                 terms,
             } => {
+                let shared = link.share(self.web.share.as_deref());
                 self.emit(super::Event::ChannelLink {
                     channel,
                     private: true,
-                    link,
+                    app_link: shared.starts_with("https://").then(|| link.to_string()),
+                    link: shared,
                     about: link_terms_words(&terms),
                 });
                 Vec::new()

@@ -66,7 +66,7 @@ too: "A channel written with & is on one server only, and has no server
 in its address. Type &General, or #General@example.org for a channel
 that other servers can reach."
 
-Channel links start with `hermod://channel/`, or with
+Web links use `/open#channel/` or `/open#local-channel/`. App links start with `hermod://channel/`, or with
 `hermod://local-channel/` for a channel that is on one server only.
 They have neither sign in them.
 
@@ -867,7 +867,7 @@ requests and channel invites from**. In the terminal clients, it is
 
 A contact link lets whoever holds it send you a contact request,
 whatever you chose above. It does not add them: the request waits for
-your answer, as any contact request does. A link looks like
+your answer, as any contact request does. Web links use `/open#contact/`\nwith the ticket after `?t=`. The app form looks like
 `hermod://contact/example.org/kim#` followed by a ticket, which is
 a random secret your app makes.
 

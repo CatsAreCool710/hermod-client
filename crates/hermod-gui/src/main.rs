@@ -465,6 +465,7 @@ struct Widgets {
     frame: Frame,
     book: SimpleBook,
     server: TextCtrl,
+    native_fields: Panel,
     username: TextCtrl,
     password: TextCtrl,
     remember: CheckBox,
@@ -731,6 +732,7 @@ struct App {
     pending_link: Option<String>,
     /// Finding the server's login page for a browser login.
     browser_busy: bool,
+    form_server: String,
     /// This session logged in through the browser without staying logged
     /// in: its login is given back when it ends.
     browser_temporary: bool,
@@ -1666,7 +1668,7 @@ impl App {
 
     /// Logs in with what is typed on the login page.
     fn login(&mut self) {
-        let server = self.w.server.get_value().trim().to_string();
+        let server = self.form_server.clone();
         let username = self.w.username.get_value().trim().to_string();
         let password = self.w.password.get_value();
         if username.is_empty() || password.is_empty() {
@@ -1708,7 +1710,7 @@ impl App {
         let server = self.config.read_string("connected_server", "");
         let server_of = self.config.read_string("connected_address", "");
         let server = if server.is_empty() || !server_of.eq_ignore_ascii_case(&username) {
-            self.w.server.get_value().trim().to_string()
+            self.config.read_string("server", "")
         } else {
             server
         };
@@ -1966,6 +1968,9 @@ impl App {
                 self.refresh_menus();
                 self.w.frame.set_title(&self.title());
                 self.w.password.set_value("");
+                self.w.server.change_value(&self.address);
+                self.w.username.change_value(&self.address);
+                self.w.native_fields.show(false);
                 self.set_login_status("");
                 self.show_state();
                 self.w.book.set_selection(1);
@@ -2178,8 +2183,40 @@ impl App {
                 channel,
                 link,
                 private,
+                app_link,
                 about,
             } => {
+                if let Some(app_link) = app_link {
+                    account::soon(move |app| {
+                        let frame = app.borrow().w.frame;
+                        let title = format!("Invite link to {channel}");
+                        let question = format!(
+                            "{about} Whoever runs your server could change the page and use this link to join. To keep it out of a web page, copy the app link and paste it into Hermod."
+                        );
+                        let Some(which) = choose(
+                            &frame,
+                            &question,
+                            &title,
+                            &["Copy web link".into(), "Copy app link".into()],
+                            0,
+                        ) else {
+                            app.borrow_mut().say("Nothing copied. The link was made. You can revoke it under Invite links.");
+                            return;
+                        };
+                        let (text, result) = if which == 0 {
+                            (link, "Web link copied.")
+                        } else {
+                            (app_link, "App link copied. Paste it into Hermod.")
+                        };
+                        let copied = Clipboard::get().set_text(&text);
+                        app.borrow_mut().say(if copied {
+                            result
+                        } else {
+                            "Could not copy the link."
+                        });
+                    });
+                    return None;
+                }
                 Clipboard::get().set_text(&link);
                 self.say(&if private {
                     format!("Copied an invite link to {channel}. {about}")
@@ -2416,7 +2453,11 @@ impl App {
                     return Some(Event::Closed(String::new()));
                 }
                 self.status_line(&reason);
-                self.w.password.set_focus();
+                if self.w.native_fields.is_shown() {
+                    self.w.password.set_focus();
+                } else {
+                    self.w.server.set_focus();
+                }
             }
         }
         None
@@ -3397,7 +3438,7 @@ fn action(app: &Shared, id: i32) {
             if let Some(text) = private_prompt(&frame, question, "Join channel") {
                 if account::pasted_link(&text) {
                     account::open_link(app, &text, false);
-                } else if text.trim().to_lowercase().starts_with("hermod:") {
+                } else if links::looks_like_link(&text) {
                     app.borrow().send(Command::AskJoinLink(text));
                 } else {
                     app.borrow().send(Command::AddChannel(text));
@@ -6546,9 +6587,8 @@ fn settings() -> Config {
 /// invitation, a contact link or a channel link.
 fn link_in_args(mut args: impl Iterator<Item = String>) -> Option<String> {
     args.find(|a| {
-        a.trim_start()
-            .get(..hermod_core::links::SCHEME.len())
-            .is_some_and(|scheme| scheme.eq_ignore_ascii_case(hermod_core::links::SCHEME))
+        let text = a.trim_start().to_ascii_lowercase();
+        text.starts_with(links::SCHEME) || (text.starts_with("https://") && text.contains("/open#"))
     })
 }
 
@@ -6727,7 +6767,7 @@ Say yes only if you just asked for this link on your own account page.",
     if a.engine.is_some() {
         a.reset_session();
     }
-    a.w.username.set_focus();
+    a.w.server.set_focus();
     a.login_link(link);
 }
 
@@ -6889,17 +6929,33 @@ fn main() {
         }
         ls.add(&heading, 0, SizerFlag::All, gap);
         let field_width = frame.from_dip(Size::new(LOGIN_WIDTH, -1));
-        let username = labelled(
+        let server = labelled(
             &login_page,
             &ls,
+            "&Server, like example.org",
+            |p| {
+                TextCtrl::builder(p)
+                    .with_size(field_width)
+                    .with_style(TextCtrlStyle::ProcessEnter)
+                    .build()
+            },
+            0,
+        );
+        editing::ordinary(server);
+        server.change_value(&config.read_string("username", ""));
+        let native_fields = Panel::builder(&login_page).build();
+        let fields = BoxSizer::builder(Orientation::Vertical).build();
+        let username = labelled(
+            &native_fields,
+            &fields,
             "&Address, like kim@example.org",
             |p| TextCtrl::builder(p).with_size(field_width).build(),
             0,
         );
-        username.set_value(&config.read_string("username", ""));
+        username.change_value(&config.read_string("username", ""));
         let password = labelled(
-            &login_page,
-            &ls,
+            &native_fields,
+            &fields,
             "&Password",
             |p| {
                 TextCtrl::builder(p)
@@ -6909,15 +6965,13 @@ fn main() {
             },
             0,
         );
-        let server = labelled(
-            &login_page,
-            &ls,
-            "Ser&ver, only if it cannot be found from your address",
-            |p| TextCtrl::builder(p).with_size(field_width).build(),
-            0,
-        );
-        editing::ordinary(server);
-        server.set_value(&config.read_string("server", ""));
+        let forgot = Button::builder(&native_fields)
+            .with_label("F&orgot password...")
+            .build();
+        fields.add(&forgot, 0, SizerFlag::All, gap);
+        native_fields.set_sizer(fields, true);
+        ls.add(&native_fields, 0, SizerFlag::Expand, 0);
+        native_fields.show(false);
         let remember = CheckBox::builder(&login_page)
             .with_label("Stay logged in on this compute&r")
             .build();
@@ -6925,21 +6979,15 @@ fn main() {
         ls.add(&remember, 0, SizerFlag::All, gap);
         let login_button = Button::builder(&login_page).with_label("&Log in").build();
         login_button.set_default();
-        let browser_button = Button::builder(&login_page)
-            .with_label("Log in with your &browser...")
-            .build();
-        let login_row = BoxSizer::builder(Orientation::Horizontal).build();
-        login_row.add(&login_button, 0, SizerFlag::Right, gap);
-        login_row.add(&browser_button, 0, SizerFlag::empty(), 0);
-        ls.add_sizer(&login_row, 0, SizerFlag::All, gap);
+        ls.add(&login_button, 0, SizerFlag::All, gap);
         let signup_button = Button::builder(&login_page)
-            .with_label("Create a ne&w account...")
+            .with_label("&Create an account")
             .build();
         ls.add(&signup_button, 0, SizerFlag::All, gap);
-        let forgot = Button::builder(&login_page)
-            .with_label("F&orgot password...")
+        let browser_button = Button::builder(&login_page)
+            .with_label("Use a code on another &device...")
             .build();
-        ls.add(&forgot, 0, SizerFlag::All, gap);
+        ls.add(&browser_button, 0, SizerFlag::All, gap);
         let login_status = StaticText::builder(&login_page).with_label("").build();
         ls.add(&login_status, 0, SizerFlag::Expand | SizerFlag::All, gap);
         // Centred across, and a little above the middle down.
@@ -7148,6 +7196,7 @@ fn main() {
             frame,
             book,
             server,
+            native_fields,
             username,
             password,
             remember,
@@ -7273,6 +7322,7 @@ fn main() {
             signup_failed: None,
             pending_link: None,
             browser_busy: false,
+            form_server: String::new(),
             browser_temporary: false,
             devices_view: None,
             invites_view: None,
@@ -7493,16 +7543,26 @@ fn main() {
         // Logging in.
         let on_login = {
             let app = app.clone();
-            move || app.borrow_mut().login()
+            move || {
+                if native_fields.is_shown() {
+                    app.borrow_mut().login()
+                } else {
+                    account::browser_login(&app, false, false)
+                }
+            }
         };
         {
             let go = on_login.clone();
             login_button.on_click(move |_| go());
         }
+        {
+            let go = on_login.clone();
+            server.on_text_enter(move |_| go());
+        }
         password.on_text_enter(move |_| on_login());
         {
             let app = app.clone();
-            browser_button.on_click(move |_| account::browser_login(&app));
+            browser_button.on_click(move |_| account::browser_login(&app, false, true));
         }
         {
             let app = app.clone();
@@ -7517,7 +7577,7 @@ fn main() {
                     a.w.username.set_focus();
                     return;
                 }
-                let server = a.w.server.get_value().trim().to_owned();
+                let server = a.form_server.clone();
                 a.start(Login {
                     server,
                     username,
@@ -7531,14 +7591,19 @@ fn main() {
         {
             let app = app.clone();
             signup_button.on_click(move |_| {
-                let server = app.borrow().w.server.get_value().trim().to_string();
-                let form = account::SignupForm {
-                    server,
-                    ..account::SignupForm::default()
-                };
-                account::signup_dialog(&app, form, None);
+                account::browser_login(&app, true, false);
             });
         }
+        server.on_text_changed(move |_| {
+            let text = server.get_value();
+            password.change_value("");
+            native_fields.show(false);
+            login_page.layout();
+            if account::pasted_link(&text) {
+                server.change_value("");
+                account::soon(move |app| account::open_link(app, &text, false));
+            }
+        });
         // A link pasted where the address goes is opened, not kept in the
         // box: a login link asks to log in, an invitation opens Create an
         // account, a channel link is added once logged in.
@@ -7794,11 +7859,7 @@ fn main() {
         // once the user says yes to it, or the login saved last time.
         let link = started_with;
         if link.is_some() || !app.borrow_mut().login_saved() {
-            if username.get_value().is_empty() {
-                username.set_focus();
-            } else {
-                password.set_focus();
-            }
+            server.set_focus();
         } else if app.borrow().tray_settings.start {
             // Logging in by itself, with nothing to ask: out of the way.
             app.borrow_mut().hide_to_tray();
@@ -7983,7 +8044,16 @@ mod tests {
         );
         // No copy runs. A link with a ticket, a key or a login in it is
         // handed to a copy started without it.
-        for link in [invite_only, local, contact, login, invite] {
+        for link in [
+            invite_only,
+            local,
+            contact,
+            login,
+            invite,
+            "https://example.org/open#invite?domain=example.org&code=abcdefghijklmnop",
+            "https://example.org/open#channel/example.net/Den?k=short",
+            "https://example.org/open#contact/example.net/kim?t=short",
+        ] {
             assert_eq!(plan(&[link], false), Start::HandOver(link.to_string()));
             assert_eq!(
                 plan(&["--flag", &link.to_uppercase()], false),

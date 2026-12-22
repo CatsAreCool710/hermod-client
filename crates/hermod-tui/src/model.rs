@@ -1109,7 +1109,7 @@ impl Model {
             return vec![Action::LoginLink(link)];
         }
         let address = self.login.address.text().trim().to_string();
-        if address.to_lowercase().contains("hermod:") {
+        if links::looks_like_link(&address) {
             self.login.address.take();
             self.link_at_address(&address);
             return Vec::new();
@@ -1143,9 +1143,7 @@ impl Model {
     /// sign-up, once everything it needs is there.
     fn signup_enter(&mut self) -> Vec<Action> {
         let form = &mut self.login;
-        if form.field == LoginField::Address
-            && form.address.text().to_lowercase().contains("hermod:")
-        {
+        if form.field == LoginField::Address && links::looks_like_link(form.address.text()) {
             let text = form.address.take();
             self.link_at_address(&text);
             return Vec::new();
@@ -1507,8 +1505,7 @@ impl Model {
         match self.screen {
             // A link pasted at the address does what it is for.
             Screen::Login
-                if self.login.field == LoginField::Address
-                    && text.to_lowercase().contains("hermod:") =>
+                if self.login.field == LoginField::Address && links::looks_like_link(&text) =>
             {
                 self.link_at_address(&text)
             }
@@ -1683,7 +1680,8 @@ impl Model {
             },
         );
         // Recovery words are a secret: not kept for Up to bring back.
-        let secret = matches!(input, Input::Engine(Command::Recover(_)));
+        let secret =
+            matches!(input, Input::Engine(Command::Recover(_))) || links::holds_ticket_link(line);
         let trimmed = line.trim();
         if !secret && !trimmed.is_empty() && self.typed.last().map(String::as_str) != Some(trimmed)
         {
@@ -3332,6 +3330,17 @@ mod tests {
         assert!(m.log.last().unwrap().contains("account logout"));
         assert!(m.submit(INVITE).is_empty());
         assert!(m.log.last().unwrap().contains("sign up"));
+        assert!(
+            m.submit("https://example.org/open#invite?domain=example.org&code=abcdefghijklmnop")
+                .is_empty()
+        );
+        assert!(m.log.last().unwrap().contains("sign up"));
+        let request =
+            m.submit("channel join https://example.org/open#channel/example.net/Den?k=short");
+        assert!(matches!(
+            &request[..],
+            [Action::Engine(Command::AskJoinLink(_))]
+        ));
         assert_eq!(m.typed, vec!["account paste".to_string()]);
         assert!(!m.log.iter().any(|l| l.contains("abc")));
     }

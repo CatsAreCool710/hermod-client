@@ -38,6 +38,9 @@ pub enum MobileError {
     /// A browser login could not start or finish: what to show.
     #[error("{0}")]
     Login(String),
+    /// The server accepted a request but an Admin still needs to approve it.
+    #[error("{0}")]
+    Pending(String),
 }
 
 impl From<uniffi::UnexpectedUniFFICallbackError> for MobileError {
@@ -203,9 +206,10 @@ impl TryFrom<LoginInfo> for engine::Login {
                 else {
                     return Err("Approve the login in the browser first.".into());
                 };
-                if server.is_empty() {
-                    server = login.websocket.clone();
+                if let Some(approved) = login.address.get() {
+                    username = approved.clone();
                 }
+                server = login.websocket.clone();
                 engine::Secret::Token(token)
             }
             LoginSecret::Reset => engine::Secret::Reset,
@@ -249,20 +253,40 @@ fn filter(tokens: &mut links::Tokens, event: Event) -> Option<Event> {
     }
 }
 
-/// Logging in through the browser: the app shows [`BrowserLogin::user_code`]
-/// and opens [`BrowserLogin::page`], where the person logs in (a passkey,
-/// a password manager, two-step verification) and approves the code.
-/// [`BrowserLogin::finish`] waits for that; then
-/// [`LoginSecret::Browser`] logs in. The login it gets is used up by the
-/// server, which gives one for this phone in its place: kept when
-/// `remember_as` is set.
+/// What the server advertised. Do not show a password form on a network error.
+#[derive(uniffi::Record)]
+pub struct LoginServer {
+    pub websocket: String,
+    pub address: String,
+    pub web_login: bool,
+}
+
+#[uniffi::export]
+pub fn login_server(input: String) -> Result<LoginServer, MobileError> {
+    let s =
+        hermod_core::oauth::app_server(&input).map_err(|e| MobileError::Login(e.to_string()))?;
+    Ok(LoginServer {
+        websocket: s.websocket,
+        address: s.address,
+        web_login: s.web_login,
+    })
+}
+
+enum WaitingLogin {
+    Browser(Box<hermod_core::oauth::BrowserLogin>),
+    Device(Box<hermod_core::oauth::DeviceLogin>),
+}
+
+/// The PKCE verifier, token and pending result live in the engine only.
 #[derive(uniffi::Object)]
 pub struct BrowserLogin {
     user_code: String,
     page: String,
     expires_in_seconds: u64,
     websocket: String,
-    waiting: std::sync::Mutex<Option<hermod_core::oauth::DeviceLogin>>,
+    waiting: std::sync::Mutex<Option<WaitingLogin>>,
+    callback: Option<hermod_core::oauth::PhoneCallback>,
+    address: std::sync::OnceLock<String>,
     cancel: std::sync::atomic::AtomicBool,
     token: std::sync::Mutex<Option<Hidden>>,
 }
@@ -288,10 +312,44 @@ impl BrowserLogin {
                 .unwrap_or_else(|| login.verification_uri.clone()),
             expires_in_seconds: login.expires_in.as_secs(),
             websocket: login.websocket.clone(),
-            waiting: std::sync::Mutex::new(Some(login)),
+            waiting: std::sync::Mutex::new(Some(WaitingLogin::Device(Box::new(login)))),
+            callback: None,
+            address: Default::default(),
             cancel: std::sync::atomic::AtomicBool::new(false),
             token: std::sync::Mutex::new(None),
         }))
+    }
+
+    #[uniffi::constructor]
+    pub fn open(
+        server: String,
+        address: String,
+        app_name: String,
+        create: bool,
+    ) -> Result<Arc<Self>, MobileError> {
+        let (login, callback) =
+            hermod_core::oauth::BrowserLogin::android(&server, &address, &app_name, create)
+                .map_err(|e| MobileError::Login(e.to_string()))?;
+        Ok(Arc::new(Self {
+            user_code: String::new(),
+            page: login.url.clone(),
+            expires_in_seconds: hermod_core::oauth::BROWSER_WAIT.as_secs(),
+            websocket: login.websocket.clone(),
+            waiting: std::sync::Mutex::new(Some(WaitingLogin::Browser(Box::new(login)))),
+            callback: Some(callback),
+            address: Default::default(),
+            cancel: Default::default(),
+            token: Default::default(),
+        }))
+    }
+
+    pub fn receive(&self, uri: String) -> bool {
+        !self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+            && self.callback.as_ref().is_some_and(|cb| cb.receive(&uri))
+    }
+
+    pub fn approved_address(&self) -> String {
+        self.address.get().cloned().unwrap_or_default()
     }
 
     /// The code to check on the page, such as BCDF-GHJK.
@@ -318,9 +376,25 @@ impl BrowserLogin {
             .map_err(|_| MobileError::Login("The browser login failed.".into()))?
             .take()
             .ok_or_else(|| MobileError::Login("This browser login was used already.".into()))?;
-        let token = login
-            .finish(&self.cancel)
-            .map_err(|e| MobileError::Login(format!("{e:#}.")))?;
+        let token = match login {
+            WaitingLogin::Device(login) => login.finish(&self.cancel),
+            WaitingLogin::Browser(login) => {
+                login.finish(&self.cancel, hermod_core::oauth::BROWSER_WAIT)
+            }
+        }
+        .map_err(|e| {
+            if e.to_string() == hermod_core::oauth::PENDING {
+                MobileError::Pending(e.to_string())
+            } else {
+                MobileError::Login(e.to_string())
+            }
+        })?;
+        let address = hermod_core::oauth::approved_address(&self.websocket, &token)
+            .map_err(|e| MobileError::Login(e.to_string()))?;
+        if self.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(MobileError::Login("Browser login canceled".into()));
+        }
+        let _ = self.address.set(address);
         *self
             .token
             .lock()
@@ -1585,6 +1659,8 @@ mod tests {
                 expires_in_seconds: 600,
                 websocket: "wss://hermod.test/ws".into(),
                 waiting: std::sync::Mutex::new(None),
+                callback: None,
+                address: Default::default(),
                 cancel: std::sync::atomic::AtomicBool::new(false),
                 token: std::sync::Mutex::new(token.map(Hidden::new)),
             })
