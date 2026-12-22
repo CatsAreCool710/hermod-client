@@ -2381,6 +2381,14 @@ async fn a_report_goes_as_it_was_read_in_review() {
         text: "get lost".into(),
         reply_to: None,
     });
+    // Sam can get it before Kim's device hears its number, which
+    // deleting it for everyone needs.
+    kim.wait(|e| {
+        matches!(e, Event::Item { conversation, item, .. }
+        if *conversation == to_sam && item.own && item.seq > 0
+        && text_of(e).as_deref() == Some("get lost"))
+    })
+    .await;
     sam.wait(|e| matches!(e, Event::Item { live: true, item, .. } if !item.own))
         .await;
     sam.send(Command::History(to_kim.clone()));
