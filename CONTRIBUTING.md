@@ -1,5 +1,13 @@
 # Working on Hermod client
 
+## Android bindings
+
+The phone library and its generator share UniFFI in the workspace manifest.
+Keep `hermod-bindgen` independent of the engine. Gradle reads the compiled
+Android library with this host tool. To check its dependencies, run
+`cargo tree --locked -p hermod-bindgen --features bindgen`. It should
+include UniFFI and no Hermod engine, database or audio libraries.
+
 ## Setting up
 
 Clone, then run the setup script once (on Windows, in Git Bash):

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hermod-core", "crates/hermod-gui", "crates/hermod-cli", "crates/hermod-tui", "crates/hermod-mobile"]
+members = ["crates/hermod-core", "crates/hermod-gui", "crates/hermod-cli", "crates/hermod-tui", "crates/hermod-mobile", "crates/hermod-bindgen"]
 # The protocol submodule is its own workspace.
 exclude = ["protocol"]
 
@@ -11,6 +11,10 @@ edition = "2024"
 rust-version = "1.95"
 publish = false
 license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+# The mobile library and its host-side generator must use the same UniFFI.
+uniffi = "0.33.0"
 
 # Faster builds and smaller build folders: line numbers only for this
 # workspace (backtraces still name the file and line), and no debug info

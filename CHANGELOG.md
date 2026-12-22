@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Build the Kotlin bindings generator without compiling a fourth copy of the engine for the build computer.
+
 - Let short voice turns count together toward automatic quality changes, leaving out idle time and starting fresh on reconnect.
 
 - Add UHQ at 72 kbit/s and improve Medium, Standard and High. Standard starts at 36 kbit/s in 10 ms packets and can recover a full wideband frame at 40 ms. Automatic quality still starts at Standard.

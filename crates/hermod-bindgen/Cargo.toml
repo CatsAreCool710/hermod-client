@@ -1,0 +1,20 @@
+[package]
+name = "hermod-bindgen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Host-side Kotlin bindings generator for Hermod"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/main.rs"
+required-features = ["bindgen"]
+
+[features]
+# Ordinary desktop builds do not need the generation tool.
+bindgen = ["dep:uniffi"]
+
+[dependencies]
+uniffi = { workspace = true, optional = true, features = ["cli"] }

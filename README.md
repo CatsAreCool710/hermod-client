@@ -23,6 +23,8 @@ AI help; see [How Hermod is made](#how-hermod-is-made).
   `hermod-tui`.
 - `crates/hermod-mobile`: the engine for the Android app
   (hermod-android), made callable from Kotlin with UniFFI.
+- `crates/hermod-bindgen` builds the Kotlin generator for the build
+  computer. It reads the Android library without compiling the engine again.
 - `scripts/`: building and packaging on Windows, macOS and Linux, installing
   build dependencies, running the tests.
 - `packaging/`: the Windows installer, the macOS icon and `Info.plist`
