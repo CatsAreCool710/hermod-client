@@ -2166,8 +2166,40 @@ impl App {
                 channel,
                 link,
                 private,
+                app_link,
                 about,
             } => {
+                if let Some(app_link) = app_link {
+                    account::soon(move |app| {
+                        let frame = app.borrow().w.frame;
+                        let title = format!("Invite link to {channel}");
+                        let question = format!(
+                            "{about} Whoever runs your server could change the page and use this link to join. To keep it out of a web page, copy the app link and paste it into Hermod."
+                        );
+                        let Some(which) = choose(
+                            &frame,
+                            &question,
+                            &title,
+                            &["Copy web link".into(), "Copy app link".into()],
+                            0,
+                        ) else {
+                            app.borrow_mut().say("Nothing copied. The link was made. You can revoke it under Invite links.");
+                            return;
+                        };
+                        let (text, result) = if which == 0 {
+                            (link, "Web link copied.")
+                        } else {
+                            (app_link, "App link copied. Paste it into Hermod.")
+                        };
+                        let copied = Clipboard::get().set_text(&text);
+                        app.borrow_mut().say(if copied {
+                            result
+                        } else {
+                            "Could not copy the link."
+                        });
+                    });
+                    return None;
+                }
                 Clipboard::get().set_text(&link);
                 self.say(&if private {
                     format!("Copied an invite link to {channel}. {about}")
@@ -3363,7 +3395,7 @@ fn action(app: &Shared, id: i32) {
             if let Some(text) = ask(&frame, question, "Join channel") {
                 if account::pasted_link(&text) {
                     account::open_link(app, &text, false);
-                } else if text.trim().to_lowercase().starts_with("hermod:") {
+                } else if links::looks_like_link(&text) {
                     app.borrow().send(Command::AskJoinLink(text));
                 } else {
                     app.borrow().send(Command::AddChannel(text));
@@ -6490,9 +6522,8 @@ fn settings() -> Config {
 /// invitation, a contact link or a channel link.
 fn link_in_args(mut args: impl Iterator<Item = String>) -> Option<String> {
     args.find(|a| {
-        a.trim_start()
-            .get(..hermod_core::links::SCHEME.len())
-            .is_some_and(|scheme| scheme.eq_ignore_ascii_case(hermod_core::links::SCHEME))
+        let text = a.trim_start().to_ascii_lowercase();
+        text.starts_with(links::SCHEME) || (text.starts_with("https://") && text.contains("/open#"))
     })
 }
 
@@ -7910,7 +7941,16 @@ mod tests {
         );
         // No copy runs. A link with a ticket, a key or a login in it is
         // handed to a copy started without it.
-        for link in [invite_only, local, contact, login, invite] {
+        for link in [
+            invite_only,
+            local,
+            contact,
+            login,
+            invite,
+            "https://example.org/open#invite?domain=example.org&code=abcdefghijklmnop",
+            "https://example.org/open#channel/example.net/Den?k=short",
+            "https://example.org/open#contact/example.net/kim?t=short",
+        ] {
             assert_eq!(plan(&[link], false), Start::HandOver(link.to_string()));
             assert_eq!(
                 plan(&["--flag", &link.to_uppercase()], false),

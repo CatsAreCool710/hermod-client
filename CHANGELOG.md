@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Open and share HTTPS invites, contact links and channel links. Private channels also offer an app-only link with the same ticket. Login links stay app-only.
+
 - Keep each microphone's echo reference separate from other sessions and sound previews. Use the speaker's exact sample rate for echo cancellation.
 
 - Measure network timing separately for each live turn. A delayed voice no longer makes other speakers or later turns wait longer.

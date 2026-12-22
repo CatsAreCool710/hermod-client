@@ -1,4 +1,4 @@
-//! Staying logged in, and opening `hermod://` links: login links,
+//! Staying logged in, and opening app and HTTPS links: login links,
 //! server invitations and channel links ([`parse_link`]).
 //!
 //! A device token from the server is kept in the system's credential store
@@ -27,7 +27,7 @@ use crate::secret::Hidden;
 #[cfg_attr(target_os = "android", allow(dead_code))]
 const SERVICE: &str = "Hermod";
 
-/// The scheme of every link, as it starts one: in any letter case.
+/// The scheme of an app link, as it starts one: in any letter case.
 pub const SCHEME: &str = "hermod:";
 
 /// The folder beside the program that makes a copy portable, and holds
@@ -831,7 +831,13 @@ impl HermodLink {
     }
 }
 
-/// The `hermod:` link in pasted text, as it comes from mail, chat or a
+/// A link candidate, including incomplete links that must stay out of history.
+pub fn looks_like_link(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("hermod:") || lower.contains("/open#")
+}
+
+/// The Hermod link in pasted text, as it comes from mail, chat or a
 /// web page: the first word that is one, without the angle brackets,
 /// quotes or punctuation around it.
 fn link_in(text: &str) -> Option<&str> {
@@ -845,8 +851,8 @@ fn link_in(text: &str) -> Option<&str> {
             })
         })
         .find(|word| {
-            word.get(..SCHEME.len())
-                .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
+            let lower = word.to_ascii_lowercase();
+            lower.starts_with(SCHEME) || (lower.starts_with("https://") && lower.contains("/open#"))
         })
 }
 
@@ -855,9 +861,7 @@ fn link_in(text: &str) -> Option<&str> {
 /// one this version knows.
 pub fn parse_link(text: &str) -> Option<HermodLink> {
     let link = link_in(text)?;
-    // The scheme may come in capitals from some mail programs.
-    let link = format!("{SCHEME}{}", &link[SCHEME.len()..]);
-    if let Some(login) = crate::engine::parse_login_link(&link) {
+    if let Some(login) = crate::engine::parse_login_link(link) {
         return Some(HermodLink::Login(login));
     }
     if let Ok(invite) = link.parse() {
@@ -886,13 +890,17 @@ pub fn invite_code(text: &str) -> Option<(String, Option<hermod_proto::InviteLin
 pub fn holds_secret_link(text: &str) -> bool {
     // Anywhere in the text, in any case, with any slashes or none.
     let lower = text.to_ascii_lowercase();
-    lower.match_indices("hermod:").any(|(at, scheme)| {
-        let rest = lower[at + scheme.len()..].trim_start_matches(['/', '\\']);
-        rest.starts_with("login") || rest.starts_with("invite")
-    }) || matches!(
-        parse_link(text),
-        Some(HermodLink::Login(_) | HermodLink::Invite(_))
-    )
+    lower.contains("/open#invite")
+        || lower.contains("/signup#invite=")
+        || lower.contains("/open#login")
+        || lower.match_indices("hermod:").any(|(at, scheme)| {
+            let rest = lower[at + scheme.len()..].trim_start_matches(['/', '\\']);
+            rest.starts_with("login") || rest.starts_with("invite")
+        })
+        || matches!(
+            parse_link(text),
+            Some(HermodLink::Login(_) | HermodLink::Invite(_))
+        )
 }
 
 /// Whether text holds a link that carries a ticket or a channel's key:
@@ -903,7 +911,24 @@ pub fn holds_secret_link(text: &str) -> bool {
 /// programs would see the ticket.
 pub fn holds_ticket_link(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    lower.match_indices("hermod:").any(|(at, scheme)| {
+    lower.match_indices("/open#").any(|(at, prefix)| {
+        let rest = lower[at + prefix.len()..]
+            .split_whitespace()
+            .next()
+            .unwrap_or_default();
+        if rest.starts_with("contact") {
+            return true;
+        }
+        let channel = rest.starts_with("channel/") || rest.starts_with("local-channel/");
+        channel
+            && rest.split_once('?').is_some_and(|(_, query)| {
+                query.split('&').any(|pair| {
+                    let name = pair.split('=').next().unwrap_or_default();
+                    let decoded = percent_encoding::percent_decode_str(name).decode_utf8_lossy();
+                    matches!(decoded.as_ref(), "k" | "t" | "K" | "T")
+                })
+            })
+    }) || lower.match_indices("hermod:").any(|(at, scheme)| {
         let rest = lower[at + scheme.len()..].trim_start_matches(['/', '\\']);
         let link = rest.split_whitespace().next().unwrap_or_default();
         ["channel", "local-channel", "contact"]
@@ -1098,6 +1123,49 @@ mod tests {
         assert!(holds_secret_link("see:hermod:///invite?code=x"));
         assert!(holds_secret_link("link=hermod:\\login"));
         assert!(!holds_secret_link("hermod://channel/general@example.org"));
+    }
+
+    #[test]
+    fn share_pages_are_parsed_locally_and_secrets_leave_no_command_line() {
+        let public = "https://example.net/open#channel/example.org/Book%20club";
+        let contact = "https://example.net/open#contact/example.org/kim?t=AAECAwQFBgcICQoLDA0ODw";
+        let invite = "https://example.net/open#invite?domain=example.org&code=abcdefghijklmnop";
+        let private = format!(
+            "{public}?by=kim%40example.org&k={}",
+            hermod_proto::to_b64(&[1; 32])
+        );
+        assert_eq!(
+            parse_link(&format!("Join <{public}>.")).unwrap().describe(),
+            "a link to the channel Book club on example.org"
+        );
+        assert!(matches!(parse_link(contact), Some(HermodLink::Contact(_))));
+        assert!(matches!(parse_link(&private),Some(HermodLink::Channel(c)) if c.key.is_some()));
+        assert!(!leaves_command_line(public));
+        assert_eq!(
+            invite_code(invite).unwrap().1.unwrap().domain,
+            "example.org"
+        );
+        for link in [
+            contact,
+            private.as_str(),
+            "https://example.net/open#local-channel/example.org/Test?k=bad",
+        ] {
+            assert!(holds_ticket_link(&format!("join {link}")));
+            assert!(leaves_command_line(link));
+        }
+        for secret in [
+            invite,
+            "HTTPS://EXAMPLE.ORG/open#INVITE?code=bad",
+            "https://example.org/open#login?token=x",
+        ] {
+            assert!(holds_secret_link(&format!("see {public} then <{secret}>")));
+            assert!(leaves_command_line(secret));
+        }
+        assert!(
+            parse_link("https://example.org/open#login?address=kim%40example.org&token=x")
+                .is_none()
+        );
+        assert!(!format!("{:?}", parse_link(invite)).contains("abcdefghij"));
     }
 
     #[test]

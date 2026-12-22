@@ -163,7 +163,7 @@ pub(crate) fn is_signup<S: AsRef<str>>(words: &[S]) -> bool {
 fn invite_on_command_line(words: &[String]) -> bool {
     words
         .iter()
-        .any(|w| w.to_lowercase().starts_with("--invite=") || links::holds_secret_link(w))
+        .any(|w| w.to_lowercase().starts_with("--invite=") || links::leaves_command_line(w))
 }
 
 /// The options after `account signup`.
@@ -572,7 +572,7 @@ impl Highlighter for HideLinks {
     fn highlight_char(&self, line: &str, _pos: usize, kind: CmdKind) -> bool {
         // Only a line with a link in it is drawn again as it changes, so
         // everyday typing is echoed as usual.
-        kind != CmdKind::MoveCursor && line.to_lowercase().contains("hermod:")
+        kind != CmdKind::MoveCursor && links::looks_like_link(line)
     }
 }
 
@@ -637,7 +637,7 @@ pub(crate) fn typed(text: &str) -> Typed {
                 what,
             }
         }
-        None if text.to_lowercase().contains("hermod:") => Typed::BadLink,
+        None if links::looks_like_link(text) => Typed::BadLink,
         None => Typed::Address(text.trim().to_string()),
     }
 }
@@ -1458,7 +1458,12 @@ fn input_loop(
         // invitations.
         let (with_words, wants_words) = recovery(&text);
         let secret_link = links::holds_secret_link(&text);
-        if !text.trim().is_empty() && !with_words && !wants_words && !secret_link {
+        if !text.trim().is_empty()
+            && !with_words
+            && !wants_words
+            && !secret_link
+            && !links::holds_ticket_link(&text)
+        {
             let _ = line.rl.add_history_entry(text.trim());
         }
         if secret_link {
@@ -2832,6 +2837,13 @@ mod tests {
         );
         assert_eq!(
             not_on_command_line("hermod://contact/example.org/kim#AAECAwQFBgcICQoLDA0ODw"),
+            Some(TICKET_NOT_ON_COMMAND_LINE)
+        );
+        let shared = "https://example.org/open#invite?domain=example.org&code=abcdefghijklmnop";
+        assert_eq!(not_on_command_line(shared), Some(LINK_NOT_ON_COMMAND_LINE));
+        assert_eq!(HideLinks.highlight(shared, 0), starred(shared));
+        assert_eq!(
+            not_on_command_line("https://example.org/open#contact/example.net/kim?t=short"),
             Some(TICKET_NOT_ON_COMMAND_LINE)
         );
         assert_eq!(not_on_command_line(LOGIN), Some(LINK_NOT_ON_COMMAND_LINE));

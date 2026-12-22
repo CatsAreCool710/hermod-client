@@ -425,7 +425,7 @@ fn channel_link(app: &Shared, channel: &ChannelLink, _from_system: bool) {
         let mut a = app.borrow_mut();
         a.pending_link = Some(channel.to_string());
         a.status_line(&format!(
-            "Got {what}. You will join the channel once you are logged in."
+            "Got {what}. You will be asked before joining once you are logged in."
         ));
         return;
     }
@@ -576,7 +576,9 @@ pub(crate) fn signup_dialog(
                     with_app(&app, move |a| a.pending_link = Some(channel.to_string()));
                     tell(
                         &app,
-                        format!("Got {what}. You will join the channel once you are logged in."),
+                        format!(
+                            "Got {what}. You will be asked before joining once you are logged in."
+                        ),
                         false,
                     );
                 }

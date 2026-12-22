@@ -520,3 +520,13 @@ try {
 
 Always send `"TalkStop"` when your script ends, even when it is
 interrupted, as above.
+
+## Web links
+
+The app reads shared HTTPS links without opening the page. When the
+server does not publish its web pages, it creates app links instead.
+Login links always use `hermod://`.
+
+A private `ChannelLink` event with a web link also supplies `app_link`
+for the same ticket. Whoever runs your server could change the page
+and use this link to join. Keep both forms out of logs and history.\n

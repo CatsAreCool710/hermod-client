@@ -225,7 +225,14 @@ A new account makes your account's keys and a recovery key. See
 
 ## Hermod links
 
-There are four kinds of `hermod://` link:
+Shareable links use your server's HTTPS page when available. Tapping
+one opens **Open in Hermod**. For a portable copy, use **Copy link**
+and paste it into Hermod. Apps read pasted web links locally and confirm
+the destination named after the hash. They never fetch the page.
+Opening a page in a browser reveals the visitor's IP address to that
+server and may put the link in browser history.
+
+All four kinds also have app links. Login links are always app links.
 
 | Link | What it does |
 |------|--------------|

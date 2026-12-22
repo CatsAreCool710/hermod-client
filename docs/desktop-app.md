@@ -54,7 +54,7 @@ logged in". The app speaks it too.
 If your account has an authenticator app on, the app asks for its 6-digit
 code or a backup code after the password. **Cancel** stops the login.
 
-A `hermod://` link pasted into the **Address** box is taken out of the box
+A Hermod web or app link pasted into the **Address** box is taken out of the box
 at once, never shown, and opened. A login link logs in after asking. An
 invite link opens **Create an account** with the server and code filled
 in. A channel link is saved and joined once you are logged in. Links
@@ -1401,11 +1401,14 @@ link is opened.
   read it)**: a note of at most 64 characters on one line, empty to start
   with.
 
-**Copy link** copies the link and says, for example, "Copied an invite
-link to Den. It lasts 7 days and lets 25 people in." For a guest pass
-it adds "Whoever joins with it is a guest for 1 day.", and for a
-listen-only link "Whoever joins with it only listens." **Cancel** makes
-no link. A channel can have 100 open invite links at a time. You can
+**Copy link** makes the link. With web pages enabled you can then choose
+**Copy web link** (selected) or **Copy app link**. Whoever runs your server
+could change the page and use this link to join. Paste the app link
+directly into Hermod to keep it off the web. The choices use the same
+ticket. Canceling the choice leaves it in **Invite links** until revoked
+or expired. With web pages off, the app link is copied directly.
+
+A channel can have 100 open invite links at a time. You can
 make 20 links at once and 60 an hour after that, invite links and
 contact links together. Past that the server says "You are making
 links too fast. Wait a few minutes."

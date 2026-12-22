@@ -174,6 +174,7 @@ async fn nothing_secret_is_logged_even_at_trace() {
     kim.send(Command::ChannelLink("Den".into()));
     let Event::ChannelLink {
         link,
+        app_link: Some(app_link),
         private: true,
         ..
     } = kim.wait(|e| matches!(e, Event::ChannelLink { .. })).await
@@ -189,6 +190,17 @@ async fn nothing_secret_is_logged_even_at_trace() {
         "a private channel ID".into(),
         hermod_e2ee::RoomKey::from_bytes(key).id(),
     ));
+    assert!(link.starts_with("https://") && app_link.starts_with("hermod://"));
+    let private = link.parse::<hermod_proto::ChannelLink>().unwrap();
+    assert_eq!(
+        private,
+        app_link.parse::<hermod_proto::ChannelLink>().unwrap()
+    );
+    secrets.push((
+        "a private channel ticket".into(),
+        private.ticket.unwrap().to_text(),
+    ));
+    secrets.push(("an app-only link".into(), app_link));
     secrets.push(("an invite-only link".into(), link.clone()));
     sam.send(Command::JoinLink(link));
     sam.wait(|e| *e == Event::Secured(den.clone())).await;
