@@ -259,6 +259,12 @@ Double-tap locking starts off. Set `settings set talk-lock-ms 200` to
 allow 200 milliseconds between F1 presses. Once you have permission to
 talk, release and press F1 again within that time to keep the same
 turn. The app says "Talk lock on. F1 stops." Press F1 to stop.
+To keep the microphone live for 150 milliseconds after you let go,
+use `settings set talk-release-ms 150`. Zero is off, the default.
+The maximum is 1,000 milliseconds. This delay and the lock time overlap.
+A new press during the delay keeps the same turn. Only a press inside
+the lock time locks it.
+
 In terminals without key releases, F1 starts talking and pressing again stops.
 
 ## Selecting a conversation
@@ -534,7 +540,7 @@ these can end with `in CHANNEL`, except `channel welcome`.
 | `channel remove-server DOMAIN` | Admins | Takes a server off the list, after asking. People on it are removed and cannot rejoin. |
 | `channel any-server` | Admins | Deletes the list: people on any server can join. |
 | `channel keep DAYS HOURS`, `channel keep off` | Admins | How long the server keeps the channel's history. A channel follows the server's limits to start with. |
-| `channel quality LOWEST HIGHEST`, `channel quality ONE`, `channel quality any` | Admins | The voice quality members may send: `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high`. The word `to` may go between the two, as in `channel quality low to high`. `channel quality any` sets no limit, which is what a channel starts with. A highest quality above the one the server's Owners allow is refused: "The highest voice quality on example.org is low. Choose a highest quality for Lobby that is no higher." |
+| `channel quality LOWEST HIGHEST`, `channel quality ONE`, `channel quality any` | Admins | The voice quality members may send: `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard`, `high` or `uhq`. The word `to` may go between the two, as in `channel quality low to high`. `channel quality any` sets no limit, which is what a channel starts with. A highest quality above the one the server's Owners allow is refused: "The highest voice quality on example.org is low. Choose a highest quality for Lobby that is no higher." |
 | `channel welcome TEXT`, `channel welcome off` | Admins | Sets or clears the selected channel's welcome message. |
 | `channel reports off`, `channel reports on` | Admins | Whether the channel takes reports to its Admins. It takes them to start with. |
 | `channel set history-for-newcomers none`, `hour`, `day`, `week` or `all` | Admins | How far back people who join the channel can read and hear. A public channel gives the last day to start with, a private channel nothing. `channel newcomers day` is the same. |
@@ -862,15 +868,15 @@ In place of NAME, `server warn`, `suspend`, `unsuspend`, `restrict` and
 - `talk-limit`: the talk time limit, as in `90s`, `2m` or `60`.
 - `voice-quality` (or `quality`): the highest voice quality anyone talks
   at on the server: `minimal`, `ultra-low`, `very-low`, `low`, `medium`,
-  `standard` or `high`, which is the default. Channels and people choose
+  `standard`, `high` (the default) or `uhq`. Channels and people choose
   within it. Everyone in a conversation there hears "The highest voice
   quality on example.org is now low."
 - `voice-packets` (or `packets`): the shortest voice packets anyone sends
   on the server: `10`, which is the default, `20` or `40`. Longer packets
   are heard later and take less data, for the talker and for each person
   listening: with `20`, 10 ms later and about 44 kbit/s less at standard
-  and high quality. With `40`, standard quality goes in 40 ms packets and
-  high quality in 20 ms ones. Everyone in a conversation there hears "The
+  and at High and UHQ. With `40`, standard quality goes in 40 ms packets and
+  High and UHQ in 20 ms ones. Everyone in a conversation there hears "The
   shortest voice packets on example.org are now 20 ms."
 - `text-days`, `text-count`, `voice-hours` and `voice-count`: the history
   the server keeps.

@@ -134,7 +134,7 @@ impl NoiseSuppression {
 /// [`crate::audio`] for each one's codec and packets.
 pub use hermod_proto::moderation::VoiceQuality as Quality;
 
-/// How much voice one packet of standard or high quality carries:
+/// How much voice one packet of Standard, High or UHQ carries:
 /// 10 ms, which is heard soonest, or 20 or 40 ms, which take less
 /// data.
 pub use hermod_proto::moderation::PacketLength;
@@ -145,12 +145,12 @@ pub fn packet_words(length: PacketLength) -> &'static str {
         PacketLength::Ms10 => "10 ms: least delay",
         PacketLength::Ms20 => "20 ms: less data, about 44 kbit/s less",
         PacketLength::Ms40 => {
-            "40 ms: least data, about 67 kbit/s less at standard quality. High quality goes in 20 ms"
+            "40 ms: least data, about 67 kbit/s less at standard quality. High and UHQ go in 20 ms"
         }
     }
 }
 
-/// How long your voice packets are at standard and high quality:
+/// How long your voice packets are at Standard, High and UHQ:
 /// left to the app, or one length kept to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PacketsChoice {
@@ -215,8 +215,7 @@ impl PacketsChoice {
 pub enum QualityChoice {
     /// Standard at first; on a connection that could not keep up, a step
     /// lower, down to minimal, and back up once it does well
-    /// ([`crate::adapt`]). Never above standard: high is only ever
-    /// chosen.
+    /// ([`crate::adapt`]). Higher qualities require an explicit choice.
     #[default]
     Auto,
     Minimal,
@@ -226,10 +225,11 @@ pub enum QualityChoice {
     Medium,
     Standard,
     High,
+    Uhq,
 }
 
 impl QualityChoice {
-    pub const ALL: [QualityChoice; 8] = [
+    pub const ALL: [QualityChoice; 9] = [
         QualityChoice::Auto,
         QualityChoice::Minimal,
         QualityChoice::UltraLow,
@@ -238,6 +238,7 @@ impl QualityChoice {
         QualityChoice::Medium,
         QualityChoice::Standard,
         QualityChoice::High,
+        QualityChoice::Uhq,
     ];
 
     /// Where automatic quality starts, and the most it goes up to.
@@ -254,6 +255,7 @@ impl QualityChoice {
             QualityChoice::Medium => Some(Quality::Medium),
             QualityChoice::Standard => Some(Quality::Standard),
             QualityChoice::High => Some(Quality::High),
+            QualityChoice::Uhq => Some(Quality::Uhq),
         }
     }
 
@@ -282,10 +284,10 @@ impl QualityChoice {
 }
 
 /// How a quality reads in a list of choices: about what it sends,
-/// headers and all. Standard and high cost less in longer packets
+/// headers and all. Standard, High and UHQ cost less in longer packets
 /// ([`PacketLength`]). Below standard each packet carries the one
-/// before it too, so a lost packet is heard whole: medium takes more
-/// data than standard does in 40 ms packets.
+/// before it too, so a lost packet is heard whole: Medium takes the
+/// same data as Standard in 40 ms packets.
 pub fn quality_words(quality: Quality) -> &'static str {
     match quality {
         Quality::Minimal => {
@@ -294,9 +296,12 @@ pub fn quality_words(quality: Quality) -> &'static str {
         Quality::UltraLow => "Ultra low: about 11 kbit/s, robotic, for the worst connections",
         Quality::VeryLow => "Very low: about 31 kbit/s, telephone sound",
         Quality::Low => "Low: about 39 kbit/s, a little less clear",
-        Quality::Medium => "Medium: about 54 kbit/s, holds up when packets are lost",
-        Quality::Standard => "Standard: about 113 kbit/s, 68 in 20 ms packets, 46 in 40 ms packets",
-        Quality::High => "High: about 137 kbit/s, 92 in 20 ms packets, clearest",
+        Quality::Medium => "Medium: about 58 kbit/s, holds up when packets are lost",
+        Quality::Standard => "Standard: about 125 kbit/s, 80 in 20 ms packets, 58 in 40 ms packets",
+        Quality::High => "High: about 141 kbit/s, 96 in 20 ms packets",
+        Quality::Uhq => {
+            "UHQ (ultra high quality): about 161 kbit/s, 116 in 20 ms packets, most data"
+        }
     }
 }
 
@@ -586,6 +591,9 @@ pub struct AudioSettings {
     /// Maximum time between two hold-to-talk presses. Zero disables locking by time.
     #[serde(skip_serializing_if = "is_default")]
     pub talk_lock_ms: u16,
+    /// Extra microphone time after releasing a granted hold. Off by default.
+    #[serde(skip_serializing_if = "is_default")]
+    pub talk_release_ms: u16,
     /// Half duplex cuts off every voice and sound while you talk.
     #[serde(skip_serializing_if = "is_default")]
     pub duplex: Duplex,
@@ -642,6 +650,7 @@ impl Default for AudioSettings {
             vox_sensitivity: VoxSensitivity::default(),
             vox_hang_ms: 1000,
             talk_lock_ms: 0,
+            talk_release_ms: 0,
             sounds_off: BTreeSet::new(),
             sounds_volume: DEFAULT_SOUNDS_VOLUME,
             mic_volume: 100,
@@ -746,9 +755,14 @@ pub(crate) fn output_gain() -> f32 {
     volume(&OUTPUT_VOLUME, |s| s.output_volume, MAX_OUTPUT_VOLUME)
 }
 
-/// Read only the timer on key up, without copying devices and volumes.
-pub fn talk_lock_interval() -> std::time::Duration {
-    crate::talk_latch::lock_interval(CURRENT.read().talk_lock_ms)
+/// Read both deadlines together without copying devices and volumes.
+pub fn talk_intervals() -> (std::time::Duration, std::time::Duration) {
+    use crate::talk_latch::key_interval;
+    let s = CURRENT.read();
+    (
+        key_interval(s.talk_lock_ms),
+        key_interval(s.talk_release_ms),
+    )
 }
 
 /// The choices as they stand.
@@ -809,7 +823,10 @@ impl AudioSettings {
         if !REPLAY_SPEEDS.contains(&self.replay_speed) {
             self.replay_speed = start.replay_speed;
         }
-        if self.talk_lock_ms > crate::talk_latch::MAX_LOCK_MS {
+        if self.talk_release_ms > crate::talk_latch::MAX_KEY_MS {
+            self.talk_release_ms = 0;
+        }
+        if self.talk_lock_ms > crate::talk_latch::MAX_KEY_MS {
             self.talk_lock_ms = 0;
         }
         if !VOX_HANGS.contains(&self.vox_hang_ms) {
@@ -846,7 +863,7 @@ mod tests {
     #[test]
     fn every_choice_is_listed_and_reads_back_from_its_word() {
         reads_back!(NoiseSuppression: Off, Low, Medium, High);
-        reads_back!(QualityChoice: Auto, Minimal, UltraLow, VeryLow, Low, Medium, Standard, High);
+        reads_back!(QualityChoice: Auto, Minimal, UltraLow, VeryLow, Low, Medium, Standard, High, Uhq);
         reads_back!(WhenTooSlow: TurnOff, Warn, Nothing);
         reads_back!(VoxSensitivity: Lowest, VeryLow, Low, Medium, High, VeryHigh);
         reads_back!(Duplex: Full, Half);
@@ -922,6 +939,8 @@ mod tests {
             Some(QualityChoice::VeryLow)
         );
         assert_eq!(QualityChoice::High.fixed(), Some(Quality::High));
+        assert_eq!(QualityChoice::Uhq.fixed(), Some(Quality::Uhq));
+        assert_eq!(QualityChoice::default(), QualityChoice::Auto);
         let json = |q| {
             serde_json::to_string(&AudioSettings {
                 quality: q,
@@ -949,6 +968,28 @@ mod tests {
             assert_eq!(settings.talk_lock_ms, ms);
             let encoded = serde_json::to_string(&settings).unwrap();
             assert_eq!(encoded.contains("talk_lock_ms"), ms != 0);
+        }
+    }
+
+    #[test]
+    fn release_time_is_separate_off_by_default_and_bounded() {
+        for (saved, ms) in [
+            ("{}", 0),
+            (r#"{"talk_lock_ms":200}"#, 0),
+            (r#"{"talk_release_ms":150}"#, 150),
+            (r#"{"talk_release_ms":1000}"#, 1000),
+            (r#"{"talk_release_ms":1001}"#, 0),
+        ] {
+            let s = serde_json::from_str::<AudioSettings>(saved)
+                .unwrap()
+                .checked();
+            assert_eq!(s.talk_release_ms, ms);
+            assert_eq!(
+                serde_json::to_string(&s)
+                    .unwrap()
+                    .contains("talk_release_ms"),
+                ms != 0
+            );
         }
     }
 

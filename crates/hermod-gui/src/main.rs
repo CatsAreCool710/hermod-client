@@ -1326,6 +1326,7 @@ impl App {
                 self.talk_global = global && self.talking;
             }
             talk_key::Do::Stop => self.talk_stop(),
+            talk_key::Do::Resume => self.tap_timer.stop(),
             talk_key::Do::Lock => {
                 self.tap_timer.stop();
                 self.say_talk_lock(global);
@@ -1344,12 +1345,13 @@ impl App {
 
     /// A talk key, the app's or the global one, was let go.
     fn latch_up(&mut self) {
-        let interval = hermod_core::audio_settings::talk_lock_interval();
+        let (interval, release) = hermod_core::audio_settings::talk_intervals();
         match self.latch.up(
             self.talk_mode,
             self.engine_talking,
             Instant::now(),
             interval,
+            release,
         ) {
             talk_key::Do::Stop => self.end_key_turn(),
             talk_key::Do::Wait => self.tap_over(),
@@ -1567,7 +1569,7 @@ impl App {
         }
     }
 
-    /// Both key-up and the timer use the original press's deadline.
+    /// A stale timer must not end a later hold or shorten its release delay.
     fn tap_over(&mut self) {
         let left = self.latch.wait_left(Instant::now());
         let ms = left.as_nanos().div_ceil(1_000_000) as i32;
@@ -4513,7 +4515,7 @@ fn moderate_command(app: &Shared, parent: &dyn WxWidget, channel: &str, id: i32)
                     Item::Channel(c) if c.name == channel => c.most_quality,
                     _ => None,
                 })
-                .unwrap_or(VoiceQuality::High);
+                .unwrap_or(VoiceQuality::Uhq);
             quality_dialog(frame, &channel, most).map(Moderate::Quality)
         }
         ID_CH_TAKE_REPORTS => choose(
@@ -4627,7 +4629,7 @@ fn quality_dialog(
         .into_iter()
         .filter(|q| *q <= most)
         .collect();
-    let mut choices = vec![if most < VoiceQuality::High {
+    let mut choices = vec![if most < VoiceQuality::Uhq {
         "Any quality the server allows: each member's own choice".to_string()
     } else {
         "Any quality: each member's own choice".to_string()
@@ -6486,7 +6488,17 @@ fn release_talk_on<W: WindowEvents>(control: &W, app: &Shared) {
     });
     let lost = app.clone();
     control.on_kill_focus(move |event| {
-        with_app(&lost, App::release_held);
+        with_app(&lost, |a| {
+            // Losing focus is a cancellation, not a deliberate release.
+            let held = std::mem::take(&mut a.key_held);
+            if !a.talk_global
+                && (held || a.latch.waiting())
+                && a.talk_mode == talk_key::Mode::Hold
+                && !a.latch.locked()
+            {
+                a.talk_stop();
+            }
+        });
         event.skip(true);
     });
 }
@@ -7571,7 +7583,9 @@ fn main() {
                 };
                 // Alt and F10 hand the keyboard to the menu bar, which
                 // keeps the talk key's release from us.
-                if a.key_held && matches!(code, Some(WXK_ALT | WXK_MENU | WXK_F10)) {
+                if (a.key_held || a.latch.waiting())
+                    && matches!(code, Some(WXK_ALT | WXK_MENU | WXK_F10))
+                {
                     a.stop_talking_because("the menu bar took the keyboard.");
                 }
                 // A talk key that types a character types it in the
@@ -7711,7 +7725,7 @@ fn main() {
             let app = app.clone();
             frame.on_menu_opened(move |event| {
                 with_app(&app, |a| {
-                    if a.key_held {
+                    if a.key_held || a.latch.waiting() {
                         a.stop_talking_because("the menu opened.");
                     }
                 });

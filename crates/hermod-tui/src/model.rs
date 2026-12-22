@@ -37,7 +37,7 @@ Keys: Tab and Shift+Tab move between the conversation list, the history, the act
 In a list, the Up and Down arrows, Home, End, Page Up and Page Down move. Up, Down and the page keys scroll inside long entries first. In the conversation list, a letter moves to the next conversation starting with it.
 Enter on a conversation selects it: talking goes there, and its history is shown.
 Enter on a voice message in the history plays it; on a message, it starts a reply to that message on the command line (history reply and its number; type your answer after it). Control+O on a reply goes to the message it answers. Control+R on an item starts a report of whoever sent it to your server's Admins: the report is shown in the activity log, and yes on the command line sends it.
-F1 talks to the selected conversation. In a terminal that reports when a key is let go (one that supports the kitty keyboard protocol), hold it to talk and let go to stop. Double-tap locking is off by default. Use settings set talk-lock-ms 200 to allow 200 milliseconds between presses. Once talking, press F1 again in time to lock the turn, then once more to stop. In other terminals, and with Control+T, press to start and again to stop.
+F1 talks to the selected conversation. In a terminal that reports when a key is let go (one that supports the kitty keyboard protocol), hold it to talk and let go to stop. Double-tap locking is off by default. Use settings set talk-lock-ms 200 to allow 200 milliseconds between presses. Once talking, press F1 again in time to lock the turn, then once more to stop. To keep sending for 150 milliseconds after letting go, use settings set talk-release-ms 150. Zero is off. In other terminals, and with Control+T, press to start and again to stop.
 F2 goes to the command line. Up and Down there bring back commands typed before. Enter on an empty command line starts or stops talking, as F1 does.
 Escape stops playback, or closes this help or the settings. F12 shows or hides this help. F9 shows or hides the settings: Up and Down move, and Enter on one puts settings set and its name on the command line, to type its new value.
 F8 deafens you, so nobody's voice plays, and again hears everyone.
@@ -1572,22 +1572,25 @@ impl Model {
                 self.say("Talk lock on. F1 stops.");
                 Vec::new()
             }
-            Do::Wait | Do::Nothing => Vec::new(),
+            Do::Resume | Do::Wait | Do::Nothing => Vec::new(),
         }
     }
 
     /// F1 let go.
     fn f1_up(&mut self) -> Vec<Action> {
-        self.f1_up_at(
-            Instant::now(),
-            hermod_core::audio_settings::talk_lock_interval(),
-        )
+        let (lock, release) = hermod_core::audio_settings::talk_intervals();
+        self.f1_up_at(Instant::now(), lock, release)
     }
 
-    fn f1_up_at(&mut self, now: Instant, interval: std::time::Duration) -> Vec<Action> {
+    fn f1_up_at(
+        &mut self,
+        now: Instant,
+        interval: std::time::Duration,
+        release: std::time::Duration,
+    ) -> Vec<Action> {
         match self
             .latch
-            .up(Mode::Hold, self.engine_talking, now, interval)
+            .up(Mode::Hold, self.engine_talking, now, interval, release)
         {
             Do::Stop => self.stop_now(),
             Do::Wait => vec![Action::TapWait(self.latch.wait_left(now))],
@@ -2607,7 +2610,11 @@ mod tests {
             [Action::Engine(Command::TalkStart(_))]
         ));
         assert!(matches!(
-            &m.f1_up_at(at(40), std::time::Duration::from_millis(200))[..],
+            &m.f1_up_at(
+                at(40),
+                std::time::Duration::from_millis(200),
+                std::time::Duration::ZERO
+            )[..],
             [Action::Engine(Command::TalkStop)]
         ));
         assert!(matches!(
@@ -2621,7 +2628,7 @@ mod tests {
         m.event(talking(true, Some(echo())));
         assert!(!m.log.iter().any(|line| line.contains("Talk lock on")));
         assert!(
-            matches!(&m.f1_up_at(at(120), std::time::Duration::from_millis(200))[..],
+            matches!(&m.f1_up_at(at(120), std::time::Duration::from_millis(200), std::time::Duration::ZERO)[..],
             [Action::TapWait(left)] if left.as_millis() == 170)
         );
         assert!(m.f1_down_at(at(150)).is_empty());
@@ -2644,7 +2651,7 @@ mod tests {
         ));
         m.event(talking(true, Some(echo())));
         assert!(matches!(
-            &m.f1_up_at(t, std::time::Duration::ZERO)[..],
+            &m.f1_up_at(t, std::time::Duration::ZERO, std::time::Duration::ZERO)[..],
             [Action::Engine(Command::TalkStop)]
         ));
         assert!(!m.talking);

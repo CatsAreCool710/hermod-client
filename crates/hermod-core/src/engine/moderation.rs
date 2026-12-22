@@ -2220,7 +2220,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             ));
         }
         let most = self.most_quality(id);
-        if most < crate::audio::Quality::High {
+        if most < crate::audio::Quality::Uhq {
             parts.push(format!(
                 "Its server takes voice up to {} quality.",
                 most.name().replace('-', " ")

@@ -79,6 +79,7 @@ clients](terminal-clients.md#settings).
 | `voice-activity` | on this device | `on` or `off` (to start with) |
 | `voice-activity-sensitivity` | on this device | `lowest`, `very-low`, `low`, `medium` (to start with), `high` or `very-high` |
 | `talk-lock-ms` | on this device | `0` (off, the default) to `1000` milliseconds between presses to lock a live turn in hold mode. Shared by the desktop and terminal clients. |
+| `talk-release-ms` | on this device | `0` (off, the default) to `1000` milliseconds of extra microphone time after you let go of a granted turn in hold mode. |
 | `voice-activity-silence` | on this device | `500`, `1000` (to start with), `1500`, `2000` or `3000` milliseconds |
 | `mic-volume` | on this device | `0` to `200` percent; `100` to start with |
 | `output-volume` | on this device | `0` to `100` percent; `100` to start with |
@@ -88,7 +89,7 @@ clients](terminal-clients.md#settings).
 | `away-when-idle` | on this device | `never`, `5`, `10` (to start with), `15`, `30` or `60` minutes; the desktop app shows you as away after that long unused |
 | `while-talking` | on this device | `play`, `quieter` (to start with) or `silent` |
 | `hear-yourself` | on this device | `on` or `off` (to start with) |
-| `quality` | on this device | `auto` (to start with), `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard` or `high` |
+| `quality` | on this device | `auto` (to start with), `minimal`, `ultra-low`, `very-low`, `low`, `medium`, `standard`, `high` or `uhq` |
 | `voice-packets` | on this device | `auto` (to start with), `10`, `20` or `40` milliseconds |
 | `sounds` | on this device | a pack's name, or `built-in` (to start with) |
 | `history-messages` | on this device | a number: the most messages kept per conversation; `10000` to start with |
@@ -404,13 +405,16 @@ or one of:
   milliseconds later.
 - **Low**: Opus at 12 kbit/s, a packet every 60 milliseconds, about 39
   kbit/s in all, a little less clear than standard.
-- **Medium**: Opus at 16 kbit/s, a packet every 40 milliseconds, about 54
-  kbit/s in all. It holds up when packets are lost.
-- **Standard**: Opus at 24 kbit/s, a packet every 10 milliseconds, about
-  113 kbit/s in all.
-- **High**: Opus at 48 kbit/s, a packet every 10 milliseconds, about 137
-  kbit/s in all, the clearest. It needs a microphone that records at 44.1
-  or 48 kHz; from a slower one, your voice goes at standard.
+- **Medium** sends 18 kbit/s twice in 40 ms packets, about 58 kbit/s in
+  all. It can replace a lost packet with a complete copy.
+- **Standard** sends 36 kbit/s, about 125 kbit/s with 10 ms packets.
+  At 10 and 20 ms it requests fullband sound. At 40 ms it uses wideband
+  to let Opus protect a whole packet in one frame.
+- **High** sends 52 kbit/s, about 141 kbit/s with 10 ms packets.
+- **UHQ** (ultra high quality) sends 72 kbit/s, about 161 kbit/s with
+  10 ms packets. Choose it for more detail when the connection allows.
+  High and UHQ need a microphone that records at 44.1 kHz or higher.
+  With a slower microphone the encoder uses Standard.
 
 Each packet carries about 111 bytes besides the voice. That covers encryption
 (41 to 45 bytes), the stream and packet numbers and the network headers
@@ -418,20 +422,21 @@ for QUIC over IPv4. That is why the lower qualities send fewer, longer packets, 
 why the figures are not much smaller than the voice's own bitrates
 suggest.
 
-A listener who loses a packet still hears it. At standard and high
-quality, each packet carries a smaller copy of the packet before it,
-which Opus makes. The copy follows the loss the app measures on your
-connection while you talk: on a clean one it is small, so more of the
-bitrate goes to your voice, and it grows as packets are lost, from
-enough for 5 lost in a hundred up to 25. Your listeners' own
-connections are not measured, so it never goes below 5. Over the
-WebSocket, which loses nothing, it stays as it was. Below standard, Opus leaves that copy out, so each
-packet carries the whole packet before it, and one lost packet is heard
-exactly as it was sent. That doubles the voice in each packet. It is
-why medium takes more data than standard does in 40 ms packets.
+At Standard, High and UHQ, Opus can include a smaller copy of the previous
+frame. Hermod starts by preparing for 10% loss. As you talk, it adjusts
+that estimate between 5% and 25% based on the loss it measures on your
+connection to the server. The listener's connection is unknown. With a
+WebSocket there is no loss measurement, so the estimate stays as it was.
+Below Standard each packet carries the whole previous packet. With that
+copy Medium costs the same as Standard in 40 ms packets.
 
-When you stop talking, capture stops and the app sends the last of
-the recorded sound. Your server frees the floor as soon as the turn
+When capture stops, Hermod drains the microphone processing and the
+codec, padding only to whole packets. Playback also finishes converting
+the last samples to the speaker rate. Echo keeps quiet endings even when
+several packets arrive at once. To keep speaking briefly after you let go,
+set the push-to-talk release delay (`talk-release-ms`). Zero is off,
+the default. The range is 0 to 1,000 milliseconds. This delay and
+the lock time overlap. Your server frees the floor as soon as the turn
 is complete. It can wait up to 30 milliseconds for missing datagrams.
 Across servers the host can wait up to another 250 milliseconds.
 Listeners can play late packets for up to 60 milliseconds after release.
@@ -446,10 +451,10 @@ packet. A shorter packet is heard sooner and takes more data:
 - **20 ms: less data, about 44 kbit/s less**. Others hear you 10
   milliseconds later.
 - **40 ms: least data, about 67 kbit/s less at standard quality. High
-  quality goes in 20 ms**. Others hear you 30 milliseconds later at
+  and UHQ go in 20 ms**. Others hear you 30 milliseconds later at
   standard quality.
 
-The choice counts at standard and high quality. Each lower quality has
+The choice counts at Standard, High and UHQ. Each lower quality has
 one packet length of its own: 240 ms at minimal, 120 ms at ultra low,
 60 ms at very low and low, and 40 ms at medium.
 
@@ -459,12 +464,14 @@ one packet length of its own: 240 ms at minimal, 120 ms at ultra low,
 | Ultra low | 1.6 kbit/s, sent twice | 120 ms | 8 | 11 kbit/s | 11 kbit/s |
 | Very low | 8 kbit/s, sent twice | 60 ms | 17 | 31 kbit/s | 31 kbit/s |
 | Low | 12 kbit/s, sent twice | 60 ms | 17 | 39 kbit/s | 39 kbit/s |
-| Medium | 16 kbit/s, sent twice | 40 ms | 25 | 54 kbit/s | 54 kbit/s |
-| Standard | 24 kbit/s | 40 ms | 25 | 46 kbit/s | 46 kbit/s |
-| Standard | 24 kbit/s | 20 ms | 50 | 68 kbit/s | 68 kbit/s |
-| Standard | 24 kbit/s | 10 ms | 100 | 113 kbit/s | 113 kbit/s |
-| High | 48 kbit/s | 20 ms | 50 | 92 kbit/s | 92 kbit/s |
-| High | 48 kbit/s | 10 ms | 100 | 137 kbit/s | 137 kbit/s |
+| Medium | 18 kbit/s, sent twice | 40 ms | 25 | 58 kbit/s | 58 kbit/s |
+| Standard | 36 kbit/s | 40 ms | 25 | 58 kbit/s | 58 kbit/s |
+| Standard | 36 kbit/s | 20 ms | 50 | 80 kbit/s | 80 kbit/s |
+| Standard | 36 kbit/s | 10 ms | 100 | 125 kbit/s | 125 kbit/s |
+| High | 52 kbit/s | 20 ms | 50 | 96 kbit/s | 96 kbit/s |
+| High | 52 kbit/s | 10 ms | 100 | 141 kbit/s | 141 kbit/s |
+| UHQ | 72 kbit/s | 20 ms | 50 | 116 kbit/s | 116 kbit/s |
+| UHQ | 72 kbit/s | 10 ms | 100 | 161 kbit/s | 161 kbit/s |
 
 The figures are for QUIC over IPv4. IPv6 adds 20 bytes to each packet:
 1 kbit/s at 4 or 8 packets a second, 3 kbit/s at 17, 4 kbit/s at 25,
@@ -502,36 +509,40 @@ whether sending falls behind. It measures the network only, never the
 sound, so what you say does not change how it is sent.
 
 When the connection does not keep up, the app goes one step down this
-list. When the connection does well for 10 seconds of talking in a row,
+list. After 10 good measurements in a row,
 the app goes one step back up. Each step takes less data than the one
 before it.
 
-1. Standard quality in 10 ms packets, about 113 kbit/s.
-2. Standard quality in 20 ms packets, about 68 kbit/s.
-3. Standard quality in 40 ms packets, about 46 kbit/s.
+1. Standard quality in 10 ms packets, about 125 kbit/s.
+2. Standard quality in 20 ms packets, about 80 kbit/s.
+3. Standard quality in 40 ms packets, about 58 kbit/s.
 4. Low quality, about 39 kbit/s.
 5. Very low quality, about 31 kbit/s.
 6. Ultra low quality, about 11 kbit/s.
 7. Minimal quality, about 6 kbit/s.
 
+- **Short turns count together.** A measurement needs ten sends.
+  The app carries smaller groups into your next turn on the same
+  connection. Time and traffic between turns do not count. A reconnect
+  starts fresh.
 - **The packet length changes at once**, between two packets, also in
-  the middle of talking. Nothing is lost and nobody hears the change.
+  the middle of talking. The encoder keeps the samples waiting for the next packet.
 - **The quality changes from the next time you talk.** The app tells you
   when you stop talking: "Your connection could not keep up: your voice
   is now sent at low quality." or "Your connection is better: your voice
   is sent at standard quality again."
-- **The app does not go back and forth.** If a step up fails within 5
-  seconds, the next step up waits 20 good seconds, then 40, then 80.
-  A step up that holds puts the wait back to 10 seconds.
-- **Automatic never goes above standard.** High is only ever chosen,
-  as it takes the most data.
-- **Automatic never chooses medium.** Medium takes more data than
+- **The app does not go back and forth.** If a step up fails within five
+  measurements, the next step up waits for 20 good measurements, then 40,
+  then 80. A step up that holds puts the wait back to ten measurements.
+- **Automatic never goes above standard.** Choose High or UHQ
+  yourself if you have enough bandwidth.
+- **Automatic never chooses medium.** Medium takes the same data as
   standard in 40 ms packets, and is less clear. Choose it yourself
   for a connection that loses packets and has room to spare.
 
 If you choose one quality and leave **Voice packets** automatic, the
 app keeps that quality and changes only the packets: 10, 20 and 40 ms
-at standard, and 10 and 20 ms at high. If you choose one packet length
+at standard, and 10 and 20 ms at High and UHQ. If you choose one packet length
 and leave the quality automatic, the app keeps those packets at
 standard quality and changes only the quality, from standard down to
 minimal. If you choose both, nothing changes by itself.
@@ -543,7 +554,7 @@ limit wins:
 1. The server's Owners set the highest voice quality anyone talks at
    on it (**Admin** > **Server settings...** > **Highest voice quality
    (channels and people choose within it)**, or `server set
-   voice-quality`). It is high to start with, which is every quality.
+   voice-quality`). It starts at High. Owners can raise it to UHQ.
    The server that hosts a conversation decides: for a channel on
    another server, that server's limit counts.
 2. A channel's Admins and Owners choose the lowest and highest quality

@@ -4,6 +4,12 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Let short voice turns count together toward automatic quality changes, leaving out idle time and starting fresh on reconnect.
+
+- Add UHQ at 72 kbit/s and improve Medium, Standard and High. Standard starts at 36 kbit/s in 10 ms packets and can recover a full wideband frame at 40 ms. Automatic quality still starts at Standard.
+
+- Finish sending and playing the last samples of a turn, including in Echo and recordings. The desktop and terminal UI offer a hold-to-talk release delay, off by default.
+
 - On Windows, Ctrl+A selects text in single-line fields and read-only boxes are reachable by Tab. Linux adds one-step Undo for ordinary text fields. The message field keeps Backspace and Delete even as talk keys.
 - The desktop title names your server once. Contact lists, requests and invitations use short local names, keeping the server for people elsewhere and full addresses for identity checks.
 

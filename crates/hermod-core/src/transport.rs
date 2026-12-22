@@ -383,23 +383,25 @@ async fn connect_quic(websocket: &str, doc: &QuicDoc) -> anyhow::Result<Link> {
     })
 }
 
-/// Measures how one of our turns goes out, about a second at a time,
+/// Measures outgoing turns over one connection, about a second at a time,
 /// for [`crate::adapt`] to judge whether the connection keeps up with
 /// the quality and the packets it is sent in: over QUIC, by the packets
 /// lost, the round trip and how fast the connection takes data, as
 /// quinn counts them; over the WebSocket, by audio that took long to
 /// hand over, as TCP backs up. Nothing of the sound is measured.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct TurnHealth {
-    /// When this window began, and QUIC's counts then.
-    since: Instant,
-    start: Option<QuicCounts>,
+    // Lives on one connection. A pause between grants has no running clock.
+    active: Option<(Instant, Option<QuicCounts>)>,
+    carried: u32,
+    elapsed: Duration,
+    totals: QuicCounts,
     sends: u32,
     slow: u32,
 }
 
-/// QUIC's packets lost and sent, and the bytes sent, so far.
-#[derive(Debug, Clone, Copy)]
+/// QUIC's packets lost and sent, and the bytes sent.
+#[derive(Debug, Clone, Copy, Default)]
 struct QuicCounts {
     lost: u64,
     sent: u64,
@@ -407,63 +409,68 @@ struct QuicCounts {
 }
 
 impl TurnHealth {
-    /// A send of audio taking longer than this is slow: TCP is backed up.
     const SLOW_SEND: Duration = Duration::from_millis(60);
-    /// How much of a turn one window covers, at least.
     const WINDOW: Duration = Duration::from_secs(1);
 
-    /// A turn starts going out on `link`.
-    pub(crate) fn begin(link: &Link) -> Self {
-        TurnHealth {
-            since: Instant::now(),
-            start: link.quic_counts(),
-            sends: 0,
-            slow: 0,
-        }
+    pub(crate) fn begin(&mut self, link: &Link) {
+        self.active = Some((Instant::now(), link.quic_counts()));
     }
 
-    /// A packet of audio was handed over, in `took`.
     pub(crate) fn sent(&mut self, took: Duration) {
-        self.sends += 1;
-        if took > Self::SLOW_SEND {
-            self.slow += 1;
+        if self.active.is_some() {
+            self.sends += 1;
+            self.slow += u32::from(took > Self::SLOW_SEND);
         }
     }
 
-    /// What was measured since the last window, once a second of the
-    /// turn and enough packets have gone out; the next window starts.
     pub(crate) fn window(&mut self, link: &Link) -> Option<crate::adapt::Window> {
-        (self.since.elapsed() >= Self::WINDOW && self.sends >= crate::adapt::LEAST_SENDS)
-            .then(|| self.take(link))
-    }
-
-    /// The turn is over: what was measured since the last window, if
-    /// enough went out to tell.
-    pub(crate) fn rest(mut self, link: &Link) -> Option<crate::adapt::Window> {
-        (self.sends >= crate::adapt::LEAST_SENDS).then(|| self.take(link))
-    }
-
-    fn take(&mut self, link: &Link) -> crate::adapt::Window {
-        let (now, rtt) = (link.quic_counts(), link.quic_path());
-        let took = self.since.elapsed().as_secs_f64().max(0.001);
-        let quic = self.start.zip(now).zip(rtt);
-        let window = crate::adapt::Window {
-            sends: self.sends,
-            slow: self.slow,
-            lost: quic.map_or(0, |((a, b), _)| b.lost.saturating_sub(a.lost)),
-            sent: quic.map_or(0, |((a, b), _)| b.sent.saturating_sub(a.sent)),
-            rtt: quic.map(|(_, (rtt, _))| rtt),
-            room: quic.and_then(|((a, b), (rtt, cwnd))| {
-                Self::room(b.bytes.saturating_sub(a.bytes), took, rtt, cwnd)
-            }),
-        };
-        *self = TurnHealth {
-            since: Instant::now(),
-            start: now,
-            sends: 0,
-            slow: 0,
-        };
+        let (since, _) = self.active?;
+        if self.sends < crate::adapt::LEAST_SENDS || self.elapsed + since.elapsed() < Self::WINDOW {
+            return None;
+        }
+        let now = Instant::now();
+        let counts = link.quic_counts();
+        let window = self.finish(now, counts, link.quic_path());
+        self.active = Some((now, counts));
         window
+    }
+
+    pub(crate) fn rest(&mut self, link: &Link) -> Option<crate::adapt::Window> {
+        self.finish(Instant::now(), link.quic_counts(), link.quic_path())
+    }
+
+    // Accumulate only the deltas while sending each turn. The idle gap
+    // and other traffic between turns cannot inflate the available room.
+    fn finish(
+        &mut self,
+        now: Instant,
+        counts: Option<QuicCounts>,
+        path: Option<(Duration, u64)>,
+    ) -> Option<crate::adapt::Window> {
+        let (since, start) = self.active.take()?;
+        if self.sends == self.carried {
+            return None;
+        }
+        self.elapsed += now.duration_since(since);
+        if let Some((a, b)) = start.zip(counts) {
+            self.totals.lost += b.lost.saturating_sub(a.lost);
+            self.totals.sent += b.sent.saturating_sub(a.sent);
+            self.totals.bytes += b.bytes.saturating_sub(a.bytes);
+        }
+        if self.sends < crate::adapt::LEAST_SENDS {
+            self.carried = self.sends;
+            return None;
+        }
+        let measured = std::mem::take(self);
+        let took = measured.elapsed.as_secs_f64().max(0.001);
+        Some(crate::adapt::Window {
+            sends: measured.sends,
+            slow: measured.slow,
+            lost: measured.totals.lost,
+            sent: measured.totals.sent,
+            rtt: path.map(|(rtt, _)| rtt),
+            room: path.and_then(|(rtt, cwnd)| Self::room(measured.totals.bytes, took, rtt, cwnd)),
+        })
     }
 
     /// How many times what was sent the connection takes: its
@@ -847,6 +854,103 @@ mod quic_sleep_tests {
 #[cfg(test)]
 mod health_tests {
     use super::*;
+
+    #[test]
+    fn short_turns_share_measurements_without_idle_time_or_unrelated_packets() {
+        let mut health = TurnHealth::default();
+        let start = Instant::now();
+        let path = Some((Duration::from_millis(50), 1000));
+        for (i, sends) in [4u64, 3, 0, 3].into_iter().enumerate() {
+            // All counters advance during the long idle intervals.
+            let before = 100_000 * i as u64;
+            let at = start + Duration::from_secs(90 * i as u64);
+            health.active = Some((
+                at,
+                Some(QuicCounts {
+                    lost: before,
+                    sent: before,
+                    bytes: before,
+                }),
+            ));
+            for _ in 0..sends {
+                health.sent(Duration::ZERO);
+            }
+            let measured = health.finish(
+                at + Duration::from_millis(if sends == 0 { 2500 } else { sends * 100 }),
+                Some(QuicCounts {
+                    lost: before + 1,
+                    sent: before + sends,
+                    bytes: before + 1000 * sends,
+                }),
+                path,
+            );
+            if i < 3 {
+                assert!(measured.is_none());
+            } else {
+                let w = measured.unwrap();
+                assert_eq!((w.sends, w.slow, w.lost, w.sent), (10, 0, 3, 10));
+                assert_eq!(w.room, Some(2.0));
+                assert_eq!(w.rtt, Some(Duration::from_millis(50)));
+            }
+        }
+        assert!(health.finish(start, None, None).is_none());
+        assert_eq!(health.sends, 0);
+    }
+
+    #[test]
+    fn a_reconnect_drops_short_turns_and_a_fresh_socket_counts_only_its_sends() {
+        let mut health = TurnHealth::default();
+        let at = Instant::now();
+        let send = |h: &mut TurnHealth, count: u32, slow: bool| {
+            h.active = Some((at, None));
+            for _ in 0..count {
+                h.sent(Duration::from_millis(if slow { 61 } else { 1 }));
+            }
+            h.finish(at + Duration::from_millis(100), None, None)
+        };
+        assert!(send(&mut health, 9, true).is_none());
+        // A new connection owns a new accumulator.
+        let mut next = TurnHealth::default();
+        assert!(send(&mut next, 1, false).is_none());
+        let w = send(&mut next, 9, false).unwrap();
+        assert_eq!((w.sends, w.slow, w.rtt, w.room), (10, 0, None, None));
+        let w = send(&mut health, 1, false).unwrap();
+        assert_eq!((w.sends, w.slow), (10, 9));
+    }
+
+    #[test]
+    fn repeated_short_turns_can_recover_a_step_without_counting_the_idle_minutes() {
+        use crate::adapt::{Adapt, Moved, Window};
+        let mut adapt = Adapt::default();
+        let poor = Window {
+            sends: 10,
+            slow: 1,
+            ..Window::default()
+        };
+        assert_eq!(adapt.window(&poor, 2), Some(Moved::Down));
+
+        let mut health = TurnHealth::default();
+        let mut at = Instant::now();
+        // The first measurement after a step is skipped, then ten
+        // consecutive good measurements are required.
+        for window in 0..=10 {
+            for n in [4, 3, 3] {
+                health.active = Some((at, None));
+                for _ in 0..n {
+                    health.sent(Duration::ZERO);
+                }
+                let sample = health.finish(at + Duration::from_millis(240 * n), None, None);
+                at += Duration::from_secs(60);
+                if let Some(sample) = sample {
+                    assert_eq!(
+                        adapt.window(&sample, 2),
+                        (window == 10).then_some(Moved::Up)
+                    );
+                }
+            }
+            assert_eq!(adapt.level(), usize::from(window < 10));
+        }
+    }
 
     #[test]
     fn how_much_more_a_connection_takes_than_was_sent() {

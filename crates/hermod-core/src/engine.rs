@@ -2987,7 +2987,7 @@ struct Room {
     talk_limit: u32,
     /// The highest voice quality the server that hosts it allows.
     quality: crate::audio::Quality,
-    /// The shortest packets of standard and high quality voice the
+    /// The shortest packets of Standard, High and UHQ voice the
     /// server that hosts it allows.
     packet_ms: crate::audio::PacketLength,
     /// For a channel: its admins and rules.
@@ -5028,7 +5028,7 @@ async fn session<M: Mic, S: Speaker>(
     let mut room_queue: Vec<Frame> = Vec::new();
     // How our turn is going out, to lower its quality when the
     // connection cannot keep up.
-    let mut health: Option<transport::TurnHealth> = None;
+    let mut health = transport::TurnHealth::default();
     let mut sent = SentAudio::default();
 
     // A device token is always asked for: to stay logged in with, or
@@ -5577,7 +5577,7 @@ async fn session<M: Mic, S: Speaker>(
             }
         }
         if std::mem::take(&mut s.link_begin) {
-            health = Some(transport::TurnHealth::begin(&link));
+            health.begin(&link);
         }
         for o in out {
             match o {
@@ -5587,11 +5587,9 @@ async fn session<M: Mic, S: Speaker>(
                     let at = Instant::now();
                     send_on(&mut link, frame).await?;
                     sent.0 = Some((stream, seq));
-                    if let Some(h) = &mut health {
-                        h.sent(at.elapsed());
-                        if let Some(window) = h.window(&link) {
-                            s.connection_measured(&window);
-                        }
+                    health.sent(at.elapsed());
+                    if let Some(window) = health.window(&link) {
+                        s.connection_measured(&window);
                     }
                 }
                 Out::Account(m) => send_on(&mut link, m).await?,
@@ -5602,7 +5600,7 @@ async fn session<M: Mic, S: Speaker>(
         if std::mem::take(&mut s.link_judge) {
             #[cfg(feature = "voice-timing")]
             transport::handoff::ended();
-            if let Some(window) = health.take().and_then(|h| h.rest(&link)) {
+            if let Some(window) = health.rest(&link) {
                 s.connection_measured(&window);
             }
             s.say_auto_quality();
@@ -6174,7 +6172,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 listener: self.listens_only(&id),
                 level: self.my_level(&name),
                 most_quality: Some(self.most_quality(&id))
-                    .filter(|q| *q < crate::audio::Quality::High),
+                    .filter(|q| *q < crate::audio::Quality::Uhq),
                 private: self.is_private(&name),
                 muted: prefs.muted,
                 read_aloud: prefs.read_aloud,
@@ -9667,7 +9665,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
     pub(crate) fn most_quality(&self, id: &str) -> crate::audio::Quality {
         self.rooms
             .get(id)
-            .map_or(crate::audio::Quality::High, |r| r.quality)
+            .map_or(crate::audio::Quality::Uhq, |r| r.quality)
     }
 
     /// The server that hosts a room changed what it allows there: the

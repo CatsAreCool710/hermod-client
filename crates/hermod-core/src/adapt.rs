@@ -11,7 +11,7 @@
 //! ([`crate::transport::TurnHealth`]) and hands each [`Window`] to
 //! [`Adapt::window`]. One poor window is a step down the [`ladder`]:
 //! longer packets first, then lower qualities. A step back up takes
-//! ten good seconds of talk in a row, and twice as long each time a step up was
+//! ten good measurements in a row, and twice as long each time a step up was
 //! followed by a poor window soon after, so the choice does not go back
 //! and forth on a connection that only just carries the step above.
 
@@ -68,10 +68,10 @@ const GOOD_JITTER_MS: f64 = 15.0;
 const POOR_ROOM: f64 = 1.25;
 const GOOD_ROOM: f64 = 3.0;
 
-/// Good windows in a row before the first step back up: ten seconds of
-/// talk.
+/// Good windows in a row before the first step back up. A window
+/// can span short turns or end early when a turn ends.
 const RISE_AFTER: u32 = 10;
-/// The most a failed step up makes the next one wait: 80 seconds.
+/// The most a failed step up makes the next one wait, in windows.
 const MOST_RISE_AFTER: u32 = 80;
 /// A poor window within this many of a step up means the step was too
 /// much.
@@ -222,7 +222,7 @@ impl Adapt {
 /// qualities. With neither: the one choice.
 ///
 /// Medium is not a step. Each of its packets carries the one before
-/// it too, so it takes more data than standard in 40 ms packets, and
+/// it too, so it takes the same data as standard in 40 ms packets, and
 /// is less clear: it is for a person to choose, for a connection that
 /// loses packets and is not short of room.
 pub(crate) fn ladder(
@@ -479,6 +479,7 @@ mod tests {
         for steps in [
             both,
             ladder(QualityChoice::High, auto),
+            ladder(QualityChoice::Uhq, auto),
             ladder(QualityChoice::Standard, auto),
             ladder(QualityChoice::Auto, PacketsChoice::Fixed(Ms10)),
             ladder(QualityChoice::Auto, PacketsChoice::Fixed(Ms20)),
@@ -488,9 +489,13 @@ mod tests {
         }
         // Medium would not be a step down from standard in 40 ms
         // packets: it sends each packet twice.
-        assert!(
-            Quality::Medium.bytes_a_second(Ms40) > Quality::Standard.bytes_a_second(Ms40),
-            "medium is a step again"
+        assert_eq!(
+            Quality::Medium.bytes_a_second(Ms40),
+            Quality::Standard.bytes_a_second(Ms40)
+        );
+        assert_eq!(
+            ladder(QualityChoice::Uhq, auto),
+            [(Quality::Uhq, Ms10), (Quality::Uhq, Ms20)]
         );
         // A quality kept to: only its packets step, through the
         // lengths it has.

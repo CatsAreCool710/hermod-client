@@ -1278,7 +1278,7 @@ the buttons, each for the level named and those above it:
   at the top of Channel settings says what it is now.
 - **Voice quality...** (Admins): the lowest and highest voice quality
   members may send in this channel, or no limit. Their apps follow it.
-  Where the server's Owners set a highest voice quality below high, only
+  Where the server's Owners set a highest voice quality below UHQ, only
   the qualities up to it are offered, and the first choice reads **Any
   quality the server allows: each member's own choice**. A channel has
   no limit to start with.
@@ -1980,7 +1980,7 @@ says otherwise.
   15 seconds, 30 seconds, 1 minute (to start with), 1 minute 30 seconds,
   2 minutes, 3 minutes, 5 minutes or 10 minutes.
 - **Highest voice quality (channels and people choose within it)**
-  (`voice-quality`): from minimal to high; high to start with. See [voice
+  (`voice-quality`): from Minimal to UHQ. High to start with. See [voice
   quality](settings.md#voice-quality-and-weak-connections).
 - **Shortest voice packets (people choose this or longer)**
   (`voice-packets`): 10, 20 or 40 ms; 10 ms to start with. See [voice
@@ -2242,10 +2242,17 @@ only durations, page numbers and counts.
   the turn open for the remainder of this interval. Press the same key
   again in the same conversation before the interval ends to lock that
   turn. Press once more to stop. Holding past the interval and letting
-  go stops at once. This also applies to the global talk key.
+  go stops at once unless you set a release delay.
+- **Push-to-talk release delay in milliseconds** keeps the microphone
+  live after you let go. Off by default. Try 150 if you cut off the last
+  word. The same keys and range apply as for lock time. Both settings
+  work with the global talk key too. The timers overlap. Pressing again
+  during the delay continues the same turn, or locks it if the second
+  press is within the lock time. Releasing before the grant cancels at once.
+
   Start speaking at the talk-permit tone. Hermod uses the microphone's
-  capture time to keep what you say from the grant up to release, even
-  when the final sound reaches the app a little later. On Linux, OpenAL
+  capture time to keep what you say from the grant until capture stops,
+  even when the final sound reaches the app a little later. On Linux, OpenAL
   estimates that time from how much sound is waiting. Echo uses the
   same microphone path as any other turn.
 - **Global push-to-talk key...**: none to start with. A line of text
@@ -2297,12 +2304,12 @@ only durations, page numbers and counts.
   with.
 - **Voice quality I send**: **Auto: standard, lowered automatically on a
   poor connection** (to start with), or **Minimal**, **Ultra low**,
-  **Very low**, **Low**, **Medium**, **Standard** or **High**, each with
+  **Very low**, **Low**, **Medium**, **Standard**, **High** or **UHQ**, each with
   about how much data it uses.
 - **Voice packets**: **Automatic: 10 ms, or longer on a poor connection**
   (to start with), **10 ms: least delay**, **20 ms: less data, about 44
   kbit/s less**, or **40 ms: least data, about 67 kbit/s less at standard
-  quality. High quality goes in 20 ms**.
+  quality. High and UHQ go in 20 ms**.
 
 [Audio on this computer](settings.md#audio-on-this-computer) and [voice
 quality](settings.md#voice-quality-and-weak-connections) explain each of

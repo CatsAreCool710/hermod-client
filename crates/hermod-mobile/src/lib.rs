@@ -884,7 +884,9 @@ pub enum TalkAction {
     Stop,
     /// A double tap: the turn stays on after the button is let go.
     Lock,
-    /// A quick tap let go: keep talking a moment, then call
+    /// Cancel the pending stop without requesting a new turn.
+    Resume,
+    /// Keep talking a moment, then call
     /// [`TalkKey::wait_over`] (after [`TalkKey::wait_ms`]), in case a second
     /// tap locks the turn.
     Wait,
@@ -912,6 +914,7 @@ impl From<hermod_core::talk_latch::Do> for TalkAction {
             Do::Start => TalkAction::Start,
             Do::Stop => TalkAction::Stop,
             Do::Lock => TalkAction::Lock,
+            Do::Resume => TalkAction::Resume,
             Do::Wait => TalkAction::Wait,
             Do::Nothing => TalkAction::Nothing,
         }
@@ -933,18 +936,19 @@ impl TalkKey {
     }
 
     /// The button came up.
-    pub fn up(&self, toggle: bool, live: bool, lock_ms: u16) -> TalkAction {
+    pub fn up(&self, toggle: bool, live: bool, lock_ms: u16, release_ms: u16) -> TalkAction {
         self.latch()
             .up(
                 talk_mode(toggle),
                 live,
                 std::time::Instant::now(),
-                hermod_core::talk_latch::lock_interval(lock_ms),
+                hermod_core::talk_latch::key_interval(lock_ms),
+                hermod_core::talk_latch::key_interval(release_ms),
             )
             .into()
     }
 
-    /// Time still open for a second press, rounded up for the phone timer.
+    /// Time until capture should stop, rounded up for the phone timer.
     pub fn wait_ms(&self) -> u64 {
         self.latch()
             .wait_left(std::time::Instant::now())
@@ -1529,7 +1533,17 @@ mod tests {
     fn releasing_the_button_before_the_grant_stops_the_request() {
         let key = TalkKey::new();
         assert_eq!(key.down(false, false), TalkAction::Start);
-        assert_eq!(key.up(false, false, 200), TalkAction::Stop);
+        assert_eq!(key.up(false, false, 200, 0), TalkAction::Stop);
+        assert_eq!(key.wait_over(), TalkAction::Nothing);
+    }
+
+    #[test]
+    fn holding_again_cancels_the_delayed_stop_without_a_lock() {
+        let key = TalkKey::new();
+        assert_eq!(key.down(false, false), TalkAction::Start);
+        assert_eq!(key.up(false, true, 0, 1000), TalkAction::Wait);
+        assert_eq!(key.down(false, true), TalkAction::Resume);
+        assert!(!key.locked());
         assert_eq!(key.wait_over(), TalkAction::Nothing);
     }
 
@@ -1537,10 +1551,10 @@ mod tests {
     fn the_talk_button_holds_and_locks() {
         let key = TalkKey::new();
         assert_eq!(key.down(false, false), TalkAction::Start);
-        assert_eq!(key.up(false, true, 200), TalkAction::Wait);
+        assert_eq!(key.up(false, true, 200, 0), TalkAction::Wait);
         assert_eq!(key.down(false, true), TalkAction::Lock);
         assert!(key.locked());
-        assert_eq!(key.up(false, true, 200), TalkAction::Nothing);
+        assert_eq!(key.up(false, true, 200, 0), TalkAction::Nothing);
         assert_eq!(key.down(false, true), TalkAction::Stop);
         assert_eq!(key.down(true, false), TalkAction::Start);
         assert_eq!(key.down(true, true), TalkAction::Stop);
@@ -1553,11 +1567,11 @@ mod tests {
         assert_eq!(key.down(false, false), TalkAction::Start);
         assert_eq!(key.lock_turn(false), TalkAction::Nothing);
         assert!(!key.locked());
-        assert_eq!(key.up(false, true, 0), TalkAction::Stop);
+        assert_eq!(key.up(false, true, 0, 0), TalkAction::Stop);
         assert_eq!(key.down(false, false), TalkAction::Start);
         assert_eq!(key.lock_turn(true), TalkAction::Lock);
         assert_eq!(key.lock_turn(true), TalkAction::Nothing);
-        assert_eq!(key.up(false, true, 0), TalkAction::Nothing);
+        assert_eq!(key.up(false, true, 0, 0), TalkAction::Nothing);
         assert_eq!(key.down(false, true), TalkAction::Stop);
         assert!(!key.locked());
     }

@@ -110,7 +110,7 @@ pub fn from_saved(code: i64) -> i32 {
 
 pub use hermod_core::talk_latch::{Do, Latch, Mode};
 
-pub const MAX_LOCK_MS: i32 = hermod_core::talk_latch::MAX_LOCK_MS as i32;
+pub const MAX_KEY_MS: i32 = hermod_core::talk_latch::MAX_KEY_MS as i32;
 
 #[cfg(test)]
 mod tests {

@@ -176,6 +176,12 @@ pub const SETTINGS: &[Setting] = &[
         account: false,
     },
     Setting {
+        name: "talk-release-ms",
+        about: "Keep sending after releasing a granted hold-to-talk key, in milliseconds. Off at zero. The microphone stays live for this time.",
+        values: "0 to 1000",
+        account: false,
+    },
+    Setting {
         name: "talk-lock-ms",
         about: "Time between two presses to keep a granted turn on, in milliseconds. Zero turns double-tap locking off.",
         values: "0 to 1000",
@@ -237,13 +243,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: "quality",
-        about: "How clearly your voice is sent, and so how much data it takes: minimal is about 6 kbit/s, robotic and a quarter of a second later, ultra low 11 and robotic, very low 31, low 39, medium 54, standard 113, high 137. Standard is 68 and high 92 in 20 ms packets, and standard 46 in 40 ms packets (voice-packets). Below standard, each packet carries the one before it too, so a lost packet is heard whole. Auto is standard, lowered automatically on a poor connection.",
-        values: "auto, minimal, ultra-low, very-low, low, medium, standard or high",
+        about: "How clearly your voice is sent, and so how much data it takes: minimal is about 6 kbit/s, robotic and a quarter of a second later, ultra low 11 and robotic, very low 31, low 39, medium 58, standard 125, high 141, UHQ 161. In 20 ms packets Standard is 80, High 96 and UHQ 116. Standard is 58 in 40 ms packets (voice-packets). Below standard, each packet carries the one before it too, so a lost packet is heard whole. Auto is standard, lowered automatically on a poor connection.",
+        values: "auto, minimal, ultra-low, very-low, low, medium, standard, high or uhq",
         account: false,
     },
     Setting {
         name: "voice-packets",
-        about: "How much of your voice goes in each packet at standard and high quality, in ms. 10 is heard soonest. 20 is heard 10 ms later and takes about 44 kbit/s less, for you and for each person listening. 40 is heard 30 ms later and takes about 67 kbit/s less at standard quality; high quality goes in 20 ms packets then. Auto sends 10 ms packets while your connection does well and longer ones while it loses packets, is uneven or is slow, also in the middle of a talk. A server may allow none shorter than 20 or 40.",
+        about: "How much of your voice goes in each packet at Standard, High and UHQ, in ms. 10 is heard soonest. 20 is heard 10 ms later and takes about 44 kbit/s less, for you and for each person listening. 40 is heard 30 ms later and takes about 67 kbit/s less at standard quality. High and UHQ go in 20 ms packets then. Auto sends 10 ms packets while your connection does well and longer ones while it loses packets, is uneven or is slow, also in the middle of a talk. A server may allow none shorter than 20 or 40.",
         values: "auto, 10, 20 or 40",
         account: false,
     },
@@ -499,6 +505,7 @@ impl Values {
                 crate::audio_settings::get().vox_sensitivity.name().into()
             }
             "talk-lock-ms" => crate::audio_settings::get().talk_lock_ms.to_string(),
+            "talk-release-ms" => crate::audio_settings::get().talk_release_ms.to_string(),
             "voice-activity-silence" => crate::audio_settings::get().vox_hang_ms.to_string(),
             "echo-cancellation" => shown(crate::audio_settings::get().echo_cancellation).into(),
             "auto-gain" => shown(crate::audio_settings::get().auto_gain).into(),
@@ -694,17 +701,23 @@ impl Values {
                     .map_err(|e| e.to_string())?;
                 Change::Local(None)
             }
-            "talk-lock-ms" => {
+            kind @ ("talk-lock-ms" | "talk-release-ms") => {
                 let ms = value
                     .trim()
                     .trim_end_matches("ms")
                     .trim()
                     .parse::<u16>()
                     .ok()
-                    .filter(|ms| *ms <= crate::talk_latch::MAX_LOCK_MS)
+                    .filter(|ms| *ms <= crate::talk_latch::MAX_KEY_MS)
                     .ok_or_else(bad)?;
-                crate::audio_settings::update(|s| s.talk_lock_ms = ms)
-                    .map_err(|e| e.to_string())?;
+                crate::audio_settings::update(|s| {
+                    if kind == "talk-lock-ms" {
+                        s.talk_lock_ms = ms;
+                    } else {
+                        s.talk_release_ms = ms;
+                    }
+                })
+                .map_err(|e| e.to_string())?;
                 Change::Local(None)
             }
             "voice-activity-silence" => {
@@ -944,6 +957,16 @@ mod tests {
             Change::Local(None)
         );
         assert_eq!(v.get("talk-lock-ms").unwrap(), "350");
+        assert_eq!(v.get("talk-release-ms").unwrap(), "0");
+        assert!(v.set("talk-release-ms", "1001").is_err());
+        assert!(v.set("talk-release-ms", "-1").is_err());
+        assert_eq!(
+            v.set("talk-release-ms", "150 ms").unwrap(),
+            Change::Local(None)
+        );
+        assert_eq!(v.get("talk-lock-ms").unwrap(), "350");
+        assert_eq!(v.get("talk-release-ms").unwrap(), "150");
+        v.set("talk-release-ms", "0").unwrap();
         v.set("talk-lock-ms", "0").unwrap();
         v.set("mic-volume", "100%").unwrap();
         assert_eq!(v.get("mic-volume").unwrap(), "100");

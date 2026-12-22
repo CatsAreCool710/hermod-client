@@ -214,7 +214,7 @@ as the `channel` commands do. WHAT is one of:
 | `{"Listener":["ADDRESS",true]}` | Makes someone a Listener, who hears and reads but does not talk, write or react; `false` makes them a full member again. |
 | `{"KeepGuest":"ADDRESS"}` | Makes a guest a member whose time does not end. |
 | `{"History":{"text_days":7,"text_count":1000,"voice_hours":24,"voice_count":100}}` | How long the server keeps the channel's history. |
-| `{"Quality":{"lowest":"low","highest":"high"}}` | The voice quality members may send, from `minimal`, `ultra_low`, `very_low`, `low`, `medium`, `standard` and `high`; `null` for any. |
+| `{"Quality":{"lowest":"low","highest":"high"}}` | The voice quality members may send, from `minimal`, `ultra_low`, `very_low`, `low`, `medium`, `standard`, `high` and `uhq`; `null` for any. |
 | `{"Welcome":"TEXT"}` | The welcome message; `""` for none. |
 | `{"MemberInvites":true}` | Whether members who are not on the staff may invite people to a private channel. |
 | `{"Reports":true}` | Whether members may send reports to the channel's staff. |
