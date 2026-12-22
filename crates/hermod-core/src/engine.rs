@@ -72,6 +72,7 @@ mod pins;
 pub(crate) mod read_marks;
 mod receipts;
 mod tail;
+mod voice_input;
 pub use ahead::{MOBILE_CAP_MB, VoiceAhead};
 mod reporting;
 mod split;
@@ -87,6 +88,7 @@ pub use reporting::{
     ReportDraftAct, ReportDraftShown, ReportPick, ReportRequest, ReportWho, channel_report_words,
     forward_words, item_line, items_words, listed_for, state_words,
 };
+pub use voice_input::VoiceInput;
 
 /// A new channel, and how it starts: see [`Command::NewChannel`].
 /// Private unless said otherwise.
@@ -1531,9 +1533,10 @@ pub enum Event {
     /// The server's name as its owners set it, if they did: at login and
     /// when it changes.
     ServerName(Option<String>),
-    /// The server's talk time limit, in seconds, at login. A channel
-    /// made here can only set a shorter one.
+    /// The home server's talk time limit in seconds, at login and on changes.
     ServerTalkLimit(u32),
+    /// What Input settings should preview for the selected conversation.
+    VoiceInput(VoiceInput),
     /// The conversation lists, in display order: channels, then contacts
     /// with Echo first; in each, the pinned first, then the rest as
     /// [`Event::Sort`] says.
@@ -3771,6 +3774,9 @@ struct Session<'a, M: Mic, S: Speaker> {
     quality_told: Option<(String, crate::audio::Quality)>,
     /// The same for its shortest voice packets.
     packets_told: Option<(String, crate::audio::PacketLength)>,
+    /// The home server supplies limits even with no open rooms.
+    home_voice: Option<hermod_proto::VoiceLimits>,
+    shown_voice: Option<VoiceInput>,
     /// Half duplex hushed the speakers for our turn.
     hushed: bool,
     /// Our turn began: how it goes out is tallied from now.
@@ -5325,6 +5331,8 @@ async fn session<M: Mic, S: Speaker>(
         loss_told: crate::audio::START_LOSS_PERCENT,
         adapt_for: Default::default(),
         quality_told: None,
+        home_voice: None,
+        shown_voice: None,
         packets_told: None,
         hushed: false,
         link_begin: false,
@@ -6299,6 +6307,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
             });
         }
         self.sort_lists(&mut channels, &mut contacts);
+        self.refresh_voice_input();
         self.emit(Event::Lists { channels, contacts });
         self.emit(Event::Invitations {
             waiting: self.invitations(),
@@ -9549,21 +9558,6 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         vec![request]
     }
 
-    /// The step of the ladder the connection has brought our turns to:
-    /// the quality and the packets for the next turn, before a
-    /// channel's and a server's limits. A choice changed in the
-    /// settings since starts from the top.
-    fn auto_step(&self) -> (crate::audio::Quality, crate::audio::PacketLength) {
-        let settings = crate::audio_settings::get();
-        let steps = crate::adapt::ladder(settings.quality, settings.packet_ms);
-        let level = if self.adapt_for == (settings.quality, settings.packet_ms) {
-            self.adapt.level()
-        } else {
-            0
-        };
-        steps[level.min(steps.len() - 1)]
-    }
-
     /// How a second of our turn went out, or its last part
     /// ([`crate::adapt`]). On a connection that did not keep up, the
     /// choice the settings leave to the app goes a step down: longer
@@ -9579,11 +9573,13 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if self.adapt_for != choice {
             self.adapt = crate::adapt::Adapt::default();
             self.adapt_for = choice;
+            self.refresh_voice_input();
         }
         let steps = crate::adapt::ladder(choice.0, choice.1);
         let Some(moved) = self.adapt.window(window, steps.len()) else {
             return;
         };
+        self.refresh_voice_input();
         let after = self.auto_step();
         tracing::info!(
             ?moved,
@@ -9652,34 +9648,12 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         });
     }
 
-    /// The quality a turn to `to` is sent at: the one chosen, or with
-    /// automatic quality where the connection has brought it, kept within
-    /// a channel's rule, and never above what the server that hosts the
-    /// conversation allows.
     fn turn_quality(&self, to: &Target) -> crate::audio::Quality {
-        let quality = self.auto_step().0;
-        let Some(id) = self.room_of(to) else {
-            return quality;
-        };
-        let quality = match self.channel_rules(&id) {
-            Some(rules) => rules.voice_quality(quality),
-            None => quality,
-        };
-        quality.min(self.most_quality(&id))
+        self.voice_at(to).0
     }
 
-    /// How long the packets of a turn to `to` are: the length chosen,
-    /// or with automatic packets where the connection has brought
-    /// them, and never shorter than the server that hosts the
-    /// conversation allows. (A quality whose own packets are longer
-    /// goes in those.)
     fn turn_packets(&self, to: &Target) -> crate::audio::PacketLength {
-        let least = self
-            .room_of(to)
-            .and_then(|id| self.rooms.get(&id))
-            .map(|r| r.packet_ms)
-            .unwrap_or_default();
-        self.auto_step().1.max(least)
+        self.voice_at(to).1
     }
 
     /// The highest voice quality the server that hosts a room allows.
@@ -9721,6 +9695,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 other.packet_ms = packet_ms;
             }
         }
+        self.refresh_voice_input();
         if was_packets != packet_ms {
             let told = (server.clone(), packet_ms);
             if self.packets_told.as_ref() != Some(&told) {
@@ -10746,6 +10721,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                         self.release();
                     }
                     self.selected = chosen;
+                    self.refresh_voice_input();
                     // The person chose where the key talks: a hold
                     // time on another channel is over.
                     self.scanner.release();
@@ -11634,7 +11610,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                 device_list,
                 motd,
                 history,
-                talk_seconds,
+                voice_limits,
                 keep,
                 now: server_now,
                 server_name,
@@ -11724,7 +11700,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     resumed: self.resumed,
                 });
                 self.emit(Event::ServerName(server_name));
-                self.emit(Event::ServerTalkLimit(talk_seconds));
+                self.home_limits(voice_limits);
                 self.emit(Event::Deafened(self.deafened));
                 self.emit(Event::Vox(crate::audio_settings::get().vox));
                 self.server_history(history);
@@ -11917,6 +11893,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     self.incoming_end(stream, reason);
                 }
             }
+            ServerMessage::VoiceLimits(limits) => self.home_limits(limits),
             ServerMessage::ServerName { name } => {
                 let name = name.map(|n| one_line(&n, MAX_SERVER_TEXT));
                 self.say(match &name {
@@ -12612,6 +12589,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     });
                 }
                 out.extend(self.opened_rules(&id, channel, talk_limit));
+                self.refresh_voice_input();
                 if let Some(r) = self
                     .rooms
                     .get(&id)
@@ -12773,6 +12751,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
                     r.opened = false;
                     r.group.closed_notice = true;
                 }
+                self.refresh_voice_input();
                 out.extend(self.pause_speech(&id));
                 out.extend(self.check_end(&id));
             }

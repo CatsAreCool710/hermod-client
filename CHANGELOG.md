@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Input keeps every voice preference available and shows the quality and packet length for the selected conversation. The readout follows live host limits, channel rules and automatic connection adjustments.
+
 - Make the report draft test wait for the server to store the report and cover quitting both before and after the acknowledgment reaches the app.
 
 - Give the push-to-talk lock time and release delay sliders distinct labels on Windows. Show the current value in milliseconds below each slider, including Off at zero.

@@ -909,21 +909,27 @@ pub(crate) fn settings_dialog_at(app: &Shared, start: usize) {
         }
         event.skip(true);
     });
-    let app = app.clone();
     let audio = Rc::new(AudioEdits::default());
     let pages = audio.clone();
     let settings = app.clone();
+    let owner = app.clone();
+    let previous = app.borrow_mut().voice_preview.take();
     paged.run_lazy(
         start,
-        move |paged, i| build_page(paged, i, &app, &pages),
+        move |paged, i| build_page(paged, i, &owner, &pages),
         move || audio.apply(&settings),
     );
+    let mut app = app.borrow_mut();
+    app.voice_preview = previous;
+    if let Some(preview) = previous {
+        preview.show(app.voice_input);
+    }
 }
 
 fn build_page(paged: &Paged, i: usize, app: &Shared, audio: &AudioEdits) -> Apply {
     match i {
         0 => talking_page(paged, app),
-        1 => input_page(paged, i, audio),
+        1 => input_page(paged, i, app, audio),
         2 => output_page(paged, i, app, audio),
         3 => sounds_page(paged, i, app),
         4 => speech_page(paged, app),
@@ -1509,7 +1515,51 @@ fn volume_choice(paged: &Paged, i: usize, label: &str, now: u16, most: u16) -> (
     (paged.choice(i, label, &names, at), steps)
 }
 
-fn input_page(paged: &Paged, input: usize, audio: &AudioEdits) -> Apply {
+/// The choices are this computer's preferences. This read-only field
+/// follows both pending edits and changes from the conversation's host.
+#[derive(Clone, Copy)]
+pub(super) struct VoicePreview {
+    quality: Choice,
+    packets: Choice,
+    words: TextCtrl,
+    saved: (QualityChoice, PacketsChoice),
+}
+
+impl VoicePreview {
+    fn quality(self) -> QualityChoice {
+        self.quality
+            .get_selection()
+            .and_then(|n| QualityChoice::ALL.get(n as usize).copied())
+            .unwrap_or(self.saved.0)
+    }
+
+    fn packets(self) -> PacketsChoice {
+        self.packets
+            .get_selection()
+            .and_then(|n| PacketsChoice::ALL.get(n as usize).copied())
+            .unwrap_or(self.saved.1)
+    }
+
+    fn show(self, input: Option<engine::VoiceInput>) -> String {
+        let text = match input {
+            Some(limits) => limits.describe(self.quality(), self.packets()),
+            None => "Connect to see the voice settings for this conversation.".to_string(),
+        };
+        self.words.change_value(&text);
+        text
+    }
+}
+
+impl App {
+    pub(super) fn show_voice_input(&mut self, input: Option<engine::VoiceInput>) {
+        self.voice_input = input;
+        if let Some(preview) = self.voice_preview {
+            preview.show(input);
+        }
+    }
+}
+
+fn input_page(paged: &Paged, input: usize, app: &Shared, audio: &AudioEdits) -> Apply {
     let now = hermod_core::audio_settings::get();
     let microphone = device(
         paged,
@@ -1583,7 +1633,7 @@ fn input_page(paged: &Paged, input: usize, audio: &AudioEdits) -> Apply {
     );
     let quality = paged.choice(
         input,
-        "Voice &quality I send",
+        "Preferred voice &quality",
         &QualityChoice::ALL.map(QualityChoice::describe),
         QualityChoice::ALL
             .iter()
@@ -1592,13 +1642,44 @@ fn input_page(paged: &Paged, input: usize, audio: &AudioEdits) -> Apply {
     );
     let packets = paged.choice(
         input,
-        "Voice &packets",
+        "Preferred voice &packets",
         &PacketsChoice::ALL.map(PacketsChoice::describe),
         PacketsChoice::ALL
             .iter()
             .position(|l| *l == now.packet_ms)
             .unwrap_or(0),
     );
+
+    let (panel, sizer) = paged.page(input);
+    let words = crate::labelled(
+        panel,
+        sizer,
+        "Voice in this conversation",
+        |p| {
+            TextCtrl::builder(p)
+                .with_style(TextCtrlStyle::ReadOnly | TextCtrlStyle::MultiLine)
+                .with_size(p.from_dip(Size::new(PAGE_WIDTH, 86)))
+                .build()
+        },
+        0,
+    );
+    crate::editing::ordinary(words);
+    let preview = VoicePreview {
+        quality,
+        packets,
+        words,
+        saved: (now.quality, now.packet_ms),
+    };
+    preview.show(app.borrow().voice_input);
+    app.borrow_mut().voice_preview = Some(preview);
+    for choice in [quality, packets] {
+        let app = app.clone();
+        choice.on_selection_changed(move |_| {
+            let mut app = app.borrow_mut();
+            let text = preview.show(app.voice_input);
+            app.say(&text);
+        });
+    }
 
     audio.track(microphone, |s, v| s.microphone = v);
     audio.track(
@@ -1653,24 +1734,8 @@ fn input_page(paged: &Paged, input: usize, audio: &AudioEdits) -> Apply {
     );
     audio.track(move || echo.get_value(), |s, v| s.echo_cancellation = v);
     audio.track(move || auto_gain.get_value(), |s, v| s.auto_gain = v);
-    audio.track(
-        move || {
-            quality
-                .get_selection()
-                .and_then(|n| QualityChoice::ALL.get(n as usize).copied())
-                .unwrap_or(now.quality)
-        },
-        |s, v| s.quality = v,
-    );
-    audio.track(
-        move || {
-            packets
-                .get_selection()
-                .and_then(|n| PacketsChoice::ALL.get(n as usize).copied())
-                .unwrap_or(now.packet_ms)
-        },
-        |s, v| s.packet_ms = v,
-    );
+    audio.track(move || preview.quality(), |s, v| s.quality = v);
+    audio.track(move || preview.packets(), |s, v| s.packet_ms = v);
 
     Box::new(|| true)
 }

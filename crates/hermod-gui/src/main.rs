@@ -549,9 +549,11 @@ struct App {
     conversations: Section,
     /// The sections turned off on this computer, by index.
     sections_off: [bool; 6],
-    /// The server's talk time limit in seconds, as its welcome said; 0
+    /// The home server's current talk limit in seconds. It is 0
     /// before one did. A new channel offers nothing longer.
     server_talk: u32,
+    voice_input: Option<engine::VoiceInput>,
+    voice_preview: Option<settings::VoicePreview>,
     /// Whether the account is local to its server, whether the server's
     /// admins set that, and the server's domain, as the engine last said.
     local_account: (bool, bool),
@@ -1920,6 +1922,7 @@ impl App {
                 self.show_state();
             }
             Event::Reconnecting => {
+                self.show_voice_input(None);
                 self.role_changed(None);
                 self.reconnecting = true;
                 // Whatever turn was on ended with the connection.
@@ -2107,6 +2110,7 @@ impl App {
                 self.channel_staff_came(channel, staff, summary);
             }
             Event::ServerTalkLimit(seconds) => self.server_talk = seconds,
+            Event::VoiceInput(input) => self.show_voice_input(Some(input)),
             Event::ServerName(name) => {
                 self.server_name = name;
                 if self.logged_in() && !self.reconnecting {
@@ -2507,6 +2511,7 @@ impl App {
         }
         self.requests.clear();
         self.server_talk = 0;
+        self.show_voice_input(None);
         self.local_account = (false, false);
         self.play_missed = false;
         self.read_receipts = false;
@@ -7240,6 +7245,8 @@ fn main() {
             conversations: Section::Contacts,
             sections_off,
             server_talk: 0,
+            voice_input: None,
+            voice_preview: None,
             local_account: (false, false),
             local_domain: String::new(),
             play_missed: false,

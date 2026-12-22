@@ -633,6 +633,15 @@ pub fn audio_settings() -> String {
     serde_json::to_string(&hermod_core::audio_settings::get()).unwrap_or_default()
 }
 
+/// What the selected conversation will send with this device's saved
+/// choices. The event carries only the limits and the automatic step.
+#[uniffi::export]
+pub fn voice_input_words(input: String) -> Option<String> {
+    let limits: engine::VoiceInput = serde_json::from_str(&input).ok()?;
+    let settings = hermod_core::audio_settings::get();
+    Some(limits.describe(settings.quality, settings.packet_ms))
+}
+
 /// Changes some of the audio settings: [`audio_settings`]'s keys given in
 /// `patch`, a JSON object, take its values; the rest stay. Kept for next
 /// time. Returns what went wrong, or `None`.
@@ -1324,6 +1333,19 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_words_use_the_same_limits_as_the_engine() {
+        let input = serde_json::json!({
+            "highest": "high", "shortest": 20,
+            "channel": {"lowest": "high", "highest": "high"},
+            "adapted": null,
+        });
+        let text = voice_input_words(input.to_string()).unwrap();
+        assert!(text.starts_with("Sends at High here in 20 ms packets."));
+        assert!(text.contains("This channel requires High."));
+        assert!(voice_input_words("{}".into()).is_none());
+    }
 
     #[test]
     fn audio_settings_change_only_the_keys_given() {

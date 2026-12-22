@@ -2291,14 +2291,20 @@ only durations, page numbers and counts.
   microphone**: off to start with.
 - **Automatic gain: evens out how loud your voice is sent**: off to start
   with.
-- **Voice quality I send**: **Auto: standard, lowered automatically on a
+- **Preferred voice quality**: **Auto: standard, lowered automatically on a
   poor connection** (to start with), or **Minimal**, **Ultra low**,
   **Very low**, **Low**, **Medium**, **Standard**, **High** or **UHQ**, each with
   about how much data it uses.
-- **Voice packets**: **Automatic: 10 ms, or longer on a poor connection**
+- **Preferred voice packets**: **Automatic: 10 ms, or longer on a poor connection**
   (to start with), **10 ms: least delay**, **20 ms: less data, about 44
   kbit/s less**, or **40 ms: least data, about 67 kbit/s less at standard
   quality. High and UHQ go in 20 ms**.
+- **Voice in this conversation** is a read-only field after both choices.
+  For example, if you prefer UHQ and the selected conversation's host
+  allows High, you still see UHQ selected. The field says "Sends at High
+  here" and gives the packet length. You can tab to it and read it again.
+  When you change either choice, Hermod speaks the new result. Cancel
+  leaves your saved choices alone.
 
 [Audio on this computer](settings.md#audio-on-this-computer) and [voice
 quality](settings.md#voice-quality-and-weak-connections) explain each of

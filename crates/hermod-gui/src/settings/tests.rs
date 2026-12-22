@@ -71,6 +71,30 @@ fn a_selected_disconnected_device_remains_available() {
 }
 
 #[test]
+fn input_keeps_the_full_preferences_separate_from_the_readout() {
+    let page = include_str!("../settings.rs")
+        .split_once("fn input_page(")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    assert!(page.contains("Preferred voice &quality"));
+    assert!(page.contains("&QualityChoice::ALL.map(QualityChoice::describe)"));
+    assert!(page.contains("&PacketsChoice::ALL.map(PacketsChoice::describe)"));
+    assert!(page.contains("Voice in this conversation"));
+    assert!(page.contains("TextCtrlStyle::ReadOnly"));
+
+    let edits = AudioEdits::default();
+    let choice = Rc::new(Cell::new(QualityChoice::High));
+    let control = choice.clone();
+    edits.track(move || control.get(), |s, v| s.quality = v);
+    choice.set(QualityChoice::Uhq);
+    let saved = edits.collect(AudioSettings::default());
+    assert_eq!(saved.quality, QualityChoice::Uhq);
+}
+
+#[test]
 fn two_windows_and_an_unvisited_input_keep_newer_edits() {
     let outer = AudioEdits::default();
     let inner = AudioEdits::default();

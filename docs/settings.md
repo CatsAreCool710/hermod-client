@@ -389,7 +389,7 @@ speakers cannot set it off and it never interrupts whoever is talking.
 ### Voice quality and weak connections
 
 Your voice goes as packets that are all the same size, so their sizes say
-nothing about what you say. **Voice quality I send** (`quality`) is
+nothing about what you say. **Preferred voice quality** (`quality`) is
 **Auto**, to start with (see [what Automatic does](#what-automatic-does)),
 or one of:
 
@@ -442,7 +442,7 @@ Across servers the host can wait up to another 250 milliseconds.
 Listeners can play late packets for up to 60 milliseconds after release.
 A new turn ends that playback wait. An interruption cuts it off at once.
 
-**Voice packets** (`voice-packets`) is how much voice goes in each
+**Preferred voice packets** (`voice-packets`) is how much voice goes in each
 packet. A shorter packet is heard sooner and takes more data:
 
 - **Automatic: 10 ms, or longer on a poor connection** (`auto`), to
@@ -498,7 +498,7 @@ stays off. A change to the quality of the requested turn still cancels it.
 
 ### What Automatic does
 
-Both **Voice quality I send** and **Voice packets** are automatic to
+Both **Preferred voice quality** and **Preferred voice packets** are automatic to
 start with. Your voice then starts at standard quality in 10 ms packets,
 which is heard soonest.
 
@@ -540,16 +540,23 @@ before it.
   standard in 40 ms packets, and is less clear. Choose it yourself
   for a connection that loses packets and has room to spare.
 
-If you choose one quality and leave **Voice packets** automatic, the
+If you choose one quality and leave **Preferred voice packets** automatic, the
 app keeps that quality and changes only the packets: 10, 20 and 40 ms
 at standard, and 10 and 20 ms at High and UHQ. If you choose one packet length
 and leave the quality automatic, the app keeps those packets at
 standard quality and changes only the quality, from standard down to
 minimal. If you choose both, nothing changes by itself.
 
-The choice is how this computer sends: you hear each talker as they
-send. Three choices decide the quality of what you send, and the lowest
-limit wins:
+You keep one quality and packet preference on this computer. All choices
+stay available. Input shows what the next turn would use for the selected
+conversation, including any adjustment for the connection. With no open
+conversation selected, it uses your home server's limits, available as
+soon as you log in. A host changing a limit updates the result without
+changing your preference. High and UHQ still need a microphone recording
+at 44.1 kHz or above.
+
+Three settings determine what you send. You hear other people at the
+quality they send.
 
 1. The server's Owners set the highest voice quality anyone talks at
    on it (**Admin** > **Server settings...** > **Highest voice quality

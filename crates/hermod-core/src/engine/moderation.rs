@@ -861,6 +861,7 @@ impl<M: Mic, S: Speaker> Session<'_, M, S> {
         if takes_none(before.rules.as_ref()) != takes_none(self.channel_rules(id).as_ref()) {
             self.lists_changed();
         }
+        self.refresh_voice_input();
         let quality_now = self.channel_rules(id).and_then(|r| r.quality);
         if let Some(earlier) = &before.rules
             && earlier.quality != quality_now

@@ -2262,7 +2262,7 @@ pub(crate) fn on_event(
         Event::Notify { .. } => {}
         // For phones: the desktop and terminals do not use push.
         // The engine says it when it changes.
-        Event::PushKey(_) | Event::ServerName(_) | Event::ServerTalkLimit(_) => {}
+        Event::PushKey(_) | Event::ServerName(_) | Event::ServerTalkLimit(_) | Event::VoiceInput(_) => {}
         // Only the desktop and phone apps ask for one, to show as a QR code.
         Event::LoginLink { .. } => {}
         // Asked for by the desktop and phone apps' channel settings;

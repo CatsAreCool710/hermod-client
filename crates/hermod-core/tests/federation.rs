@@ -554,6 +554,70 @@ async fn replies_and_reactions_cross_servers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn input_follows_the_selected_host_without_replacing_the_preference() {
+    use hermod_core::audio_settings::{PacketsChoice, QualityChoice};
+    use hermod_core::engine::VoiceInput;
+    use hermod_proto::moderation::{PacketLength, QualityRange, VoiceQuality};
+    use hermod_proto::{AdminRequest, ClientMessage, SettingsChange};
+
+    async fn next_input(client: &mut Client) -> VoiceInput {
+        let Event::VoiceInput(input) = client.wait(|e| matches!(e, Event::VoiceInput(_))).await
+        else {
+            unreachable!()
+        };
+        input
+    }
+
+    let servers = start_federated(&[ORG, NET], |_| String::new()).await;
+    servers[0].run(&["user", "make-admin", "Sam"], "");
+    let mut kim = Client::start(&servers[1], "Kim", PASSWORD);
+    let preferred = |input: VoiceInput| input.describe(QualityChoice::Uhq, PacketsChoice::Auto);
+    let home = preferred(next_input(&mut kim).await);
+    assert!(home.starts_with("Sends at High here in 10 ms packets."));
+    kim.wait_logged_in().await;
+
+    // Even without any rooms, an ordinary member learns of live changes.
+    let root = Client::logged_in(&servers[1], "Rae").await;
+    root.send(Command::Send(ClientMessage::Admin(
+        AdminRequest::SetSettings {
+            change: SettingsChange {
+                voice_quality: Some(VoiceQuality::Uhq),
+                voice_packet_ms: Some(PacketLength::Ms20),
+                ..Default::default()
+            },
+        },
+    )));
+    let updated = preferred(next_input(&mut kim).await);
+    assert!(updated.starts_with("Sends at UHQ here in 20 ms packets."));
+
+    let mut sam = Client::logged_in(&servers[0], "Sam").await;
+    sam.send(Command::CreateChannel("#Lobby".into()));
+    sam.wait(|e| *e == Event::Secured(Target::Channel("Lobby".into())))
+        .await;
+    let there = Target::Channel(chan("Lobby", ORG));
+    kim.send(Command::AddChannel(chan("Lobby", ORG)));
+    kim.wait(|e| *e == Event::Secured(there.clone())).await;
+    kim.send(Command::Select(Some(there)));
+    assert_eq!(preferred(next_input(&mut kim).await), home);
+
+    sam.send(Command::Moderate {
+        channel: "Lobby".into(),
+        what: Moderate::Quality(Some(QualityRange {
+            lowest: VoiceQuality::Medium,
+            highest: VoiceQuality::Standard,
+        })),
+    });
+    let channel = next_input(&mut kim).await;
+    assert!(preferred(channel).starts_with("Sends at Standard here"));
+    let low = channel.describe(QualityChoice::Low, PacketsChoice::Auto);
+    assert!(low.starts_with("Sends at Medium here in 40 ms packets."));
+    assert!(low.contains("requires at least Medium"));
+
+    kim.send(Command::Select(None));
+    assert_eq!(preferred(next_input(&mut kim).await), updated);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_channel_on_another_server() {
     let servers = start_federated(&[ORG, NET], |_| String::new()).await;
     servers[0].run(&["user", "make-admin", "Sam"], "");

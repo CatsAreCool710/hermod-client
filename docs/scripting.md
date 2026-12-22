@@ -359,6 +359,8 @@ as `{"Say":"..."}`.
 | `Sort` | How the lists are ordered: `account`, and `here` for this computer's own order, or `null`; `unread_first` when Unread first counts here. |
 | `Talking` | Whether you are talking: `on`, `to` and `scripted`. |
 | `TalkTargets` | Where talking goes: `mode`, `selected`, `last_heard`, and `held`, the channel the push-to-talk key talks to for now while you scan or talk back. |
+| `VoiceInput` | Limits for the selected conversation or the home server. `highest` is a quality, `shortest` is a packet length in milliseconds, `channel` is the optional quality range, and `adapted` records the quality choice, optional fixed packet length and automatic step when below the first step. |
+| `ServerTalkLimit` | The home server's talk limit in seconds, at login and when it changes. |
 | `Listening` | How your account listens to its channels: `mode`, `scan`, `priority`, `hold`, `talk_back` and `announce`. |
 | `Secured` | A conversation's encryption is set up on this computer: TARGET. |
 | `Item` | A history item came or changed: `conversation`, `item` and `live` (it arrived now, rather than coming with the history). |
