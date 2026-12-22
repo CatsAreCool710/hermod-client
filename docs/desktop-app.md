@@ -2225,6 +2225,8 @@ only durations, page numbers and counts.
 - **Push-to-talk lock time in milliseconds** sets the time between the
   two key presses, from 0 (off, the default) to 1,000. Arrow keys
   change it by 10 milliseconds and Page Up and Page Down by 100.
+  Both timing sliders show their current value below the control.
+  Zero reads **Off (0 milliseconds)**.
   In hold mode, once you have permission to talk, a quick release keeps
   the turn open for the remainder of this interval. Press the same key
   again in the same conversation before the interval ends to lock that

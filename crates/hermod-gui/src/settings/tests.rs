@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn talk_timing_shows_off_and_the_exact_number_of_milliseconds() {
+    assert_eq!(timing_value(0), "Off (0 milliseconds)");
+    assert_eq!(timing_value(1), "1 millisecond");
+    assert_eq!(timing_value(150), "150 milliseconds");
+    assert_eq!(
+        timing_value(crate::talk_key::MAX_KEY_MS),
+        "1000 milliseconds"
+    );
+}
+
+#[test]
+fn talk_sliders_keep_their_names_next_to_the_native_controls() {
+    // wxMSW inserts numeric STATIC windows before the trackbar for
+    // each built-in label style. Windows takes the last as its name.
+    let page = include_str!("../settings.rs")
+        .split_once("fn talking_page(")
+        .unwrap()
+        .1
+        .split_once("let enable =")
+        .unwrap()
+        .0;
+    assert!(page.contains("crate::labelled("));
+    assert!(page.contains("Push-to-talk &lock time in milliseconds"));
+    assert!(page.contains("Push-to-talk &release delay in milliseconds"));
+    for style in ["Labels", "ValueLabel", "MinMaxLabels"] {
+        assert!(!page.contains(&format!("SliderStyle::{style}")), "{style}");
+    }
+    assert!(page.contains("slider.set_name("));
+    assert!(page.contains("slider.on_slider("));
+}
+
+#[test]
 fn opening_talking_does_not_run_another_pages_providers() {
     // Guard the wx entry point as well as exercising the headless
     // model. These calls can wait on a driver, the OS, or a filesystem.

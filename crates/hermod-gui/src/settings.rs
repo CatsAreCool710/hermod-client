@@ -937,6 +937,14 @@ fn build_page(paged: &Paged, i: usize, app: &Shared, audio: &AudioEdits) -> Appl
     }
 }
 
+fn timing_value(ms: i32) -> String {
+    match ms {
+        0 => "Off (0 milliseconds)".into(),
+        1 => "1 millisecond".into(),
+        _ => format!("{ms} milliseconds"),
+    }
+}
+
 fn talking_page(paged: &Paged, app: &Shared) -> Apply {
     let (talk_mode, lock_ms, release_ms, global, say_listeners, say_servers) = {
         let a = app.borrow();
@@ -969,7 +977,6 @@ fn talking_page(paged: &Paged, app: &Shared) -> Apply {
             label,
             |p| {
                 Slider::builder(p)
-                    .with_style(SliderStyle::Default | SliderStyle::Labels)
                     .with_min_value(0)
                     .with_max_value(crate::talk_key::MAX_KEY_MS)
                     .with_value(value)
@@ -977,7 +984,13 @@ fn talking_page(paged: &Paged, app: &Shared) -> Apply {
             },
             0,
         );
-        // Keep the native value in milliseconds for screen readers.
+        // On Windows wx's numeric labels sit between the descriptive
+        // label and the trackbar, so the reader gets e.g. "0" as its
+        // name. Put the readout after the native millisecond slider.
+        slider.set_name(&label.replace('&', ""));
+        let readout = paged.text(0, &timing_value(value));
+        let update = move || readout.set_label(&timing_value(slider.value()));
+        slider.on_slider(move |_| update());
         slider.on_key_down(move |event| {
             if let WindowEventData::Keyboard(key) = &event
                 && !key.control_down()
@@ -993,6 +1006,8 @@ fn talking_page(paged: &Paged, app: &Shared) -> Apply {
                 };
                 if step != 0 {
                     slider.set_value((slider.value() + step).clamp(0, crate::talk_key::MAX_KEY_MS));
+                    // A programmatic change sends no slider event.
+                    update();
                     return;
                 }
             }
@@ -1004,12 +1019,12 @@ fn talking_page(paged: &Paged, app: &Shared) -> Apply {
         "Push-to-talk &lock time in milliseconds (0 turns off locking)",
         lock_ms,
     );
-    paged.text(0, "Locking is off by default. With a lock time set, press the same key twice within that time to lock a live turn. Press once more to stop.");
+    paged.text(0, "Locking is off by default. Set up to 1,000 milliseconds. With a lock time set, press the same key twice within that time to lock a live turn. Press once more to stop.");
     let release = timing(
         "Push-to-talk &release delay in milliseconds (0 stops immediately)",
         release_ms,
     );
-    paged.text(0, "Off by default. Your microphone keeps sending for this long after you let go. Try 150 if the ends of words are missing. The lock time and release delay overlap.");
+    paged.text(0, "Off by default. Your microphone keeps sending for this long after you let go, up to 1,000 milliseconds. Try 150 if the ends of words are missing. The lock time and release delay overlap.");
     let enable = move || {
         let held = mode.get_selection() == Some(0);
         lock.enable(held);
