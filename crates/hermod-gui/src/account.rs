@@ -698,7 +698,8 @@ impl App {
         self.config.write_bool("remember", remember);
         self.config.flush(false);
         self.w.username.set_value(&signup.address);
-        self.w.server.set_value(&form.server);
+        self.form_server = form.server.clone();
+        self.w.server.change_value(&signup.address);
         self.tokens = links::Tokens::default();
         self.link_login = false;
         let secret = Secret::Signup {
@@ -722,6 +723,13 @@ impl App {
 // ---------------------------------------------------------------------
 // Logging in through the browser.
 
+type Approved = anyhow::Result<(String, Hidden)>;
+
+fn approved(websocket: &str, token: anyhow::Result<Hidden>) -> Approved {
+    let token = token?;
+    Ok((oauth::approved_address(websocket, &token)?, token))
+}
+
 /// What a browser login waits on: one at a time, on the UI thread.
 struct Waiting {
     /// Which try it is, so a late answer to one given up is dropped.
@@ -733,48 +741,77 @@ struct Waiting {
 thread_local! {
     static BROWSER_TRY: Cell<u64> = const { Cell::new(0) };
     static WAITING: RefCell<Option<Waiting>> = const { RefCell::new(None) };
-    static BROWSER_RESULT: RefCell<Option<(u64, anyhow::Result<Hidden>)>> =
+    static BROWSER_RESULT: RefCell<Option<(u64, Approved)>> =
         const { RefCell::new(None) };
 }
 
-/// The login page's Log in with your browser: asks which way (the browser
-/// on this computer, or a code to approve on another device), finds the
-/// server, and waits for the login to be approved.
-pub(crate) fn browser_login(app: &Shared) {
-    let (server, address, frame) = {
-        let a = app.borrow();
-        (
-            a.w.server.get_value().trim().to_string(),
-            a.w.username.get_value().trim().to_string(),
-            a.w.frame,
-        )
-    };
-    {
+/// No app password fields until discovery explicitly says there are no pages.
+pub(crate) fn browser_login(app: &Shared, create: bool, other_device: bool) {
+    let input = {
         let mut a = app.borrow_mut();
-        if a.browser_busy {
-            a.answer("Already logging in through the browser.", false);
+        if a.browser_busy || a.engine.is_some() {
             return;
         }
-        if !hermod_core::commands::is_address(address.trim()) {
-            a.w.username.set_focus();
-            a.status_line("Type your full address first, such as name@example.org, then choose Log in with your browser.");
+        let input = a.w.server.get_value().trim().to_string();
+        if input.is_empty() {
+            a.status_line("Enter a server, like example.org, or your full address.");
+            a.w.server.set_focus();
             return;
         }
-    }
-    let Some(other_device) = choose_browser_way(&frame, &address) else {
-        return;
-    };
-    {
-        let mut a = app.borrow_mut();
         a.browser_busy = true;
-        a.status_line(&format!("Finding the server for {address}..."));
-    }
+        a.w.server.enable(false);
+        a.status_line("Finding the server's login page...");
+        input
+    };
     let try_no = BROWSER_TRY.with(|t| {
         t.set(t.get() + 1);
         t.get()
     });
     let cancel = Arc::new(AtomicBool::new(false));
     std::thread::spawn(move || {
+        let found = match oauth::app_server(&input) {
+            Ok(found) => found,
+            Err(e) => {
+                soon(move |app| browser_failed(app, &e));
+                return;
+            }
+        };
+        let address = found.address;
+        let server = found.websocket;
+        if !found.web_login {
+            soon(move |app| {
+                {
+                    let mut a = app.borrow_mut();
+                    a.browser_busy = false;
+                    a.w.server.enable(true);
+                    if a.engine.is_some() {
+                        return;
+                    }
+                    a.form_server = server.clone();
+                    a.w.username.change_value(&address);
+                    a.w.native_fields.show(true);
+                    a.w.login_page.layout();
+                    a.status_line("This server has no web pages. Use the form here.");
+                    if address.is_empty() {
+                        a.w.username.set_focus();
+                    } else {
+                        a.w.password.set_focus();
+                    }
+                }
+                if create {
+                    signup_dialog(
+                        app,
+                        SignupForm {
+                            server,
+                            address,
+                            ..Default::default()
+                        },
+                        None,
+                    );
+                }
+            });
+            return;
+        }
         let name = links::device_label();
         if other_device {
             match DeviceLogin::start(&server, &address, &name) {
@@ -787,16 +824,14 @@ pub(crate) fn browser_login(app: &Shared) {
                     };
                     let websocket = login.websocket.clone();
                     let waiting = cancel.clone();
-                    soon(move |app| {
-                        browser_waiting(app, try_no, address, websocket, shown, waiting)
-                    });
-                    let token = login.finish(&cancel);
+                    soon(move |app| browser_waiting(app, try_no, websocket, shown, waiting));
+                    let token = approved(&server, login.finish(&cancel));
                     soon(move |app| browser_answered(app, try_no, token));
                 }
                 Err(e) => soon(move |app| browser_failed(app, &e)),
             }
         } else {
-            match BrowserLogin::start(&server, &address, &name) {
+            match BrowserLogin::desktop(&server, &address, &name, create) {
                 Ok(login) => {
                     let opened = webbrowser::open(&login.url).is_ok();
                     let shown = Shown::Page {
@@ -805,46 +840,14 @@ pub(crate) fn browser_login(app: &Shared) {
                     };
                     let websocket = login.websocket.clone();
                     let waiting = cancel.clone();
-                    soon(move |app| {
-                        browser_waiting(app, try_no, address, websocket, shown, waiting)
-                    });
-                    let token = login.finish(&cancel, oauth::BROWSER_WAIT);
+                    soon(move |app| browser_waiting(app, try_no, websocket, shown, waiting));
+                    let token = approved(&server, login.finish(&cancel, oauth::BROWSER_WAIT));
                     soon(move |app| browser_answered(app, try_no, token));
                 }
                 Err(e) => soon(move |app| browser_failed(app, &e)),
             }
         }
     });
-}
-
-/// Asks how to log in through the browser: Some(false) in the browser on
-/// this computer, Some(true) with a code approved on another device.
-fn choose_browser_way(frame: &Frame, address: &str) -> Option<bool> {
-    let dialog = Dialog::builder(frame, "Log in with your browser").build();
-    let sizer = BoxSizer::builder(Orientation::Vertical).build();
-    text(
-        &dialog,
-        &sizer,
-        &format!(
-            "Log in as {address} on the server's web page, with your password or a passkey. The browser on this computer then returns you to Hermod. Or Hermod shows a short code, to approve on another device, such as your phone."
-        ),
-    );
-    let row = button_row(&dialog, &sizer);
-    let here = button(&dialog, &row, "In the &browser on this computer");
-    here.set_default();
-    let other = button(&dialog, &row, "Show a &code to approve on another device");
-    cancel_button(&dialog, &row, "Cancel");
-    finish(&dialog, sizer);
-    here.on_click(move |_| dialog.end_modal(ID_YES));
-    other.on_click(move |_| dialog.end_modal(ID_NO));
-    here.set_focus();
-    let answer = dialog.show_modal();
-    dialog.destroy();
-    match answer {
-        a if a == ID_YES => Some(false),
-        a if a == ID_NO => Some(true),
-        _ => None,
-    }
 }
 
 /// What the waiting dialog shows.
@@ -863,6 +866,8 @@ enum Shown {
 fn browser_failed(app: &Shared, e: &anyhow::Error) {
     let mut a = app.borrow_mut();
     a.browser_busy = false;
+    a.w.server.enable(true);
+    a.w.server.set_focus();
     a.status_line(&browser_problem(&format!("{e:#}")));
 }
 
@@ -871,7 +876,6 @@ fn browser_failed(app: &Shared, e: &anyhow::Error) {
 fn browser_waiting(
     app: &Shared,
     try_no: u64,
-    address: String,
     websocket: String,
     shown: Shown,
     cancel: Arc<AtomicBool>,
@@ -880,26 +884,33 @@ fn browser_waiting(
         return;
     }
     app.borrow_mut().set_login_status("");
+    app.borrow().w.server.enable(true);
     let frame = app.borrow().w.frame;
     let dialog = Dialog::builder(&frame, "Log in with your browser").build();
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
     match &shown {
         Shown::Page { url, opened } => {
             let first = if *opened {
-                "Your browser now shows the server's login page."
+                "The server page opened in your browser."
             } else {
-                "The browser did not open. Copy the login page's address below into a browser on this computer."
+                "The browser did not open. Choose Open the page again."
             };
             text(
                 &dialog,
                 &sizer,
                 &format!(
-                    "{first} Log in there as {address} and allow Hermod. The browser then returns you here, and Hermod logs in automatically."
+                    "{first} Complete the steps there and allow Hermod. The browser then returns you here, and Hermod logs in automatically."
                 ),
             );
-            let (page, copy) = copy_field(&dialog, &sizer, "Login page &address", "&Copy address");
-            page.change_value(url);
-            copy_on_click(app, page, copy, "login page's address");
+            let row = button_row(&dialog, &sizer);
+            let open = button(&dialog, &row, "&Open the page again");
+            let app = app.clone();
+            let url = url.clone();
+            open.on_click(move |_| {
+                if webbrowser::open(&url).is_err() {
+                    tell(&app, "The browser did not open.", false);
+                }
+            });
         }
         Shown::Code {
             url,
@@ -911,7 +922,7 @@ fn browser_waiting(
                 &dialog,
                 &sizer,
                 &format!(
-                    "On any device, such as your phone, open the address below. Log in there as {address}, with your password or a passkey, and type the code. Hermod logs in automatically once it is approved. The code works for {minutes} minutes."
+                    "On any device, such as your phone, open the address below. Log in there, with your password or a passkey, and type the code. Hermod logs in automatically once it is approved. The code works for {minutes} minutes."
                 ),
             );
             let (page, copy) = copy_field(&dialog, &sizer, "&Address to open", "Copy a&ddress");
@@ -947,11 +958,11 @@ fn browser_waiting(
     let answered = dialog.show_modal() == ID_OK;
     WAITING.with(|w| w.borrow_mut().take());
     dialog.destroy();
+    crate::show_window(app);
+    app.borrow().w.server.set_focus();
     let result = BROWSER_RESULT.with(|r| r.borrow_mut().take());
     match result {
-        Some((n, token)) if answered && n == try_no => {
-            browser_finished(app, address, websocket, token)
-        }
+        Some((n, token)) if answered && n == try_no => browser_finished(app, websocket, token),
         _ => {
             cancel.store(true, Ordering::Relaxed);
             let mut a = app.borrow_mut();
@@ -963,7 +974,7 @@ fn browser_waiting(
 
 /// The login was approved, turned down or failed: closes the waiting
 /// dialog, which goes on with it.
-fn browser_answered(app: &Shared, try_no: u64, token: anyhow::Result<Hidden>) {
+fn browser_answered(app: &Shared, try_no: u64, token: Approved) {
     let open = WAITING.with(|w| {
         w.borrow()
             .as_ref()
@@ -987,17 +998,12 @@ fn browser_answered(app: &Shared, try_no: u64, token: anyhow::Result<Hidden>) {
     }
 }
 
-fn browser_finished(
-    app: &Shared,
-    address: String,
-    websocket: String,
-    token: anyhow::Result<Hidden>,
-) {
+fn browser_finished(app: &Shared, websocket: String, token: Approved) {
     let (frame, remember) = {
         let mut a = app.borrow_mut();
         a.browser_busy = false;
         if let Err(e) = &token {
-            a.status_line(&format!("{e:#}."));
+            a.status_line(&format!("{}.", e.to_string().trim_end_matches('.')));
             return;
         }
         if a.engine.is_some() {
@@ -1006,7 +1012,7 @@ fn browser_finished(
         }
         (a.w.frame, a.w.remember.is_checked())
     };
-    let Ok(token) = token else {
+    let Ok((address, token)) = token else {
         return;
     };
     // Not asked to stay logged in: asked now, once the browser is done.

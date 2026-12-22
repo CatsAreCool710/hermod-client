@@ -12,8 +12,9 @@ The desktop app's whole window is described in
 
 ## Your address and the server
 
-You log in with your address, such as `kim@example.org`, and your
-password. Type your whole address, with the part after the `@`.
+On desktop and Android, enter a server such as `example.org`. If you enter
+`kim@example.org` instead, Hermod finds the same server and fills in Kim's
+name on the web page. For a password form in the app, use the full address.
 
 The app finds the server from your address. For `kim@example.org`, it
 reads `https://example.org/.well-known/hermod`, which says where the
@@ -21,10 +22,8 @@ server is. The server can be on another host, such as
 `hermod.example.org`. Once it is found, the app says "Found the server
 for example.org at" and the server's address.
 
-Give the server yourself only when it cannot be found from your address,
-such as a test server, or when the server's Admin tells you to. In the
-desktop app, type it in **Server, only if it cannot be found from your
-address**. In the terminal clients, use `--server` (or `-s`). It takes:
+In the terminal clients, use `--server` (or `-s`) to specify a server
+directly when discovery is unavailable. It accepts these forms.
 
 - a host, such as `hermod.example.org`, reached with encryption
   (`wss://`) on the standard port;
@@ -42,7 +41,7 @@ A server's own discovery document that gives a plain `ws://` address for
 anything but this computer or the local network is refused, so your
 password never crosses the internet unencrypted.
 
-Type your whole address even when you give the server. The computer keeps
+For terminal logins type the full address even when you give the server. The computer keeps
 its keys for the account under that address. If the server logs you in as
 anyone else, the app ends the session and says "The server logged you in
 as" the other address, "not as" yours, "The session was ended so nothing
@@ -53,7 +52,13 @@ and over a WebSocket when UDP is blocked. The diagnostic log says which.
 
 ## Passwords
 
-Your password never leaves the app. Logging in, creating an account and
+In the built-in form the password stays in the app. The browser also
+checks it locally, but its script comes from the server. An operator who
+changes that script could collect a password. A password alone cannot open
+messages on a new device. Linking still needs another device or the
+recovery key.
+
+Logging in, creating an account and
 changing your password use OPAQUE, so the server keeps only a record it
 cannot work out your password from, and learns nothing it could log in
 with. A password is 8 to 256 characters. The details are in the
@@ -63,33 +68,12 @@ To change your password, see [login security](keys-and-devices.md#login-security
 
 ## Logging in on the desktop app
 
-When you are not logged in, the window shows the heading **Log in to
-Hermod** and, from top to bottom:
-
-- **Address, like kim@example.org**: your whole address. It keeps the
-  address you last logged in with.
-- **Password**. Enter here logs in.
-- **Server, only if it cannot be found from your address**: empty to start
-  with. See [your address and the server](#your-address-and-the-server).
-- **Stay logged in on this computer**: on to start with. See
-  [staying logged in](#staying-logged-in).
-- **Log in**.
-- **Log in with your browser...**: see
-  [logging in through the browser](#logging-in-through-the-browser).
-- **Create a new account...**: see [creating an account](#creating-an-account).
-- A line of text that says what is happening, such as "Connecting...", or
-  why logging in did not work. It is also spoken.
-
-To log in:
-
-1. Type your address in **Address, like kim@example.org**.
-2. Type your password in **Password**.
-3. Choose **Log in**.
-
-If a box is empty, the app says "Fill in your address and password." If
-the address has no `@`, it says "Type your full address, such as
-name@example.org." Once you are in, it says "Logged in to" the server
-"as" your address, and the window shows your conversations.
+Enter the server in **Server, like example.org**. Choose whether to
+**Stay logged in** and press Enter or choose **Log in**. Hermod announces
+what it is waiting for. On servers with web pages, follow
+[logging in through the browser](#logging-in-through-the-browser).
+If the server advertises no pages, enter the full address and password
+in the app. A discovery error leaves you at the server box.
 
 When the app starts and this computer stays logged in as the address in
 **Address, like kim@example.org**, it logs in by itself. With **Start in
@@ -181,8 +165,12 @@ Whether you can create an account depends on the server. Sign-ups may be
 open to anyone, need an Admin to approve each new account, or be closed,
 in which case you need an invite.
 
-In the desktop app, choose **Create a new account...** in the login
-window. The **Create an account** dialog has:
+On desktop or Android, enter the server and choose **Create an account**.
+Follow the web page through any rules and email checks. Choose **Allow**
+to return to Hermod. If an Admin must approve the account, the app says
+so and returns to the server box. Log in once the request is approved.
+
+For an invite link or a server without web pages, the desktop dialog offers
 
 - **Address you want, like kim@example.org**.
 - **Password**.
@@ -322,38 +310,14 @@ was ignored."
 
 ## Logging in through the browser
 
-You can log in on the server's own web page instead of typing your
-password into the app. Your password, a passkey and a password manager
-all work there, and the app never sees them. This needs the server's web
-pages. A server without them says "This server does not offer logging in
-through the browser. Log in with your password instead."
+Desktop opens the default browser. Android opens a Custom Tab or the
+ordinary browser. Use a password, a passkey or a password manager. Complete
+any two-step check and read the access warning before choosing **Allow**.
+Hermod opens the profile of the account you approved and speaks the address.
 
-In the desktop app:
-
-1. Type your whole address in **Address, like kim@example.org**. Without
-   it, the app says "Type your full address first, such as
-   name@example.org, then choose Log in with your browser."
-2. Choose **Log in with your browser...**. A dialog asks which way:
-   - **In the browser on this computer**: the server's login page opens in
-     your browser. Log in there as your address and allow Hermod. The
-     browser then returns you to the app, which logs in by itself. If the
-     browser did not open, the dialog says so and shows the page's address
-     in **Login page address**, with **Copy address**. The app waits up to
-     15 minutes.
-   - **Show a code to approve on another device**: the dialog shows
-     **Address to open** and **Code to type**, each with a copy button,
-     and **Open in the browser here instead**. Open the address on any
-     device, such as your phone, log in there as your address, and type
-     the code. The app logs in by itself once you approve it. The dialog
-     says how many minutes the code works for.
-   - **Cancel**.
-3. While it waits, the app says "Waiting for the login to be approved."
-   **Cancel** stops waiting, and the app says "Did not log in through the
-   browser."
-
-If **Stay logged in on this computer** was off, the app asks once you are
-approved: "Logged in through the browser. Stay logged in on this
-computer, so Hermod logs in by itself next time?"
+While waiting, choose **Open the page again** or **Cancel**. An answer
+for a canceled request cannot complete a later one. To use a different
+device, choose **Use a code on another device** and follow its instructions.
 
 In the terminal clients, use `hermod-cli --browser login`, or F3 on the
 `hermod-tui` login screen. Both show the address and the code. See

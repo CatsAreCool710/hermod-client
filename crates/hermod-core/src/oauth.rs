@@ -79,7 +79,7 @@ struct Registration {
 impl Registration {
     /// Finds the server (`server` as typed, or else from `address`) and
     /// registers the app as `app_name`.
-    fn new(server: &str, address: &str, app_name: &str) -> anyhow::Result<Self> {
+    fn new(server: &str, address: &str, app_name: &str, redirect: &str) -> anyhow::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -110,7 +110,7 @@ impl Registration {
                 .post(rebase(&meta.app_registration_endpoint, &base))
                 .json(&serde_json::json!({
                     "client_name": app_name,
-                    "redirect_uris": LOOPBACK,
+                    "redirect_uris": redirect,
                     "scopes": SCOPES.join(" "),
                     "token_endpoint_auth_method": "none",
                 }))
@@ -158,7 +158,7 @@ pub struct BrowserLogin {
     client: CodeClient,
     verifier: PkceCodeVerifier,
     state: CsrfToken,
-    listener: tiny_http::Server,
+    route: ReturnRoute,
     registration: Registration,
 }
 
@@ -208,7 +208,13 @@ fn callback(path_and_query: &str, state: &str) -> Callback {
     let Ok(url) = reqwest::Url::parse(&format!("http://127.0.0.1{path_and_query}")) else {
         return Callback::Other;
     };
-    if url.path() != "/callback" {
+    if !path_and_query.starts_with("/callback?")
+        || url.path() != "/callback"
+        || url.fragment().is_some()
+        || ["code", "state", "error"]
+            .iter()
+            .any(|key| url.query_pairs().filter(|(k, _)| k == *key).count() > 1)
+    {
         return Callback::Other;
     }
     let get = |key: &str| {
@@ -221,11 +227,15 @@ fn callback(path_and_query: &str, state: &str) -> Callback {
     if get("state").as_deref() != Some(state) {
         return Callback::Other;
     }
+    if get("error").is_some() && get("code").is_some() {
+        return Callback::Other;
+    }
     if let Some(code) = get("code").filter(|c| !c.is_empty()) {
         return Callback::Code(code);
     }
     let error = get("error").unwrap_or_else(|| "no code".into());
     Callback::Refused(match error.as_str() {
+        "approval_pending" => PENDING.to_string(),
         "access_denied" => "Access was denied on the web page".into(),
         _ => format!(
             "The server could not log the app in ({})",
@@ -237,12 +247,127 @@ fn callback(path_and_query: &str, state: &str) -> Callback {
     })
 }
 
+pub const PENDING: &str = "Your request is waiting for an Admin. Log in after it is approved.";
+pub const ANDROID_CALLBACK: &str = "fail.terrible.dev.hermod:/callback";
+
+/// Only the user name is a hint. The approved identity comes from the server.
+pub struct AppServer {
+    pub websocket: String,
+    pub address: String,
+    pub web_login: bool,
+}
+
+fn server_input(text: &str) -> anyhow::Result<(String, String)> {
+    let input = text.trim();
+    let invalid =
+        || anyhow::anyhow!("Enter a server, like example.org, or your full Hermod address");
+    let (name, domain) = hermod_proto::split_address(input);
+    let (server, address) = match domain {
+        Some(domain) if crate::commands::is_address(input) && !name.contains('@') => {
+            (domain, input)
+        }
+        None => (input, ""),
+        _ => return Err(invalid()),
+    };
+    let host = hermod_proto::validate_domain(server).map_err(|_| invalid())?;
+    Ok((host, address.to_owned()))
+}
+
+pub fn app_server(input: &str) -> anyhow::Result<AppServer> {
+    let (host, address) = server_input(input)?;
+    let base = engine::web_base(&engine::server_url(&host)).context("Invalid server")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let doc = runtime
+        .block_on(engine::discover_on(&base))
+        .context("Could not read the server's login options")?;
+    Ok(AppServer {
+        websocket: doc.websocket,
+        address,
+        web_login: doc.web_login,
+    })
+}
+
+/// Before opening a local profile, use the identity that actually approved
+/// this login, even if a different name was typed or the browser was signed in.
+pub fn approved_address(websocket: &str, token: &Hidden) -> anyhow::Result<String> {
+    #[derive(Deserialize)]
+    struct Identity {
+        address: String,
+    }
+    let base = engine::web_base(websocket).context("Invalid login server")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let identity: Identity = runtime
+        .block_on(async {
+            let http = crate::transport::http_client()
+                .timeout(Duration::from_secs(20))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?;
+            http.get(format!("{base}/api/v1/accounts/verify_credentials"))
+                .bearer_auth(token.expose())
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await
+        })
+        .map_err(|_| anyhow::anyhow!("Could not confirm the account that approved this login"))?;
+    anyhow::ensure!(
+        crate::commands::is_address(&identity.address),
+        "Invalid login address"
+    );
+    Ok(identity.address)
+}
+
+enum ReturnRoute {
+    Desktop(tiny_http::Server),
+    Android(std::sync::mpsc::Receiver<Callback>),
+}
+
+/// The Android activity can deliver a matching answer without access to
+/// the PKCE verifier or a login token. Only one answer is accepted.
+pub struct PhoneCallback {
+    state: CsrfToken,
+    send: std::sync::Mutex<Option<std::sync::mpsc::Sender<Callback>>>,
+}
+impl PhoneCallback {
+    pub fn receive(&self, uri: &str) -> bool {
+        let Some(query) = uri
+            .strip_prefix(ANDROID_CALLBACK)
+            .and_then(|s| s.strip_prefix('?'))
+        else {
+            return false;
+        };
+        let answer = callback(&format!("/callback?{query}"), self.state.secret());
+        if matches!(answer, Callback::Other) {
+            return false;
+        }
+        self.send
+            .lock()
+            .ok()
+            .and_then(|mut s| s.take())
+            .is_some_and(|s| s.send(answer).is_ok())
+    }
+}
+
 impl BrowserLogin {
     /// Finds the server (`server` as typed, or else from `address`),
     /// registers the app as `app_name`, starts listening for the browser
     /// on this computer, and makes the address to open.
     pub fn start(server: &str, address: &str, app_name: &str) -> anyhow::Result<Self> {
-        let registration = Registration::new(server, address, app_name)?;
+        Self::desktop(server, address, app_name, false)
+    }
+
+    pub fn desktop(
+        server: &str,
+        address: &str,
+        app_name: &str,
+        create: bool,
+    ) -> anyhow::Result<Self> {
+        let registration = Registration::new(server, address, app_name, LOOPBACK)?;
         let listener = tiny_http::Server::http("127.0.0.1:0")
             .map_err(|e| anyhow::anyhow!("could not listen for the browser: {e}"))?;
         let port = listener
@@ -250,28 +375,71 @@ impl BrowserLogin {
             .to_ip()
             .context("could not listen for the browser")?
             .port();
+        Self::request(
+            registration,
+            ReturnRoute::Desktop(listener),
+            format!("http://127.0.0.1:{port}/callback"),
+            address,
+            create,
+        )
+    }
+
+    pub fn android(
+        server: &str,
+        address: &str,
+        app_name: &str,
+        create: bool,
+    ) -> anyhow::Result<(Self, PhoneCallback)> {
+        let registration = Registration::new(server, address, app_name, ANDROID_CALLBACK)?;
+        let (send, recv) = std::sync::mpsc::channel();
+        let login = Self::request(
+            registration,
+            ReturnRoute::Android(recv),
+            ANDROID_CALLBACK.into(),
+            address,
+            create,
+        )?;
+        let sender = PhoneCallback {
+            state: login.state.clone(),
+            send: std::sync::Mutex::new(Some(send)),
+        };
+        Ok((login, sender))
+    }
+
+    fn request(
+        registration: Registration,
+        route: ReturnRoute,
+        redirect: String,
+        address: &str,
+        create: bool,
+    ) -> anyhow::Result<Self> {
         let client = BasicClient::new(ClientId::new(registration.client_id.clone()))
             .set_auth_uri(AuthUrl::new(rebase(
                 &registration.meta.authorization_endpoint,
                 &registration.base,
             ))?)
             .set_token_uri(registration.token_url()?)
-            .set_redirect_uri(RedirectUrl::new(format!(
-                "http://127.0.0.1:{port}/callback"
-            ))?);
+            .set_redirect_uri(RedirectUrl::new(redirect)?);
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-        let (url, state) = client
+        let (mut url, state) = client
             .authorize_url(CsrfToken::new_random)
             .add_scopes(SCOPES.iter().map(|s| Scope::new(s.to_string())))
             .set_pkce_challenge(challenge)
             .url();
+        if !address.is_empty() && crate::commands::is_address(address) {
+            url.query_pairs_mut()
+                .append_pair("login_hint", hermod_proto::split_address(address).0);
+        }
+        if create {
+            url.query_pairs_mut().append_pair("prompt", "create");
+        }
         Ok(BrowserLogin {
             url: url.to_string(),
             websocket: registration.websocket.clone(),
             client,
             verifier,
             state,
-            listener,
+            route,
             registration,
         })
     }
@@ -288,8 +456,18 @@ impl BrowserLogin {
             if started.elapsed() >= wait {
                 anyhow::bail!("The browser did not come back in time. Try again");
             }
-            let Some(request) = self
-                .listener
+            let listener = match &self.route {
+                ReturnRoute::Desktop(listener) => listener,
+                ReturnRoute::Android(rx) => match rx.recv_timeout(Duration::from_millis(200)) {
+                    Ok(Callback::Code(code)) => break code,
+                    Ok(Callback::Refused(reason)) => anyhow::bail!(reason),
+                    Ok(Callback::Other) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        continue;
+                    }
+                    Err(_) => anyhow::bail!("Browser login canceled"),
+                },
+            };
+            let Some(request) = listener
                 .recv_timeout(Duration::from_millis(200))
                 .context("listening for the browser")?
             else {
@@ -316,6 +494,7 @@ impl BrowserLogin {
                 }
             }
         };
+        anyhow::ensure!(!cancel.load(Ordering::Relaxed), "Browser login canceled");
         let Registration { runtime, http, .. } = self.registration;
         let send = |request: oauth2::HttpRequest| send(&http, request);
         let token = runtime
@@ -325,7 +504,8 @@ impl BrowserLogin {
                     .set_pkce_verifier(self.verifier)
                     .request_async(&send),
             )
-            .map_err(|e| anyhow::anyhow!("the server did not log the app in: {e}"))?;
+            .map_err(|_| anyhow::anyhow!("The server did not approve this browser login"))?;
+        anyhow::ensure!(!cancel.load(Ordering::Relaxed), "Browser login canceled");
         Ok(Hidden::new(token.access_token().secret().clone()))
     }
 }
@@ -353,7 +533,7 @@ impl DeviceLogin {
     /// Finds the server (`server` as typed, or else from `address`),
     /// registers the app as `app_name`, and gets a code to approve.
     pub fn start(server: &str, address: &str, app_name: &str) -> anyhow::Result<Self> {
-        let registration = Registration::new(server, address, app_name)?;
+        let registration = Registration::new(server, address, app_name, LOOPBACK)?;
         let endpoint = registration
             .meta
             .device_authorization_endpoint
@@ -466,7 +646,10 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::time::Duration;
 
-    use super::{BrowserLogin, Callback, DeviceLogin, callback, rebase};
+    use super::{
+        ANDROID_CALLBACK, BrowserLogin, Callback, DeviceLogin, LOOPBACK, PENDING, app_server,
+        approved_address, callback, rebase, server_input,
+    };
 
     /// What the pretend server's token endpoint does for a device code.
     #[derive(Clone, Copy, PartialEq)]
@@ -481,6 +664,9 @@ mod tests {
     /// computer: enough of RFC 8414, 6749, 7636 and 8628 for the app's
     /// side. Answers until the test ends.
     fn pretend_server(answer: Answer) -> (String, Arc<AtomicU32>) {
+        fake_login(answer, LOOPBACK, true)
+    }
+    fn fake_login(answer: Answer, redirect: &'static str, web: bool) -> (String, Arc<AtomicU32>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let base = format!("http://127.0.0.1:{port}");
@@ -517,7 +703,7 @@ mod tests {
                             "domain": "example.org",
                             "websocket": format!("ws://127.0.0.1:{port}/ws"),
                             "protocol": hermod_proto::PROTOCOL_VERSION,
-                            "web_login": true,
+                            "web_login": web,
                         }),
                         200,
                     ),
@@ -532,8 +718,11 @@ mod tests {
                         200,
                     ),
                     "/api/v1/apps" => {
-                        assert!(body.contains("http://127.0.0.1/callback"), "{body}");
+                        assert!(body.contains(redirect));
                         json(serde_json::json!({ "client_id": "app-1" }), 200)
+                    }
+                    "/api/v1/accounts/verify_credentials" => {
+                        json(serde_json::json!({"address":"sam@example.org"}), 200)
                     }
                     "/oauth/device" => {
                         assert_eq!(get("client_id"), "app-1");
@@ -603,6 +792,78 @@ mod tests {
             let status = response.status().as_u16();
             (status, response.text().await.unwrap())
         })
+    }
+
+    #[test]
+    fn server_first_discovers_forms_and_a_name_is_only_a_hint() {
+        assert_eq!(
+            server_input(" example.org ").unwrap(),
+            ("example.org".into(), String::new())
+        );
+        assert_eq!(
+            server_input("kim@example.org").unwrap(),
+            ("example.org".into(), "kim@example.org".into())
+        );
+        assert!(server_input("kim@sam@example.org").is_err());
+        let (server, _) = fake_login(Answer::Approve, LOOPBACK, false);
+        let input = server.trim_start_matches("ws://").trim_end_matches("/ws");
+        assert!(!app_server(input).unwrap().web_login);
+    }
+
+    #[test]
+    fn phone_callback_is_bound_to_one_request_and_can_be_canceled() {
+        let (server, _) = fake_login(Answer::Approve, ANDROID_CALLBACK, true);
+        let start =
+            || BrowserLogin::android(&server, "kim@example.org", "Hermod test", true).unwrap();
+        let (login, answer) = start();
+        let url = reqwest::Url::parse(&login.url).unwrap();
+        for (key, value) in [
+            ("code_challenge_method", "S256"),
+            ("login_hint", "kim"),
+            ("prompt", "create"),
+            ("redirect_uri", ANDROID_CALLBACK),
+        ] {
+            assert!(url.query_pairs().any(|(k, v)| k == key && v == value));
+        }
+        let reply = format!(
+            "{ANDROID_CALLBACK}?code=the-code&state={}",
+            login.state.secret()
+        );
+        assert!(!answer.receive(&reply.replace("/callback", "/other")));
+        assert!(!answer.receive(&format!("{ANDROID_CALLBACK}?code=the-code&state=other")));
+        assert!(!answer.receive(&format!("{reply}&code=another")));
+        assert!(answer.receive(&reply));
+        assert!(!answer.receive(&reply));
+        let token = login
+            .finish(&AtomicBool::new(false), Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(
+            approved_address(&server, &token).unwrap(),
+            "sam@example.org"
+        );
+        let (login, answer) = start();
+        assert!(answer.receive(&format!(
+            "{ANDROID_CALLBACK}?error=approval_pending&state={}",
+            login.state.secret()
+        )));
+        assert_eq!(
+            login
+                .finish(&AtomicBool::new(false), Duration::from_secs(2))
+                .unwrap_err()
+                .to_string(),
+            PENDING
+        );
+        let (login, answer) = start();
+        let late = format!(
+            "{ANDROID_CALLBACK}?code=the-code&state={}",
+            login.state.secret()
+        );
+        assert!(
+            login
+                .finish(&AtomicBool::new(true), Duration::from_secs(2))
+                .is_err()
+        );
+        assert!(!answer.receive(&late));
     }
 
     #[test]

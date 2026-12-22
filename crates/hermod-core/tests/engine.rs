@@ -723,6 +723,43 @@ async fn quic_first_and_the_websocket_without_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn android_callback_opens_the_approved_profile_and_token_works_once() {
+    use hermod_core::oauth::{BrowserLogin, approved_address};
+    let server = start_server().await;
+    let addr = server.to_string();
+    let (login, receiver) = tokio::task::spawn_blocking(move || {
+        BrowserLogin::android(&addr, "sam@example.org", "Test phone", false)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let back = approve_in_browser(&server, &login.url, "Kim").await;
+    assert!(receiver.receive(&back));
+    assert!(!receiver.receive(&back));
+    let (address, token) = tokio::task::spawn_blocking(move || {
+        let socket = login.websocket.clone();
+        let token = login
+            .finish(&AtomicBool::new(false), Duration::from_secs(10))
+            .unwrap();
+        (approved_address(&socket, &token).unwrap(), token)
+    })
+    .await
+    .unwrap();
+    assert!(address.to_lowercase().starts_with("kim@"));
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Client::start_with(Login {
+        server: server.to_string(),
+        username: address,
+        secret: Secret::Token(token),
+        remember_as: None,
+        key_store: Some(dir.path().join("kim.db")),
+        keep_trying: false,
+    });
+    let connected = c.wait(|e| matches!(e, Event::Connected { .. })).await;
+    assert!(matches!(&connected,Event::Connected{name,..} if name=="Kim"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn logging_in_through_the_web_page() {
     use hermod_core::oauth::BrowserLogin;
     let server = start_server().await;
@@ -735,7 +772,7 @@ async fn logging_in_through_the_web_page() {
     .unwrap();
     assert!(login.url.contains("/oauth/authorize?"), "{}", login.url);
     let back = approve_in_browser(&server, &login.url, "Kim").await;
-    assert!(back.starts_with("http://127.0.0.1:"), "{back}");
+    assert!(back.starts_with("http://127.0.0.1:"));
     let waiting = tokio::task::spawn_blocking(move || {
         login.finish(&AtomicBool::new(false), Duration::from_secs(10))
     });

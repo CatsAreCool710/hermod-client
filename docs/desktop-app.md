@@ -20,32 +20,16 @@ starts none. The installer uses it.
 
 ## The login window
 
-When you are not logged in, the window shows **Log in to Hermod** and
-these controls, in this order, which is also the Tab order:
+Enter a server like `example.org` or a full address in **Server** (Alt+S).
+**Stay logged in** (Alt+R) starts on. **Log in** (Alt+L or Enter) and
+**Create an account** (Alt+C) open the default browser when the server
+offers web pages. The waiting dialog has **Open the page again** and
+**Cancel**. After approval, focus returns to the conversation list.
+**Use a code on another device** (Alt+D) keeps the device-code option.
 
-- **Address, like kim@example.org** (Alt+A): your whole address. The app
-  finds the server from it.
-- **Password** (Alt+P). Enter here logs in.
-- **Server, only if it cannot be found from your address** (Alt+V):
-  usually empty. See [your address and the server](logging-in.md#your-address-and-the-server).
-- **Stay logged in on this computer** (Alt+R): on to start with. The app
-  then logs in by itself the next time it starts.
-- **Log in** (Alt+L): the default button.
-- **Log in with your browser...** (Alt+B): logs in on the server's web
-  page, with your password or a passkey there. It asks how: **In the
-  browser on this computer**, which opens the server's page and comes back
-  by itself, or **Show a code to approve on another device**, which shows
-  a web address and a short code that works for 15 minutes.
-- **Create a new account...** (Alt+W): opens **Create an account**. It
-  asks for the address you want, a password twice, an invite code or link
-  if you have one, and a note for the server's Admins. If something is
-  wrong, such as a name that is taken, a password that is too short or an
-  invite that is used up, the dialog opens again at the box concerned. If
-  the account must wait for an Admin's approval, the app says so.
-  **About this server...** (Alt+V) opens **About this server** for the
-  server in the address typed, or the invite's server: what it says about
-  itself, so you can tell what it is before you sign up. See
-  [Help](#help).
+Only a server without web pages brings up **Address**, **Password** and
+**Forgot password** in the app. Opening an invitation still brings up the
+invitation form.
 
 A line of text under the buttons says what is happening, such as
 "Connecting" or why a login was refused, and the status bar says "Not
@@ -54,7 +38,7 @@ logged in". The app speaks it too.
 If your account has an authenticator app on, the app asks for its 6-digit
 code or a backup code after the password. **Cancel** stops the login.
 
-A Hermod web or app link pasted into the **Address** box is taken out of the box
+A Hermod web or app link pasted into the **Server** or **Address** box is taken out of the box
 at once, never shown, and opened. A login link logs in after asking. An
 invite link opens **Create an account** with the server and code filled
 in. A channel link is saved and joined once you are logged in. Links
@@ -2446,6 +2430,6 @@ do about common problems.
 
 ## Email, rules and pending requests
 
-Enter your Hermod address and choose **Forgot password** on the login page. The app asks separately for your email address. During sign-up, review any server rules, check **I agree to the server's rules** and enter your address if asked. The code field takes focus and accepts paste. Choose **Send again** for a new code.
+Use the password reset on the server page. For a server without web pages, enter your address and choose **Forgot password** in the app. The app asks separately for your email address. During sign-up, review any server rules, check **I agree to the server's rules** and enter your address if asked. The code field takes focus and accepts paste. Choose **Send again** for a new code.
 
 **File > Account > Sign-in and security** starts with **Email**. **Stop it** cancels a waiting web deletion or password reset. For a password reset you can also choose **Approve it now**. Owners can open **Server settings > Email and rules** from the staff menu.
