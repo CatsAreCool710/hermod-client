@@ -985,15 +985,6 @@ async fn nobody_talks_above_the_servers_highest_voice_quality() {
         .await;
 }
 
-/// A listener can be told about the turn before the speaker gets the
-/// grant. A test that needs actual audio must also see the microphone
-/// start, and finish this press before checking another one.
-async fn release_after_grant(talker: &mut Client, to: &Target) {
-    assert_eq!(talker.wait(is_talking).await, talking(true, to));
-    talker.send(Command::TalkStop);
-    assert_eq!(talker.wait(is_talking).await, talking(false, to));
-}
-
 /// Voice at standard quality goes in 10 ms packets unless the person
 /// chose 20 ms ones. A server's Owner may allow only 20 ms: every
 /// device in a conversation there hears, once, and its next talk is in
@@ -3246,7 +3237,7 @@ async fn channel_talk_and_busy() {
     assert_eq!(sam.wait(is_talking).await, talking(false, &general));
     sam.wait_say("Kim is talking").await;
 
-    kim.send(Command::TalkStop);
+    release_after_grant(&mut kim, &general).await;
     sam.wait_say("Kim done").await;
     let heard = sam.played();
     for frame in ["frame 1", "frame 2", "frame 3"] {
@@ -3463,9 +3454,9 @@ async fn channel_audio_is_sealed_end_to_end() {
     )
     .await;
 
-    kim.send(Command::TalkStart(lobby));
+    kim.send(Command::TalkStart(lobby.clone()));
     sam.wait_say("Kim talking in Lobby").await;
-    kim.send(Command::TalkStop);
+    release_after_grant(&mut kim, &lobby).await;
     sam.wait_say("Kim done").await;
     let heard = sam.played();
     for frame in ["frame 1", "frame 2", "frame 3"] {
@@ -3522,9 +3513,10 @@ async fn direct_talk_is_sealed_too() {
     let mut sam = Client::logged_in(&server, "Sam").await;
     befriend(&mut kim, &mut sam).await;
 
-    sam.send(Command::TalkStart(Target::Contact("Kim".into())));
+    let to_kim = Target::Contact("Kim".into());
+    sam.send(Command::TalkStart(to_kim.clone()));
     kim.wait_say("Sam talking to you").await;
-    sam.send(Command::TalkStop);
+    release_after_grant(&mut sam, &to_kim).await;
     kim.wait_say("Sam done").await;
     assert!(
         kim.played().iter().any(|p| p == "frame 3"),
@@ -4133,22 +4125,10 @@ async fn contacts_online_on_connecting_are_counted_not_each_said() {
     kim.wait_say("Sam is offline").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn keys_carry_over_and_logging_out_deletes_them() {
-    let server = start_server_for_public_creation().await;
-    let dir = tempfile::tempdir().unwrap();
-    let store = dir.path().join("kim.db");
-    let kim_login = || Login {
-        server: server.to_string(),
-        username: "Kim".into(),
-        secret: Secret::Password(PASSWORD.into()),
-        remember_as: None,
-        key_store: Some(store.clone()),
-        keep_trying: false,
-    };
-    let mut kim = Client::start_with(kim_login());
-    kim.wait_logged_in().await;
-    let mut sam = Client::logged_in(&server, "Sam").await;
+/// Kim returns on the same device. Sam stayed in the channel.
+async fn return_with_keys(server: &str, return_to: &str, store: &Path) -> (Client, Client, Target) {
+    let mut kim = Client::with_keys(server, "Kim", store).await;
+    let mut sam = Client::logged_in(server, "Sam").await;
     let lobby = share_channel(&mut kim, &mut sam, "Lobby").await;
     kim.send(Command::Quit);
     kim.wait(|e| matches!(e, Event::Closed(_))).await;
@@ -4161,16 +4141,80 @@ async fn keys_carry_over_and_logging_out_deletes_them() {
     .await;
 
     // Next session: the same device catches up with the group it is in,
-    // without joining again, and is heard.
-    let mut kim = Client::start_with(kim_login());
+    // without joining again.
+    let mut kim = Client::start_with(Login {
+        server: return_to.to_string(),
+        username: "Kim".into(),
+        secret: Secret::Password(PASSWORD.into()),
+        remember_as: None,
+        key_store: Some(store.to_path_buf()),
+        keep_trying: false,
+    });
     kim.wait(|e| *e == Event::Secured(lobby.clone())).await;
     // Kim tells the channel it is there only once everyone in its group
     // checks out, which is also when it may talk: so once Sam sees Kim
     // there again, Kim is ready.
     sam.wait_online("Lobby", 1).await;
+    (kim, sam, lobby)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_reconnecting_only_a_granted_press_starts_the_microphone() {
+    let server = start_server_for_public_creation().await;
+    let hub = RogueHub::before(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut kim, mut sam, lobby) =
+        return_with_keys(&server, &hub.addr, &dir.path().join("kim.db")).await;
+
+    // An announcement can reach Sam while Kim is still requesting.
+    let grant = hub.hold_grant_for("Kim");
     kim.send(Command::TalkStart(lobby.clone()));
     sam.wait_say("Kim talking in Lobby").await;
     kim.send(Command::TalkStop);
+    assert_eq!(kim.wait(is_talking).await, talking(false, &lobby));
+    hub.tell(
+        "Kim",
+        tokio::time::timeout(WAIT, grant).await.unwrap().unwrap(),
+    );
+    sam.wait_say("Kim done").await;
+    assert_eq!(kim.encoder_turns(), 0);
+    assert_eq!(frames_played(&sam), 0);
+
+    // Same keys and same announcement order. Release immediately after
+    // the grant this time. Every frame must play before the end.
+    let grant = hub.hold_grant_for("Kim");
+    kim.send(Command::TalkStart(lobby.clone()));
+    sam.wait_say("Kim talking in Lobby").await;
+    hub.tell(
+        "Kim",
+        tokio::time::timeout(WAIT, grant).await.unwrap().unwrap(),
+    );
+    release_after_grant(&mut kim, &lobby).await;
+    sam.wait_say("Kim done").await;
+    assert_eq!(kim.encoder_turns(), 1);
+    let played = sam.played();
+    let voice: Vec<_> = played
+        .iter()
+        .map(String::as_str)
+        .filter(|s| matches!(*s, "start" | "end") || s.starts_with("frame "))
+        .collect();
+    assert_eq!(
+        voice,
+        [
+            "start", "end", "start", "frame 1", "frame 2", "frame 3", "end"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_carry_over_and_logging_out_deletes_them() {
+    let server = start_server_for_public_creation().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("kim.db");
+    let (mut kim, mut sam, lobby) = return_with_keys(&server, &server, &store).await;
+    kim.send(Command::TalkStart(lobby.clone()));
+    sam.wait_say("Kim talking in Lobby").await;
+    release_after_grant(&mut kim, &lobby).await;
     sam.wait_say("Kim done").await;
     assert!(
         sam.played().iter().any(|p| p == "frame 1"),
@@ -6442,7 +6486,7 @@ async fn a_session_carries_on_when_the_server_comes_back() {
     let before = sam.played().len();
     kim.send(Command::TalkStart(lobby.clone()));
     sam.wait_say("Kim talking in Lobby").await;
-    kim.send(Command::TalkStop);
+    release_after_grant(&mut kim, &lobby).await;
     sam.wait_say("Kim done").await;
     let heard = sam.played()[before..].to_vec();
     for frame in ["frame 1", "frame 2", "frame 3"] {
@@ -9097,6 +9141,7 @@ async fn one_channel_at_a_time_plays_the_selected_channel_only() {
     // when it gives the floor.
     tokio::time::sleep(Duration::from_millis(1000)).await;
     kim.send(Command::TalkStop);
+    assert_eq!(kim.wait(is_talking).await, talking(false, &den));
     let missed = den.clone();
     sam.wait(|e| {
         matches!(e, Event::Missed(counts) if counts.iter().any(|(t, n)| *t == missed && *n == 1))
@@ -9107,7 +9152,7 @@ async fn one_channel_at_a_time_plays_the_selected_channel_only() {
     // The selected channel is heard.
     kim.send(Command::TalkStart(lobby.clone()));
     sam.wait_say("Kim talking in Lobby").await;
-    kim.send(Command::TalkStop);
+    release_after_grant(&mut kim, &lobby).await;
     sam.wait_say("Kim done").await;
     assert_eq!(voices_played(&sam), 1, "{:?}", sam.played());
 
@@ -9116,7 +9161,7 @@ async fn one_channel_at_a_time_plays_the_selected_channel_only() {
     sam.send(Command::Select(Some(den.clone())));
     kim.send(Command::TalkStart(den.clone()));
     sam.wait_say("Kim talking in Den").await;
-    kim.send(Command::TalkStop);
+    release_after_grant(&mut kim, &den).await;
     sam.wait_say("Kim done").await;
     assert_eq!(voices_played(&sam), 2, "{:?}", sam.played());
     kim.wait_lists(hears("Den", 1)).await;
@@ -9129,7 +9174,7 @@ async fn one_channel_at_a_time_plays_the_selected_channel_only() {
     kim.wait_lists(hears("Den", 1)).await;
     kim.send(Command::TalkStart(lobby.clone()));
     sam.wait_say("Kim talking in Lobby").await;
-    kim.send(Command::TalkStop);
+    release_after_grant(&mut kim, &lobby).await;
     sam.wait_say("Kim done").await;
     assert_eq!(voices_played(&sam), 3, "{:?}", sam.played());
 }

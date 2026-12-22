@@ -45,17 +45,16 @@ async fn muted_voices_and_deafening_are_not_heard() {
     sam.wait_say("Kim talking in General, not heard: you are deafened")
         .await;
     tokio::time::sleep(Duration::from_millis(600)).await;
-    kim.send(Command::TalkStop);
-    kim.wait(is_talking).await;
+    release_after_grant(&mut kim, &general).await;
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(frames(&sam), 0, "{:?}", sam.played());
 
     // Back again: heard.
     sam.send(Command::SetDeafened(false));
     sam.wait(|e| matches!(e, Event::Deafened(false))).await;
-    kim.send(Command::TalkStart(general));
+    kim.send(Command::TalkStart(general.clone()));
     sam.wait_say("Kim talking in General").await;
-    kim.send(Command::TalkStop);
+    release_after_grant(&mut kim, &general).await;
     sam.wait_say("Kim done").await;
     assert!(frames(&sam) > 0, "{:?}", sam.played());
 }

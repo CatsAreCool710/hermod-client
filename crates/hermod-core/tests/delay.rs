@@ -278,6 +278,28 @@ struct Start {
 }
 
 impl Playback {
+    fn play_at(&mut self, pull: &Pull, due: Instant, quiet: &mut usize) {
+        let mut block = [0.0f32; BLOCK];
+        wait_until(due);
+        // A late device callback can pull sound that did not even exist
+        // at its deadline. Date the samples when the block is ready.
+        let timing = pull.fill_measured(&mut block);
+        let ready = Instant::now();
+        if let Some(timing) = timing {
+            self.observe(timing, ready);
+        }
+        for (i, sample) in block.iter().enumerate() {
+            if sample.abs() < HEARD {
+                *quiet += 1;
+                continue;
+            }
+            if *quiet >= QUIET {
+                self.heard.push(after(ready, i));
+            }
+            *quiet = 0;
+        }
+    }
+
     fn observe(&mut self, timing: PlayoutTiming, callback: Instant) {
         if timing.ran_dry {
             self.dry.push(callback);
@@ -304,31 +326,45 @@ fn listen(pull: Pull, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<Playback
     std::thread::spawn(move || {
         let start = Instant::now();
         let mut playback = Playback::default();
-        let mut block = [0.0f32; BLOCK];
         let mut quiet = QUIET;
         let mut blocks = 0;
         while !stop.load(Ordering::SeqCst) {
             // A device asks for a block when it is about to play it.
             let at = after(start, blocks * BLOCK);
             blocks += 1;
-            wait_until(at);
-            let callback = Instant::now();
-            if let Some(timing) = pull.fill_measured(&mut block) {
-                playback.observe(timing, callback);
-            }
-            for (i, sample) in block.iter().enumerate() {
-                if sample.abs() < HEARD {
-                    quiet += 1;
-                    continue;
-                }
-                if quiet >= QUIET {
-                    playback.heard.push(after(at, i));
-                }
-                quiet = 0;
-            }
+            playback.play_at(&pull, at, &mut quiet);
         }
         playback
     })
+}
+
+#[test]
+fn a_late_speaker_callback_cannot_play_a_burst_before_it_was_sent() {
+    let (mut speakers, pull) = Speakers::pulled(RATE);
+    let mut encoder = MicEncoder::with_quality(RATE, Quality::Standard, PacketLength::Ms10);
+    speakers.voice_started(1, Codec::Opus);
+    let said = Instant::now();
+    let block: Vec<_> = (0..BLOCK).map(signal).collect();
+    let packets = encoder.push(&block);
+    assert_eq!(packets.len(), 1);
+    speakers.voice_frame(1, 0, &packets[0]);
+
+    // The speaker thread resumes with four callbacks already due. Only
+    // the first 10 ms packet is available as the startup margin expires.
+    let due = said - Duration::from_millis(40);
+    let mut playback = Playback::default();
+    let mut quiet = QUIET;
+    for n in 0..4 {
+        playback.play_at(&pull, after(due, n * BLOCK), &mut quiet);
+    }
+    assert_eq!(playback.starts.len(), 1);
+    assert_eq!(playback.starts[0].queued, BLOCK);
+    assert_eq!(playback.heard.len(), 1);
+    let mut measured = Measured::default();
+    measured.note_bursts(&[said], &[(true, said)], &playback.heard);
+    assert!(playback.heard[0] >= playback.starts[0].callback);
+    assert_eq!(measured.lost, 0);
+    assert_eq!(measured.first_heard.len(), 1);
 }
 
 /// An app with the made-up microphone and speakers.

@@ -973,6 +973,15 @@ pub fn is_talking(e: &Event) -> bool {
     matches!(e, Event::Talking { .. })
 }
 
+/// A listener can be told about the turn before the speaker gets the
+/// grant. A test that needs actual audio must also see the microphone
+/// start, and finish this press before checking another one.
+pub async fn release_after_grant(talker: &mut Client, to: &Target) {
+    assert_eq!(talker.wait(is_talking).await, talking(true, to));
+    talker.send(Command::TalkStop);
+    assert_eq!(talker.wait(is_talking).await, talking(false, to));
+}
+
 pub async fn share_channel(kim: &mut Client, sam: &mut Client, channel: &str) -> Target {
     kim.send(Command::CreateChannel(channel.into()));
     // The channel is in Kim's list once the server made it: any channel
