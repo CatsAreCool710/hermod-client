@@ -1320,6 +1320,10 @@ struct Rogue {
     /// in lower case, and whether it has.
     limits_once_to: Option<(String, bool)>,
     held_event: Option<HeldEvent>,
+    held_report_sent: Option<(
+        String,
+        tokio::sync::oneshot::Sender<hermod_proto::ServerMessage>,
+    )>,
     inbox_watch: Option<InboxWatch>,
     /// Just the revision, never the read state.
     marks: Option<(String, tokio::sync::mpsc::UnboundedSender<MarkRevision>)>,
@@ -1515,6 +1519,23 @@ impl RogueHub {
         self.hold_next(account, |e| {
             matches!(e, hermod_proto::RoomEvent::TalkGranted { .. })
         })
+    }
+
+    /// Give the test this account's next real report acknowledgment
+    /// instead of forwarding it to the device. The request goes through.
+    pub fn hold_report_sent_for(
+        &self,
+        account: &str,
+    ) -> tokio::sync::oneshot::Receiver<hermod_proto::ServerMessage> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let mut state = self.state.lock().unwrap();
+        assert!(
+            state
+                .held_report_sent
+                .replace((account.to_lowercase(), send))
+                .is_none()
+        );
+        receive
     }
 
     /// Wait for the recipient to process the next inbox item, including
@@ -2478,6 +2499,17 @@ async fn rogue_connection(
             }
             sent = from_server.next() => {
                 let Some(Ok(mut message)) = sent else { break };
+                if let Message::Text(text) = &message {
+                    let mut state = state.lock().unwrap();
+                    if state.held_report_sent.as_ref().is_some_and(|(who, _)| *who == account)
+                        && let Ok(answer @ ServerMessage::ReportSent { .. }) =
+                            ServerMessage::from_json(text.as_str())
+                    {
+                        let (_, send) = state.held_report_sent.take().unwrap();
+                        let _ = send.send(answer);
+                        continue;
+                    }
+                }
                 if let Message::Text(text) = &message
                     && let Some(watch) = &mut state.lock().unwrap().inbox_watch
                     && watch.account == account && watch.item.is_none()

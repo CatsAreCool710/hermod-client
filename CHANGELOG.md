@@ -4,6 +4,8 @@ What changed in each release of the Hermod desktop app and terminal clients. Eac
 
 ## [0.1.0] Unreleased
 
+- Make the report draft test wait for the server to store the report and cover quitting both before and after the acknowledgment reaches the app.
+
 - Give the push-to-talk lock time and release delay sliders distinct labels on Windows. Show the current value in milliseconds below each slider, including Off at zero.
 
 - Fix two voice test failures. Wait for the microphone to start before releasing a turn that needs audio, and measure sound when the speaker actually gets it. Playback in the apps is unchanged.

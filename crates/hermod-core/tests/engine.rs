@@ -2459,6 +2459,57 @@ async fn a_report_goes_as_it_was_read_in_review() {
         .await;
 }
 
+/// Leave the login events for the test, including the draft list.
+fn report_login(server: &str, store: &Path) -> Client {
+    Client::start_with(Login {
+        server: server.into(),
+        username: "Sam".into(),
+        secret: Secret::Password(PASSWORD.into()),
+        remember_as: None,
+        key_store: Some(store.to_path_buf()),
+        keep_trying: false,
+    })
+}
+
+/// Blocking is a second request. Wait for the server's list as well
+/// as both announcements before quitting.
+async fn wait_for_report_and_block(sam: &mut Client) {
+    sam.wait_all(&[
+        &|e| matches!(e, Event::Say(said) if said.starts_with("Report sent to example.org")),
+        &|e| matches!(e, Event::Say(said) if said.starts_with("Blocked kim@example.org.")),
+        &|e| matches!(e, Event::Blocked { people, .. } if people == &["kim@example.org".to_string()]),
+    ])
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_acknowledged_before_quit_leaves_no_draft_and_keeps_the_block() {
+    use hermod_core::engine::{ReportRequest, ReportWho};
+    let server = start_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("sam.db");
+    let _kim = Client::logged_in(&server, "Kim").await;
+    let mut sam = report_login(&server, &store);
+    assert!(drafts_of(&mut sam).await.is_empty());
+    let report = ReportRequest {
+        block: true,
+        note: "a private note".into(),
+        ..ReportRequest::about(ReportWho::Person("Kim".into()), None)
+    };
+    review_and_send(&mut sam, report).await;
+    wait_for_report_and_block(&mut sam).await;
+    quit(sam).await;
+
+    // Login announces unanswered reports before publishing the drafts.
+    let mut sam = report_login(&server, &store);
+    sam.wait_all(&[
+        &|e| matches!(e, Event::ReportDrafts { drafts, asked: false } if drafts.is_empty()),
+        &|e| matches!(e, Event::Blocked { people, .. } if people == &["kim@example.org".to_string()]),
+    ])
+    .await;
+    assert!(!sam.earlier().iter().any(|e| e.contains("was not sent")));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
     use hermod_core::engine::{ReportDraftAct, ReportRequest, ReportWho};
@@ -2472,22 +2523,12 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
         note: note.into(),
         ..ReportRequest::about(ReportWho::Person(who.into()), None)
     };
-    // Sam's app, with its keys and what it keeps in `store`. What it
-    // says while logging in is waited for in order.
-    let login = || {
-        Client::start_with(Login {
-            server: server.to_string(),
-            username: "Sam".into(),
-            secret: Secret::Password(PASSWORD.into()),
-            remember_as: None,
-            key_store: Some(store.clone()),
-            keep_trying: false,
-        })
-    };
+    let login = || report_login(&server, &store);
 
-    // The connection closes before the server answers: the report is
-    // kept, and said when Sam is next logged in.
-    let mut sam = login();
+    // Sam quits before the answer reaches the app. The draft is kept
+    // and announced the next time Sam logs in.
+    let hub = RogueHub::before(&server).await;
+    let mut sam = report_login(&hub.addr, &store);
     assert!(drafts_of(&mut sam).await.is_empty());
     // He chose to block Kim with it. Nobody is blocked for a report
     // that the server has not said it has.
@@ -2495,8 +2536,15 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
         block: true,
         ..about("Kim", "a private note")
     };
+    let answer = hub.hold_report_sent_for("Sam");
     review_and_send(&mut sam, first.clone()).await;
+    // The real server has stored the report. Keep its answer off Sam's
+    // connection until the device has closed, even on a fast server.
+    let held = tokio::time::timeout(WAIT, answer).await.unwrap().unwrap();
     quit(sam).await;
+    let hermod_proto::ServerMessage::ReportSent { id, .. } = held else {
+        unreachable!()
+    };
     let mut sam = login();
     // Someone who is no contact goes by the name in their address.
     let unanswered = format!(
@@ -2542,12 +2590,7 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
     );
     sam.send(Command::Report(request));
     // Kim is blocked once the server says that it has the report.
-    sam.wait_all(&[
-        &|e| matches!(e, Event::Say(said) if said.starts_with("Report sent to example.org")),
-        &|e| matches!(e, Event::Say(said) if said.starts_with("Blocked kim@example.org.")),
-        &|e| matches!(e, Event::Blocked { people, .. } if people == &["kim@example.org".to_string()]),
-    ])
-    .await;
+    wait_for_report_and_block(&mut sam).await;
     sam.send(Command::ReportDrafts(ReportDraftAct::List));
     sam.wait(|e| matches!(e, Event::ReportDrafts { drafts, asked: true } if drafts.is_empty()))
         .await;
@@ -2558,6 +2601,7 @@ async fn a_report_that_is_not_sent_is_kept_as_a_draft() {
         unreachable!()
     };
     assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].id, id);
 
     // The server refuses one: it is kept with the reason, and is not
     // said again at the next login.
